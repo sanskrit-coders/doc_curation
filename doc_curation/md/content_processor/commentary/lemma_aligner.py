@@ -17,7 +17,7 @@ import regex
 from indic_transliteration import sanscript
 
 from doc_curation.llm.proofreader.interleave_aligner import normalize_for_alignment
-from doc_curation.llm.proofreader.interleave_helper import sanitize_details_footnotes
+from doc_curation.md.content_processor.footnote import helper as footnote_helper
 
 
 _FRONTMATTER_RE = regex.compile(r"\A(?:\+\+\+.*?\n\+\+\+|\-\-\-.*?\n\-\-\-)[ \t]*(?:\n|$)", flags=regex.DOTALL)
@@ -143,7 +143,7 @@ def parse_footnotes_markdown(text: str) -> dict[str, str]:
 
 
 def inline_footnotes_for_block(text: str, footnotes_by_id: dict[str, str]) -> str:
-  """Convert ``[^id]`` references to ``[id]`` and append matching definitions inside a details block."""
+  """Attach missing ``[^id]: ...`` definitions and place them near use via ``define_footnotes_near_use``."""
   if "[^" not in text:
     return text
   seen: list[str] = []
@@ -151,23 +151,32 @@ def inline_footnotes_for_block(text: str, footnotes_by_id: dict[str, str]) -> st
     fid = m.group(1).strip()
     if fid not in seen:
       seen.append(fid)
-  sanitized = sanitize_details_footnotes(text).rstrip()
-  defs: list[str] = []
+  existing_norm: set[str] = {_norm_dev_digits(m.group("id").strip()) for m in _FOOTNOTE_DEF_RE.finditer(text)}
+  # Normalize existing def formatting only when adding new defs or when defs sit at the bottom
+  additions: list[str] = []
+  added_norm: set[str] = set()
   for fid in seen:
+    nfid = _norm_dev_digits(fid)
+    if nfid in existing_norm or nfid in added_norm:
+      continue
     body = None
     for key in _digit_variants(fid):
       if key in footnotes_by_id:
         body = footnotes_by_id[key]
         break
     if body:
+      added_norm.add(nfid)
       if "\n" in body:
         indented = "\n".join(f"    {ln}" if ln else "" for ln in body.splitlines())
-        defs.append(f"[{fid}]:\n{indented}")
+        additions.append(f"[^{fid}]:\n{indented}")
       else:
-        defs.append(f"[{fid}]: {body}")
-  if not defs:
-    return sanitized
-  return f"{sanitized}\n\n" + "\n\n".join(defs)
+        additions.append(f"[^{fid}]: {body}")
+  combined = text.rstrip()
+  if additions:
+    combined = f"{combined}\n\n" + "\n\n".join(additions)
+  if _FOOTNOTE_DEF_RE.search(combined):
+    return footnote_helper.define_footnotes_near_use(combined, preserve_ids=True).rstrip()
+  return combined
 
 
 def _strip_trailing_empty_markers(lines: list[str]) -> list[str]:
@@ -682,7 +691,7 @@ def _strip_all_footnote_defs(text: str) -> tuple[str, dict[str, str]]:
 
 
 def _bind_inline_footnotes(text: str, footnote_pools: list[dict[str, str]]) -> str:
-  """Inline referenced ``[^id]`` notes using ``footnote_pools`` and drop ``^``."""
+  """Bind referenced ``[^id]`` notes using ``footnote_pools`` via ``define_footnotes_near_use``."""
   if not text.strip():
     return ""
   clean_body, local_defs = _strip_all_footnote_defs(text)
@@ -690,14 +699,7 @@ def _bind_inline_footnotes(text: str, footnote_pools: list[dict[str, str]]) -> s
   for pool in footnote_pools:
     merged.update(pool)
   merged.update(local_defs)
-  refs = list(dict.fromkeys(m.group(1).strip() for m in _FOOTNOTE_REF_RE.finditer(clean_body)))
-  resolved = {r: merged[r] for r in refs if r in merged}
-  if resolved:
-    out = inline_footnotes_for_block(clean_body, resolved)
-  else:
-    out = clean_body
-  # Always remove stray ``^`` even if a footnote remained unlinked so <details> stays valid.
-  return _FOOTNOTE_REF_RE.sub(r"[\1]", out).strip()
+  return inline_footnotes_for_block(clean_body, merged).strip()
 
 
 def parse_paired_details_sections(text: str, *, commentary_prefix: str) -> list[dict[str, str]]:
@@ -1078,10 +1080,11 @@ def split_leading_and_trailing_italic_avatarika(
 ) -> tuple[str, str, str]:
   """Split leading and trailing ``_..._`` avatārikās out of a commentary block.
 
-  Returns ``(leading_avatarika, remaining_body, trailing_avatarika)``. Any
-  footnotes referenced inside an extracted avatārikā slice are bound inline
-  inside that slice while footnotes exclusive to moved slices are removed from
-  ``remaining_body``.
+  Returns ``(leading_avatarika, remaining_body, trailing_avatarika)``. Footnote
+  definitions referenced inside moved slices are attached to those slices via
+  ``define_footnotes_near_use`` (preserving ``[^id]`` syntax). Only footnote
+  definitions exclusive to moved slices are removed from ``remaining_body``,
+  leaving all remaining definitions in their exact near-use positions.
   """
   if not body.strip():
     return "", "", ""
@@ -1123,21 +1126,69 @@ def split_leading_and_trailing_italic_avatarika(
       trail_lines.append(last_line)
       end_idx -= 1
 
-  core_body_raw = "\n".join(lines[lead_idx : end_idx + 1]).strip()
+  if not lead_lines and not trail_lines:
+    return "", body.strip(), ""
+
+  core_no_fn = "\n".join(lines[lead_idx : end_idx + 1]).strip()
   lead_text = "\n\n".join(lead_lines)
   trail_text = "\n\n".join(trail_lines)
-  moved_refs = {m.group(1).strip() for m in _FOOTNOTE_REF_RE.finditer(lead_text + "\n" + trail_text)}
-  core_refs = list(dict.fromkeys(m.group(1).strip() for m in _FOOTNOTE_REF_RE.finditer(core_body_raw)))
-  # Preserve footnotes referenced in core OR any original local def not exclusive to moved slices
-  keep_defs = list(core_refs)
-  for fid in local_defs:
-    if fid not in moved_refs and fid not in keep_defs:
-      keep_defs.append(fid)
-  for ref in reversed(keep_defs):
-    if ref in local_defs:
-      note_lines = local_defs[ref].splitlines()
-      core_body_raw += f"\n\n\n[^{ref}]:\n     " + "\n     ".join(note_lines)
+  moved_norm = {_norm_dev_digits(m.group(1).strip()) for m in _FOOTNOTE_REF_RE.finditer(lead_text + "\n" + trail_text)}
+  core_norm = {_norm_dev_digits(m.group(1).strip()) for m in _FOOTNOTE_REF_RE.finditer(core_no_fn)}
+
+  # Drop ONLY footnote defs exclusive to moved slices, keeping all other defs untouched in place.
+  kept_parts: list[str] = []
+  pos = 0
+  for dm in _FOOTNOTE_DEF_RE.finditer(body):
+    did_norm = _norm_dev_digits(dm.group("id").strip())
+    if did_norm in moved_norm and did_norm not in core_norm:
+      kept_parts.append(body[pos : dm.start()])
+      pos = dm.end()
+  kept_parts.append(body[pos:])
+  working = "".join(kept_parts)
+
+  # Mark character ranges of kept footnote defs so line stripping skips them safely.
+  def_ranges = [(dm.start(), dm.end()) for dm in _FOOTNOTE_DEF_RE.finditer(working)]
+  w_lines = working.splitlines(keepends=True)
+  line_starts: list[int] = []
+  off = 0
+  for wl in w_lines:
+    line_starts.append(off)
+    off += len(wl)
+  is_def_line = [
+    any(ds <= line_starts[k] < de for ds, de in def_ranges)
+    for k in range(len(w_lines))
+  ]
+
+  drop_indices: set[int] = set()
+  # Remove lead_lines sequentially from top (ignoring blank lines and def lines)
+  li = 0
+  for wi, wl in enumerate(w_lines):
+    if li >= len(lead_lines):
+      break
+    if is_def_line[wi] or not wl.strip():
+      continue
+    if wl.strip() == lead_lines[li]:
+      drop_indices.add(wi)
+      li += 1
+    else:
+      break
+
+  # Remove trail_lines sequentially from bottom (ignoring blank lines and def lines)
+  ti = len(trail_lines) - 1
+  for wi in range(len(w_lines) - 1, -1, -1):
+    if ti < 0:
+      break
+    if wi in drop_indices or is_def_line[wi] or not w_lines[wi].strip():
+      continue
+    if w_lines[wi].strip() == trail_lines[ti]:
+      drop_indices.add(wi)
+      ti -= 1
+    else:
+      break
+
+  remaining_text = "".join(wl for wi, wl in enumerate(w_lines) if wi not in drop_indices)
+  remaining_text = regex.sub(r"\n{3,}", "\n\n", remaining_text).strip()
 
   lead_av = _bind_inline_footnotes(lead_text, [pool]) if lead_lines else ""
   trail_av = _bind_inline_footnotes(trail_text, [pool]) if trail_lines else ""
-  return lead_av, core_body_raw.strip(), trail_av
+  return lead_av, remaining_text, trail_av

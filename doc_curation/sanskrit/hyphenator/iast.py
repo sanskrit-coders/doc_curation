@@ -18,7 +18,7 @@ from doc_curation.llm.proofreader.guards import (
 )
 
 _PROTECTED_RE = regex.compile(
-  r"<details(?:\s+open)?\s*>\s*<summary>\s*मूलम्[^<]*</summary>.*?</details>"
+  r"<details(?:\s+open)?\s*>\s*<summary>\s*(?:मूलम्|LLM proofreading state)[^<]*</summary>.*?</details>"
   r"|\[\[[^\]]+\]\]"
   r"|\[\^[^\]\n]+\]"
   r"|https?://\S+"

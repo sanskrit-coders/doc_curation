@@ -13,9 +13,65 @@ PDF), then hyphenate its Sanskrit — including Sanskrit embedded within text in
 other languages.
 
 Where the input contains blocks whose `<summary>` starts with `मूलम्` (e.g.
-`<details><summary>मूलम्</summary>...</details>`), preserve those blocks and all
-text within them verbatim and process only the surrounding text; otherwise,
-process all Sanskrit text provided.
+`<details><summary>मूलम्</summary>...</details>`), or an active
+`<details><summary>LLM proofreading state</summary>...</details>` tracking
+block, preserve those blocks verbatim during text-cleanup/hyphenation passes and
+process only the surrounding text; otherwise, process all Sanskrit text
+provided.
+
+## Proofreading state and `proofreader` metadata
+
+To prevent loss of learned offsets, local quirks, and checkpoint progress across
+interrupted, rate-limited, or pruned agent sessions:
+
+- **Check existing state first:** Before editing, inspect the top of the target
+  file (and the directory's `_index.md`, plus parent `_index.md` if relevant) for
+  an existing `<details><summary>LLM proofreading state</summary>` block and
+  follow its recorded PDF offsets, conventions, and pending work.
+- **Maintain a state `<details>` block while in progress:**
+  - **Where to place it:** Immediately below the frontmatter (`+++` / `---`) at
+    the top of the **file being proofread** (single-file work), or at the top of
+    the **`_index.md` file in the directory being proofread** (multi-file or
+    volume/chapter batch work; create minimal TOML frontmatter such as
+    `+++\ntitle = "+<dir>"\n+++\n` if `_index.md` lacks one). If an individual
+    file in a batch is paused mid-way, you may also keep file-level state at the
+    top of that file.
+  - **Format:**
+    ```markdown
+    <details><summary>LLM proofreading state</summary>
+
+    - **Model / updated:** <LLM model name>, YYYY-MM-DD
+    - **Scope & progress:** completed vs. in-progress vs. remaining files/pages/slices
+    - **Source & offsets:** PDF/OCR paths, PDF-to-printed-folio offset(s), drift/missing spreads
+    - **Lessons & conventions:** book-specific quirks (footnote skips/suffixes, columns, script/vision notes, audit checks, remaining `...[[??]]` or blockers)
+    </details>
+    ```
+  - Keep it **brief but adequate** — concise bullet points capturing everything a
+    fresh session needs to resume without re-discovering offsets/quirks or
+    re-doing completed pages. Update it at major checkpoints or waves rather
+    than waiting until the end, and do **not** run Sanskrit hyphenation or
+    `[[OLD|NEW]]` edits on this block itself.
+- **Budget & quota guard (Antigravity & Muse):**
+  - When running Gemini models via **Antigravity** (`agy`, e.g.
+    `swarm{action:"models", all:true}` checking `quota_remaining` /
+    `quota_resets`) or **Muse** (`muse usage --json` / session usage
+    telemetry reporting `window` and `weekly` `usedPercent`), check remaining
+    5-hour and weekly quota before launching large waves and between batches.
+  - If **over 70% of either quota is consumed (<30% remaining)**, do **not**
+    start new chapters or heavy batches: validate and save any already-finished
+    clean slices/files, update `<details><summary>LLM proofreading state</summary>`
+    with exact progress/offsets/pending files, and **stop** cleanly.
+- **On completion — remove state and record `proofreader` metadata:**
+  - Once proofreading of the file (or the directory covered by `_index.md`) is
+    complete, **remove** the `<details><summary>LLM proofreading state</summary>...</details>`
+    block cleanly (leaving no extra blank lines after frontmatter).
+  - Add `"<LLM model name>"` (human-readable model name, e.g.
+    `"Gemini 4 Hydrogen"`, `"Claude Sonnet 4.6"`, `"Qwen3-14B"`) to a
+    `proofreader = []` list attribute in the corresponding frontmatter metadata
+    (each completed file's frontmatter, and `_index.md` when directory-level
+    proofreading completes). Preserve any existing entries without duplicating
+    (using TOML `proofreader = ["..."]` under `+++` — preferred — or YAML
+    `proofreader:` list under `---`; add TOML frontmatter if none existed).
 
 ## Text cleanup and normalization
 
@@ -298,4 +354,4 @@ standalone detail blocks).
 
 ## Report
 
-Report the edits and hyphenation performed, which random spot-checks you ran (and any blocks you redid/fixed after tool execution), and list anything left for a human — doubtful readings, missing source images, style rules that did not apply.
+Report the edits and hyphenation performed, which random spot-checks you ran (and any blocks you redid/fixed after tool execution), whether `LLM proofreading state` was updated (in progress) or removed with `proofreader` metadata updated (on completion), and list anything left for a human — doubtful readings, missing source images, style rules that did not apply.

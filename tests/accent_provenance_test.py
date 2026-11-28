@@ -509,4 +509,46 @@ def test_count_with_stem_excludes_indeclinable_iti():
   assert ann == "- इ᳓तिः (*TS*-1)"
 
 
+def test_prune_unverified_bare_corpus_tags_and_fallback():
+  from doc_curation.sanskrit.accent.provenance import prune_unverified_bare_corpus_tags
+
+  # require_solid=True preserves bare tag when remaining provenance (*MW*) is non-solid.
+  assert prune_unverified_bare_corpus_tags("*MW*, *SB-M*", require_solid=True) == "*MW*, *SB-M*"
+  # require_solid=False drops bare *SB-M* and keeps *MW*.
+  assert prune_unverified_bare_corpus_tags("*MW*, *SB-M*", require_solid=False) == "*MW*"
+  # When all tags are bare/unverified, fallback_provenance supplies a clean replacement.
+  assert (
+    prune_unverified_bare_corpus_tags(
+      "*SB-M*, *TS*",
+      require_solid=False,
+      fallback_provenance="Weber-पाठः, श्रीधरादि-पाठः",
+    )
+    == "Weber-पाठः, श्रीधरादि-पाठः"
+  )
+  # skip_tags protects specific tags from pruning.
+  assert prune_unverified_bare_corpus_tags("*MW*, *SB-M*, *TS*", skip_tags={"SB-M"}, require_solid=False) == "*MW*, *SB-M*"
+
+  # End-to-end via annotate_padapatha_markdown_counts on 0-hit words.
+  c = VedicCorpusCounter()
+  c._finalize_secondary_tables()
+  md = (
+    "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n"
+    "- दु᳓र्लभम् (*MW*, *SB-M*)\n"
+    "- अ᳓ज्ञातम् (*TS*, *RV*)\n"
+    "</details>\n"
+  )
+  out, unres = annotate_padapatha_markdown_counts(
+    md,
+    c,
+    prune_unverified_standalone_tags=True,
+    prune_require_solid=False,
+    fallback_provenance="Weber-पाठः",
+    enrich_major_corpora=False,
+  )
+  assert unres == []
+  assert "- दु᳓र्लभम् (*MW*)" in out
+  assert "- अ᳓ज्ञातम् (Weber-पाठः)" in out
+
+
+
 

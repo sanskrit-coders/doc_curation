@@ -19,7 +19,7 @@ import regex
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
 _MULAM_DETAILS_RE = regex.compile(
-  r"<details(?:\s+open)?\s*>\s*<summary>\s*मूलम्[^<]*</summary>.*?</details>",
+  r"<details(?:\s+open)?\s*>\s*<summary>\s*(?:मूलम्|LLM proofreading state)[^<]*</summary>.*?</details>",
   flags=regex.DOTALL,
 )
 _SUG_OR_TAG_RE = regex.compile(

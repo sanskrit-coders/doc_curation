@@ -39,6 +39,12 @@ Vedic corpora (*EK*, *TA*, *TB*, *TS*, *ŚB*, etc.) for adjudication:
   ``पद-पाठः (यान्त्रिकः)`` blocks when the paired VP ``js_include``s an external mantra.
 - ``redundant_ek_external_wrapper``: ``ekAgnikANDam/vishvAsa-prastutiH`` files still wrapping
   external mantras via ``js_include`` instead of deleting the wrapper pair.
+- ``sandhi_leak_in_padapatha``: external sandhi mutations (e.g. ``टे``/``ट्वा``/``णय*``/``णुद*``/``षीद*``/``छिर*``/``र्ष*``/``र्ते``)
+  leaked verbatim into padapāṭha bullets instead of restored to unsandhied padas.
+- ``non_vocative_8119``: ``पा॰ ८.१.१९`` anudātta vocative bullets that carry udātta/svarita marks or
+  display non-vocative shapes (halanta fragments, finite verb endings, oblique/accusative endings).
+- ``unhyphenated_dual_accent_compound``: compound padas carrying ≥ 2 accents without a compound hyphen
+  (e.g. ``बृ᳓हस्प᳓तिः`` instead of ``बृ᳓हस्-प᳓तिः``).
 
 CLI usage::
 
@@ -60,6 +66,7 @@ from indic_transliteration.sanscript.schemes.brahmic import accent
 from doc_curation.sanskrit.accent import reconciler, validator
 from doc_curation.sanskrit.accent.provenance import (
   DETAILS_RE,
+  LEAF_DETAILS_RE,
   VedicCorpusCounter,
   _TAG_TOKEN_RE,
   find_js_include_spans,
@@ -69,7 +76,7 @@ from doc_curation.sanskrit.accent.reconciler import US_SVARITA, US_UDATTA, parse
 PP_SUMMARY_RE = re.compile(r"^पद-पाठः\s*\(यान्त्रिकः")
 _JS_INCLUDE_URL_RE = re.compile(r'<div\s+class="js_include"[^>]*url=["\']([^"\']+)["\'][^>]*>')
 CORPUS_COUNT_TAG_RE = re.compile(r"\*(?:TS|RV|TB|TK|AV|SB-M|SB-K|ŚB|VS-M|VS-K|VS|KS|MS)\*-\d+(?:/\d+)?")
-SUTRA_REF_RE = re.compile(r"(?:पा[॰०]|फि[॰०]|उणादि[॰०]|वा[॰०])")
+SUTRA_REF_RE = re.compile(r"(?:पा[॰०]|फि[॰०]|उणा(?:दि)?[॰०]|वा[॰०])")
 SVARA_MARK_RE = re.compile(rf"[{US_UDATTA}{US_SVARITA}]")
 _YV_CORPORA: tuple[str, ...] = ("TS", "TB", "TK", "SB-M", "SB-K", "VS-M", "VS-K", "KS", "MS")
 _RV_AV_ONLY_SET: frozenset[str] = frozenset({"RV", "AV"})
@@ -82,22 +89,57 @@ STRICT_COMM_SVARA_RE = re.compile(
   r"छान्दस|छन्दसि|सुपां सुलुक्|ह एति|नित्त्वात्|चित्त्वात्|लित्त्वात्|पित्त्वात्|प्रत्ययात्|"
   r"स्वरः|स्वरेण|स्वरात्|स्वरं|स्वरत्व|स्वराः)"
 )
-_INFLECTED_P0_ENDINGS_RE = re.compile(r"(?:सु|ए|आत्|स्य|भिः|भ्यः|एण|एन|अया|एषु|आसु)$")
+_INFLECTED_P0_ENDINGS_RE = re.compile(r"(?:(?<!^)ए|आत्|(?<!्)स्य|भिः|भ्यः|एण|एन|अया|एषु|आसु|इषु|उषु)$")
 _PARTICLE_P0_SET = frozenset({
-  "अपि", "उत", "इह", "अत्र", "न", "मा", "च", "वा", "हि", "तु", "वै", "उ", "अध", "अथ", "एव", "इति",
+  "उत", "इह", "अत्र", "मा", "च", "वा", "हि", "तु", "वै", "उ", "अध", "अथ", "एव", "इति",
 })
+_SANDHI_LEAK_EXACT = frozenset({
+  "टे", "ट्वा", "ट्वया", "टत्", "ट्वम्", "टम्", "टाः", "टा", "टान्", "टः",
+  "णः", "ष्मा", "ष्म", "षु", "र्ते", "ष्ठ", "ष्ठात्",
+  "ष्वा", "ष्य", "ष्या", "ष्यत", "ष्याम", "ष्यामि", "ष्यतु", "षेदुः", "ष्परत्",
+})
+_SANDHI_LEAK_PREFIXES: tuple[str, ...] = (
+  "णय", "णुद", "षीद", "ष्कभ", "ष्कन्द", "ष्ट्या", "ष्यन्द", "ष्वज",
+  "छिर", "छिव", "छची", "छपथ", "छुक्र", "छुक", "छत", "छप्त", "छ्वक",
+  "छशी", "छिथ", "छकध", "छुन्ध", "छ्यै", "छिल", "छ्रे", "छरद", "छृत",
+  "छ्लि", "छलूल", "छक्न", "छेव", "छिष", "र्ष",
+)
+_SANDHI_LEAK_SAFE = frozenset({
+  "छन्दः", "छन्दसा", "छन्दसि", "छन्दांसि", "छन्दोभिः", "छन्दःसु",
+  "छदिः", "छर्दिसः", "छर्दिः", "छविः",
+})
+_NONVOC_8119_ENDINGS: tuple[str, ...] = (
+  "ति", "न्ति", "न्ते", "सि", "मि", "मः", "तु", "न्तु", "ताम्", "मसि",
+  "आमि", "आसि", "अत्", "आत्", "ईत्", "उः",
+  "अम्", "आम्", "ईम्", "ऊम्", "एभ्यः", "आभ्यः", "एभिः", "आभिः", "आनाम्",
+  "स्य", "आयाः", "आनि", "ईनि", "ऊनि", "ऐः",
+)
+_NONVOC_61198_EXACT = frozenset({
+  "सप्त", "अष्टौ", "नैके", "नैक", "धेके", "दिशि", "पुंसु", "अप्सु",
+  "अवाक्", "प्रत्यङ्", "व्य", "व", "इ", "पु", "छ्या", "गर्प्", "उद", "उभि", "तट्", "कीर्", "हर्", "अरु",
+})
+_NONVOC_61198_ENDINGS: tuple[str, ...] = (
+  "ति", "न्ति", "न्ते", "सि", "मि", "मः", "तु", "न्तु", "ताम्",
+  "ाम्", "ीम्", "ूम्", "ेभ्यः", "ाभ्यः", "ेभिः", "ाभिः", "ानाम्", "ाणाम्",
+  "स्य", "ायाः", "ानि", "ाणि", "ीनि", "ीणि", "ूनि", "ूणि", "ेषु", "ासु", "िषु", "ुषु",
+)
 _AMREDITA_ENCLITIC_SET = frozenset({"ते", "मे", "नः", "वः", "त्वा"})
 _YAD_RELATIVE_SET = frozenset({
-  "यः", "या", "यत्", "यद्", "यम्", "याम्", "येन", "यया", "यस्मै", "यस्यै", "यस्मात्",
-  "यस्याः", "यस्य", "यस्मिन्", "यस्याम्", "यत्र", "यत्रा", "यदा", "यदि", "यदी", "यथा", "यतः",
+  "यः", "या", "यत्", "यद्", "यम्", "याम्", "येन", "येना", "यया", "यस्मै", "यस्यै", "यस्मात्",
+  "यस्याः", "यस्य", "यस्मिन्", "यस्याम्", "यत्र", "यत्रा", "यदा", "यदि", "यदी", "यथा", "यतः", "यर्हि",
   "ये", "यौ", "याः", "यान्", "यानि", "याभ्याम्", "यैः", "येभिः", "याभिः", "येषाम्", "यासाम्",
   "येभ्यः", "याभ्यः", "ययोः", "येषु", "यासु",
-  "यतमः", "यतमम्", "यतमा", "यतरः", "यतरम्", "यतमेन", "यावत्", "यावती", "यतिथः", "यतिथम्", "यतिथ्याम्", "यादृश्", "यादृक्", "यद्वा",
+  "यतमः", "यतमम्", "यतमत्", "यतमा", "यतमान्", "यतमाः", "यतरः", "यतरम्", "यतरत्", "यतरान्", "यतमेन",
+  "यत्कामः", "यत्कामम्", "यत्कामा", "यत्कामाः", "यथाकामः",
+  "यावान्", "यावत्", "यावती", "यावन्तः", "यावन्तम्", "यावतीम्",
+  "यतिथः", "यतिथम्", "यतिथीम्", "यतिथ्याम्", "यादृश्", "यादृक्", "यादृशम्", "यादृशात्", "यद्वा",
+  "यम्यम्", "यथायथा", "यद्यत्", "यत्रयत्र", "योयः",
 })
 _CLAUSE_BOUNDARY_SET = frozenset({
   "तत्", "तद्", "सः", "सा", "तत्र", "तदा", "तस्मात्", "ततः", "तथा", "अथ", "तेन", "तया", "इति",
   "तम्", "ताम्", "तस्मै", "तस्यै", "तस्मिन्", "तस्य", "तस्याः", "तस्याम्", "ताः", "ते", "तौ", "तानि",
   "तैः", "ताभिः", "तेभ्यः", "ताभ्यः", "तेषाम्", "तासाम्", "तेषु", "तासु",
+  "तावान्", "तावत्", "तावता", "तावती", "तावतीम्", "तावतीभिः", "तावन्तः", "तावतः",
 })
 _FINITE_VERB_PROV_RE = re.compile(
   r"(?:तिङन्त|८\.१\.(?:२[८९]|[३-६][०-९]|७१)|लट्|लिट्|लङ्|लोट्|लुङ्|लृट्|लेट्|विधिलिङ्|आशीर्लिङ्|√)"
@@ -122,6 +164,29 @@ _UPASARGA_BARE_SET = frozenset({
   "प्र", "परा", "अप", "सम्", "अनु", "अव", "निस्", "निर्", "दुस्", "दुर्",
   "वि", "आ", "नि", "अधि", "अपि", "अति", "सु", "उत्", "उद्", "अभि", "प्रति", "परि", "उप",
 })
+_PURE_VOC_SG_SET = frozenset({
+  "अग्ने", "इन्द्र", "वरुण", "देव", "राजन्", "जातवेदः", "बृहस्पते", "प्रजापते",
+  "पृथिवि", "सवितः", "वायो", "विष्णो", "सोम", "मघवन्", "शक्र", "रुद्र",
+  "ब्रह्मन्", "भगवन्", "अश्विन्", "पूषन्", "वाचस्पते", "वनस्पते", "गृहपते", "विश्वकर्मन्",
+  "देवि", "राज्ञि", "सरस्वति", "ओषधे", "अदिते", "इन्द्राणि", "वरुणानि", "अर्यमन्",
+  "पते", "नृपते", "गोपते", "विश्पते", "भूतपते", "पशुपते", "क्षेत्रपते",
+  "सखे", "ऋषे", "अद्रिवः", "हरिवः", "शचीवः", "वज्रिन्", "विभावसो",
+})
+_GATI_VERB_FINITE_RE = re.compile(
+  r"(?:मसि|महे|वहे|ध्वे|ध्वम्|स्व|ताम्|न्तु|न्ति|न्ते|यते|यति|यसि|यामः|यामि|याति|यातु|"
+  r"पातु|हन्तु|ददातु|दधातु|नयतु|भवतु|करोतु|गच्छतु|तिष्ठतु|जायते|वर्तते|बाधते|"
+  r"गच्छति|भवति|करोति|ददाति|दधाति|अजामसि|दध्मसि|नेषम्|मुमुक्तम्|नयताम्|ऋच्छताम्|"
+  r"दहा|दधामि|एहि|वेद)$"
+)
+_GATI_NEXT_NOUN_EXEMPT = frozenset({
+  "हविः", "महि", "बर्हि", "अधि", "नहि", "वस्तु", "वास्तु", "केतु", "हेतु", "सेतु",
+  "क्रतु", "ऋतु", "धातु", "जन्तु", "तन्तु", "शत्रु", "पशु", "मधु", "मनु", "तनु",
+  "धनु", "भानु", "सानु", "सूनु", "धेनु", "वसु", "दस्यु", "आयु", "वायु", "मन्यु",
+  "मृत्यु", "इषु", "पृथु", "मृदु", "आशु", "पुरु", "उरु", "गुरु", "लघु", "बहु",
+  "द्वे", "स्वे", "ह्वे", "अश्व", "विश्व", "सर्व", "ह्रस्व", "द्वेषांसि", "वासांसि",
+  "शिरः", "मनः", "तमः", "नमः", "यशः", "वचः", "तेजः", "ओजः", "सहः", "महः", "रथः",
+  "ताम्", "याम्", "माम्", "वाम्", "गाम्", "द्याम्", "स्वाम्", "काम्", "ऊर्ध्वम्",
+})
 _BLOCKED_61182_OBLIQUES = frozenset({
   "गवा", "गवे", "गोभिः", "गोभ्यः", "गोसु", "गोः",
   "शुना", "शुने", "शुनः", "शुनि", "श्वभिः", "श्वभ्यः",
@@ -129,6 +194,15 @@ _BLOCKED_61182_OBLIQUES = frozenset({
   "राज्ञा", "राज्ञे", "राज्ञः", "राज्ञि", "राजभिः", "राजभ्यः", "राजसु",
 })
 _NAJ_62116_STEMS_RE = re.compile(r"^अ(?:जर|मर|मित्र|मृत)")
+
+
+_RESUMPTIVE_TAD_BRIDGE_SET = _PARTICLE_P0_SET | frozenset({
+  "किल", "खलु", "स्म", "नाम", "नूनम्", "तु",
+  "अस्य", "अस्मात्", "अस्मिन्", "अस्मै", "एनम्", "एनाम्", "एतत्",
+})
+_APPOSITIVE_TAD_SET = frozenset({
+  "सः", "सा", "तम्", "ताम्", "ते", "ताः", "तानि", "तेन", "तया",
+})
 
 
 def _same_clause_preceding_words(flat: Sequence[tuple[str, object]], idx_it: int, window: int = 16) -> list[str]:
@@ -146,33 +220,98 @@ def _same_clause_preceding_words(flat: Sequence[tuple[str, object]], idx_it: int
       continue
     if _FINITE_VERB_PROV_RE.search(prev_prov):
       break
+    # Finite 3sg perfect `वे᳓द` closes the relative clause even without a verb-sūtra tag.
+    if (
+      prev_bare == "वेद"
+      and SVARA_MARK_RE.search(prev_it.ref)
+      and "आमन्त्रित" not in prev_prov
+    ):
+      break
     if prev_bare in _CLAUSE_BOUNDARY_SET:
-      # If adverbial `तत्`/`तद्` resumes a leading `यद्`-word across discourse
-      # particles (e.g. `य᳓त् वै᳓ त᳓त् न᳓ रस᳓यते`), stay in the relative clause;
-      # bare adjacent correlatives like `याः᳓ ताः᳓` still start a new clause.
-      if prev_bare in ("तत्", "तद्"):
+      limit = max(0, idx_it - window)
+      # Embedded nominal quotation label `य᳓त् X इ᳓ति आख्याय᳓न्ते` (no finite verb inside quote, verb right after इति).
+      if prev_bare == "इति" and idx_it - k <= 3:
         m = k - 1
-        limit = max(0, idx_it - window)
-        while m >= limit and _strip_marks_for_probe(flat[m][1].ref) in (
-          _PARTICLE_P0_SET | frozenset({"किल", "खलु", "स्म", "नाम", "नूनम्", "तु"})
-        ):
+        found_yad = False
+        while m >= max(limit, k - 5):
+          mb = _strip_marks_for_probe(flat[m][1].ref)
+          mp = flat[m][1].prov or ""
+          if _FINITE_VERB_PROV_RE.search(mp) or mb in _CLAUSE_BOUNDARY_SET:
+            break
+          if mb in _YAD_RELATIVE_SET:
+            found_yad = True
+            break
+          m -= 1
+        if found_yad:
+          words.append(prev_bare)
+          continue
+      # Locative/pronominal arguments (`तत्र`, `ते`, `तेषु`, etc.) inside an adverbial `यथा`/`यदा`/`यदि`/`यावत्`
+      # or non-`यत्र` relative clause (e.g. `यो हैनं तत्र अनुव्याहरेत्`, `यथा ते तत्र वर्तेरन्`, `यथा ते तेषु वर्तेरन्`).
+      if prev_bare in ("तत्र", "ते", "तेषु", "तस्मिन्", "तस्याम्"):
+        m = k - 1
+        found_inner_yad = False
+        while m >= limit:
+          mb = _strip_marks_for_probe(flat[m][1].ref)
+          mp = flat[m][1].prov or ""
+          if _FINITE_VERB_PROV_RE.search(mp) or mb in ("इति", "अथ", "तथा", "तदा"):
+            break
+          if prev_bare == "तत्र" and mb in ("यत्र", "यत्रा"):
+            break
+          if mb in _YAD_RELATIVE_SET:
+            if prev_bare == "तत्र" or mb in ("यथा", "यदा", "यदि", "यावत्"):
+              found_inner_yad = True
+            break
+          if mb in _CLAUSE_BOUNDARY_SET and mb not in ("तत्र", "ते", "तेषु", "तस्मिन्", "तस्याम्"):
+            break
+          m -= 1
+        if found_inner_yad:
+          words.append(prev_bare)
+          continue
+      # Brāhmaṇa resumptive/appositive `तद्` right after a leading `यद्`-word across particles/enclitics
+      # (e.g. `य᳓त् वै᳓ त᳓त् न᳓ रस᳓यते`, `सः यः सः प्रजापतिः वि अ᳓स्रंसत`, `तत् यत् तम् आ᳓ह`,
+      # `ये ते एतेन रसेन उप आ᳓यन्`, `यानि अस्मात् तानि मिथुनानि उत् अ᳓क्रामन्`);
+      # bare adjacent correlatives like `याः᳓ ताः᳓ मुञ्चति` or full-predicate `यत् ब्रह्म तत् वेद` still break.
+      if prev_bare in ("तत्", "तद्", "ततः", "तम्") or prev_bare in _APPOSITIVE_TAD_SET:
+        m = k - 1
+        hops = 0
+        while m >= limit and hops < 3 and _strip_marks_for_probe(flat[m][1].ref) in _RESUMPTIVE_TAD_BRIDGE_SET:
           if _FINITE_VERB_PROV_RE.search(flat[m][1].prov or ""):
             break
           m -= 1
-        if m < k - 1 and m >= limit and _strip_marks_for_probe(flat[m][1].ref) in _YAD_RELATIVE_SET:
-          words.append(prev_bare)
-          continue
+          hops += 1
+        if m >= limit:
+          lead = _strip_marks_for_probe(flat[m][1].ref)
+          if lead in _YAD_RELATIVE_SET:
+            if (
+              (prev_bare == "ततः" and lead != "यतः")
+              or (
+                prev_bare in ("तत्", "तद्", "तम्")
+                and not (m == k - 1 and lead in ("यत्", "यद्") and prev_bare in ("तत्", "तद्"))
+              )
+              or (prev_bare in _APPOSITIVE_TAD_SET and (m < k - 1 or idx_it - k >= 3))
+            ):
+              words.append(prev_bare)
+              continue
       break
-    # Skip indefinite relative phrases like `य᳓त् कि᳓म् चि᳓त्` / `यः᳓ क᳓श् चन᳓` / `य᳓त् कि᳓ञ् च`.
-    if prev_bare in _YAD_RELATIVE_SET and (
-      any(
-        _strip_marks_for_probe(flat[m][1].ref) in ("चित्", "चन")
-        for m in range(k + 1, min(idx_it, k + 3))
-      )
-      or (
-        k + 2 < idx_it
-        and _KIM_INDEF_RE.match(_strip_marks_for_probe(flat[k + 1][1].ref))
-        and _strip_marks_for_probe(flat[k + 2][1].ref) == "च"
+    # Skip indefinite relative phrases like `य᳓त् कि᳓म् चि᳓त्` / `यः᳓ क᳓श् चन᳓` / `य᳓त् कि᳓ञ् च`,
+    # unless a correlative `तत्`/`तद्` immediately follows the verb (true `यत्किञ्चित् ... तत्` relative clause).
+    has_following_correlative = (
+      idx_it + 1 < len(flat)
+      and _strip_marks_for_probe(flat[idx_it + 1][1].ref) in ("तत्", "तद्", "सः", "सा")
+    )
+    if (
+      not has_following_correlative
+      and prev_bare in _YAD_RELATIVE_SET
+      and (
+        any(
+          _strip_marks_for_probe(flat[m][1].ref) in ("चित्", "चन")
+          for m in range(k + 1, min(idx_it, k + 3))
+        )
+        or (
+          k + 2 < idx_it
+          and _KIM_INDEF_RE.match(_strip_marks_for_probe(flat[k + 1][1].ref))
+          and _strip_marks_for_probe(flat[k + 2][1].ref) == "च"
+        )
       )
     ):
       continue
@@ -313,10 +452,11 @@ def extract_canonical_padapatha_blocks(
   markdown_text: str,
   *,
   paired_vp_text: str | None = None,
+  summary_include_substring: str | None = None,
 ) -> list[CanonicalPadapathaBlock]:
   """Extract canonical (non-``js_include``) ``पद-पाठः (यान्त्रिकः)`` blocks with surrounding ``मूलम्``, ``विश्वास-प्रस्तुतिः``, and commentaries."""
   own_txt = _strip_js_includes(markdown_text)
-  blocks = list(DETAILS_RE.finditer(own_txt))
+  blocks = list(LEAF_DETAILS_RE.finditer(own_txt))
   vp_paired_clean: str | None = None
   if paired_vp_text is not None:
     vp_body = re.sub(r"^\+\+\+.*?\+\+\+\s*", "", paired_vp_text, flags=re.S)
@@ -327,17 +467,26 @@ def extract_canonical_padapatha_blocks(
     summ = m.group(1).strip()
     if not PP_SUMMARY_RE.match(summ):
       continue
+    if summary_include_substring and summary_include_substring not in summ:
+      continue
     pp_body = m.group(2)
     mula = ""
+    mula_fallback = ""
     vp = vp_paired_clean
     for j in range(idx - 1, max(-1, idx - 6), -1):
       ps = blocks[j].group(1).strip()
-      if ps.startswith("मूलम्") and not mula:
-        mula = blocks[j].group(2).strip()
+      if ps.startswith("मूलम्"):
+        if "विस्वर" in ps:
+          if not mula_fallback:
+            mula_fallback = blocks[j].group(2).strip()
+        elif not mula:
+          mula = blocks[j].group(2).strip()
       elif "विश्वास-प्रस्तुतिः" in ps and vp is None:
         vp = blocks[j].group(2).strip()
       elif PP_SUMMARY_RE.match(ps):
         break
+    if not mula:
+      mula = mula_fallback
 
     comms: dict[str, str] = {}
     for j in range(idx + 1, min(len(blocks), idx + 12)):
@@ -392,6 +541,7 @@ def _check_provenance_guards(
   block_preceding_bare_words: Sequence[str] | None = None,
   prev_bare: str = "",
   next_bare: str = "",
+  next_accented: bool = False,
 ) -> list[AuditFinding]:
   """Run known-antipattern, weak RV/AV override, and optional corpus-counter provenance checks."""
   findings: list[AuditFinding] = []
@@ -520,6 +670,7 @@ def _check_provenance_guards(
     "८.१.२८" in prov
     and not SVARA_MARK_RE.search(new_w)
     and next_bare in ("चन", "चित्", "इव")
+    and not next_accented
     and prev_bare not in _UPASARGA_BARE_SET
     and prev_bare != "निः"
     and "-" not in new_bare
@@ -595,6 +746,22 @@ def _check_provenance_guards(
         path,
         ln,
         "पा॰ ८.१.७० गतिर्गतौ de-accents the preceding गति, never restores an accent",
+      )
+    )
+
+  prov_head_8128 = prov.split(";", 1)[0]
+  if (
+    SVARA_MARK_RE.search(new_w)
+    and "८.१.२८" in prov_head_8128
+    and "अनुदात्त" in prov_head_8128
+    and not any(neg in prov_head_8128 for neg in ("अप्रवृत्त", "अपवाद", "निषेध", "न पा॰", "अभाव", "शप्"))
+  ):
+    findings.append(
+      AuditFinding(
+        "known_false_svara_antipattern",
+        path,
+        ln,
+        f"'{new_w}' carries an accent despite citing तिङन्तम् अनुदात्तम् पा॰ ८.१.२८",
       )
     )
 
@@ -739,20 +906,33 @@ def audit_padapatha_markdown(
   include_reconciler_diffs: bool = False,
   is_ekAgnikANDam: bool | None = None,
   counter: VedicCorpusCounter | None = None,
+  summary_include_substring: str | None = None,
 ) -> tuple[list[AuditFinding], int]:
   """Audit all canonical ``पद-पाठः (यान्त्रिकः)`` blocks in ``markdown_text``.
 
   Returns ``(findings, blocks_scanned)``.
   """
   findings: list[AuditFinding] = []
+  blocks = extract_canonical_padapatha_blocks(
+    markdown_text,
+    paired_vp_text=paired_vp_text,
+    summary_include_substring=summary_include_substring,
+  )
 
   if include_validator_issues:
-    if paired_vp_text is not None:
-      val_issues = validator.validate_paired_vp_and_tk(paired_vp_text, markdown_text)
+    if summary_include_substring:
+      # Validate only matching recension blocks when summary filtering is active.
+      for blk in blocks:
+        val_issues = validator.validate_padapatha_block(blk.pp_summary, blk.pp_body, blk.mula)
+        for iss in val_issues:
+          findings.append(AuditFinding("validator_issue", path, iss.line or iss.kind, f"{iss.kind}: {iss.message}"))
     else:
-      val_issues = validator.validate_accented_markdown(markdown_text)
-    for iss in val_issues:
-      findings.append(AuditFinding("validator_issue", path, iss.line or iss.kind, f"{iss.kind}: {iss.message}"))
+      if paired_vp_text is not None:
+        val_issues = validator.validate_paired_vp_and_tk(paired_vp_text, markdown_text)
+      else:
+        val_issues = validator.validate_accented_markdown(markdown_text)
+      for iss in val_issues:
+        findings.append(AuditFinding("validator_issue", path, iss.line or iss.kind, f"{iss.kind}: {iss.message}"))
 
   if include_reconciler_diffs:
     if paired_vp_text is not None:
@@ -764,7 +944,6 @@ def audit_padapatha_markdown(
       if new_md != markdown_text:
         findings.append(AuditFinding("reconciler_diff", path, f"{len(logs)} inline VP ops", "; ".join(logs[:3])))
 
-  blocks = extract_canonical_padapatha_blocks(markdown_text, paired_vp_text=paired_vp_text)
   norm_path = path.replace(os.sep, "/")
   check_ek = is_ekAgnikANDam if is_ekAgnikANDam is not None else (
     "/ekAgnikANDam/" in norm_path or norm_path.startswith("ekAgnikANDam/")
@@ -785,6 +964,8 @@ def audit_padapatha_markdown(
     flat = [(ln, its[0]) for ln, its in parsed if its]
 
     mula_us = accent.to_US_accents(blk.mula, pauses=r"[।॥,;]+") if blk.mula else ""
+    mula_acc_chars = f"{US_UDATTA}{US_SVARITA}\u1cd8"
+    mula_has_accents = bool(re.search(rf"[{mula_acc_chars}]", mula_us))
     comm_all_text = "\n".join(blk.commentaries.values())
     vp_plain = _strip_marks_for_probe(re.sub(r"\+\+\+.*?\+\+\+", " ", blk.vp))
 
@@ -838,6 +1019,7 @@ def audit_padapatha_markdown(
       has_8172_after_init_voc = (
         "८.१.७२" in prov and idx_it > 0 and ("६.१.१९८" in prev_prov or "पादादि" in prev_prov)
       )
+      at_voc_boundary = idx_it == 0
       if (
         idx_it > 0
         and SVARA_MARK_RE.search(ref)
@@ -849,17 +1031,25 @@ def audit_padapatha_markdown(
         stem = bare_w[:-1] if len(bare_w) >= 4 else bare_w
         src_bare = accent.strip_accents((blk.mula + "\n" + blk.vp).strip())
         stem_probe = stem[: min(len(stem), 4)]
-        at_boundary = bool(
-          stem_probe and re.search(rf"(?:^|[।॥\n]\s*){re.escape(stem_probe)}", src_bare)
+        prev_bare_voc = _strip_marks_for_probe(flat[idx_it - 1][1].ref)
+        at_voc_boundary = bool(
+          prev_bare_voc in ("आह", "उवाच", "आहुः", "इति")
+          or (stem_probe and re.search(rf"(?:^|[।॥\n]\s*){re.escape(stem_probe)}", src_bare))
         )
-        if not at_boundary:
+        if not at_voc_boundary:
           findings.append(AuditFinding("non_initial_61198_vocative", path, ln, f"idx={idx_it}"))
 
       # 4b. Possible missed vocative (0-accent ar -> accented ref, or non-arrow accented ref when mula/VP has unaccented form,
       #     while commentary has `हे ... <stem>` or VP has `<stem>!`)
       if SVARA_MARK_RE.search(ref):
         bare_w = _strip_marks_for_probe(ref)
-        stem = bare_w[:-1] if len(bare_w) > 2 else bare_w
+        bare_syls, _ = reconciler.syllables_with_marks(bare_w)
+        if len(bare_syls) >= 3:
+          stem = re.sub(r"(?:ः|म्|न्)$", "", bare_w)
+          if stem == bare_w and len(bare_w) > 3:
+            stem = bare_w[:-1].rstrip("्")
+        else:
+          stem = re.sub(r"(?:ः|म्|न्)$", "", bare_w)
         unaccented_in_source = (
           (is_arrow and not SVARA_MARK_RE.search(ar))
           or (
@@ -871,16 +1061,23 @@ def audit_padapatha_markdown(
           or (
             not is_arrow
             and idx_it > 0
+            and mula_has_accents
             and stem
-            and bool(re.search(rf"{re.escape(stem)}[^\s{US_UDATTA}{US_SVARITA}]*(?=\s|[।॥]|$)", mula_us))
-            and not bool(re.search(rf"{re.escape(stem)}[^\s]*[{US_UDATTA}{US_SVARITA}]", mula_us))
+            and bool(re.search(rf"{re.escape(stem)}[^\s{mula_acc_chars}]*(?=\s|[।॥]|$)", mula_us))
+            and not bool(re.search(rf"{re.escape(stem)}[^\s]*[{mula_acc_chars}]", mula_us))
           )
         )
+        has_voc_prov = any(t in prov for t in ("आमन्त्रित", "६.१.१९८", "८.१.१९"))
         if (
           unaccented_in_source
-          and stem
-          and (is_arrow or not any(t in prov for t in ("आमन्त्रित", "६.१.१९८", "८.१.१९")))
-          and re.search(rf"(?:हे\s+{re.escape(stem[:-1] if len(stem) >= 4 else stem)}|{re.escape(stem)}[^\s]*!)", comm_all_text + "\n" + blk.vp)
+          and len(bare_syls) >= 2
+          and len(stem) >= 2
+          and bare_w not in ("स्वाहा", "स्वधा", "वषट्", "नमः", "स्वस्ति")
+          and (not has_voc_prov or (is_arrow and not at_voc_boundary))
+          and re.search(
+            rf"(?:(?:^|[\s\"'‘“(।॥])हे\s+{re.escape(stem[:-1] if len(stem) >= 4 else stem)}|(?:^|[\s\"'‘“(।॥]){re.escape(stem)}[^\s\[\]]*(?<!\[)!(?!\]))",
+            comm_all_text + "\n" + blk.vp,
+          )
         ):
           findings.append(AuditFinding("possible_missed_vocative", path, ln, f"stem={stem}"))
 
@@ -940,7 +1137,9 @@ def audit_padapatha_markdown(
       block_preceding_bare = [_strip_marks_for_probe(flat[k][1].ref) for k in range(idx_it)]
       clause_bare = _same_clause_preceding_words(flat, idx_it)
       prev_bare = _strip_marks_for_probe(flat[idx_it - 1][1].ref) if idx_it > 0 else ""
-      next_bare = _strip_marks_for_probe(flat[idx_it + 1][1].ref) if idx_it + 1 < len(flat) else ""
+      next_ref = flat[idx_it + 1][1].ref if idx_it + 1 < len(flat) else ""
+      next_bare = _strip_marks_for_probe(next_ref) if next_ref else ""
+      next_accented = bool(next_ref and SVARA_MARK_RE.search(next_ref))
       new_tok = ref.strip("* ")
       prev_prov_gati = (flat[idx_it - 1][1].prov or "") if idx_it > 0 else ""
       if (
@@ -960,6 +1159,167 @@ def audit_padapatha_markdown(
             f"पा॰ ८.१.७० गतिर्गतौ de-accents preceding गति ('{flat[idx_it - 1][1].ref}'), not '{(ar if is_arrow else ref).strip('* ')}'",
           )
         )
+      # 9. External sandhi leaks, non-vocative पा॰ ८.१.१९ shapes, and unhyphenated dual-accent compounds
+      bare_ref = _strip_marks_for_probe(new_tok)
+      if (
+        bare_ref
+        and bare_ref not in _SANDHI_LEAK_SAFE
+        and not (bare_ref == "छत्" and ("भर्त्सन" in prov or "निपात" in prov))
+        and (bare_ref in _SANDHI_LEAK_EXACT or bare_ref.startswith(_SANDHI_LEAK_PREFIXES))
+      ):
+        findings.append(
+          AuditFinding(
+            "sandhi_leak_in_padapatha",
+            path,
+            ln,
+            f"external sandhi form '{bare_ref}' leaked into padapāṭha (restore unsandhied pada)",
+          )
+        )
+      prov_primary = prov.split(";", 1)[0]
+      if (
+        "८.१.१९" in prov_primary
+        and "न पा॰ ८.१.१९" not in prov_primary
+        and "२.१.२" not in prov_primary
+        and bare_ref not in ("सम्राट्", "भगवति", "आङ्गिरसि", "सरस्वति", "भूमि", "शमि")
+      ):
+        has_acc_8119 = bool(SVARA_MARK_RE.search(new_tok))
+        is_bad_hal = bare_ref.endswith("्") and not bare_ref.endswith(("न्", "त्", "र्"))
+        has_nonvoc_tail = bare_ref.endswith(_NONVOC_8119_ENDINGS) and not bare_ref.endswith("ान्ते")
+        if has_acc_8119 or is_bad_hal or has_nonvoc_tail:
+          findings.append(
+            AuditFinding(
+              "non_vocative_8119",
+              path,
+              ln,
+              f"'{new_tok}' under पा॰ ८.१.१९ is accented or has non-vocative shape",
+            )
+          )
+      if (
+        "६.१.१९८" in prov_primary
+        and "न पा॰ ६.१.१९८" not in prov_primary
+        and "२.१.२" not in prov_primary
+        and "मते" not in prov_primary
+      ):
+        _, syl_mks_198 = reconciler.syllables_with_marks(new_tok)
+        non_initial_acc_198 = bool(syl_mks_198) and syl_mks_198[0] == "" and any(m != "" for m in syl_mks_198[1:])
+        has_nonvoc_198_shape = (
+          bare_ref in _NONVOC_61198_EXACT
+          or (
+            bare_ref.endswith(_NONVOC_61198_ENDINGS)
+            and not bare_ref.endswith(("वति", "मति", "शमि", "भूमि", "अरुन्धति", "दम्पति", "ान्ते", "कर्मः"))
+          )
+        )
+        if non_initial_acc_198 or has_nonvoc_198_shape:
+          findings.append(
+            AuditFinding(
+              "non_vocative_61198",
+              path,
+              ln,
+              f"'{new_tok}' under पा॰ ६.१.१९८ is not ādyudātta or has non-vocative shape",
+            )
+          )
+      if (
+        len(SVARA_MARK_RE.findall(new_tok)) >= 2
+        and "-" not in new_tok
+        and bare_ref not in ("वाव", "नक्तोषासा")
+        and not bare_ref.endswith(("तवै", "टवै", "धवै"))
+      ):
+        findings.append(
+          AuditFinding(
+            "unhyphenated_dual_accent_compound",
+            path,
+            ln,
+            f"multi-accent compound '{new_tok}' lacks compound hyphen",
+          )
+        )
+
+      # 10. De-novo / वाक्यस्वर checks: accented गति + immediately following accented finite verb,
+      #     and strictly non-pāda-initial accented unambiguous singular vocatives.
+      if (
+        (bare_ref in _UPASARGA_BARE_SET or bare_ref in ("निः", "दुः"))
+        and SVARA_MARK_RE.search(new_tok)
+        and "कर्मप्रवचनीय" not in prov
+        and idx_it + 1 < len(flat)
+      ):
+        nxt_it = flat[idx_it + 1][1]
+        nxt_tok = nxt_it.ref.strip("* ")
+        nxt_bare_g = _strip_marks_for_probe(nxt_tok)
+        nxt_prov_g = nxt_it.prov or ""
+        if (
+          SVARA_MARK_RE.search(nxt_tok)
+          and "-" not in nxt_tok
+          and nxt_bare_g not in _GATI_NEXT_NOUN_EXEMPT
+          and not nxt_bare_g.endswith(("तिः", "न्तिः", "तः", "ता", "अन्तः", "अम्", "आम्", "आत्", "अस्य", "अतः", "इतः", "स्य", "भिः", "भ्यः", "षु", "सु", "आनि", "ईनि", "ऊनि", "आन्"))
+          and (
+            (
+              _FINITE_VERB_PROV_RE.search(nxt_prov_g)
+              and not any(k in nxt_prov_g for k in ("शतृ", "शानच्", "क्त", "कृत्", "प्रातिपदिक", "समास", "ल्युट्", "तिङः पर"))
+            )
+            or (
+              bool(_GATI_VERB_FINITE_RE.search(nxt_bare_g))
+              and not any(k in nxt_prov_g for k in ("शतृ", "शानच्", "क्त", "कृत्", "प्रातिपदिक", "समास", "ल्युट्", "आमन्त्रित"))
+            )
+          )
+        ):
+          # Ensure no explicit line/daṇḍa boundary separates the गति and verb in mula/vp.
+          src_g = accent.strip_accents((blk.mula or blk.vp or "").strip())
+          g_probe = bare_ref[:-1] if bare_ref.endswith(("ः", "म्", "त्", "न्")) and len(bare_ref) >= 2 else bare_ref
+          n_probe = nxt_bare_g[: min(len(nxt_bare_g), 4)]
+          sep_by_break = bool(
+            src_g
+            and g_probe
+            and n_probe
+            and re.search(rf"{re.escape(g_probe)}[^\n।॥]{{0,3}}[।॥\n]\s*{re.escape(n_probe)}", src_g)
+          )
+          if not sep_by_break:
+            findings.append(
+              AuditFinding(
+                "gati_plus_accented_verb",
+                path,
+                ln,
+                f"accented गति '{new_tok}' immediately precedes accented finite verb '{nxt_tok}' (violates पा॰ ८.१.२८ / ८.१.७१)",
+              )
+            )
+
+      if (
+        idx_it > 0
+        and bare_ref in _PURE_VOC_SG_SET
+        and SVARA_MARK_RE.search(new_tok)
+        and "६.१.१९८" not in prov
+        and "८.१.७२" not in prov
+        and "८.१.१९" not in prov
+        and "पादादि" not in prov
+        and "वाक्यादि" not in prov
+        and prev_bare not in ("आह", "उवाच", "आहुः", "इति")
+      ):
+        src_v = accent.strip_accents((blk.mula or blk.vp or "").strip())
+        v_probe = bare_ref[:-1] if len(bare_ref) >= 4 else bare_ref
+        v_probe = v_probe[: min(len(v_probe), 4)]
+        init_pat = rf"(?:^|[।॥\n]\s*[-+]?(?:\+\+\+\([^)]*\)\+\+\+\s*)?){re.escape(v_probe)}"
+        n_init = len(re.findall(init_pat, src_v)) if (src_v and v_probe) else 0
+        at_line_start = False
+        if n_init > 0:
+          n_all = len(re.findall(re.escape(v_probe), src_v))
+          if n_init >= n_all:
+            at_line_start = True
+          else:
+            prev_core = re.sub(r"[ःम्न्]$", "", prev_bare)
+            prev_tail = prev_core[-2:] if len(prev_core) >= 2 else prev_core
+            if prev_tail and re.search(
+              rf"{re.escape(prev_tail)}[^\n।॥]{{0,5}}[।॥\n]\s*[-+]?(?:\+\+\+\([^)]*\)\+\+\+\s*)?{re.escape(v_probe)}",
+              src_v,
+            ):
+              at_line_start = True
+        if not at_line_start:
+          findings.append(
+            AuditFinding(
+              "non_initial_accented_vocative",
+              path,
+              ln,
+              f"non-pāda-initial accented vocative '{new_tok}' (expected anudātta by पा॰ ८.१.१९)",
+            )
+          )
+
       findings.extend(
         _check_provenance_guards(
           it,
@@ -971,6 +1331,7 @@ def audit_padapatha_markdown(
           block_preceding_bare_words=block_preceding_bare,
           prev_bare=prev_bare,
           next_bare=next_bare,
+          next_accented=next_accented,
         )
       )
 
@@ -993,6 +1354,7 @@ def audit_directory_trees(
   check_vp_tiikaa_includes: bool = True,
   base_dir: str | None = None,
   counter: VedicCorpusCounter | None = None,
+  summary_include_substring: str | None = None,
 ) -> CorpusAuditReport:
   """Walk ``roots`` and audit all Markdown files containing canonical ``पद-पाठः (यान्त्रिकः)`` blocks."""
   report = CorpusAuditReport()
@@ -1046,6 +1408,7 @@ def audit_directory_trees(
         include_reconciler_diffs=include_reconciler_diffs,
         is_ekAgnikANDam=("/ekAgnikANDam/" in ap.replace(os.sep, "/")),
         counter=counter,
+        summary_include_substring=summary_include_substring,
       )
       report.blocks_scanned += n_blocks
       report.findings.extend(file_findings)
@@ -1066,6 +1429,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     help="Load VedicCorpusCounter to check bare corpus tags and YV attestations",
   )
   parser.add_argument("--categories", nargs="*", default=None, help="Filter reported findings to these categories")
+  parser.add_argument("--summary-filter", default=None, help="Audit only padapāṭha blocks whose summary contains this substring (e.g. पैप्पलाद)")
   parser.add_argument("--max-per-category", type=int, default=15, help="Max sample findings printed per category")
   parser.add_argument("--json", dest="json_out", default=None, help="Write full JSON audit report to this file")
   args = parser.parse_args(argv)
@@ -1077,6 +1441,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     include_reconciler_diffs=args.with_reconciler,
     base_dir=args.base_dir,
     counter=counter,
+    summary_include_substring=args.summary_filter,
   )
   if args.categories:
     allowed = set(args.categories)

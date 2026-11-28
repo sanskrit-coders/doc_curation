@@ -562,15 +562,20 @@ def surgical_prefill_content(
   url_filter=None,
   hugo_base_dir="/home/vvasuki/gitland/vishvAsa",
   only_if_prefilled=False,
+  only_if_empty=False,
 ):
   """Refresh ``js_include`` prefills via exact string slicing without BeautifulSoup re-serialization.
 
   Preserves ``<div ...>`` attributes, ``<details ...><summary>...{Loading}...</summary>`` wrapper headers,
   and all surrounding Markdown/HTML byte-for-byte. When an outer ``js_include`` div is skipped by ``url_filter``,
   descends into its nested ``js_include`` children so matching inner includes still get refreshed.
+  When ``only_if_empty=True``, skips non-empty outer ``js_include`` divs (and their children) so only
+  unfilled top-level ``js_include`` containers are populated.
 
   Returns ``(updated_content, num_divs_updated)``.
   """
+  if only_if_prefilled and only_if_empty:
+    raise ValueError("Cannot specify both only_if_prefilled and only_if_empty")
   if "js_include" not in content:
     return content, 0
 
@@ -588,6 +593,9 @@ def surgical_prefill_content(
       matched = url_filter(url) if callable(url_filter) else bool(regex.search(url_filter, url))
       if not matched:
         continue
+    if only_if_empty and content[d[2] : d[3]].strip():
+      covered.append((d[0], d[4]))
+      continue
     clean_url = url.split("#", 1)[0].split("?", 1)[0]
     file_path = resolve_include_file_path(
       url=clean_url,
@@ -656,6 +664,8 @@ def surgical_prefill_includes(
   url_filter=None,
   file_name_filter=None,
   hugo_base_dir="/home/vvasuki/gitland/vishvAsa",
+  only_if_prefilled=False,
+  only_if_empty=False,
   dry_run=False,
 ):
   """Surgically refresh ``js_include`` prefills across ``dir_path`` while preserving ``{Loading}`` wrappers."""
@@ -668,6 +678,8 @@ def surgical_prefill_includes(
       metadata["_file_path"],
       url_filter=url_filter,
       hugo_base_dir=hugo_base_dir,
+      only_if_prefilled=only_if_prefilled,
+      only_if_empty=only_if_empty,
     )[0],
     file_name_filter=file_name_filter,
     dry_run=dry_run,

@@ -8,7 +8,7 @@ devanaaagari_scheme = sanscript.SCHEMES[sanscript.DEVANAGARI]
 
 def remove_parenthized_text(text):
   text = regex.sub(r"\[[^\]]+?\]", "", text)
-  text = regex.sub(r"\+\+\+\([^)]+?\)\+\+\+", "", text)
+  text = regex.sub(r"\+\+\+\((?:[^()]|\([^()]*\))*?\)\+\+\+", "", text)
   text = regex.sub(r"\([^)]+?\)", "", text)
   return text
 

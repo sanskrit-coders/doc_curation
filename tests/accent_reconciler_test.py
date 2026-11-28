@@ -474,4 +474,144 @@ def test_bolding_combining_mark_splits_normalized_and_healed():
   assert out2 == "**मा᳓** ते"
 
 
+def test_double_avagraha_triple_vowel_coalesce_preserves_udatta():
+  """``ज्यो᳓तिषा + आ᳓ + अगुः -> ज्यो᳓तिषा᳓ ऽऽगुः`` must preserve the fused ``आ᳓`` udātta (पा॰ ८.२.५)."""
+  items = parse_padapatha_items(
+    "- अ᳓नु (*TS*-471)\n"
+    "- ज्यो᳓तिषा (*TS*-27)\n"
+    "- आ᳓ (*TS*-1107)\n"
+    "- अगुः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-4)\n"
+  )
+  # Spaced double-avagraha (`ज्यो᳓तिषा᳓ ऽऽगुः`) must not suggest dropping `षा᳓`, and must unwrap bad suggestion.
+  out_ok, logs_ok = reconcile_vp_suggestions("अ᳓नु ज्यो᳓तिषा᳓ ऽऽगुः ।", items)
+  assert out_ok == "अ᳓नु ज्यो᳓तिषा᳓ ऽऽगुः ।"
+  assert logs_ok == []
+
+  out_unwrap, logs_unwrap = reconcile_vp_suggestions("अ᳓नु [[ज्यो᳓तिषा᳓|ज्यो᳓तिषा]] ऽऽगुः ।", items)
+  assert out_unwrap == "अ᳓नु ज्यो᳓तिषा᳓ ऽऽगुः ।"
+  assert any("UNWRAP" in lg for lg in logs_unwrap)
+
+  # Direct fill works for spaced `ऽऽ`, unspaced `ऽऽ`, and fully fused `ज्योतिषागुः`.
+  assert fill_vp_accents_from_padapatha("अनु ज्योतिषा ऽऽगुः ।", items) == ("अ᳓नु ज्यो᳓तिषा᳓ ऽऽगुः ।", [])
+  assert fill_vp_accents_from_padapatha("अनु ज्योतिषाऽऽगुः ।", items) == ("अ᳓नु ज्यो᳓तिषा᳓ऽऽगुः ।", [])
+  assert fill_vp_accents_from_padapatha("अनु ज्योतिषागुः ।", items) == ("अ᳓नु ज्यो᳓तिषा᳓गुः ।", [])
+
+  # Leading syllable of 3-way merge carries the udātta (`तथा᳓ + आ + अगुः -> तथा᳓ ऽऽगुः`).
+  items_lead = parse_padapatha_items(
+    "- तथा᳓ (*TS*-10)\n"
+    "- आ (*TS*-1)\n"
+    "- अगुः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-4)\n"
+  )
+  assert fill_vp_accents_from_padapatha("तथा ऽऽगुः ।", items_lead) == ("तथा᳓ ऽऽगुः ।", [])
+  assert reconcile_vp_suggestions("तथा᳓ ऽऽगुः ।", items_lead) == ("तथा᳓ ऽऽगुः ।", [])
+
+  # 3-way yaṇ + vowel + vowel (`अभि᳓ + आ + इहि -> अभ्ये᳙हि` vs `अभि + आ᳓ + इहि -> अभ्ये᳓हि`).
+  items_yan_s = parse_padapatha_items("- अभि᳓ (*TS*-1)\n- आ (*TS*-1)\n- इहि (पा॰ ८.१.२८)\n")
+  assert fill_vp_accents_from_padapatha("अभ्येहि", items_yan_s) == ("अभ्ये᳙हि", [])
+  items_yan_u = parse_padapatha_items("- अभि (पा॰ ८.१.७०)\n- आ᳓ (*TS*-1)\n- इहि (पा॰ ८.१.२८)\n")
+  assert fill_vp_accents_from_padapatha("अभ्येहि", items_yan_u) == ("अभ्ये᳓हि", [])
+
+
+def test_stutva_and_chatva_sandhi_onset_alignment():
+  """Paippalāda external ष्टुत्व (``त↔ट``, ``थ↔ठ``, ``द↔ड``) and छत्व (``श↔छ``) align without unmapped syllables."""
+  items = parse_padapatha_items(
+    "- अग्निः᳓ (*TS*-10)\n"
+    "- ते (अनुदात्तम्, पा॰ ८.१.१८)\n"
+    "- त᳓त् (*TS*-10)\n"
+    "- शि᳓रः (*TS*-10)\n"
+  )
+  assert fill_vp_accents_from_padapatha("अग्निष् टे टद् छिरः", items) == ("अग्नि᳓ष् टे ट᳓द् छि᳓रः", [])
+
+
+def test_sync_padapatha_and_vp_summary_counts_headers_only():
+  from doc_curation.sanskrit.accent.reconciler import (
+    sync_padapatha_and_vp_summary_counts,
+    sync_padapatha_summary_counts,
+    sync_vp_summary_counts,
+  )
+
+  # 1. SB-K suggestion-mode cluster: VP has 1 [[OLD|NEW]] + [[!!]], PP has 1 arrow out of 3 bullets.
+  # Headers are stale (2/4); bodies must NOT be rewritten.
+  md = (
+    '<div class="js_include" url="/vedAH/x.md">\n'
+    "<details><summary>पद-पाठः (यान्त्रिकः - 9/9 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- अ᳓ग्निः (*TS*-1)\n"
+    "</details>\n"
+    "</div>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः (2/4 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "या᳓वान् [[अग्निः|अग्निः᳓]] प्रीणाति [[!!]] ।\n"
+    "</details>\n\n"
+    "<details><summary>मूलम्</summary>\n\n"
+    "या᳘वानग्निः प्रीणाति\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - काण्व-ब्राह्मणम् - 2/4 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- या᳓वान् (*TS*-32)\n"
+    "- अग्निः → **अग्निः᳓** (*TS*-403)\n"
+    "- प्रीणाति (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः (1/2 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "अग्निः᳓ प्रीणाति ।\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - 1/2 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- अग्निः᳓ (*TS*-403)\n"
+    "- प्रीणाति (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "</details>\n"
+  )
+  out_pp, logs_pp = sync_padapatha_summary_counts(md)
+  assert "पद-पाठः (यान्त्रिकः - 9/9 व्यत्यस्त-स्वराः)" in out_pp  # js_include untouched
+  assert "पद-पाठः (यान्त्रिकः - काण्व-ब्राह्मणम् - 1/3 व्यत्यस्त-स्वराः)" in out_pp
+  assert "<summary>पद-पाठः (यान्त्रिकः)</summary>" in out_pp
+  assert len(logs_pp) == 2
+
+  out_both, logs_both = sync_padapatha_and_vp_summary_counts(md)
+  assert "<summary>विश्वास-प्रस्तुतिः (1/3 व्यत्यस्त-स्वराः)</summary>" in out_both
+  assert "<summary>विश्वास-प्रस्तुतिः</summary>\n\nअग्निः᳓ प्रीणाति" in out_both
+  assert "या᳓वान् [[अग्निः|अग्निः᳓]] प्रीणाति [[!!]] ।" in out_both  # VP body untouched
+  assert len(logs_both) == 4
+  assert sync_padapatha_and_vp_summary_counts(out_both) == (out_both, [])
+
+  # 2. Non-SB direct-fill cluster: no [[OLD|NEW]] in VP, paired PP still has 1/2 arrows -> preserve 1/2.
+  direct_md = (
+    "<details open><summary>विश्वास-प्रस्तुतिः (2/3 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "अग्निः᳓ ईळे ।\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - 1/2 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- अग्निः → **अग्निः᳓** (*TS*-403)\n"
+    "- ईळे (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "</details>\n"
+  )
+  out_dir, logs_dir = sync_vp_summary_counts(direct_md)
+  assert "<summary>विश्वास-प्रस्तुतिः (1/2 व्यत्यस्त-स्वराः)</summary>" in out_dir
+  assert len(logs_dir) == 1
+
+
+def test_hyphenate_dual_accent_bullets_skips_includes_and_provenance():
+  from doc_curation.sanskrit.accent.reconciler import hyphenate_dual_accent_bullets
+
+  md = (
+    '<div class="js_include" url="/foo.md">\n'
+    "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n"
+    "- बृ᳓हस्प᳓तिः (*TS*-10)\n"
+    "</details>\n"
+    "</div>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n"
+    "- बृ᳓हस्प᳓तिः (*TS*-10, बृ᳓हस्प᳓तिः)\n"
+    "- द्या᳓वापृथिवी᳓भ्याम् (*TS*-5)\n"
+    "- इ᳓न्द्रावि᳓ष्णू (*RV*-2)\n"
+    "</details>\n"
+  )
+  out, cnt = hyphenate_dual_accent_bullets(md)
+  assert cnt == 3
+  # js_include bullet left untouched
+  assert '<div class="js_include" url="/foo.md">\n<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n- बृ᳓हस्प᳓तिः (*TS*-10)' in out
+  # canonical bullets hyphenated in head, provenance untouched
+  assert "- बृ᳓हस्-प᳓तिः (*TS*-10, बृ᳓हस्प᳓तिः)" in out
+  assert "- द्या᳓वा-पृथिवी᳓भ्याम् (*TS*-5)" in out
+  assert "- इ᳓न्द्रा-वि᳓ष्णू (*RV*-2)" in out
+  assert hyphenate_dual_accent_bullets(out) == (out, 0)
+
+
+
+
+
 

@@ -1,6 +1,6 @@
 ---
 name: commentary_translation
-description: Interleaves and wraps translations, commentaries, and avatārikās in Markdown files alongside विश्वास-प्रस्तुतिः and मूलम् blocks, including सर्वा अवतारिकाः / सर्वाष् टीकाः wrapper blocks, layer/pāṭha normalization, and cross-recension reuse/deduplication. Use when a translation, ṭīkā, or avatārikā must be aligned alongside core text, wrapped into commentary/avatārikā clusters, or consolidated across recensions.
+description: Interleaves, formats, and wraps translations, commentaries, and avatārikās in Markdown files alongside विश्वास-प्रस्तुतिः and मूलम् blocks — and also applies to files containing only विश्वास-प्रस्तुतिः and/or मूलम् blocks (since विश्वास-प्रस्तुतिः can include inline commentary/glosses) — including सर्वा अवतारिकाः / सर्वाष् टीकाः wrapper blocks, विश्वास-प्रस्तुतिः - VERSE_ID block titles for selective inclusion, near-use footnotes, layer/pāṭha normalization, and cross-recension reuse/deduplication. Use when aligning translations/ṭīkās/avatārikās, suffixing or structuring विश्वास-प्रस्तुतिः / मूलम् files, wrapping commentary clusters, or consolidating across recensions.
 ---
 
 Interleave and wrap translations, avatārikās, and commentaries into the Markdown files you are given.
@@ -112,7 +112,20 @@ Applies across **all** commentary-bearing texts (Śāstric, Smṛti, Vedānta, G
 - **Nested-`<details>` leaf-regex hazard:** Once commentaries/translations/`मूलम्`/padapāṭha live inside `<details><summary>सर्वाष् टीकाः</summary>` (or `सर्वा अवतारिकाः`), naive non-nested `<details[^>]*><summary>([^<]*)</summary>(.*?)</details>` regexes swallow the first inner child `<details>` into the wrapper. Parse hierarchically with `details.common.parse_top_level_details` or forbid nested opens (`(?:(?!<details\b).)*?`) when matching leaf `<details>` blocks (see the `md-processing` skill).
 
 ### Block naming
-Unless specified otherwise (in the prompt or surrounding context), translations and commentaries are wrapped in `<details><summary><AuthorName></summary>\n\n...\n</details>`
+- **Commentaries & translations:** Unless specified otherwise (in the prompt or surrounding context), translations and commentaries are wrapped in `<details><summary><AuthorName></summary>\n\n...\n</details>`
+- **Verse / unit IDs on `विश्वास-प्रस्तुतिः` for selective inclusion:** In verse/sūtra/mantra series (and whenever `विश्वास-प्रस्तुतिः` blocks should be individually addressable from other pages), suffix `<summary>विश्वास-प्रस्तुतिः</summary>` with `- <VERSE_ID>` and optional short opening words via `commentary.helper.add_verse_ids_to_prastuti` — e.g.:
+
+```markdown
+<details open><summary>विश्वास-प्रस्तुतिः - ५.१ श्रुत्वैतान्</summary>
+
+श्रुत्वैतान् ऋषयो धर्मान्  
+स्नातकस्य यथोदितान् ।  
+इदम् ऊचुर् महात्मानम्  
+अनल-प्रभवं भृगुम्  ॥ ५.१ ॥
+</details>
+```
+
+That allows another file to selectively embed individual verses via `<div class="js_include" ... detailsPattern="विश्वास-प्रस्तुतिः - ५\.१\b.*">` without splitting per-verse host files. Note that `wrap_commentaries_in_details` / `wrap_vedic_details` (`vp_pattern=r"विश्वास-प्रस्तुति"`) preserve suffixed headers as `विश्वास-प्रस्तुतिः` boundaries.
 
 ### Commentary Splitting
 - Core Text splitting was explained in the `text_to_blocks` skill.
@@ -131,15 +144,19 @@ Unless specified otherwise (in the prompt or surrounding context), translations 
 Keep trailing verse summaries in `<details><summary>विनियोगसङ्ग्रहः</summary>`.
 
 #### Footnotes & endnotes inside `<details>` blocks
-Place any short footnotes/endnotes belonging to a translated segment inside the **same** `<details><summary><TranslatorName/ CommentatorName></summary>` block (and place section/anuvāka introductory notes in a `<details><summary><TranslatorName/ CommentatorName></summary>` block at the start of that section/anuvāka). Replace Markdown footnote syntax (`[^32]`) by removing the `^` (e.g. `[32]`), so that the notes render inline inside the `<details>` block rather than being hoisted by the Markdown renderer to the bottom of the page outside the `<details>` block.
+**`footnote_helper.define_footnotes_near_use` is preferred** (`from doc_curation.md.content_processor.footnote import helper as footnote_helper`):
 
-However, longer footnotes should be placed in an adjascent `<details><summary><TranslatorName/ CommentatorName> - Note</summary>` block.
+- Keep standard Markdown footnote syntax (`[^id]` references and `[^id]: ...` definitions) inside the owning `<details><summary>...</summary>...</details>` block (or section/anuvāka intro `<details>` block) and run `define_footnotes_near_use(..., preserve_ids=True)` so each `[^id]: ...` definition sits immediately below the paragraph referencing it.
+- Do **not** strip `^` from `[^id]` to `[id]`, and **never undo existing `define_footnotes_near_use` placement** when transforming, splitting, or extracting `*- अवतारिका` blocks (do not move unrelated `[^id]: ...` definitions to the bottom of the block or duplicate numeric variants).
+- When extracting a sub-slice (such as a leading/trailing `*- अवतारिका`), move only footnote definitions referenced exclusively inside that extracted slice and bind them near use inside the extracted block (`define_footnotes_near_use(..., preserve_ids=True)`).
+- Longer notes may be placed in an adjacent `<details><summary><TranslatorName/ CommentatorName> - Note</summary>` block.
 
 
 ### Include directives
 **`js_include` (`vishvAsa-prastutiH` / `sarvASh_TIkAH` / shared `sarva-prastutiH`) targets:**
 
 - **Required `title` attributes:** Include `vishvAsa-prastutiH/` files with `title="विश्वास-प्रस्तुतिः"` (**exception:** if included inside another `vishvAsa-prastutiH` file, let there be no title — use `includetitle="false"` with no `title` attribute), include `sarvASh_TIkAH/` files with `title="सर्वाष् टीकाः"` (typically `class="js_include collapsed"`), and include combined `sarva-prastutiH/` files (which already contain both inner `<details>` blocks) with `includetitle="false"`. Bulk-normalize existing trees via `doc_curation.md.content_processor.include.fix_include_titles` (with `propagate_transitive=True` when propagating prefills upward).
+- **Selective verse inclusion from `sarva-prastutiH/` / `vishvAsa-prastutiH/`:** When referencing specific verses from a chapter/prakaraṇa file whose `विश्वास-प्रस्तुतिः` blocks carry `- <VERSE_ID>` suffixes (`विश्वास-प्रस्तुतिः - ५.१ श्रुत्वैतान्`), filter with `detailsPattern="विश्वास-प्रस्तुतिः - ५\.१\b.*"` (and `includeTitle="false"` when embedded inline; see the `website` skill).
 - When a mantra or passage is included via `js_include` from a `sarvASh_TIkAH` file or a shared `sarva-prastutiH` file, place its intrinsic translation (e.g. `<details><summary>त्रिभुवनः</summary>`) and any missing commentary directly inside that included `sarvASh_TIkAH` / shared `sarva-prastutiH` file (alongside existing translations above `मूलम्` and commentaries below `मूलम्`) — stripping host-specific numbering (`1\. `, `2\. `) and host-context viniyoga footnotes — and run `transformer.prefill_includes` / `surgical_prefill_transitive` (see the `website` skill).  
 
 Never place duplicate inline translation/commentary blocks adjacent to the `js_include` in host files, and never place any `*विनियोगः` block inside a yajur-veda `sarvASh_TIkAH/` file;  

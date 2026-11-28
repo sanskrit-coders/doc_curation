@@ -202,3 +202,129 @@ def test_wrap_vedic_details_js_include_nested_inside_details_blocks():
   assert "<details open><summary>आन्ध्रपाठे ऽधिकाः</summary>" in out
   assert out.index("</details>\n\n<details open><summary>आन्ध्रपाठे ऽधिकाः</summary>") > out.index('url="/t/1.md"')
 
+
+def test_add_verse_ids_to_prastuti_and_nested_include_safety():
+  from doc_curation.md.content_processor.commentary.helper import add_verse_ids_to_prastuti
+
+  src = (
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "श्रुत्वैतान् ऋषयो धर्मान्  \n"
+    "स्नातकस्य यथोदितान् ।  \n"
+    "इदम् ऊचुर् महात्मानम्  \n"
+    "अनल-प्रभवं भृगुम्  ॥ ५.१ ॥\n"
+    "</details>\n\n"
+    '<div class="js_include collapsed" title="सर्वाष् टीकाः" url="/s/1.md">\n'
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "अन्तर्भूतं वाक्यम् ॥ ५.९९ ॥\n"
+    "</details>\n"
+    "</div>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "+++(अस्य विस्तारो [ऽत्र](https://example.org/x))+++  \n"
+    "क्रियमाणोपकारे तु  \n"
+    "भेषजाग्नि-क्रियासु च  ॥ ३.२८३: ॥\n"
+    "</details>\n"
+  )
+  out = add_verse_ids_to_prastuti(src)
+  assert "<details open><summary>विश्वास-प्रस्तुतिः - ५.१ श्रुत्वैतान्</summary>" in out
+  # js_include inner block stays untouched
+  assert "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nअन्तर्भूतं वाक्यम्" in out
+  # nested +++([link](url))+++ annotation stripped cleanly & trailing ':' normalized to '.१'
+  assert "<details open><summary>विश्वास-प्रस्तुतिः - ३.२८३.१ क्रियमाणोपकारे</summary>" in out
+  # idempotent
+  assert add_verse_ids_to_prastuti(out) == out
+
+
+def test_upsert_detail_before_anchor():
+  from doc_curation.md.content_processor.commentary.helper import upsert_detail_before_anchor
+
+  src = (
+    '+++\n'
+    'title = "001 test"\n'
+    '+++\n\n'
+    '<details><summary>मूलम्</summary>\n\n'
+    'मूलपाठः ॥ १ ॥\n'
+    '</details>\n\n'
+    '<details open><summary>विज्ञानेश्वरः</summary>\n\n'
+    'व्याख्या ।\n'
+    '</details>\n'
+  )
+  with_tr = upsert_detail_before_anchor(src, "Gemini 3.8 Flash", "Line 1.  \nLine 2.", anchor_title="मूलम्")
+  assert with_tr.startswith('+++\ntitle = "001 test"\n+++\n\n<details><summary>Gemini 3.8 Flash</summary>\n\nLine 1.  \nLine 2.\n</details>\n\n<details><summary>मूलम्</summary>')
+  assert "<details open><summary>विज्ञानेश्वरः</summary>" in with_tr
+  # Idempotent repeat and clean update
+  assert upsert_detail_before_anchor(with_tr, "Gemini 3.8 Flash", "Line 1.  \nLine 2.") == with_tr
+  updated = upsert_detail_before_anchor(with_tr, "Gemini 3.8 Flash", "Updated line.")
+  assert updated.count("<summary>Gemini 3.8 Flash</summary>") == 1
+  assert "Updated line." in updated and "Line 1." not in updated
+  # Empty body strips existing block cleanly, restoring exact original
+  assert upsert_detail_before_anchor(updated, "Gemini 3.8 Flash", "") == src
+  # No anchor falls back cleanly to start or end
+  no_anchor = "<details><summary>टीका</summary>\n\nx\n</details>\n"
+  at_start = upsert_detail_before_anchor(no_anchor, "G", "tr", anchor_title="मूलम्", fallback_position="start")
+  assert at_start.index("<summary>G</summary>") < at_start.index("<summary>टीका</summary>")
+  at_end = upsert_detail_before_anchor(no_anchor, "G", "tr", anchor_title="मूलम्", fallback_position="end")
+  assert at_end.index("<summary>टीका</summary>") < at_end.index("<summary>G</summary>")
+
+
+def test_sequential_vedic_prastuti_ids_and_ext_include_gap_splitting():
+  from doc_curation.md.content_processor.commentary.helper import (
+    add_verse_ids_to_prastuti,
+    find_interleaved_includes_in_vp_span,
+    iter_prastuti_sequence,
+    split_vp_span_by_ext_includes,
+  )
+
+  src = (
+    '+++\ntitle = "canon"\n+++\n\n'
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "अ॒ग्निमी॑ळे पु॒रोहि॑तम् ॥\n"
+    "</details>\n\n"
+    '<div class="js_include" title="विश्वास-प्रस्तुतिः" url="/vedAH_Rk/shAkalam/saMhitA/vishvAsa-prastutiH/01/01/02.md">\n'
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "अ॒ग्निः पूर्वे॑भिः ॥\n"
+    "</details>\n"
+    "</div>\n\n"
+    '<div class="js_include collapsed" title="सर्वाष् टीकाः" url="/vedAH_Rk/shAkalam/saMhitA/sarvASh_TIkAH/01/01/02.md">\n'
+    "</div>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः (1/20 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "[[इ॒षे त्वा॑|इ॒षे त्वा]] ऊ॒र्जे त्वा॑ ।\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "+++(टिप्पनी)+++ अ॒ग्न आ या॑हि वी॒तये॑ ।\n"
+    "</details>\n"
+  )
+  out = add_verse_ids_to_prastuti(
+    src,
+    sequential_ids=True,
+    strip_svaras=True,
+    preserve_paren_pattern=r"\([^)]*व्यत्यस्त-स्वराः[^)]*\)",
+  )
+  assert "<details open><summary>विश्वास-प्रस्तुतिः - ०१ अग्निमीळे</summary>" in out
+  assert "<details open><summary>विश्वास-प्रस्तुतिः - ०२ इषे त्वा (1/20 व्यत्यस्त-स्वराः)</summary>" in out
+  assert "<details open><summary>विश्वास-प्रस्तुतिः - ०३ अग्न आ</summary>" in out
+  # Nested VP inside EXT include must stay untouched
+  assert "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nअ॒ग्निः पूर्वे॑भिः ॥" in out
+  assert add_verse_ids_to_prastuti(
+    out,
+    sequential_ids=True,
+    strip_svaras=True,
+    preserve_paren_pattern=r"\([^)]*व्यत्यस्त-स्वराः[^)]*\)",
+  ) == out
+
+  seq = iter_prastuti_sequence(out)
+  assert [it.kind for it in seq] == ["INLINE_VP", "EXT_VP", "INLINE_VP", "INLINE_VP"]
+  assert [it.inline_idx for it in seq] == [0, None, 1, 2]
+
+  interleaved = find_interleaved_includes_in_vp_span(out, 0, 2)
+  assert len(interleaved) == 1
+  assert interleaved[0].url.endswith("/01/01/02.md")
+
+  segs = split_vp_span_by_ext_includes(out, 0, 2)
+  assert len(segs) == 3
+  assert segs[0] == ("INLINE_RUN", (0, 0))
+  assert segs[1][0] == "EXT_VP" and segs[1][1].url.endswith("/01/01/02.md")
+  assert segs[2] == ("INLINE_RUN", (1, 2))
+
+
+
+

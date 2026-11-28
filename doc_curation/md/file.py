@@ -298,6 +298,33 @@ class MdFile(object):
       os.makedirs(os.path.dirname(self.file_path), exist_ok=True)
       self.dump_to_file(metadata=metadata, content=content, dry_run=dry_run)
 
+  def add_to_frontmatter_list(self, field_name, value, dry_run=False):
+    """Append a unique value to a frontmatter list attribute."""
+    if not os.path.exists(self.file_path):
+      logging.info(f"Adding {value} to {field_name} of {self.file_path}")
+      if not dry_run:
+        self.dump_to_file(metadata={field_name: [value]}, content="", dry_run=dry_run)
+      return
+    metadata, content = self.read()
+    current = metadata.get(field_name)
+    if current is None or current == "":
+      new_list = [value]
+    elif isinstance(current, (list, tuple)):
+      new_list = list(current)
+      if value not in new_list:
+        new_list.append(value)
+    else:
+      new_list = [current] if current == value else [current, value]
+    if new_list == current:
+      return
+    logging.info(f"Updating %s: %s (← %s) of {self.file_path}", field_name, new_list, current)
+    if not dry_run:
+      metadata[field_name] = new_list
+      parent_dir = os.path.dirname(self.file_path)
+      if parent_dir:
+        os.makedirs(parent_dir, exist_ok=True)
+      self.dump_to_file(metadata=metadata, content=content, dry_run=dry_run)
+
   def replace_content_metadata(self, new_content=None, new_metadata=None, dry_run=False, silent=False):
     (metadata, content) = ({"title": ""}, "")
     if os.path.exists(self.file_path):

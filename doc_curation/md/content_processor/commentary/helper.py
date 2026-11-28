@@ -1,3 +1,4 @@
+import dataclasses
 import logging
 
 import doc_curation.md.library
@@ -379,6 +380,282 @@ def collapse_details_to_end(content, title="द्राविडी", title_pat
   return f"{merged}\n"
 
 
+_DEV_DIGITS_TRANS = str.maketrans("0123456789", "०१२३४५६७८९")
+
+
+@dataclasses.dataclass(frozen=True)
+class PrastutiItem:
+  """One top-level ``विश्वास-प्रस्तुतिः`` unit (inline ``<details>`` or external ``js_include``) in document order."""
+
+  kind: str  # "INLINE_VP" or "EXT_VP"
+  start: int
+  end: int
+  title: str
+  url: str = ""
+  body: str = ""
+  inline_idx: int | None = None
+  top_idx: int = 0
+
+
+def extract_prastuti_incipit(
+  body: str,
+  *,
+  num_words: int = 2,
+  target_title_length: int = 15,
+  strip_svaras: bool = False,
+) -> str:
+  """Extract a short clean opening incipit from a ``विश्वास-प्रस्तुतिः`` block body."""
+  from doc_curation.md.library import metadata_helper
+
+  gloss_re = regex.compile(r"\+\+\+\((?:[^()]|\([^()]*\))*?\)\+\+\+")
+  cleaned = gloss_re.sub("", body or "")
+  if strip_svaras:
+    cleaned = regex.sub(r"\[\[[^\]|]*\|([^\]]*)\]\]", r"\1", cleaned)
+    cleaned = regex.sub(r"\+\+\+.*?\+\+\+", "", cleaned, flags=regex.DOTALL)
+    cleaned = regex.sub(r"<[^>]+>", " ", cleaned)
+    cleaned = sanscript.SCHEMES[sanscript.DEVANAGARI].remove_svaras(cleaned)
+    cleaned = regex.sub(r"[\u1CD0-\u1CFF\u0951-\u0954\uA8E0-\uA8FF\u093C]+", "", cleaned)
+  incipit = metadata_helper.title_from_text(
+    text=cleaned,
+    num_words=num_words,
+    target_title_length=target_title_length,
+  ) or ""
+  if strip_svaras:
+    incipit = regex.sub(r"[\[\]]", "", incipit).strip()
+  return incipit
+
+
+def add_verse_ids_to_prastuti(
+  content,
+  *,
+  base_title="विश्वास-प्रस्तुतिः",
+  num_words=2,
+  target_title_length=15,
+  include_incipit=True,
+  replace_existing=False,
+  metadata=None,
+  sequential_ids=False,
+  strip_svaras=False,
+  preserve_paren_pattern=None,
+):
+  """Suffix ``<details open><summary>विश्वास-प्रस्तुतिः</summary>`` titles with ``- VERSE_ID [incipit]``.
+
+  Extracts the verse identifier from ``॥ ... ॥`` inside each top-level
+  ``base_title`` block (skipping ``js_include`` wrappers) and appends short
+  opening words via ``metadata_helper.title_from_text`` — e.g.
+  ``विश्वास-प्रस्तुतिः - ५.१ श्रुत्वैतान्`` — so individual verses can be
+  selectively included via ``js_include`` ``detailsPattern``.
+
+  When ``sequential_ids=True``, assigns zero-padded Devanāgarī ordinal IDs
+  (``०१``..``NN``, 3 digits when ``>= 100`` blocks) across all top-level
+  ``base_title`` blocks even when blocks lack embedded ``॥ num ॥`` markers.
+  When ``strip_svaras=True``, strips Vedic accent marks, ``[[old|new]]``
+  annotations, and inline ``+++...+++`` notes before computing the incipit.
+  ``preserve_paren_pattern`` preserves matching qualifier tags (e.g.
+  ``(1/20 व्यत्यस्त-स्वराः)``) at the end of the summary title.
+
+  Preserves block bodies and existing ``define_footnotes_near_use`` layout
+  byte-for-byte; idempotent when blocks already carry ``- VERSE_ID``.
+  """
+  if not content or base_title not in content:
+    return content
+
+  summary_tag_re = regex.compile(r"(<summary\b[^>]*>)(.*?)(</summary>)", flags=regex.DOTALL)
+  verse_num_re = regex.compile(r"॥\s*([०-९][०-९\.:]*[०-९:?]*)\s*॥")
+  preserve_re = (
+    preserve_paren_pattern
+    if (preserve_paren_pattern is None or hasattr(preserve_paren_pattern, "findall"))
+    else regex.compile(str(preserve_paren_pattern))
+  )
+  escaped_base = regex.escape(base_title)
+  any_vp_re = regex.compile(rf"^{escaped_base}(?:\s*-\s*.*|\s+\([^)]*\))?$")
+  if replace_existing:
+    existing_re = any_vp_re
+  elif sequential_ids or preserve_re is not None:
+    existing_re = regex.compile(rf"^{escaped_base}(?:\s+\([^)]*\))?$")
+  else:
+    existing_re = regex.compile(rf"^{escaped_base}$")
+
+  spans = parse_top_level_details(content, skip_js_includes=True)
+  if not spans:
+    return content
+
+  matching_indices = [
+    idx for idx, (_, _, t, _) in enumerate(spans)
+    if any_vp_re.fullmatch(t.strip())
+  ]
+  seq_pos_by_span = {span_idx: ord_idx for ord_idx, span_idx in enumerate(matching_indices)}
+  width = 3 if len(matching_indices) >= 100 else 2
+
+  parts = []
+  pos = 0
+  for span_idx, (start, end, title, body) in enumerate(spans):
+    parts.append(content[pos:start])
+    block = content[start:end]
+    stripped_title = title.strip()
+    if existing_re.fullmatch(stripped_title):
+      vid = None
+      if sequential_ids:
+        vid = f"{seq_pos_by_span[span_idx] + 1:0{width}d}".translate(_DEV_DIGITS_TRANS)
+      else:
+        nums = verse_num_re.findall(body)
+        if nums:
+          vid = nums[-1].strip()
+          if vid.endswith(":"):
+            vid = vid[:-1] + ".१"
+      if vid:
+        suffix = vid
+        if include_incipit:
+          incipit = extract_prastuti_incipit(
+            body,
+            num_words=num_words,
+            target_title_length=target_title_length,
+            strip_svaras=strip_svaras,
+          )
+          if incipit:
+            suffix = f"{vid} {incipit}"
+        if preserve_re is not None:
+          extra = " ".join(preserve_re.findall(stripped_title))
+          if extra:
+            suffix = f"{suffix} {extra}"
+        new_summary = f"{base_title} - {suffix}"
+        block = summary_tag_re.sub(
+          lambda m: f"{m.group(1)}{new_summary}{m.group(3)}",
+          block,
+          count=1,
+        )
+    parts.append(block)
+    pos = end
+  parts.append(content[pos:])
+  return "".join(parts)
+
+
+def iter_prastuti_sequence(
+  content: str,
+  *,
+  base_title: str = "विश्वास-प्रस्तुतिः",
+  include_url_substrings: tuple[str, ...] = ("vishvAsa-prastutiH/", "sarva-prastutiH/"),
+) -> list[PrastutiItem]:
+  """Return top-level ``INLINE_VP`` details blocks and ``EXT_VP`` ``js_include`` divs in document order."""
+  if not content:
+    return []
+  escaped_base = regex.escape(base_title)
+  vp_title_re = regex.compile(rf"^{escaped_base}(?:\s*-\s*.*|\s+\([^)]*\))?$")
+  title_attr_re = regex.compile(r"""\btitle=(["'])(.*?)\1""", flags=regex.IGNORECASE)
+  url_attr_re = regex.compile(r"""\burl=(["'])(.*?)\1""", flags=regex.IGNORECASE)
+
+  det_spans = parse_top_level_details(content, skip_js_includes=True)
+  raw_inc_spans = get_js_include_spans(content)
+  top_inc_spans = [
+    (s, e) for s, e in raw_inc_spans
+    if not any(ds <= s and e <= de for ds, de, _, _ in det_spans)
+  ]
+
+  raw_items: list[tuple[int, int, str, str, str, str]] = []
+  for s, e, title, body in det_spans:
+    st = title.strip()
+    if vp_title_re.fullmatch(st):
+      raw_items.append((s, e, "INLINE_VP", st, "", body))
+
+  for s, e in top_inc_spans:
+    gt = content.find(">", s, e)
+    open_tag = content[s : gt + 1] if gt != -1 else content[s:e]
+    m_t = title_attr_re.search(open_tag)
+    m_u = url_attr_re.search(open_tag)
+    t_attr = m_t.group(2).strip() if m_t else ""
+    u_attr = m_u.group(2).strip() if m_u else ""
+    is_tika_or_av = (
+      "सर्वाष् टीकाः" in t_attr
+      or "सर्वा अवतारिकाः" in t_attr
+      or "/sarvASh_TIkAH/" in u_attr
+    )
+    if is_tika_or_av:
+      continue
+    if base_title in t_attr or any(sub in u_attr for sub in include_url_substrings):
+      raw_items.append((s, e, "EXT_VP", t_attr or base_title, u_attr, ""))
+
+  raw_items.sort(key=lambda x: x[0])
+  items: list[PrastutiItem] = []
+  inline_idx = 0
+  for top_idx, (s, e, kind, title, url, body) in enumerate(raw_items):
+    if kind == "INLINE_VP":
+      items.append(
+        PrastutiItem(kind=kind, start=s, end=e, title=title, url=url, body=body, inline_idx=inline_idx, top_idx=top_idx)
+      )
+      inline_idx += 1
+    else:
+      items.append(
+        PrastutiItem(kind=kind, start=s, end=e, title=title, url=url, body=body, inline_idx=None, top_idx=top_idx)
+      )
+  return items
+
+
+def find_interleaved_includes_in_vp_span(
+  content: str,
+  start_inline_idx: int,
+  end_inline_idx: int,
+  *,
+  base_title: str = "विश्वास-प्रस्तुतिः",
+  include_url_substrings: tuple[str, ...] = ("vishvAsa-prastutiH/", "sarva-prastutiH/"),
+) -> list[PrastutiItem]:
+  """Return external ``EXT_VP`` ``js_include`` items interleaved strictly between ``start_inline_idx`` and ``end_inline_idx``."""
+  if start_inline_idx > end_inline_idx:
+    raise ValueError(f"start_inline_idx ({start_inline_idx}) > end_inline_idx ({end_inline_idx})")
+  seq = iter_prastuti_sequence(
+    content, base_title=base_title, include_url_substrings=include_url_substrings
+  )
+  inline_items = [it for it in seq if it.kind == "INLINE_VP"]
+  if start_inline_idx < 0 or end_inline_idx >= len(inline_items):
+    raise IndexError(f"Inline VP range {start_inline_idx}..{end_inline_idx} out of bounds (count={len(inline_items)})")
+  lo = inline_items[start_inline_idx].top_idx
+  hi = inline_items[end_inline_idx].top_idx
+  return [it for it in seq if it.kind == "EXT_VP" and lo < it.top_idx < hi]
+
+
+def split_vp_span_by_ext_includes(
+  content: str,
+  start_inline_idx: int,
+  end_inline_idx: int,
+  *,
+  base_title: str = "विश्वास-प्रस्तुतिः",
+  include_url_substrings: tuple[str, ...] = ("vishvAsa-prastutiH/", "sarva-prastutiH/"),
+) -> list[tuple[str, tuple[int, int] | PrastutiItem]]:
+  """Split inline VP span ``start_inline_idx..end_inline_idx`` around any interleaved ``EXT_VP`` includes.
+
+  Returns a document-ordered list of ``("INLINE_RUN", (s_idx, e_idx))`` and ``("EXT_VP", PrastutiItem)`` entries
+  so callers emit interspersed external includes instead of omitting them when computing a ``vp=`` range.
+  """
+  if start_inline_idx > end_inline_idx:
+    raise ValueError(f"start_inline_idx ({start_inline_idx}) > end_inline_idx ({end_inline_idx})")
+  seq = iter_prastuti_sequence(
+    content, base_title=base_title, include_url_substrings=include_url_substrings
+  )
+  inline_items = [it for it in seq if it.kind == "INLINE_VP"]
+  if start_inline_idx < 0 or end_inline_idx >= len(inline_items):
+    raise IndexError(f"Inline VP range {start_inline_idx}..{end_inline_idx} out of bounds (count={len(inline_items)})")
+  lo = inline_items[start_inline_idx].top_idx
+  hi = inline_items[end_inline_idx].top_idx
+
+  segments: list[tuple[str, tuple[int, int] | PrastutiItem]] = []
+  run_start: int | None = None
+  run_end: int | None = None
+  for it in seq[lo : hi + 1]:
+    if it.kind == "INLINE_VP":
+      assert it.inline_idx is not None
+      if run_start is None:
+        run_start = it.inline_idx
+      run_end = it.inline_idx
+    else:
+      if run_start is not None and run_end is not None:
+        segments.append(("INLINE_RUN", (run_start, run_end)))
+        run_start = None
+        run_end = None
+      segments.append(("EXT_VP", it))
+  if run_start is not None and run_end is not None:
+    segments.append(("INLINE_RUN", (run_start, run_end)))
+  return segments
+
+
 def move_detail_to_matching_file(dest_dir, source_file, dest_id_maker=None, dest_pattern="<details.+?summary>मूलम्</summary>[\s\S]+?॥ *([०-९]+) *॥\s*</details>\n*", source_pattern="(?<=\n|^)([\d०-९೦-೯]+).+\n", overwrite_pattern=None, overwrite_mode=None, dry_run=False):
   source_md = MdFile(file_path=source_file)
   (_, source_content) = source_md.read()
@@ -422,3 +699,76 @@ def move_detail_to_matching_file(dest_dir, source_file, dest_id_maker=None, dest
   source_md.replace_content_metadata(new_content=source_content, dry_run=dry_run)
 
   pass
+
+
+def upsert_detail_before_anchor(
+  md_text: str,
+  summary_title: str,
+  body_text: str,
+  *,
+  anchor_title: str = "मूलम्",
+  fallback_position: str = "start",
+) -> str:
+  """Insert, replace, or remove a top-level ``<details><summary>{summary_title}</summary>`` block.
+
+  Preserves leading YAML/TOML frontmatter and preserves all unrelated top-level blocks
+  (including attributes such as ``<details open>``) verbatim. When ``body_text`` has non-whitespace
+  content, places the block immediately before the first block matching ``anchor_title``
+  (or at ``fallback_position`` in ``("start", "end")`` if no anchor block exists); when
+  ``body_text`` is empty, strips any existing block matching ``summary_title``.
+  """
+  if fallback_position not in ("start", "end"):
+    raise ValueError(f"Unsupported fallback_position: {fallback_position!r}")
+
+  fm_match = _FRONTMATTER_RE.match(md_text or "")
+  fm = md_text[: fm_match.end()] if fm_match else ""
+  body = md_text[fm_match.end() :] if fm_match else (md_text or "")
+
+  # Strip any pre-existing block with the same summary title for idempotence.
+  kept_parts: list[str] = []
+  pos = 0
+  for b_start, b_end, b_title, _ in parse_top_level_details(body):
+    kept_parts.append(body[pos:b_start])
+    if b_title.strip() == summary_title:
+      trail = b_end
+      while trail < len(body) and body[trail] in (" ", "\t", "\n", "\r"):
+        trail += 1
+      pos = trail
+    else:
+      kept_parts.append(body[b_start:b_end])
+      pos = b_end
+  kept_parts.append(body[pos:])
+  cleaned_body = "".join(kept_parts).strip("\n")
+
+  body_s = (body_text or "").strip()
+  if not body_s:
+    new_body = cleaned_body
+  else:
+    new_blk = f"<details><summary>{summary_title}</summary>\n\n{body_s}\n</details>"
+    blocks_after = parse_top_level_details(cleaned_body)
+    anchor_pos = next((s for s, _, t, _ in blocks_after if t.strip() == anchor_title), None)
+    if anchor_pos is not None:
+      prefix = cleaned_body[:anchor_pos]
+      suffix = cleaned_body[anchor_pos:]
+      new_body = (prefix.rstrip("\n") + "\n\n" if prefix.strip() else "") + new_blk + "\n\n" + suffix.lstrip("\n")
+    elif fallback_position == "start":
+      if blocks_after:
+        first_s = blocks_after[0][0]
+        prefix = cleaned_body[:first_s]
+        suffix = cleaned_body[first_s:]
+        new_body = (prefix.rstrip("\n") + "\n\n" if prefix.strip() else "") + new_blk + "\n\n" + suffix.lstrip("\n")
+      elif cleaned_body.strip():
+        new_body = new_blk + "\n\n" + cleaned_body.lstrip("\n")
+      else:
+        new_body = new_blk
+    else:
+      new_body = (cleaned_body.rstrip("\n") + "\n\n" + new_blk) if cleaned_body.strip() else new_blk
+
+  if fm:
+    if new_body.strip():
+      return fm.rstrip() + "\n\n" + new_body.strip() + "\n"
+    return fm.rstrip() + "\n"
+  if not new_body.strip():
+    return ""
+  return new_body.strip() + ("\n" if (md_text or "").endswith("\n") else "")
+

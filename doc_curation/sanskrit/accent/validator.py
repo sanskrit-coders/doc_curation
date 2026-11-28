@@ -258,6 +258,7 @@ SIMPLEX_TINANTA_ALLOWLIST: frozenset[str] = frozenset({
   "विवेश",
   "विशति",
   "विशते",
+  "विशध्वम्",
   "विशन्ति",
   "विशन्तु",
   "विशतात्",
@@ -284,6 +285,10 @@ SIMPLEX_TINANTA_ALLOWLIST: frozenset[str] = frozenset({
   "अवथः",
   "वित्सि",
   "विवित्से",
+  "वित्स्व",
+  "विव्यज्मि",
+  "उदेयम्",
+  "निक्ष्व",
   "अवदत्",
   "विधेम",
   "विशस्व",
@@ -321,7 +326,11 @@ SIMPLEX_TINANTA_ALLOWLIST: frozenset[str] = frozenset({
   "सुषुप्थाः",
   "अविदत्",
   "अविदम्",
+  "अविदन्त",
   "विदन्",
+  "विशाति",
+  "आनृधत्",
+  "आवाट्",
   "अपतत्",
   "आपयेत्",
   "आपयति",
@@ -588,6 +597,9 @@ SIMPLEX_TINANTA_ALLOWLIST: frozenset[str] = frozenset({
   "दीपयः",
   "सुवामः",
   "त्रायेते",
+  "निक्षि",
+  "अवाट्",
+  "विशासि",
 })
 
 
@@ -670,6 +682,8 @@ DEFAULT_VERIFIED_AA_HIATUSES: frozenset[tuple[str, str]] = frozenset({
   ("उत", "आ-हितः"),
   ("अन्तरिक्ष-प्र", "उरोः"),
   ("अन्तरिक्षप्र", "उरोः"),
+  ("उभा", "उपांशु"),
+  ("उभा", "उप-अंशु"),
 })
 
 
@@ -779,31 +793,38 @@ def find_unexplained_aa_hiatuses(
       padas.append(accent.strip_accents(body_l.split()[0].strip("*.,")))
 
   flat_mula = re.sub(r"\+\+\+\([^)]*\)\+\+\+", "", mula_clean)
-  flat_mula = re.sub(r"\n\s*\n", " । ", flat_mula)
+  flat_mula = re.sub(r"\n\s*\n|  +\n", " । ", flat_mula)
   mula_joined_bare = accent.strip_accents(re.sub(r"\s+", " ", flat_mula).strip())
-  mula_slp = sanscript.transliterate(mula_joined_bare, sanscript.DEVANAGARI, sanscript.SLP1)
+  mula_slp: str | None = None
   va_coalesce_slp = {"a": "vA", "A": "vA", "i": "ve", "I": "ve", "u": "vo", "U": "vo", "e": "vE", "E": "vE", "o": "vO", "O": "vO"}
+  _deva_vowels = "अआइईउऊएऐओऔ"
   hits: list[tuple[str, str, str]] = []
   for pi in range(len(padas) - 1):
     w1, w2 = padas[pi], padas[pi + 1]
     if (w1, w2) in allow:
       continue
-    s1 = sanscript.transliterate(w1.replace("-", ""), sanscript.DEVANAGARI, sanscript.SLP1)
-    s2 = sanscript.transliterate(w2.replace("-", ""), sanscript.DEVANAGARI, sanscript.SLP1)
-    if s1 and s2 and s1[-1] in ("a", "A") and s2[0] in ("a", "A", "i", "I", "u", "U", "e", "E", "o", "O"):
-      w1_c = w1.replace("-", "")
-      w2_c = w2.replace("-", "")
-      w2_pat = f"{re.escape(w2_c)}(?=$|[\\s।॥,\\-])" if len(w2_c) < 2 else re.escape(w2_c[:2])
-      pat = rf"(?:^|[\s।॥,\-]){re.escape(w1_c)}\s+{w2_pat}"
-      m_unm = re.search(pat, mula_joined_bare)
-      if m_unm and not any(d in mula_joined_bare[m_unm.start():m_unm.end()] for d in "।॥;"):
-        # Avoid false positives when a separate `वै` + vowel pair (पा॰ ८.३.१९ -> `वा V`) produces the matched
-        # substring while the queried `वा` + vowel pair itself appears coalesced (e.g. `स वा आरण्यम्` vs `या वारण्या`,
-        # or `उ वा एष` vs `तमो वैष`).
-        if w1_c == "वा" and s2[0] in va_coalesce_slp and (va_coalesce_slp[s2[0]] + s2[1:4].rstrip("HmMr")) in mula_slp:
+    w1_c = w1.replace("-", "")
+    w2_c = w2.replace("-", "")
+    if not w1_c or not w2_c or w2_c[0] not in _deva_vowels:
+      continue
+    c1 = w1_c[-1]
+    if not (c1 in "अआा" or "\u0915" <= c1 <= "\u0939"):
+      continue
+    w2_pat = f"{re.escape(w2_c)}(?=$|[\\s।॥,\\-])" if len(w2_c) < 2 else re.escape(w2_c[:2])
+    pat = rf"(?:^|[\s।॥,\-]){re.escape(w1_c)}\s+{w2_pat}"
+    m_unm = re.search(pat, mula_joined_bare)
+    if m_unm and not any(d in mula_joined_bare[m_unm.start():m_unm.end()] for d in "।॥;"):
+      # Avoid false positives when a separate `वै` + vowel pair (पा॰ ८.३.१९ -> `वा V`) produces the matched
+      # substring while the queried `वा` + vowel pair itself appears coalesced (e.g. `स वा आरण्यम्` vs `या वारण्या`,
+      # or `उ वा एष` vs `तमो वैष`).
+      if w1_c == "वा":
+        if mula_slp is None:
+          mula_slp = sanscript.transliterate(mula_joined_bare, sanscript.DEVANAGARI, sanscript.SLP1)
+        s2 = sanscript.transliterate(w2_c, sanscript.DEVANAGARI, sanscript.SLP1)
+        if s2 and s2[0] in va_coalesce_slp and (va_coalesce_slp[s2[0]] + s2[1:4].rstrip("HmMr")) in mula_slp:
           if any(padas[k] == "वै" and k + 1 < len(padas) and padas[k + 1].replace("-", "").startswith(w2_c[:2]) for k in range(len(padas))):
             continue
-        hits.append((w1, w2, mula_joined_bare[m_unm.start():m_unm.end()]))
+      hits.append((w1, w2, mula_joined_bare[m_unm.start():m_unm.end()]))
   return hits
 
 
@@ -999,7 +1020,7 @@ def find_false_nighata_arrows(
 
 _ENCLITIC_8118_ALLOWLIST: frozenset[str] = frozenset({
   # Genuine Vedic enclitic particles (निपाताः) and anvādeśa/enclitic pronominals (पा॰ ८.१.१८ / ८.१.२१-२३ / २.४.३२-३४).
-  "च", "वा", "ह", "उ", "ऊ", "स्म", "इव", "चित्", "चन", "नः", "णः", "वः", "पः", "मे", "ते", "मा", "त्वा", "नौ", "वाम्",
+  "च", "वा", "ह", "उ", "ऊ", "इ", "स्म", "इव", "चित्", "चन", "नः", "णः", "वः", "पः", "मे", "ते", "मा", "त्वा", "नौ", "वाम्",
   "ईम्", "सीम्", "अह", "समह", "स्वित्", "कम्", "तु", "घ", "घा", "हि", "खलु", "किल", "इत्", "नु", "सु", "शम्",
   "वै", "एव", "अङ्ग", "उत", "स्य", "स", "सा", "तत्", "तम्", "ताम्", "तस्य", "तस्मै", "तस्मात्", "तस्मिन्",
   "तस्याः", "तस्याम्", "तस्या", "तस्यै", "तेन", "तया", "तयोः", "तेषाम्", "तासाम्", "तान्", "ताः", "तानि", "तौ",
@@ -1034,6 +1055,8 @@ def find_unlicensed_unaccented_padas(pp_lines: Sequence[str]) -> list[str]:
     # Anti-cheat guard: `पा॰ ८.१.१८` alone only licenses genuine enclitics/particles/anvādeśa pronouns,
     # never arbitrary unaccented nouns/compounds (e.g. `पुमास्तेन (अनुदात्तम्, पा॰ ८.१.१८)`).
     if "८.१.१८" in it.prov and not any(tag in it.prov for tag in _NON_8118_ANUDATTA_TAGS):
+      if bare == "यथा" and ("उपमा" in it.prov or "निपात" in it.prov):
+        continue
       if "-" in it.ref or bare not in _ENCLITIC_8118_ALLOWLIST:
         hits.append(ln)
   return hits
@@ -1061,7 +1084,8 @@ def find_unsplit_upasarga_tinantas(
     "आः", "अकः", "अभूः", "अधाः", "अदाः", "अस्थाः", "अपाः", "अगाः", "अजाः", "आवाः", "अप्राः",
     "अहः", "वेत्थ", "आत्थ", "तारिषः", "मोषीः", "भैषीः", "शारीः", "अस्य", "सुवः", "कः", "वृहः",
     "रीरिषः", "अबिभः", "मांस्ताः", "जीह्वरः", "दहः", "उरुष्यः", "अवीः", "पूरिष्ठाः", "अहाः",
-    "रिषः", "अरोपयः", "अभरः", "अरोहः", "अदिद्विषः", "अनुदः", "अधावयः", "अरूरुहः", "अरुक्षः", "अवारीः", "दीपयः",
+    "रिषः", "अरोपयः", "अभरः", "अरोहः", "अदिद्विषः", "अनुदः", "अधावयः", "अरूरुहः", "अरुक्षः", "अवारीः", "दीपयः", "अतृणः",
+    "वावनः", "जङ्घनः", "शिषः", "चाकशः",
   })
   coalesced_up_tinantas = frozenset({
     "ऐतु", "ऐति", "अवैत्", "अवैति", "अवेति", "प्रैत्", "प्रैति", "प्रैतु", "प्रेति",
@@ -1094,7 +1118,7 @@ def find_unsplit_upasarga_tinantas(
     bare = bare_devanagari(it.ref)
     if (
       bare in SIMPLEX_TINANTA_ALLOWLIST
-      or bare in ("अवद्यात्", "उपास्य")
+      or bare in ("अवद्यात्", "उपास्य", "आवः")
       or bare.startswith((
         "विन्द", "विध्य", "विद्यति", "विद्यते", "विद्ध", "विवेश", "विविश", "विविच", "विविदिष", "विविदु", "विदेय", "विद्रते", "विदाम", "विनक्", "विच्य", "विजत", "विजन्त", "विजे",
         "सुन्व", "सुनो", "सुनु", "सुण्व", "सुणो", "सुणु", "सुषाव", "सुषुव", "सुस्र", "सुषुप", "सुषूद",
@@ -1103,7 +1127,7 @@ def find_unsplit_upasarga_tinantas(
         "अवद", "अवह", "अभव", "अभज", "अनय", "अविन्द", "अविध्य", "अवर्त", "अवर्ध", "अवस",
         "अप्लव", "अपाव", "अपुना", "अपुन", "अपच", "अपृच्छ", "अपृण", "अप्रथ", "अवच", "अवोच", "अवर्ष्", "अवात्स", "अवादिष", "अवादी", "अपिपतिष", "अपीपिप", "अपीपद",
         "अपूपुर", "अवेदिष", "अवेपय", "अभिषज्", "अभिष्ण", "अध्याय", "अधुक्ष", "अप्लाव", "अस्पृक्ष",
-        "आप्न", "आप्य", "आपय", "आदय", "आदित्य", "आश्नु", "आश्न", "आर्ध्य", "आञ्च", "आसात", "आसास", "आशिष", "निन्य", "निन्द", "शंसिष",
+        "आप्न", "आप्य", "आपय", "आदय", "आदित्य", "आश्नु", "आश्न", "आर्ध्य", "आञ्च", "आवथ", "आसात", "आसास", "आशिष", "निन्य", "निन्द", "शंसिष",
       ))
       or ("-" not in it.ref and bare not in coalesced_up_tinantas and _is_vidyut_simplex_tinanta(bare))
     ):
@@ -1367,9 +1391,9 @@ def find_tinanta_sutra_on_non_tinanta(pp_lines: Sequence[str]) -> list[str]:
         return False
     return True
   asya_upasargas = frozenset({"वि", "अप", "नि", "परा", "प्र", "उत्", "उद्", "अभि", "सम्", "सं", "परि", "अति"})
-  nom_prov_tags = (
-    "प्रातिपदिकम्", "तत्पुरुष", "बहुव्रीह", "कर्मधारय", "अव्ययीभाव", "द्वन्द्व", "समास", "नञ्",
-    "क्तः", "क्तिन्", "शतृ", "शानच्", "ल्युट्", "घञ्", "ण्यत्", "तव्यत्", "तुमुन्", "क्त्वा", "ल्यप्", "ष्यञ्",
+  nom_prov_re = re.compile(
+    r"(?:प्रातिपदिकम्|तत्पुरुष|बहुव्रीह|कर्मधारय|अव्ययीभाव|द्वन्द्व|समास|नञ्|"
+    r"(?<![अ-औक-ह])(?:क्तः|क्तिन्|शतृ|शानच्|ल्युट्|घञ्|ण्यत्|तव्यत्|तुमुन्|क्त्वा|ल्यप्|ष्यञ्)(?![अ-औक-ह]))"
   )
   nom_endings = (
     "ायै", "ायाः", "ायाम्", "ाभ्याम्", "ेभ्यः", "ाभ्यः", "ृभ्यः", "िभ्यः", "ुभ्यः",
@@ -1392,7 +1416,7 @@ def find_tinanta_sutra_on_non_tinanta(pp_lines: Sequence[str]) -> list[str]:
       prev_bare = bares[i - 1] if i > 0 else ""
       bad = False
       if bare == "याः" and any(k in it.prov for k in ("√या", "याति", "यातेः", "लुङ्", "लङ्", "लेट्")):
-        if any(t in it.prov for t in nom_prov_tags):
+        if nom_prov_re.search(it.prov):
           bad = True
       elif bare in pronoun_non_tin or bare in particle_gati_non_tin:
         bad = True
@@ -1405,9 +1429,11 @@ def find_tinanta_sutra_on_non_tinanta(pp_lines: Sequence[str]) -> list[str]:
           k in it.prov for k in ("अस्यत", "असन", "क्षिप", "लोट्")
         ):
           bad = True
-      elif any(t in it.prov for t in nom_prov_tags):
+      elif nom_prov_re.search(it.prov):
         bad = True
-      elif bare.endswith("स्य") and bare != "अस्य" and not bare.endswith(
+      elif bare.endswith("स्य") and bare != "अस्य" and not (
+        bare == "स्य" and (prev_bare in UPASARGA_PREFIXES or verb_explicit_re.search(it.prov))
+      ) and not bare.endswith(
         ("स्यति", "स्यते", "स्यसि", "स्यथ", "स्यामि", "स्यामः", "स्यन्ते", "स्यन्ति", "स्यस्व")
       ):
         bad = True

@@ -1,4 +1,5 @@
 """Unit tests for IAST Sanskrit hyphenation and validation helpers."""
+from doc_curation.sanskrit.hyphenator.iast import mask_iast_protected_spans, restore_iast_protected_spans
 from doc_curation.sanskrit.hyphenator import (
   apply_iast_hyphenation_map,
   build_validated_iast_map,
@@ -106,3 +107,17 @@ def test_find_iast_merger_violations():
   raw = "In *Taittirīya-Upaniṣad*, seek *dharmārtha* and *Bhagavadgītā*."
   edited = "In *Taittirīya-Upaniṣad*, seek *dharma-artha* and *Bhagavad-gītā*."
   assert [tok for tok, _ in find_iast_merger_violations(edited, raw_text=raw)] == ["dharma-artha"]
+
+
+def test_mask_iast_protected_spans_protects_llm_proofreading_state():
+  src = (
+    "<details><summary>LLM proofreading state</summary>\n\n"
+    "- Pending *Bhagavadgītā* and *Śrautasūtra* pass\n\n"
+    "</details>\n\n"
+    "Body *Bhagavadgītā*."
+  )
+  masked, masks = mask_iast_protected_spans(src)
+  assert "LLM proofreading state" not in masked
+  assert "Pending *Bhagavadgītā*" not in masked
+  assert "Body *Bhagavadgītā*." in masked
+  assert restore_iast_protected_spans(masked, masks) == src

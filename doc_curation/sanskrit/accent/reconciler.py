@@ -28,6 +28,8 @@ _STOP_NORM = {
 _SAME_ONSET_PAIRS = frozenset({
   ("स", "च"), ("च", "स"), ("द", "न"), ("द", "ल"), ("द", "ज"),
   ("त", "च"), ("ग", "क"), ("ह", "ग"), ("ह", "द"), ("ह", "ड"), ("ह", "ब"),
+  ("त", "ट"), ("ट", "त"), ("थ", "ठ"), ("ठ", "थ"), ("द", "ड"), ("ड", "द"),
+  ("श", "छ"), ("छ", "श"),
   ("सत", "सट"), ("सट", "सत"), ("त", "सट"), ("सट", "त"), ("त", "सत"), ("सत", "त"),
   ("व", "रव"), ("रव", "व"), ("व", "गव"), ("गव", "व"),
 })
@@ -952,17 +954,35 @@ def _map_pp_to_vp_syllables(
         elif can_right:
           merged_pp_pairs.append((i1, i1 + 1, j1))
       elif (i2 - i1) >= 2:
-        if pp_keys[i1][0] == "" and (pp_meta[i1][1] == 0 or i1 in member_starts) and i1 > 0 and j1 > 0:
-          if vp_pieces[vp_meta[j1 - 1][0]]["ends_semi"]:
-            merged_pp_pairs.append((i1 - 1, i1, j1 - 1))
-        if (
+        can_right_tail = (
           j1 < len(vp_keys)
           and i2 < len(pp_keys)
           and pp_keys[i2 - 1][0] == ""
           and pp_keys[i2][0] == ""
           and _same_onset(pp_keys[i2 - 1][0], vp_keys[j1][0])
-        ):
-          merged_pp_pairs.append((i2 - 1, i2, j1))
+        )
+        all_del_vowel_starts = all(
+          pp_keys[k][0] == "" and (pp_meta[k][1] == 0 or k in member_starts) for k in range(i1, i2)
+        )
+        did_multi_left = False
+        if not can_right_tail and all_del_vowel_starts and i1 > 0 and j1 > 0:
+          prev_pi, prev_vsi = vp_meta[j1 - 1]
+          same_piece = j1 < len(vp_meta) and vp_meta[j1][0] == prev_pi
+          prev_has_av = prev_vsi in vp_pieces[prev_pi]["avagraha_after"]
+          next_is_av = (
+            j1 < len(vp_meta)
+            and vp_pieces[vp_meta[j1][0]]["old"].startswith("ऽ")
+            and _no_punct_between(vp_work, vp_pieces[prev_pi], vp_pieces[vp_meta[j1][0]])
+          )
+          if same_piece or prev_has_av or next_is_av:
+            merged_pp_pairs.append(tuple(range(i1 - 1, i2)) + (j1 - 1,))
+            did_multi_left = True
+        if not did_multi_left:
+          if pp_keys[i1][0] == "" and (pp_meta[i1][1] == 0 or i1 in member_starts) and i1 > 0 and j1 > 0:
+            if vp_pieces[vp_meta[j1 - 1][0]]["ends_semi"]:
+              merged_pp_pairs.append((i1 - 1, i1, j1 - 1))
+          if can_right_tail:
+            merged_pp_pairs.append((i2 - 1, i2, j1))
 
   pc_syl_sources = [[[] for _ in pc["keys"]] for pc in vp_pieces]
   merged_at_vs: set[int] = set()
@@ -1013,9 +1033,28 @@ def _merged_valid_marks(
   allow_8_2_6_ekadesha_svarita: bool = False,
   prefer_8_2_6_svarita: bool = False,
   is_pAdAdi_s2: bool = True,
+  extra_prev: Sequence[int] = (),
 ) -> tuple[set[str], str]:
-  """Compute valid Pāṇini 8.2.4-8.2.6 sandhi accents ``(valid_marks, preferred_mark)`` for ``s1 + s2``."""
+  """Compute valid Pāṇini 8.2.4-8.2.6 sandhi accents ``(valid_marks, preferred_mark)`` for ``s1 + s2`` (or ``extra_prev + s1 + s2``)."""
   r1, r2 = pp_refs[s1], pp_refs[s2]
+  if extra_prev:
+    acc_mk = pp_refs[extra_prev[0]]
+    acc_v = pp_keys[extra_prev[0]][1]
+    has_semi = any(sv in pc["keys"][vsi][0] for sv in ("य", "व", "र", "ल")) or (
+      vsi == 0 and (pc.get("prev_yan_onset") is not None or pc.get("prev_ends_semi", False))
+    )
+    for sn in (*extra_prev[1:], s1):
+      rn = pp_refs[sn]
+      if acc_mk == "U" and rn == "" and acc_v in ("i", "u", "r", "l") and pp_keys[sn][0] == "" and has_semi:
+        acc_mk = "S"
+      elif "U" in (acc_mk, rn):
+        acc_mk = "U"
+      elif "S" in (acc_mk, rn):
+        acc_mk = "S"
+      else:
+        acc_mk = ""
+      acc_v = pp_keys[sn][1]
+    r1 = acc_mk
   is_av_b = (vsi in pc["avagraha_after"]) or (vsi == len(pc["keys"]) - 1 and next_starts_av)
   is_abhinihita = (
     is_av_b
@@ -1107,13 +1146,18 @@ def _reconcile_plain_piece(
       reasons.append(f"{it.ar}->{it.ref} ({it.prov})")
     elif len(src) >= 2:
       s1, s2 = src[-2], src[-1]
-      i1, _ = pp_meta[s1]
-      i2, si2 = pp_meta[s2]
-      it1, it2 = items[i1], items[i2]
-      intra_ok = single_item_full and i1 == i2 and it1.solid and pp_refs[s1] == pp_ars[s1] and pp_refs[s2] == pp_ars[s2]
-      if not (intra_ok or (it1.vyat and it1.solid) or (it2.vyat and it2.solid)):
+      _, si2 = pp_meta[s2]
+      its = [items[pp_meta[sx][0]] for sx in src]
+      item_ids = {pp_meta[sx][0] for sx in src}
+      intra_ok = (
+        single_item_full
+        and len(item_ids) == 1
+        and its[0].solid
+        and all(pp_refs[sx] == pp_ars[sx] for sx in src)
+      )
+      if not (intra_ok or any(it.vyat and it.solid for it in its)):
         continue
-      if not ((it1.solid or not it1.vyat) and (it2.solid or not it2.vyat)):
+      if not all(it.solid or not it.vyat for it in its):
         continue
       valid_mks, pref_mk = _merged_valid_marks(
         pp_refs,
@@ -1126,11 +1170,12 @@ def _reconcile_plain_piece(
         allow_8_2_6_ekadesha_svarita=allow_8_2_6_ekadesha_svarita,
         prefer_8_2_6_svarita=prefer_8_2_6_svarita,
         is_pAdAdi_s2=(si2 == 0),
+        extra_prev=src[:-2],
       )
       if vp_mk not in valid_mks:
         target_mks[vsi] = pref_mk
-        r_desc = f"{it1.ar}->{it1.ref}" if it1.vyat else f"{it2.ar}->{it2.ref}"
-        reasons.append(f"MERGE({r_desc})")
+        vyat_it = next((it for it in its if it.vyat), its[-1])
+        reasons.append(f"MERGE({vyat_it.ar}->{vyat_it.ref})")
 
   if target_mks != cur_mks:
     new_tok = apply_marks_to_token(pc["old"], target_mks)
@@ -1173,12 +1218,11 @@ def _validate_existing_sug_piece(
         reasons.append(f"REVAL({it.ar}->{it.ref})")
     elif len(src) >= 2:
       s1, s2 = src[-2], src[-1]
-      i1, _ = pp_meta[s1]
-      i2, si2 = pp_meta[s2]
-      it1, it2 = items[i1], items[i2]
-      if it1.ref == "?" or it2.ref == "?":
+      _, si2 = pp_meta[s2]
+      its = [items[pp_meta[sx][0]] for sx in src]
+      if any(it.ref == "?" for it in its):
         continue
-      if not ((it1.solid or not it1.vyat) and (it2.solid or not it2.vyat)):
+      if not all(it.solid or not it.vyat for it in its):
         continue
       valid_mks, pref_mk = _merged_valid_marks(
         pp_refs,
@@ -1191,10 +1235,11 @@ def _validate_existing_sug_piece(
         allow_8_2_6_ekadesha_svarita=allow_8_2_6_ekadesha_svarita,
         prefer_8_2_6_svarita=prefer_8_2_6_svarita,
         is_pAdAdi_s2=(si2 == 0),
+        extra_prev=src[:-2],
       )
       if nmk not in valid_mks:
         repaired_mks[vsi] = pref_mk
-        reasons.append(f"REVAL_MERGE({it1.ar}->{it1.ref}+{it2.ar}->{it2.ref})")
+        reasons.append(f"REVAL_MERGE({'+'.join(f'{it.ar}->{it.ref}' for it in its)})")
 
   if repaired_mks != new_mks:
     fixed_new = apply_marks_to_token(pc["old"], repaired_mks)
@@ -1374,6 +1419,7 @@ def fill_vp_accents_from_padapatha(
           allow_8_2_6_ekadesha_svarita=allow_8_2_6_ekadesha_svarita,
           prefer_8_2_6_svarita=prefer_8_2_6_svarita,
           is_pAdAdi_s2=(si2 == 0),
+          extra_prev=src[:-2],
         )
         target_mks[vsi] = pref_mk
     if target_mks != pc["old_mks"]:
@@ -1606,6 +1652,229 @@ def reconcile_and_sync_markdown_blocks(
     fixed_point=True,
     max_passes=max_passes,
   )
+
+
+def sync_padapatha_summary_counts(
+  markdown_text: str,
+  *,
+  skip_js_includes: bool = True,
+) -> tuple[str, list[str]]:
+  """Recompute ``N/M व्यत्यस्त-स्वराः`` headers on ``पद-पाठः (यान्त्रिकः...)`` blocks without editing bodies."""
+  js_divs = find_js_include_spans(markdown_text) if skip_js_includes else []
+  dmatches = [m for m in LEAF_DETAILS_RE.finditer(markdown_text) if not any(a <= m.start() < b for a, b in js_divs)]
+  replacements: list[tuple[int, int, str]] = []
+  logs: list[str] = []
+  for m in dmatches:
+    pp_hdr = m.group(1).strip()
+    if not pp_hdr.startswith("पद-पाठः (यान्त्रिकः"):
+      continue
+    pp_shAkha, _, _ = parse_padapatha_header(pp_hdr)
+    items = parse_padapatha_items(m.group(2).strip())
+    if not items:
+      continue
+    n_vyat = sum(1 for it in items if it.vyat)
+    expected = format_padapatha_summary(n_vyat, len(items), shAkha_label=pp_shAkha)
+    if expected != pp_hdr:
+      open_attr = " open" if "<details open>" in m.group(0)[:20] else ""
+      replacements.append((m.start(), m.end(), f"<details{open_attr}><summary>{expected}</summary>{m.group(2)}</details>"))
+      logs.append(f"PP_HDR: {pp_hdr} -> {expected}")
+  if not replacements:
+    return markdown_text, []
+  out = markdown_text
+  for s, e, rep in sorted(replacements, key=lambda x: x[0], reverse=True):
+    out = out[:s] + rep + out[e:]
+  return out, logs
+
+
+def sync_vp_summary_counts(
+  markdown_text: str,
+  *,
+  skip_js_includes: bool = True,
+  prefer_inline_suggestions: bool = True,
+) -> tuple[str, list[str]]:
+  """Recompute ``(N/M व्यत्यस्त-स्वराः)`` headers on ``विश्वास-प्रस्तुतिः`` blocks without editing bodies.
+
+  - Counts inline ``[[OLD|NEW]]`` spans (excluding ``[[!!]]``) in each ``विश्वास-प्रस्तुतिः`` body.
+  - When paired with a following canonical ``पद-पाठः (यान्त्रिकः...)`` block in the same cluster, uses its
+    bullet count as denominator ``M`` (and, for non-ŚB direct-fill blocks without ``[[OLD|NEW]]``, preserves
+    the paired ``पद-पाठः`` arrow count when ``prefer_inline_suggestions=False`` or when the cluster is direct-fill).
+  - Leaves ``यन्त्र-स्वरः``, ``स्वराः पूर्याः``, and plain headers with 0 suggestions untouched.
+  """
+  js_divs = find_js_include_spans(markdown_text) if skip_js_includes else []
+  dmatches = [m for m in LEAF_DETAILS_RE.finditer(markdown_text) if not any(a <= m.start() < b for a, b in js_divs)]
+  has_kanva_sb_doc = (
+    "\u1cd8" in markdown_text
+    or "<summary>C R Swaminathan</summary>" in markdown_text
+    or "<summary>मूलम् - काण्व-ब्राह्मणम्</summary>" in markdown_text
+  )
+  sb_mula_titles = frozenset({
+    "मूलम् - Weber",
+    "मूलम् - श्रीधरादि",
+    "मूलम् - माध्यन्दिन-ब्राह्मणम्",
+    "मूलम् - काण्व-ब्राह्मणम्",
+    "मूलम् - माध्यन्दिनम्",
+    "मूलम् - काण्वम्",
+  })
+  replacements: list[tuple[int, int, str]] = []
+  logs: list[str] = []
+
+  for i, m in enumerate(dmatches):
+    hdr = m.group(1).strip()
+    if not hdr.startswith("विश्वास-प्रस्तुतिः"):
+      continue
+    if "यन्त्र-स्वरः" in hdr or "स्वराः पूर्याः" in hdr:
+      continue
+    body = m.group(2)
+    n_sug = len(_SUG_SPAN_RE.findall(body))
+    dm = _VP_VYAT_SUMMARY_RE.search(hdr)
+    if dm is None and n_sug == 0:
+      continue
+
+    # Look ahead in the same cluster for a paired primary padapāṭha block & SB-cluster marker.
+    pp_total: int | None = None
+    pp_vyat = 0
+    is_sb_cluster = False
+    fallback_pp: tuple[int, int] | None = None
+    for j in range(i + 1, min(len(dmatches), i + 12)):
+      nh = dmatches[j].group(1).strip()
+      if nh.startswith("विश्वास-प्रस्तुतिः") or "\n##" in markdown_text[m.end() : dmatches[j].start()]:
+        break
+      if nh in sb_mula_titles or (nh == "मूलम्" and ("\u1cd8" in dmatches[j].group(2) or has_kanva_sb_doc)):
+        is_sb_cluster = True
+      if nh.startswith("पद-पाठः (यान्त्रिकः"):
+        shAkha, _, _ = parse_padapatha_header(nh)
+        items = parse_padapatha_items(dmatches[j].group(2).strip())
+        if items:
+          nv = sum(1 for it in items if it.vyat)
+          if shAkha is None:
+            pp_total, pp_vyat = len(items), nv
+            break
+          if fallback_pp is None:
+            fallback_pp = (len(items), nv)
+    if pp_total is None and fallback_pp is not None:
+      pp_total, pp_vyat = fallback_pp
+
+    old_denom = int(dm.group(2)) if dm else 0
+    denom = pp_total if pp_total is not None else old_denom
+    if denom <= 0:
+      continue
+
+    if n_sug > 0:
+      new_n = n_sug
+    elif prefer_inline_suggestions and (is_sb_cluster or pp_total is None or pp_vyat == 0):
+      new_n = 0
+    else:
+      new_n = pp_vyat
+
+    expected = format_suggested_vp_summary(hdr, new_n, denom)
+    if expected != hdr:
+      open_attr = " open" if "<details open>" in m.group(0)[:20] else ""
+      replacements.append((m.start(), m.end(), f"<details{open_attr}><summary>{expected}</summary>{body}</details>"))
+      logs.append(f"VP_HDR: {hdr} -> {expected}")
+
+  if not replacements:
+    return markdown_text, []
+  out = markdown_text
+  for s, e, rep in sorted(replacements, key=lambda x: x[0], reverse=True):
+    out = out[:s] + rep + out[e:]
+  return out, logs
+
+
+def sync_padapatha_and_vp_summary_counts(
+  markdown_text: str,
+  *,
+  skip_js_includes: bool = True,
+  prefer_inline_suggestions: bool = True,
+) -> tuple[str, list[str]]:
+  """Sync both ``पद-पाठः (यान्त्रिकः...)`` and ``विश्वास-प्रस्तुतिः`` summary counts without editing bodies."""
+  out1, logs1 = sync_padapatha_summary_counts(markdown_text, skip_js_includes=skip_js_includes)
+  out2, logs2 = sync_vp_summary_counts(
+    out1,
+    skip_js_includes=skip_js_includes,
+    prefer_inline_suggestions=prefer_inline_suggestions,
+  )
+  return out2, logs1 + logs2
+
+
+DUAL_ACCENT_COMPOUND_HYPHEN_MAP: tuple[tuple[str, str], ...] = (
+  ("बृ᳓हस्प᳓ति", "बृ᳓हस्-प᳓ति"),
+  ("बृ᳓हस्प᳓तय", "बृ᳓हस्-प᳓तय"),
+  ("बृ᳓हस्प᳓ते", "बृ᳓हस्-प᳓ते"),
+  ("व᳓नस्प᳓ति", "व᳓नस्-प᳓ति"),
+  ("व᳓नस्प᳓तय", "व᳓नस्-प᳓तय"),
+  ("व᳓नस्प᳓ती", "व᳓नस्-प᳓ती"),
+  ("व᳓नस्प᳓ते", "व᳓नस्-प᳓ते"),
+  ("द्या᳓वापृथिवी᳓", "द्या᳓वा-पृथिवी᳓"),
+  ("द्या᳓वापृथिव्योः᳓", "द्या᳓वा-पृथिव्योः᳓"),
+  ("द्या᳓वाक्षा᳓मा", "द्या᳓वा-क्षा᳓मा"),
+  ("मित्रा᳓व᳓रुण", "मित्रा᳓-व᳓रुण"),
+  ("न᳓राशं᳓स", "न᳓रा-शं᳓स"),
+  ("माता᳓पित᳓र", "माता᳓-पित᳓र"),
+  ("अग्नी᳓षो᳓म", "अग्नी᳓-षो᳓म"),
+  ("ब्र᳓ह्मणस्प᳓ति", "ब्र᳓ह्मणस्-प᳓ति"),
+  ("इ᳓न्द्रावि᳓ष्ण", "इ᳓न्द्रा-वि᳓ष्ण"),
+  ("इ᳓न्द्रावा᳓यु", "इ᳓न्द्रा-वा᳓यु"),
+  ("इ᳓न्द्राव᳓रुण", "इ᳓न्द्रा-व᳓रुण"),
+  ("इ᳓न्द्रासो᳓म", "इ᳓न्द्रा-सो᳓म"),
+  ("इ᳓न्द्रापू᳓ष", "इ᳓न्द्रा-पू᳓ष"),
+  ("इ᳓न्द्राबृ᳓हस्प᳓ति", "इ᳓न्द्रा-बृ᳓हस्-प᳓ति"),
+)
+
+
+def _hyphenate_dual_accent_chunk(
+  chunk: str,
+  mapping: Sequence[tuple[str, str]] = DUAL_ACCENT_COMPOUND_HYPHEN_MAP,
+) -> tuple[str, int]:
+  out_lines: list[str] = []
+  changed = 0
+  in_pp = False
+  for ln in chunk.splitlines():
+    if "<details><summary>पद-पाठः (यान्त्रिकः" in ln:
+      in_pp = True
+    elif in_pp and "</details>" in ln:
+      in_pp = False
+    if in_pp and ln.startswith("- "):
+      p_idx = ln.find("(")
+      head, tail = (ln[:p_idx], ln[p_idx:]) if p_idx != -1 else (ln, "")
+      new_head = head
+      for old_s, new_s in mapping:
+        if old_s in new_head:
+          new_head = new_head.replace(old_s, new_s)
+      if new_head != head:
+        changed += 1
+        ln = new_head + tail
+    out_lines.append(ln)
+  return "\n".join(out_lines) + ("\n" if chunk.endswith("\n") else ""), changed
+
+
+def hyphenate_dual_accent_bullets(
+  markdown_text: str,
+  *,
+  skip_js_includes: bool = True,
+  mapping: Sequence[tuple[str, str]] = DUAL_ACCENT_COMPOUND_HYPHEN_MAP,
+) -> tuple[str, int]:
+  """Insert compound hyphens inside known dual-accent devatā-dvandva / vanaspati-class padapāṭha bullets.
+
+  Leaves provenance parentheticals and (by default) ``<div class="js_include">...</div>`` spans untouched.
+  """
+  if not skip_js_includes:
+    return _hyphenate_dual_accent_chunk(markdown_text, mapping=mapping)
+  spans = find_js_include_spans(markdown_text)
+  if not spans:
+    return _hyphenate_dual_accent_chunk(markdown_text, mapping=mapping)
+  parts: list[str] = []
+  pos = 0
+  total = 0
+  for s, e in spans:
+    new_chunk, c = _hyphenate_dual_accent_chunk(markdown_text[pos:s], mapping=mapping)
+    total += c
+    parts.append(new_chunk)
+    parts.append(markdown_text[s:e])
+    pos = e
+  new_tail, c = _hyphenate_dual_accent_chunk(markdown_text[pos:], mapping=mapping)
+  total += c
+  parts.append(new_tail)
+  return "".join(parts), total
 
 
 _NON_MULA_STAGE_RE = re.compile(

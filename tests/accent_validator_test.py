@@ -52,6 +52,7 @@ def test_find_unexplained_aa_hiatuses():
   assert len(bad) == 1
   # Explicit daṇḍa or verified prakṛtibhāva pairs are permitted
   assert find_unexplained_aa_hiatuses(["- आ (*TS*)", "- इद᳓म् (*TS*)"], "आ । इ॒दम्") == []
+  assert find_unexplained_aa_hiatuses(["- धनञ्-जया᳓ (*TB*-1)", "- अ᳓दितिः (*TS*-38)"], "ध॑नञ्ज॒या  \nअदि॑तिर्") == []
   assert find_unexplained_aa_hiatuses(["- सप्त᳓ (*TS*)", "- इमे᳓ (*TS*)"], "स॒प्त इ॒मे") == []
 
 
@@ -591,7 +592,15 @@ def test_sb_simplex_tinanta_allowlist_verbs():
     "- अपिपत (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
     "- आशन् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
     "- आमते (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- आवः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *RV*-20)",
   ]) == []
+  assert validate_padapatha_block(
+    "पद-पाठः (यान्त्रिकः)",
+    "\n".join([
+      "- चरण्यात् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *AV*-2; काठके चररण्यत् लिपिदोषः)",
+      "- यथा (उपमायां निपातः अनुदात्तः, पा॰ ८.१.१८, *RV*-34)",
+    ]),
+  ) == []
 
 
 def test_vp_integrity_catches_bolding_splits_and_quadruple_stars():
@@ -660,6 +669,7 @@ def test_avp_enclitic_simplex_hiatus_and_augmented_dual_guards():
     "- अरक्षताम् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
   ]) == []
   assert find_unexplained_aa_hiatuses(["- न᳓ (*RV*-1)", "- उ (अनुदात्तम्, पा॰ ८.१.१८)"], "न उत्तरात्") == []
+  assert find_unexplained_aa_hiatuses(["- उभा᳓ (*TS*-1)", "- उपांशु᳓ (*TS*-1)"], "उभा उपांशु") == []
 
 
 
@@ -679,3 +689,48 @@ def test_fake_gati_gatau_and_inverted_8170_phrases():
     "- सम् (गतिर्गतौ, पा॰ ८.१.७०, *KS*-51)",
     "- अनु (गतिर्गतौ पा॰ ८.१.७०, *MS*-179)",
   ]) == []
+
+
+def test_find_unsplit_upasarga_tinantas_allows_atrnah():
+  assert find_unsplit_upasarga_tinantas([
+    "- अ᳓ति (उपसर्गः, पा॰ १.४.५९)",
+    "- अतृणः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- उदेयम् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- निक्ष्व (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- वित्स्व (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- विव्यज्मि (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- विशध्वम् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- निक्षि (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- अवाट् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- विशासि (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- वावनः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- जङ्घनः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- शिषः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- चाकशः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- आनृधत् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- आवाट् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- विशाति (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+    "- अविदन्त (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+  ]) == []
+
+
+def test_vi_sya_imperative_and_enclitic_i():
+  from doc_curation.sanskrit.accent.validator import (
+    find_tinanta_sutra_on_non_tinanta,
+    find_unlicensed_unaccented_padas,
+  )
+
+  # `वि᳓ | स्य` (2sg loṭ of √षो, AVP `वि ष्य`) is a valid tiṅanta, whereas standalone `स्य` is flagged.
+  assert find_tinanta_sutra_on_non_tinanta([
+    "- वि᳓ (*RV*-952)",
+    "- स्य (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *GR* ष्य)",
+  ]) == []
+  assert len(find_tinanta_sutra_on_non_tinanta([
+    "- त᳓स्य (*RV*-100)",
+    "- स्य (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)",
+  ])) == 1
+  assert find_unlicensed_unaccented_padas(["- इ (अनुदात्तम्, पा॰ ८.१.१८)"]) == []
+  assert find_unsplit_upasarga_tinantas(
+    ["- आव᳓थुः (आमन्त्रितं पूर्वमविद्यमानवत् पा॰ ८.१.७२, *RV*-1)"],
+    forbid_compound_upasarga_tinanta=True,
+  ) == []

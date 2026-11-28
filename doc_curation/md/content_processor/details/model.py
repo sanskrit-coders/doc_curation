@@ -18,7 +18,7 @@ class Detail(object):
     else:
       title = self.title
     if attributes_str is None:
-      if self.title in ["विश्वास-प्रस्तुतिः", "मूलम् (वचनम्)"]:
+      if self.title == "मूलम् (वचनम्)" or self.title.startswith("विश्वास-प्रस्तुतिः"):
         attributes_str = "open"
       else:
         attributes_str = ""

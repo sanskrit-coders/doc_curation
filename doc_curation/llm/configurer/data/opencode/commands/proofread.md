@@ -1,7 +1,7 @@
 ---
 description: Proofreads and edits Markdown — cleanup, page markers, footnotes, doubtful readings. No hyphenation.
 ---
-Load the proofreader-hyphenator skill and apply its cleanup, doubtful-readings and final-formatting sections to the given Markdown:
+Load the proofreader-hyphenator skill and apply its proofreading-state/metadata, cleanup, doubtful-readings and final-formatting sections to the given Markdown:
 
 $ARGUMENTS
 

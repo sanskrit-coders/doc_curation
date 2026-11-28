@@ -10,6 +10,7 @@ rewrites ``sarva-prastutiH/`` with inline ``विश्वास-प्रस�
 
 from __future__ import annotations
 
+import argparse
 import glob
 import os
 from dataclasses import dataclass
@@ -17,7 +18,11 @@ from pathlib import Path
 
 import regex
 from curation_utils import file_helper
-from doc_curation.md.content_processor.commentary.helper import wrap_commentaries_in_details
+from doc_curation.md.content_processor.commentary.helper import (
+  add_verse_ids_to_prastuti,
+  upsert_detail_before_anchor,
+  wrap_commentaries_in_details,
+)
 from doc_curation.md.content_processor.commentary.lemma_aligner import (
   CommentaryAlignment,
   VerseSpec,
@@ -27,9 +32,12 @@ from doc_curation.md.content_processor.commentary.lemma_aligner import (
   parse_footnotes_markdown,
   strip_frontmatter,
 )
+from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.footnote import helper as footnote_helper
 from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.md.content_processor.include import transformer as include_transformer
 from doc_curation.md.file import MdFile
+from doc_curation.scraping.misc_sites import indike
 from indic_transliteration import sanscript
 
 
@@ -78,7 +86,7 @@ def _index_vp_by_basename() -> dict[str, str]:
 
 
 def _extract_inline_block_for_verse(sp_body: str, index: int, tag_title: str) -> str:
-  pat = regex.compile(rf"<details[^>]*><summary>{regex.escape(tag_title)}</summary>\s*([\s\S]*?)\s*</details>")
+  pat = regex.compile(rf"<details[^>]*><summary>{regex.escape(tag_title)}(?:\s*-\s*[^<]*)?</summary>\s*([\s\S]*?)\s*</details>")
   matches = pat.findall(sp_body)
   return matches[index].strip() if index < len(matches) else ""
 
@@ -275,6 +283,7 @@ def migrate(dry_run: bool = False) -> tuple[int, int]:
       exclude=("विश्वास-प्रस्तुतिः",),
       avatarika_block_name="सर्वा अवतारिकाः",
     )
+    wrapped_host_body = add_verse_ids_to_prastuti(wrapped_host_body)
     host_text = f"{unit.frontmatter.rstrip()}\n\n{wrapped_host_body.lstrip()}"
     host_path = os.path.join(SARVA_PRASTUTI_DIR, unit.rel_path)
     if not dry_run:
@@ -282,28 +291,223 @@ def migrate(dry_run: bool = False) -> tuple[int, int]:
     host_count += 1
 
   if not dry_run:
-    include_transformer.surgical_prefill_includes(
-      dir_path=SARVA_PRASTUTI_DIR,
-      hugo_base_dir=HUGO_BASE,
-      dry_run=False,
-    )
-    report = include_seeker.audit_includes(
-      dir_paths=[SARVA_PRASTUTI_DIR, TIKAH_STATIC_DIR],
-      hugo_base_dir=HUGO_BASE,
-      url_prefix=f"/{SITE_NAME}/",
-      strict=True,
-      check_tags=True,
-    )
-    if report.broken_includes or report.unbalanced_files:
-      raise RuntimeError(
-        f"Audit failed: broken={len(report.broken_includes)} ({report.broken_includes[:3]}), "
-        f"unbalanced={len(report.unbalanced_files)} ({report.unbalanced_files[:3]})"
-      )
-    print(f"Audit clean across {report.scanned_files} files.")
+    _prefill_and_audit()
 
   return static_count, host_count
 
 
+def _prefill_and_audit() -> None:
+  """Refresh prefilled ``js_include`` snapshots in ``sarva-prastutiH`` and audit links/tags."""
+  include_transformer.surgical_prefill_includes(
+    dir_path=SARVA_PRASTUTI_DIR,
+    hugo_base_dir=HUGO_BASE,
+    dry_run=False,
+  )
+  report = include_seeker.audit_includes(
+    dir_paths=[SARVA_PRASTUTI_DIR, TIKAH_STATIC_DIR],
+    hugo_base_dir=HUGO_BASE,
+    url_prefix=f"/{SITE_NAME}/",
+    strict=True,
+    check_tags=True,
+  )
+  if report.broken_includes or report.unbalanced_files:
+    raise RuntimeError(
+      f"Audit failed: broken={len(report.broken_includes)} ({report.broken_includes[:3]}), "
+      f"unbalanced={len(report.unbalanced_files)} ({report.unbalanced_files[:3]})"
+    )
+  print(f"Yājñavalkya audit clean across {report.scanned_files} files.")
+
+
+INDIKE_DOC_PATH = "in.niti.dharma.yajnavalkya~en-mt"
+format_indike_en_block = indike.format_indike_en_block
+
+
+def parse_indike_yajnavalkya_en_passages(md_text: str) -> dict[str, list[str]]:
+  """Parse English ``### [id](...)`` passages from one indike.org Yājñavalkya page."""
+  return indike.parse_indike_md_passages(md_text, is_english=True)
+
+
+def fetch_and_cache_indike_yajnavalkya(
+  *,
+  cache_dir: str = os.path.join(indike.DEFAULT_CACHE_DIR, "yajnavalkya"),
+  delay_s: float = 0.12,
+  force: bool = False,
+) -> dict[str, list[str]]:
+  """Fetch/cache all ``~en-mt`` passages for Yājñavalkya Smṛti and return verse -> lines."""
+  sub_dir = os.path.join(cache_dir, "en_sub")
+  cached_subs = sorted(glob.glob(os.path.join(sub_dir, "*.md")))
+  if not force and len(cached_subs) >= 12:
+    passages: dict[str, list[str]] = {}
+    for fp in cached_subs:
+      passages.update(indike.parse_indike_md_passages(Path(fp).read_text(), is_english=True))
+    return passages
+  return indike.fetch_doc_passages(
+    INDIKE_DOC_PATH,
+    cache_dir=cache_dir,
+    is_english=True,
+    delay_s=delay_s,
+    force=force,
+  )
+
+
+def resolve_yajnavalkya_gemini_for_mula(mula_body: str, passages: dict[str, list[str]]) -> str:
+  """Map one local Yājñavalkya ``मूलम्`` verse to its formatted Gemini 3.8 Flash translation."""
+  nums = regex.findall(r"॥\s*([०-९][०-९\.:]*[०-९:?]*)\s*॥", mula_body)
+  if not nums:
+    return ""
+  vid = sanscript.transliterate(nums[-1].strip(), sanscript.DEVANAGARI, sanscript.IAST)
+  if vid == "1.309.1":
+    lines = passages.get("1.308a", [])
+  elif vid == "3.283:":
+    p284 = passages.get("3.284", [])
+    assert len(p284) >= 2 and "When a Brahmin dies" in p284[1], f"Unexpected 3.284 structure: {p284}"
+    lines = [p284[1]]
+  elif vid == "3.284":
+    p284 = passages.get("3.284", [])
+    assert len(p284) >= 2 and "The fault of a false accuser" in p284[0], f"Unexpected 3.284 structure: {p284}"
+    lines = [p284[0]]
+  else:
+    lines = passages.get(vid, [])
+  return format_indike_en_block(lines) if lines else ""
+
+
+def insert_gemini_into_yajnavalkya_static(
+  *,
+  summary_title: str = indike.GEMINI_SUMMARY_TITLE,
+  force_fetch: bool = False,
+  dry_run: bool = False,
+) -> dict[str, int]:
+  """Insert or idempotently update ``<details><summary>Gemini 3.8 Flash</summary>`` above ``मूलम्`` in ``sarvASh_TIkAH/``."""
+  passages = fetch_and_cache_indike_yajnavalkya(force=force_fetch)
+  stats = {"updated_files": 0, "already_current": 0, "missing": 0, "total_files": 0}
+
+  for p in sorted(Path(TIKAH_STATIC_DIR).rglob("*.md")):
+    if p.name == "_index.md":
+      continue
+    stats["total_files"] += 1
+    orig = p.read_text()
+    blocks = details_common.parse_top_level_details(orig)
+    mula_body = next((b for _, _, t, b in blocks if t.strip() == "मूलम्"), "")
+    en_txt = resolve_yajnavalkya_gemini_for_mula(mula_body, passages)
+    if not en_txt:
+      stats["missing"] += 1
+      continue
+
+    rebuilt = upsert_detail_before_anchor(orig, summary_title, en_txt, anchor_title="मूलम्")
+    if rebuilt == orig:
+      stats["already_current"] += 1
+    else:
+      if not dry_run:
+        p.write_text(rebuilt)
+      stats["updated_files"] += 1
+
+  if not dry_run:
+    _prefill_and_audit()
+  return stats
+
+
+def _restore_stripped_footnotes_in_block(block_body: str) -> str:
+  """Restore ``[id]`` + ``[id]: ...`` inside a single block to ``[^id]`` + ``define_footnotes_near_use``."""
+  def_re = regex.compile(r"(?m)^\[([^\^\n\]]+)\]:")
+  def_ids = list(dict.fromkeys(m.group(1).strip() for m in def_re.finditer(block_body)))
+  if not def_ids:
+    return block_body
+  updated = def_re.sub(r"[^\1]:", block_body)
+  for fid in def_ids:
+    # Avoid touching nested HTML superscripts like <sup>[५]</sup> or markdown links [id](url).
+    ref_pat = regex.compile(rf"(?<!<sup[^>]*>)\[{regex.escape(fid)}\](?!\(|:)")
+    updated = ref_pat.sub(f"[^{fid}]", updated)
+  return footnote_helper.define_footnotes_near_use(updated, preserve_ids=True).strip()
+
+
+def update_existing_prastuti_and_footnotes(*, dry_run: bool = False) -> dict[str, int]:
+  """Post-cleanup updater for ``yAJNavalkyaH/``: restore near-use footnotes and suffix ``विश्वास-प्रस्तुतिः`` headers."""
+  stats = {"static_fn_files": 0, "host_fn_files": 0, "host_vp_files": 0}
+
+  # 1. Restore standard [^id] + define_footnotes_near_use inside static/sarvASh_TIkAH leaf blocks
+  for p in sorted(Path(TIKAH_STATIC_DIR).rglob("*.md")):
+    if p.name == "_index.md":
+      continue
+    orig = p.read_text()
+    if not regex.search(r"(?m)^\[[^\^\n\]]+\]:", orig):
+      continue
+    fm, _ = strip_frontmatter(orig)
+    blocks = details_common.parse_top_level_details(orig)
+    out_blocks: list[str] = []
+    changed = False
+    for _, _, b_title, b_body in blocks:
+      new_body = _restore_stripped_footnotes_in_block(b_body)
+      if new_body != b_body:
+        changed = True
+      out_blocks.append(f"<details><summary>{b_title}</summary>\n\n{new_body.strip()}\n</details>")
+    if changed:
+      new_txt = (fm.rstrip() + "\n\n" if fm else "") + "\n\n".join(out_blocks) + "\n"
+      if not dry_run:
+        p.write_text(new_txt)
+      stats["static_fn_files"] += 1
+
+  # 2. Restore footnotes in host सर्वा अवतारिकाः blocks and suffix all विश्वास-प्रस्तुतिः titles
+  for p in sorted(Path(SARVA_PRASTUTI_DIR).rglob("*.md")):
+    if p.name == "_index.md":
+      continue
+    orig = p.read_text()
+    updated = orig
+    # Update inner leaf details inside सर्वा अवतारिकाः clusters (not inside js_include)
+    if regex.search(r"(?m)^\[[^\^\n\]]+\]:", orig):
+      spans = details_common.parse_top_level_details(orig, skip_js_includes=True)
+      parts: list[str] = []
+      pos = 0
+      fn_changed = False
+      for s, e, title, body in spans:
+        parts.append(orig[pos:s])
+        blk = orig[s:e]
+        if title.strip() == "सर्वा अवतारिकाः" and regex.search(r"(?m)^\[[^\^\n\]]+\]:", body):
+          inner_blocks = details_common.parse_top_level_details(body)
+          new_inners = []
+          for _, _, sub_t, sub_b in inner_blocks:
+            nb = _restore_stripped_footnotes_in_block(sub_b)
+            new_inners.append(f"<details><summary>{sub_t}</summary>\n\n{nb}\n</details>")
+          blk = "<details><summary>सर्वा अवतारिकाः</summary>\n\n" + "\n\n".join(new_inners) + "\n</details>"
+          fn_changed = True
+        parts.append(blk)
+        pos = e
+      parts.append(orig[pos:])
+      if fn_changed:
+        updated = "".join(parts)
+        stats["host_fn_files"] += 1
+
+    with_ids = add_verse_ids_to_prastuti(updated)
+    if with_ids != updated:
+      updated = with_ids
+      stats["host_vp_files"] += 1
+
+    if updated != orig and not dry_run:
+      p.write_text(updated)
+
+  if not dry_run:
+    _prefill_and_audit()
+  return stats
+
+
 if __name__ == "__main__":
-  s_cnt, h_cnt = migrate(dry_run=False)
-  print(f"Migrated {s_cnt} sarvASh_TIkAH verse files and {h_cnt} sarva-prastutiH prakaraNa files.")
+  parser = argparse.ArgumentParser(description=__doc__)
+  parser.add_argument("--dry-run", action="store_true")
+  parser.add_argument(
+    "--update-existing",
+    action="store_true",
+    help="Update already-migrated sarva-prastutiH & sarvASh_TIkAH (near-use footnotes + VERSE_ID headers).",
+  )
+  parser.add_argument(
+    "--insert-gemini",
+    action="store_true",
+    help="Fetch/cache indike.org Gemini 3.8 Flash translations and insert above मूलम् in sarvASh_TIkAH/.",
+  )
+  parser.add_argument("--force-fetch", action="store_true", help="Re-download indike.org pages.")
+  args = parser.parse_args()
+  if args.insert_gemini:
+    print("Gemini insert:", insert_gemini_into_yajnavalkya_static(force_fetch=args.force_fetch, dry_run=args.dry_run))
+  elif args.update_existing:
+    print("Post-cleanup update:", update_existing_prastuti_and_footnotes(dry_run=args.dry_run))
+  else:
+    s_cnt, h_cnt = migrate(dry_run=args.dry_run)
+    print(f"Migrated {s_cnt} sarvASh_TIkAH verse files and {h_cnt} sarva-prastutiH prakaraNa files.")

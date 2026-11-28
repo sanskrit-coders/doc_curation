@@ -186,9 +186,8 @@ title = "Footnotes"
   assert "Continuation line." in parsed["२"]
 
   inlined = inline_footnotes_for_block(res.per_verse["1.160"][1], parsed)
-  assert "अग्निहीनस्यानं[१] न भुञ्जीत" in inlined
-  assert "[१]: NSP reads agni." in inlined
-  assert "[^" not in inlined
+  assert "अग्निहीनस्यानं[^१] न भुञ्जीत" in inlined
+  assert "[^१]: NSP reads agni." in inlined
 
   tikah = build_sarva_tikah_entry(
     "मन्त्रः ॥ १.१६० ॥",
@@ -312,19 +311,24 @@ title = "०१"
   assert "धर्मसामान्यलक्षणं वदति—" in opening
   assert len(entries) == 2
   assert entries[0]["verse_hint"] == 1
-  assert "कर्म(१)[1]" in entries[0]["body"]
-  assert "[1]: \" 'कर्मत्वात्' क० ।\"" in entries[0]["body"]
-  assert "[^" not in entries[0]["body"]
+  assert "कर्म(१)[^1]" in entries[0]["body"]
+  assert "[^1]: \" 'कर्मत्वात्' क० ।\"" in entries[0]["body"]
   assert entries[1]["verse_hint"] == 2
   assert entries[1]["avatarika"] == "किमब्रुवन्नित्यपेक्षायामाह—"
-  assert "[2]: मिश्रितवर्णानाम्" in entries[1]["body"]
+  assert "[^2]: मिश्रितवर्णानाम्" in entries[1]["body"]
 
+  # Near-use footnote placement inside core body must stay untouched right after its paragraph!
   medh_block = """_इयं लीडिङ्ग् अवतारिका ।_
 
-**मनुम्** अभिगम्य ॥ १.१ ॥
+**मनुम्** अभिगम्य ॥ १.१ ॥[^१]
 
 [^१]:
      Old variant.
+
+द्वितीयः परिच्छेदः ।[^२]
+
+[^२]:
+     Second variant.
 
 _अभिगम्य प्रतिपूज्य किम् अब्रुवन्न् इत्य् अपेक्षायां द्वितीयः श्लोकः ।_[^४]
 """
@@ -332,12 +336,18 @@ _अभिगम्य प्रतिपूज्य किम् अब्र�
     medh_block, extra_footnotes={"४": "J: extra intro note."}
   )
   assert lead == "_इयं लीडिङ्ग् अवतारिका ।_"
-  assert "**मनुम्** अभिगम्य ॥ १.१ ॥" in core
-  assert "[^१]:" in core
+  assert "**मनुम्** अभिगम्य ॥ १.१ ॥[^१]" in core
+  assert core.index("[^१]:") < core.index("द्वितीयः परिच्छेदः")
+  assert "[^२]:" in core and "Second variant." in core
+  assert core.count("[^१]:") == 1 and core.count("[^2]:") == 0
   assert "[^४]" not in core
   assert "_अभिगम्य प्रतिपूज्य" in trail
-  assert "[४]: J: extra intro note." in trail
-  assert "[^" not in trail
+  assert "[^४]: J: extra intro note." in trail
+
+  # Verify no-op split returns body unchanged without moving or duplicating footnotes
+  no_av = "**मनुम्** अभिगम्य ॥ १.१ ॥[^१]\n\n[^१]: Old variant.\n\nद्वितीयः ॥"
+  l0, c0, t0 = split_leading_and_trailing_italic_avatarika(no_av)
+  assert l0 == "" and t0 == "" and c0 == no_av.strip()
 
   # Verify multi-verse bracketed kṣepaka does not split commentary and unbolded variant in मूलम् does not swallow commentary
   from doc_curation.md.content_processor.commentary.lemma_aligner import parse_paired_details_sections
@@ -370,4 +380,30 @@ _अभिगम्य प्रतिपूज्य किम् अब्र�
   g_entries = parse_paired_details_sections(gov_var, commentary_prefix="गोविन्दराजः")
   assert len(g_entries) == 1
   assert "**यद् यद्** इति व्याख्या" in g_entries[0]["body"]
+
+
+def test_indike_yajnavalkya_gemini_parser_and_split_mapping():
+  from doc_curation_projects.smRti.yaajnavalkya.sarva_prastuti import (
+    parse_indike_yajnavalkya_en_passages,
+    resolve_yajnavalkya_gemini_for_mula,
+  )
+
+  sample_md = """### [3.284](https://indike.org/pramana/in.niti.dharma.yajnavalkya~en-mt.3.284)
+
+The fault of a false accuser is twice that of one who speaks the truth; / and uttering a lie, he takes on the fault.
+
+When a Brahmin dies while a beneficial service is being performed \\[for him\\], there is no sin; / nor in the case of cows and bulls.
+
+_First 200 of 335 passages._
+
+## Commentaries (4)
+- foo
+"""
+  parsed = parse_indike_yajnavalkya_en_passages(sample_md)
+  assert len(parsed["3.284"]) == 2
+  en_284 = resolve_yajnavalkya_gemini_for_mula("मिथ्याभिशंसिनो ॥ ३.२८४ ॥", parsed)
+  en_283_1 = resolve_yajnavalkya_gemini_for_mula("क्रियमाणोपकारे ॥ ३.२८३: ॥", parsed)
+  assert en_284 == "The fault of a false accuser is twice that of one who speaks the truth;  \nand uttering a lie, he takes on the fault."
+  assert en_283_1.startswith("When a Brahmin dies") and "[for him]" in en_283_1 and "  \nnor in the case" in en_283_1
+
 

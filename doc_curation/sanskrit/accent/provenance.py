@@ -14,7 +14,7 @@ import os
 import pickle
 import re
 from collections import defaultdict
-from typing import Sequence
+from typing import AbstractSet, Sequence
 
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
@@ -2128,8 +2128,19 @@ def _annotate_clause(
   return clause_out
 
 
-def _prune_bare_corpus_tags_if_solid(prov: str, *, skip_tags: frozenset[str] = frozenset()) -> str:
-  """Remove uncounted bare standalone ``*CORPUS*`` comma-segments when the remaining provenance stays solid."""
+def prune_unverified_bare_corpus_tags(
+  prov: str,
+  *,
+  skip_tags: AbstractSet[str] = frozenset(),
+  require_solid: bool = True,
+  fallback_provenance: str | None = None,
+) -> str:
+  """Remove uncounted bare standalone ``*CORPUS*`` comma-segments from provenance ``prov``.
+
+  When ``require_solid=True`` (default), returns the pruned string only if it remains solid per
+  :func:`is_solid_provenance`. When ``require_solid=False``, returns the pruned string whenever non-empty,
+  or ``fallback_provenance`` (if provided) when pruning would leave ``prov`` empty.
+  """
   bare_seg_re = re.compile(rf"^\*({_CORPUS_TAG_PAT})\*$")
   clauses = _split_top_level_semicolons(prov)
   pruned_clauses: list[str] = []
@@ -2158,12 +2169,23 @@ def _prune_bare_corpus_tags_if_solid(prov: str, *, skip_tags: frozenset[str] = f
       kept.append(s)
     if kept:
       pruned_clauses.append(", ".join(kept))
-    elif cl.strip():
+    elif require_solid and cl.strip():
       pruned_clauses.append(cl.strip())
   cand = "; ".join(pruned_clauses)
-  if cand and is_solid_provenance(cand):
+  if require_solid:
+    if cand and is_solid_provenance(cand):
+      return cand
+    return prov
+  if cand:
     return cand
+  if fallback_provenance is not None:
+    return fallback_provenance
   return prov
+
+
+def _prune_bare_corpus_tags_if_solid(prov: str, *, skip_tags: frozenset[str] = frozenset()) -> str:
+  """Remove uncounted bare standalone ``*CORPUS*`` comma-segments when the remaining provenance stays solid."""
+  return prune_unverified_bare_corpus_tags(prov, skip_tags=skip_tags, require_solid=True)
 
 
 def _strip_forbidden_sources_if_nonempty(prov: str) -> str:
@@ -2220,6 +2242,8 @@ def annotate_padapatha_line_counts(
   counter: VedicCorpusCounter,
   *,
   prune_unverified_standalone_tags: bool = False,
+  prune_require_solid: bool = True,
+  fallback_provenance: str | None = None,
   enrich_major_corpora: bool = True,
   major_corpora: Sequence[str] = MAJOR_AUTO_CORPORA,
   skip_tags: Sequence[str] | frozenset[str] = frozenset(),
@@ -2267,7 +2291,12 @@ def annotate_padapatha_line_counts(
   new_prov = ";".join(new_clauses)
   new_prov = _strip_forbidden_sources_if_nonempty(new_prov)
   if prune_unverified_standalone_tags and unresolved:
-    pruned = _prune_bare_corpus_tags_if_solid(new_prov, skip_tags=skip_set)
+    pruned = prune_unverified_bare_corpus_tags(
+      new_prov,
+      skip_tags=skip_set,
+      require_solid=prune_require_solid,
+      fallback_provenance=fallback_provenance,
+    )
     if pruned != new_prov:
       new_prov = pruned
       surviving_bare = set(re.findall(rf"\*({_CORPUS_TAG_PAT})\*(?!-\d)", new_prov))
@@ -2283,6 +2312,8 @@ def annotate_padapatha_markdown_counts(
   *,
   skip_js_includes: bool = True,
   prune_unverified_standalone_tags: bool = False,
+  prune_require_solid: bool = True,
+  fallback_provenance: str | None = None,
   enrich_major_corpora: bool = True,
   major_corpora: Sequence[str] = MAJOR_AUTO_CORPORA,
   skip_tags: Sequence[str] | frozenset[str] = frozenset(),
@@ -2316,6 +2347,8 @@ def annotate_padapatha_markdown_counts(
           core,
           counter,
           prune_unverified_standalone_tags=prune_unverified_standalone_tags,
+          prune_require_solid=prune_require_solid,
+          fallback_provenance=fallback_provenance,
           enrich_major_corpora=enrich_major_corpora,
           major_corpora=major_corpora,
           skip_tags=skip_set,

@@ -56,6 +56,24 @@ def test_mask_and_restore_mulam_blocks():
   assert restored == src
 
 
+def test_mask_and_restore_llm_proofreading_state_blocks():
+  src = (
+    "<details><summary>LLM proofreading state</summary>\n\n"
+    "- Status: in progress (`[[P10]]` done)\n\n"
+    "</details>\n\n"
+    "<details open><summary>LLM proofreading state</summary>\n\n"
+    "- Alternate open block\n\n"
+    "</details>\n\n"
+    "अथ जगत्कारणम्।"
+  )
+  masked, masks = mask_protected_blocks(src)
+  assert "LLM proofreading state" not in masked
+  assert "Alternate open block" not in masked
+  assert "अथ जगत्कारणम्" in masked
+  restored = restore_protected_blocks(masked, masks)
+  assert restored == src
+
+
 def test_canonical_sandhi_skeleton_equivalence():
   pairs = [
     ("इत्येवम्", "इत्य् एवम्"),

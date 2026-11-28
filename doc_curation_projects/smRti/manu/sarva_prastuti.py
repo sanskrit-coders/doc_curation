@@ -30,7 +30,12 @@ from doc_curation.md.content_processor.commentary.lemma_aligner import (
   split_leading_and_trailing_italic_avatarika,
   strip_frontmatter,
 )
+from doc_curation.md.content_processor.commentary.helper import (
+  add_verse_ids_to_prastuti,
+  upsert_detail_before_anchor,
+)
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.footnote import helper as footnote_helper
 from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.md.content_processor.include import transformer as include_transformer
 
@@ -46,13 +51,14 @@ STATIC_REPO = Path("/home/vvasuki/gitland/vishvAsa/kalpAntaram/static")
 HUGO_BASE_DIR = "/home/vvasuki/gitland/vishvAsa"
 
 _JS_INCLUDE_BLOCK_RE = regex.compile(
-  r'<details open><summary>विश्वास-प्रस्तुतिः</summary>(.*?)</details>\s*'
+  r'<details open><summary>विश्वास-प्रस्तुतिः(?:\s*-\s*[^<]*)?</summary>(.*?)</details>\s*'
   r'<div class="js_include[^>]*url="/kalpAntaram/smRtiH/manuH/sarvASh_TIkAH/([^"]+)"',
   flags=regex.DOTALL,
 )
 
 # Author ordering when adding new layers into static/sarvASh_TIkAH/
 _PREFERRED_AFTER = (
+  "Bühler",
   "गङ्गानथ-मूलानुवादः",
   "मानसतरङ्गिणीकृत्",
   "मेधातिथिः",
@@ -62,7 +68,6 @@ _PREFERRED_AFTER = (
   "कुल्लूकः",
   "गोविन्दराजः",
   "भारुचिः",
-  "Bühler",
   "विश्वास-टिप्पनी",
 )
 _AVATARIKA_ORDER = (
@@ -343,6 +348,7 @@ def patch_medhatithi_and_bharuchi_gaps(*, dry_run: bool = False) -> dict[str, in
         defs = {m.group(1).strip() for m in regex.finditer(r"^\[\^([^\]]+)\]:", body, regex.M)}
         norm_defs = {_norm_digits(d) for d in defs}
         additions: list[str] = []
+        added_norm: set[str] = set()
         new_body = body
         for r in refs:
           if r in defs:
@@ -353,12 +359,16 @@ def patch_medhatithi_and_bharuchi_gaps(*, dry_run: bool = False) -> dict[str, in
             matching_def = next(d for d in defs if _norm_digits(d) == rn)
             new_body = new_body.replace(f"[^{r}]", f"[^{matching_def}]")
             continue
+          if rn in added_norm:
+            continue
           val = ch_raw.get(r) or ch_norm.get(rn)
           if val:
+            added_norm.add(rn)
             additions.append(f"[^{r}]:\n     " + "\n     ".join(val.splitlines()))
             stats["patched_fns"] += 1
         if additions:
-          new_body = new_body.rstrip() + "\n\n\n" + "\n\n\n".join(additions)
+          new_body = new_body.rstrip() + "\n\n" + "\n\n".join(additions)
+          new_body = footnote_helper.define_footnotes_near_use(new_body, preserve_ids=True)
         if new_body != body:
           txt = _replace_leaf_block_body(txt, summary, new_body)
           changed = True
@@ -763,7 +773,7 @@ def write_avatarika_blocks_to_sarva_prastuti(
     pos = 0
     file_changed = False
     for m in regex.finditer(
-      r'<details open><summary>विश्वास-प्रस्तुतिः</summary>.*?</details>\s*'
+      r'<details open><summary>विश्वास-प्रस्तुतिः(?:\s*-\s*[^<]*)?</summary>.*?</details>\s*'
       r'<div class="js_include[^>]*url="/kalpAntaram/smRtiH/manuH/sarvASh_TIkAH/([^"]+)"',
       orig,
       flags=regex.DOTALL,
@@ -933,6 +943,81 @@ def preserve_and_cleanup_manu(*, dry_run: bool = False) -> dict[str, int]:
   return stats
 
 
+def add_verse_ids_to_manu_prastuti(*, dry_run: bool = False) -> dict[str, int]:
+  """Suffix every ``विश्वास-प्रस्तुतिः`` block summary under ``manuH/sarva-prastutiH`` with ``- VERSE_ID incipit``."""
+  stats = {"files_updated": 0}
+  for p in sorted(MANU_SP_DIR.rglob("*.md")):
+    if p.name == "_index.md":
+      continue
+    orig = p.read_text()
+    updated = add_verse_ids_to_prastuti(orig)
+    if updated != orig:
+      if not dry_run:
+        p.write_text(updated)
+      stats["files_updated"] += 1
+  return stats
+
+
+def _prefill_and_audit_manu() -> dict:
+  """Refresh all prefilled ``manuH/sarvASh_TIkAH`` includes across ``kalpAntaram`` and audit."""
+  pf_sp = include_transformer.surgical_prefill_includes(dir_path=str(MANU_SP_DIR), hugo_base_dir=HUGO_BASE_DIR)
+  pf_art = include_transformer.surgical_prefill_includes(
+    dir_path=str(MANU_CONTENT_DIR / "articles"),
+    hugo_base_dir=HUGO_BASE_DIR,
+  )
+  pf_danda = include_transformer.surgical_prefill_includes(
+    dir_path=str(DANDA_PATH.parent),
+    file_name_filter=lambda p: str(p).endswith("daNDaH.md"),
+    hugo_base_dir=HUGO_BASE_DIR,
+  )
+  audit = include_seeker.audit_includes(
+    [str(MANU_CONTENT_DIR), str(DANDA_PATH.parent), str(MANU_STATIC_DIR)],
+    hugo_base_dir=HUGO_BASE_DIR,
+    url_prefix="/kalpAntaram/",
+    strict=True,
+    check_tags=True,
+  )
+  if audit.broken_includes or audit.unbalanced_files:
+    raise RuntimeError(
+      f"Audit failed: broken={len(audit.broken_includes)} ({audit.broken_includes[:3]}), "
+      f"unbalanced={len(audit.unbalanced_files)} ({audit.unbalanced_files[:3]})"
+    )
+  return {"manu_sp": pf_sp, "articles": pf_art, "danda": pf_danda, "audited_files": audit.scanned_files}
+
+
+def place_buhler_above_jha(*, dry_run: bool = False) -> dict[str, int]:
+  """Place ``<details><summary>Bühler</summary>`` above Gangānāth Jhā (and commentators) in all ``sarvASh_TIkAH/`` files."""
+  stats = {"updated_files": 0, "already_ordered": 0, "missing_buhler": 0, "total_files": 0}
+  for p in sorted(MANU_STATIC_DIR.rglob("*.md")):
+    if p.name == "_index.md":
+      continue
+    stats["total_files"] += 1
+    orig = p.read_text()
+    blocks = details_common.parse_top_level_details(orig)
+    buhler_body = next((b for _, _, t, b in blocks if t.strip() == "Bühler"), None)
+    if buhler_body is None or not buhler_body.strip():
+      stats["missing_buhler"] += 1
+      continue
+    rebuilt = upsert_detail_before_anchor(
+      orig,
+      "Bühler",
+      buhler_body,
+      anchor_title="गङ्गानथ-मूलानुवादः",
+      fallback_position="start",
+    )
+    if rebuilt == orig:
+      stats["already_ordered"] += 1
+    else:
+      if not dry_run:
+        p.write_text(rebuilt)
+      stats["updated_files"] += 1
+
+  if not dry_run:
+    pf_info = _prefill_and_audit_manu()
+    print("Prefill & audit:", pf_info)
+  return stats
+
+
 def run_migration(*, dry_run: bool = False, cleanup_obsolete: bool = True) -> dict:
   """Execute all manuH interleaving + avatārikā steps, prefill/audit, and obsolete cleanup."""
   rep = repair_sarva_prastuti_and_external(dry_run=dry_run)
@@ -956,12 +1041,12 @@ def run_migration(*, dry_run: bool = False, cleanup_obsolete: bool = True) -> di
   av_write = write_avatarika_blocks_to_sarva_prastuti(avatarikas, dry_run=dry_run)
   print("Phase D2 (write सर्वा अवतारिकाः):", av_write)
 
+  vp_ids = add_verse_ids_to_manu_prastuti(dry_run=dry_run)
+  print("Phase D3 (verse-id prastuti titles):", vp_ids)
+
   if not dry_run:
-    pf1 = include_transformer.surgical_prefill_includes(dir_path=str(MANU_SP_DIR), hugo_base_dir=HUGO_BASE_DIR)
-    pf2 = include_transformer.surgical_prefill_includes(dir_path=str(DANDA_PATH.parent), file_name_filter=lambda p: str(p).endswith("daNDaH.md"), hugo_base_dir=HUGO_BASE_DIR)
-    print("Phase E1 (surgical_prefill):", {"manu_sp": pf1, "danda": pf2})
-    audit = include_seeker.audit_includes([str(MANU_SP_DIR), str(DANDA_PATH.parent)], hugo_base_dir=HUGO_BASE_DIR)
-    print("Phase E2 (audit_includes):", audit)
+    pf_info = _prefill_and_audit_manu()
+    print("Phase E (prefill & audit):", pf_info)
 
   if cleanup_obsolete:
     yaj_clean = preserve_and_cleanup_yajnavalkya(dry_run=dry_run)
@@ -975,6 +1060,7 @@ def run_migration(*, dry_run: bool = False, cleanup_obsolete: bool = True) -> di
     "kulluka": kull_stats,
     "av_extract": av_extract,
     "av_write": av_write,
+    "vp_ids": vp_ids,
   }
 
 
@@ -982,8 +1068,16 @@ def main() -> None:
   parser = argparse.ArgumentParser(description=__doc__)
   parser.add_argument("--dry-run", action="store_true", help="Inspect actions without modifying files.")
   parser.add_argument("--no-cleanup", action="store_true", help="Skip obsolete folder removal.")
+  parser.add_argument(
+    "--place-buhler-above-jha",
+    action="store_true",
+    help="Reorder Bühler blocks above Gangānāth Jhā across manuH sarvASh_TIkAH/ and refresh host prefills.",
+  )
   args = parser.parse_args()
-  run_migration(dry_run=args.dry_run, cleanup_obsolete=not args.no_cleanup)
+  if args.place_buhler_above_jha:
+    print("Bühler reorder:", place_buhler_above_jha(dry_run=args.dry_run))
+  else:
+    run_migration(dry_run=args.dry_run, cleanup_obsolete=not args.no_cleanup)
 
 
 if __name__ == "__main__":

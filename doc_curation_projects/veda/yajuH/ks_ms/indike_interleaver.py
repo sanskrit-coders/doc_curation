@@ -23,16 +23,18 @@ from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
 from doc_curation.llm.proofreader.translation_aligner import align_cores_to_translation_dp
+from doc_curation.md.content_processor.commentary.helper import upsert_detail_before_anchor
 from doc_curation.md.content_processor.details.common import (
   get_top_level_detail_spans,
   parse_top_level_details,
 )
 from doc_curation.sanskrit.accent.reconciler import bare_devanagari
+from doc_curation.scraping.misc_sites import indike
 from doc_curation_projects.veda.yajuH.ks_ms.reference_index import skeleton_key
 
-DEFAULT_INDIKE_CACHE_DIR = os.path.expanduser("~/.cache/doc_curation/indike_pramana")
-BASE_URL = "https://indike.org/pramana"
-TRANSLATION_SUMMARY = "Gemini 3.8 Flash"
+DEFAULT_INDIKE_CACHE_DIR = indike.DEFAULT_CACHE_DIR
+BASE_URL = indike.BASE_URL
+TRANSLATION_SUMMARY = indike.GEMINI_SUMMARY_TITLE
 
 MS_PRAPATHAKA_COUNTS: dict[int, int] = {1: 11, 2: 13, 3: 16, 4: 14}
 KS_PAGE_IDS: tuple[str, ...] = tuple(str(i) for i in range(1, 41)) + tuple(f"asv.{i}" for i in range(1, 14))
@@ -83,38 +85,28 @@ def fetch_and_cache_indike_corpus(
         cached += 1
         continue
       url = f"{BASE_URL}/in.veda.samhita.krsnayajur*{slug}{suffix}.{pid}?format=md"
-      ok = False
-      for attempt in range(3):
-        try:
-          resp = sess.get(url, timeout=30)
-          if resp.status_code == 200 and len(resp.text) > 150:
-            with open(fp, "w", encoding="utf-8") as fh:
-              fh.write(resp.text)
-            fetched += 1
-            ok = True
-            break
-          if resp.status_code in (429, 500, 502, 503, 504):
-            time.sleep(1.5 * (attempt + 1))
-            continue
-          break
-        except requests.RequestException:
-          time.sleep(1.5 * (attempt + 1))
-      if not ok:
+      try:
+        resp = indike.fetch_with_retries(
+          url,
+          session=sess,
+          max_retries=3,
+          user_agent="Mozilla/5.0 (doc_curation vedic research)",
+        )
+        if len(resp.text) > 150:
+          with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(resp.text)
+          fetched += 1
+        else:
+          failed.append(f"{corpus}/{kind}/{pid}")
+      except requests.RequestException:
         failed.append(f"{corpus}/{kind}/{pid}")
       time.sleep(delay_s)
 
   return {"fetched": fetched, "cached": cached, "failed_count": len(failed), "failed": failed}
 
 
-_PASSAGE_HDR_RE = re.compile(r"^###\s+\[([^\]]+)\]\([^\)]+\)\s*$", re.M)
-
-
-def _clean_indike_en_line(ln: str) -> str:
-  """Clean CommonMark escapes in an indike.org English translation line."""
-  s = ln.rstrip()
-  # Unescape CommonMark bracket/asterisk escapes (`\[I cut\]` -> `[I cut]`, `\*` -> `*`)
-  s = s.replace(r"\[", "[").replace(r"\]", "]").replace(r"\*", "*")
-  return s.strip()
+_clean_indike_en_line = indike.clean_indike_en_line
+parse_indike_md_passages = indike.parse_indike_md_passages
 
 
 def _iast_to_deva_clean(iast_line: str) -> str:
@@ -139,33 +131,6 @@ def _iast_to_deva_clean(iast_line: str) -> str:
   s_clean = re.sub(r"[|/\\]+", " ", s_clean)
   s_clean = re.sub(r"\s+", " ", s_clean).strip()
   return sanscript.transliterate(s_clean, sanscript.IAST, sanscript.DEVANAGARI)
-
-
-def parse_indike_md_passages(md_text: str, *, is_english: bool) -> dict[str, list[str]]:
-  """Parse ``### [passage_id](...)`` blocks from one indike.org ``?format=md`` page."""
-  matches = list(_PASSAGE_HDR_RE.finditer(md_text))
-  out: dict[str, list[str]] = {}
-  for idx, m in enumerate(matches):
-    pid = m.group(1).strip()
-    start = m.end()
-    end = matches[idx + 1].start() if idx + 1 < len(matches) else len(md_text)
-    chunk = md_text[start:end]
-    # Drop trailing footer `---\nSource: ...`
-    chunk = re.split(r"\n---\s*\n", chunk, maxsplit=1)[0]
-    lines: list[str] = []
-    for raw_ln in chunk.splitlines():
-      s = raw_ln.strip()
-      if not s:
-        continue
-      # Skip Keith blockquote excerpts (`> ...`) that indike.org appends under Sanskrit passages!
-      if s.startswith(">"):
-        continue
-      if is_english:
-        lines.append(_clean_indike_en_line(s))
-      else:
-        lines.append(s)
-    out[pid] = lines
-  return out
 
 
 def load_indike_passages(
@@ -626,12 +591,14 @@ def resolve_indike_passages_for_ms_file(
   k, p, a = int(parts[0]), int(parts[1]), int(os.path.splitext(parts[2])[0])
   base_id = f"{k}.{p}.{a}"
   # Handle the 4 known MS structural differences cleanly:
-  # 1. MS `2/01/02.md` merged TITUS duplicate `## 2 -> ## 3 (2 lines) -> ## 2 (10 lines)`; `2/01/03.md` is `2.1.3\_2`!
-  if base_id == "2.1.2" and "2.1.2\\_2" in ms_passages:
-    ids = [x for x in ("2.1.2", "2.1.3", "2.1.2\\_2") if x in ms_passages]
+  # 1. MS `2/01/02.md` merged TITUS duplicate `## 2 -> ## 3 (2 lines) -> ## 2 (10 lines)`; `2/01/03.md` is `2.1.3_2`!
+  dup2 = next((k for k in ("2.1.2_2", "2.1.2\\_2") if k in ms_passages), None)
+  if base_id == "2.1.2" and dup2 is not None:
+    ids = [x for x in ("2.1.2", "2.1.3", dup2) if x in ms_passages]
     return [ms_passages[x] for x in ids]
-  if base_id == "2.1.3" and "2.1.3\\_2" in ms_passages:
-    return [ms_passages["2.1.3\\_2"]]
+  dup3 = next((k for k in ("2.1.3_2", "2.1.3\\_2") if k in ms_passages), None)
+  if base_id == "2.1.3" and dup3 is not None:
+    return [ms_passages[dup3]]
   # 2. Sub-numbered anuvākas (`3.10.1.1..3`, `4.11.2.1..3`)
   if base_id not in ms_passages:
     sub_ids = sorted(
@@ -749,12 +716,6 @@ def interleave_indike_corpus(
   }
 
 
-_GEMINI_BLOCK_RE = re.compile(
-  r"<details>\s*<summary>\s*" + re.escape(TRANSLATION_SUMMARY) + r"\s*</summary>.*?</details>\s*",
-  re.S,
-)
-
-
 def insert_gemini_into_sarva_markdown(
   md_text: str,
   en_per_block: Sequence[str],
@@ -779,20 +740,20 @@ def insert_gemini_into_sarva_markdown(
   # Edit right-to-left so earlier offsets stay valid
   for (a, b), en_txt in reversed(list(zip(tika_spans, en_per_block))):
     seg = out[a:b]
-    # Remove any prior Gemini block inside this `सर्वाष् टीकाः` for idempotence
-    seg_clean = _GEMINI_BLOCK_RE.sub("", seg)
-    en_s = en_txt.strip()
-    if en_s:
-      gem_blk = f"<details><summary>{summary_title}</summary>\n\n{en_s}\n</details>\n\n"
-      m_mula = re.search(r"<details>\s*<summary>\s*मूलम्\s*</summary>", seg_clean)
-      if m_mula:
-        seg_new = seg_clean[: m_mula.start()] + gem_blk + seg_clean[m_mula.start() :]
-      else:
-        # Insert right after `<details><summary>सर्वाष् टीकाः</summary>\n\n`
-        m_hdr = re.match(r"(<details[^>]*>\s*<summary>[^<]*</summary>\s*)", seg_clean)
-        seg_new = (seg_clean[: m_hdr.end()] + "\n" + gem_blk + seg_clean[m_hdr.end() :]) if m_hdr else seg_clean
-    else:
-      seg_new = seg_clean
+    m_hdr = re.match(r"(<details[^>]*>\s*<summary>[^<]*</summary>\s*)", seg)
+    m_close = seg.rfind("</details>")
+    if not m_hdr or m_close <= m_hdr.end():
+      continue
+    inner = seg[m_hdr.end():m_close]
+    new_inner = upsert_detail_before_anchor(
+      inner,
+      summary_title,
+      en_txt.strip(),
+      anchor_title="मूलम्",
+      fallback_position="start",
+    ).strip()
+    hdr_s = m_hdr.group(1).rstrip()
+    seg_new = f"{hdr_s}\n\n{new_inner}\n</details>" if new_inner else f"{hdr_s}\n</details>"
     out = out[:a] + seg_new + out[b:]
   return out
 

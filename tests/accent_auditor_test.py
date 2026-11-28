@@ -615,3 +615,426 @@ def test_yad_vai_tad_keeps_8166_in_same_clause():
   )
 
 
+def test_yasyam_tatah_keeps_8166_in_same_clause():
+  ok_md = """<details><summary>मूलम्</summary>
+
+स य᳘स्यां ततो दिश्यापो भवन्ति ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- सः᳓ (*SB-M*-10)
+- य᳓स्याम् (*TS*-10)
+- ततः → **त᳓तः** (*TS*-10)
+- दिशि → **दिशि᳓** (*TS*-10)
+- आपः → **आ᳓पः** (*TS*-10)
+- भवन्ति → **भ᳓वन्ति** (यद्वृत्तान्नित्यम् पा॰ ८.१.६६, *TS*-25)
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(ok_md, path="yasyam_tatah_ok.md", include_validator_issues=False)
+  assert not [
+    f for f in findings
+    if f.category in ("non_arrow_8166_without_yad", "known_false_svara_antipattern")
+  ]
+
+
+def test_yenaa_keeps_8166_in_same_clause():
+  ok_md = """<details><summary>मूलम्</summary>
+
+येना सु᳓पर्णः प᳓श्यति ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- येना᳓ (*AV*-1)
+- सुपर्णः᳓ (*AV*-1)
+- पश्यति → **प᳓श्यति** (यद्वृत्तान्नित्यम् पा॰ ८.१.६६, *AV*-5)
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(ok_md, path="yenaa_ok.md", include_validator_issues=False)
+  assert not [
+    f for f in findings
+    if f.category in ("non_arrow_8166_without_yad", "known_false_svara_antipattern")
+  ]
+
+
+def test_yad_derivatives_and_compounds_keep_8166():
+  ok_md = """<details><summary>मूलम्</summary>
+
+य᳓त्-कामास् ते जुहुमः᳓ । यतमा᳓न् त्व᳓म् वृणीषे᳓ ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- य᳓त्-कामाः (*TS*-1)
+- ते (अनुदात्तम्, पा॰ ८.१.१८)
+- जुहुमः᳓ (यद्वृत्तान्नित्यम् पा॰ ८.१.६६, *TS*-2)
+- यतमा᳓न् (*AV*-1)
+- त्व᳓म् (*AV*-1)
+- वृणीषे᳓ (यद्वृत्तान्नित्यम् पा॰ ८.१.६६, *AV*-2)
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(ok_md, path="yad_derivs.md", include_validator_issues=False)
+  assert not [
+    f for f in findings
+    if f.category in ("non_arrow_8166_without_yad", "known_false_svara_antipattern")
+  ]
+
+
+def test_auditor_sandhi_leak_nonvoc_8119_unhyphenated_dual_and_summary_filter():
+  md = """<details><summary>मूलम् - शौनकम्</summary>
+
+प्रजापतिष्ट्वा बध्नात्।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - शौनकम्)</summary>
+
+- ट्वा (अनुदात्तम्, पा॰ ८.१.१८)
+</details>
+
+<details><summary>मूलम् - पैप्पलादम् (GR)</summary>
+
+प्रजापतिष् ट्वा बध्नात् बृहस्पतिर् णयति।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - पैप्पलादम्)</summary>
+
+- टे (अनुदात्तम्, पा॰ ८.१.१८)
+- णयति (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)
+- बृ᳓हस्प᳓तिः (*TS*-10)
+- तिष्ठासि (अपादादिः आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)
+- स्व᳓प्न (अपादादौ आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)
+- खल् (अपादादिः आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)
+- अग्ने (अपादादौ आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)
+- बृ᳓हस्-प᳓तिः (*TS*-10)
+- छन्दः᳓ (*RV*-5)
+</details>
+"""
+  findings, nb = audit_padapatha_markdown(
+    md,
+    path="shared.md",
+    include_validator_issues=False,
+    summary_include_substring="पैप्पलाद",
+  )
+  assert nb == 1
+  by_cat = {}
+  for f in findings:
+    by_cat.setdefault(f.category, []).append(f.line)
+  # Only पैप्पलाद block audited (शौनकम् ट्वा excluded)
+  assert len(by_cat.get("sandhi_leak_in_padapatha", [])) == 2
+  assert any("टे" in l for l in by_cat["sandhi_leak_in_padapatha"])
+  assert any("णयति" in l for l in by_cat["sandhi_leak_in_padapatha"])
+  assert not any("छन्दः" in l for l in by_cat["sandhi_leak_in_padapatha"])
+  assert len(by_cat.get("non_vocative_8119", [])) == 3
+  assert not any("अग्ने" in l for l in by_cat["non_vocative_8119"])
+  assert len(by_cat.get("unhyphenated_dual_accent_compound", [])) == 1
+  assert "बृ᳓हस्प᳓तिः" in by_cat["unhyphenated_dual_accent_compound"][0]
+
+
+def test_brahmana_appositive_tad_veda_clause_and_accented_cit():
+  md = """<details open><summary>विश्वास-प्रस्तुतिः</summary>
+
+सः᳓ यः᳓ सः᳓ प्रजा᳓पतिर् व्य᳓स्रंसत । त᳓द् य᳓त् त᳓म् आ᳓ह । य᳓त् आधीतयजूं᳓षि इ᳓ति आख्याय᳓न्ते । यः᳓ एव᳓म् वे᳓द पुत्रः᳓ श्रे᳓यान् भवति । त᳓स्माद् आह चि᳓द् असि । स्वा᳓हा न᳓ ।
+</details>
+<details><summary>मूलम्</summary>
+
+स यः स प्रजापतिर्व्यस्रंसत । तद्यत्तमाह । यदाधीतयजूँषीत्याख्यायन्ते । य एवं वेद पुत्रः श्रेयान्भवति । तस्मादाह चिदसि । स्वाहा न ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- सः᳓ (*TS*-10)
+- यः᳓ (*TS*-10)
+- सः᳓ (*TS*-10)
+- प्रजा᳓-पतिः (*TS*-10)
+- वि (*TS*-10)
+- अस्रंसत → **अ᳓स्रंसत** (यद्वृत्तान्नित्यम् पा॰ ८.१.६६)
+- त᳓त् (*TS*-10)
+- य᳓त् (*TS*-10)
+- त᳓म् (*TS*-10)
+- आह → **आ᳓ह** (यद्वृत्तान्नित्यम् पा॰ ८.१.६६)
+- य᳓त् (*TS*-10)
+- आ-धीतयजूं᳓षि (*SB-M*-1)
+- इ᳓ति (*TS*-10)
+- आ (*TS*-10)
+- ख्यायन्ते → **ख्याय᳓न्ते** (यद्वृत्तान्नित्यम् पा॰ ८.१.६६)
+- यः᳓ (*TS*-10)
+- एव᳓म् (*TS*-10)
+- वे᳓द (*TS*-10)
+- पुत्रः᳓ (*TS*-10)
+- श्रे᳓यान् (*TS*-10)
+- भ᳓वति → **भवति** (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)
+- त᳓स्मात् (*TS*-10)
+- आह (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)
+- चि᳓त् (*VS-M*-3)
+- असि (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)
+- स्वा᳓हा (*TS*-875)
+- न᳓ (*RV*-2095)
+</details>
+<details><summary>टीका</summary>
+
+स्वाहा! अहम् अत्र न! [[!!]]
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(md, path="sb_clause.md", include_validator_issues=False)
+  assert not [
+    f for f in findings
+    if f.category in ("known_false_svara_antipattern", "possible_missed_vocative")
+  ]
+
+  md2 = """<details open><summary>विश्वास-प्रस्तुतिः</summary>
+
+या᳓वती मा᳓त्रा ता᳓वतीभिर् दक्षयति । ग्र᳓हे यजुष्-टः᳓ । गौतमस्य पुत्र सम्राट् भगवति ।
+</details>
+<details><summary>मूलम्</summary>
+
+यावती मात्रा तावतीभिर्दक्षयति । ग्रहे यजुष्टः । गौतमस्य पुत्र सम्राट् भगवति ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- या᳓वती (*TS*-10)
+- मा᳓त्रा (*TS*-10)
+- ता᳓वतीभिः (*TS*-10)
+- द᳓क्षयति → **दक्षयति** (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)
+- ग्र᳓हे (*SB-M*-3)
+- यजुष्-टः᳓ (*SB-M*-12)
+- गौतमस्य (सुबामन्त्रिते पराङ्गवत् स्वरे, पा॰ २.१.२, पा॰ ८.१.१९)
+- पुत्र (अपादादिः आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)
+- सम्-राट् (आमन्त्रितस्य च, पा॰ ८.१.१९)
+- भगवति (आमन्त्रितस्य च, पा॰ ८.१.१९)
+- आह (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)
+- सरस्वति → **स᳓रस्वति** (पादादौ आमन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८)
+</details>
+<details><summary>टीका</summary>
+
+हे सरस्वति!
+</details>
+"""
+  findings2, _ = audit_padapatha_markdown(md2, path="sb_clause2.md", include_validator_issues=False)
+  assert not [
+    f for f in findings2
+    if f.category in ("known_false_svara_antipattern", "possible_missed_vocative", "non_vocative_8119", "non_initial_61198_vocative")
+  ]
+
+
+def test_tavat_correlative_and_ek_chat_fem_ante_vocative():
+  bad_md = """<details open><summary>विश्वास-प्रस्तुतिः (1/5 व्यत्यस्त-स्वराः)</summary>
+
+या᳓वान् अग्निः᳓ ता᳓वता [[प्रीणाति|प्रीणा᳓ति]] ।
+</details>
+<details><summary>मूलम्</summary>
+
+यावानग्निस्तावता प्रीणाति ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - 1/5 व्यत्यस्त-स्वराः)</summary>
+
+- या᳓वान् (*TS*-10)
+- अग्निः᳓ (*TS*-10)
+- ता᳓वता (*SB-M*-10)
+- प्रीणाति → **प्रीणा᳓ति** (यद्वृत्तान्नित्यम् पा॰ ८.१.६६, *TS*-2)
+</details>
+"""
+  bad_findings, _ = audit_padapatha_markdown(bad_md, path="tavat_bad.md", include_validator_issues=False)
+  assert any(
+    f.category == "known_false_svara_antipattern" and "प्रीणा᳓ति" in f.line
+    for f in bad_findings
+  )
+
+  ok_md = """<details open><summary>विश्वास-प्रस्तुतिः (1/3 व्यत्यस्त-स्वराः)</summary>
+
+[[अग्ने|अ᳓ग्ने]] रथ-क्रान्ते छ᳓त् ।
+</details>
+<details><summary>मूलम्</summary>
+
+अग्ने रथक्रान्ते छत् ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - 1/3 व्यत्यस्त-स्वराः)</summary>
+
+- अग्ने → **अ᳓ग्ने** (पादादावामन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८)
+- रथ-क्रान्ते (अपादादिः आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)
+- छ᳓त् (भर्त्सननिपातः, *TB*-1)
+</details>
+<details><summary>हरदत्तः</summary>
+
+हे अग्ने रथक्रान्ते !
+</details>
+"""
+  ok_findings, _ = audit_padapatha_markdown(ok_md, path="ek_exempts.md", include_validator_issues=False)
+  assert not [
+    f for f in ok_findings
+    if f.category in ("possible_missed_vocative", "non_vocative_8119", "sandhi_leak_in_padapatha")
+  ]
+
+
+def test_non_vocative_61198_tavaai_infinitive_and_su_compound_exemptions():
+  md = """<details><summary>मूलम्</summary>
+
+पृष्ठानि सप्त भगवः असौ विश्वकर्मः नक्तोषासा एष्टवै सुरेताः मत्स्यहनः अपित्वम् यम्यम् दधति ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- पृ᳓ष्ठानि (पादादिः आमन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८)
+- स᳓प्त (पादादिः आमन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८)
+- भगवः → **भगवः᳓** (आमन्त्रितस्य च, पा॰ ६.१.१९८)
+- स᳓रस्वति (पादादिः आमन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८)
+- अ᳓सौ (पादादिः आमन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८)
+- वि᳓श्वकर्मः (पादादिः आमन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८)
+- न᳓क्तोषा᳓सा (*TS*-6)
+- ए᳓ष्टवै᳓ (*SB-K*-1)
+- सु-रेताः᳓ → **सु-रे᳓ताः** (*TS*-6)
+- मत्स्य᳓-ह᳓नः → **मत्स्य-ह᳓नः** (गतिकारकोपपदात् कृत्, पा॰ ६.२.१३९)
+- अपि-त्वम् → **अपि-त्व᳓म्** (*SB-M*-3)
+- य᳓म्-यम् (*TS*-10)
+- द᳓धति (यद्वृत्तान्नित्यम् पा॰ ८.१.६६, *RV*-4)
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(md, path="nv61198.md", include_validator_issues=False)
+  nv = [f.line for f in findings if f.category == "non_vocative_61198"]
+  assert len(nv) == 3
+  assert any("पृ᳓ष्ठानि" in l for l in nv)
+  assert any("स᳓प्त" in l for l in nv)
+  assert any("भगवः᳓" in l for l in nv)
+  assert not any("स᳓रस्वति" in l for l in nv)
+  assert not any("अ᳓सौ" in l for l in nv)
+  assert not any("वि᳓श्वकर्मः" in l for l in nv)
+  assert not [f for f in findings if f.category == "unhyphenated_dual_accent_compound"]
+  assert not [f for f in findings if f.category == "false_compound_candidate"]
+  assert not [f for f in findings if f.category == "non_arrow_8166_without_yad"]
+
+
+def test_vocative_secondary_notes_feminine_i_and_yatha_te_clause():
+  md = """<details><summary>मूलम्</summary>
+
+रेवतीः समानः भूमि शमि यथा ते तत्र वर्तेरन् ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- रेवतीः → **रेव᳓तीः** (*RV*-4; पादादावामन्त्रिते रे᳓वतीः पा॰ ६.१.१९८)
+- समानः → **समानः᳓** (*TS*-4; भास्करमते वैकल्पिकः पाक्षः पा॰ ८.१.१९)
+- भूमि (आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)
+- शमि᳓ → **श᳓मि** (आमन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८)
+- य᳓था (*TS*-10)
+- ते᳓ (*TS*-10)
+- त᳓त्र (*TS*-10)
+- वर्तेर᳓न् → **व᳓र्तेरन्** (यद्वृत्तान्नित्यम् पा॰ ८.१.६६)
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(md, path="ta_exempts.md", include_validator_issues=False)
+  assert not [
+    f for f in findings
+    if f.category in ("non_vocative_61198", "non_vocative_8119", "known_false_svara_antipattern")
+  ]
+
+
+def test_bhashika_mula_preference_vocative_and_middle_gati_8170():
+  md = """<details open><summary>विश्वास-प्रस्तुतिः</summary>
+
+सो᳓माय प्र᳓ विश्व᳓तः सोम᳓ वृ᳓ष्ण्यम् अ᳓पि सम᳓वद्येयुस् ।
+</details>
+<details><summary>मूलम् - Weber</summary>
+
+सो᳘माय प्र᳘ विश्व᳘तः सोम वृ᳘ष्ण्यम् अ᳘पि सम᳘वद्येयुः ।
+</details>
+<details><summary>मूलम् - विस्वरम्</summary>
+
+सोमाय प्र विश्वतः सोम वृष्ण्यम् अपि समवद्येयुः ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- सो᳓माय (*TS*-10)
+- प्र᳓ (*RV*-100)
+- विश्व᳓तः (*RV*-65)
+- सोम᳓ (*TS*-3/5)
+- वृ᳓ष्ण्यम् (*RV*-12)
+- अ᳓पि (कर्मप्रवचनीयः पा॰ १.४.९६, *AV*-94)
+- सम् (गतिर्गतौ पा॰ ८.१.७०, *TB*-68)
+- अ᳓व (*TS*-497)
+- द्येयुस् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)
+</details>
+<details><summary>सायणः</summary>
+
+हे प्रजापते हे सोम रक्ष ।
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(md, path="sbm_bhashika.md", include_validator_issues=False)
+  vocs = [f.line for f in findings if f.category == "possible_missed_vocative"]
+  assert len(vocs) == 1 and "सोम᳓" in vocs[0]
+  assert not [f for f in findings if f.category == "known_false_svara_antipattern"]
+
+
+def test_denovo_accented_8128_gati_verb_and_noninit_vocative_audits():
+  md = """<details><summary>मूलम् (GR)</summary>
+
+इन्द्रो अपि कृतत् शिरः ।
+परि दध्मसि त्वाम् अग्ने ॥
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- इ᳓न्द्रः (*RV*-564/1345)
+- अ᳓पि (*AV*-94)
+- कृत᳓त् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)
+- शि᳓रः (*AV*-36)
+- प᳓रि (*AV*-297)
+- दध्म᳓सि (*AV*-1/6)
+- त्वा᳓म् (*AV*-69/628)
+- अ᳓ग्ने (*AV*-59)
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(md, path="avp_denovo.md", include_validator_issues=False)
+  by_cat = {f.category: f.line for f in findings}
+  assert "known_false_svara_antipattern" in by_cat and "कृत᳓त्" in by_cat["known_false_svara_antipattern"]
+  assert "gati_plus_accented_verb" in by_cat and "प᳓रि" in by_cat["gati_plus_accented_verb"]
+  assert "non_initial_accented_vocative" in by_cat and "अ᳓ग्ने" in by_cat["non_initial_accented_vocative"]
+
+  ok_md = """<details><summary>सर्वाष् टीकाः</summary>
+
+<details><summary>मूलम् (GR)</summary>
+
+अग्ने परि दध्मसि त्वाम् ।  
+-अग्ने ममार क्षिणीहि ।  
+अति ताम् ऊर्ध्वम् ॥
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- अ᳓ग्ने (*AV*-59)
+- प᳓रि (*AV*-297)
+- दध्मसि (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *AV*-5)
+- त्वा᳓म् (*AV*-69/628)
+- अ᳓ग्ने (*AV*-59)
+- ममा᳓र (तिङः पा॰ ८.१.२८ अप्रवृत्तेः)
+- क्षिणीहि᳓ (तिङः परत्वात् पा॰ ८.१.२८ अप्रवृत्तेः)
+- अ᳓ति (*AV*-103)
+- ता᳓म् (*AV*-149/3165)
+- ऊर्ध्व᳓म् (*AV*-7/48)
+</details>
+</details>
+"""
+  ok_findings, _ = audit_padapatha_markdown(ok_md, path="avp_ok.md", include_validator_issues=False)
+  assert not [
+    f for f in ok_findings
+    if f.category in ("known_false_svara_antipattern", "gati_plus_accented_verb", "non_initial_accented_vocative")
+  ]
+
+  mixed_md = """<details><summary>मूलम् (GR)</summary>
+
+त्वम् इन्द्रासि विश्ववित्  
+इन्द्रेमं स्तोमम् एरयस्व ॥
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- त्व᳓म् (*AV*-336/628)
+- इ᳓न्द्र (*AV*-95)
+- असि (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)
+- विश्व-वि᳓त् (*AV*-1)
+- इ᳓न्द्र (*AV*-95)
+- इम᳓म् (*AV*-100)
+- स्तो᳓मम् (*AV*-10)
+- एरयस्व (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)
+</details>
+"""
+  mixed_findings, _ = audit_padapatha_markdown(mixed_md, path="avp_mixed.md", include_validator_issues=False)
+  voc_hits = [f for f in mixed_findings if f.category == "non_initial_accented_vocative"]
+  assert len(voc_hits) == 1
+
+
+
+
+
+
+
+
+
