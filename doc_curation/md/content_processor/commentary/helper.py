@@ -461,7 +461,7 @@ def add_verse_ids_to_prastuti(
     return content
 
   summary_tag_re = regex.compile(r"(<summary\b[^>]*>)(.*?)(</summary>)", flags=regex.DOTALL)
-  verse_num_re = regex.compile(r"॥\s*([०-९][०-९\.:]*[०-९:?]*)\s*॥")
+  verse_num_re = regex.compile(r"॥\s*([०-९][०-९\.:।]*[०-९:?]*)\s*(?:॥|$)")
   preserve_re = (
     preserve_paren_pattern
     if (preserve_paren_pattern is None or hasattr(preserve_paren_pattern, "findall"))
@@ -500,7 +500,7 @@ def add_verse_ids_to_prastuti(
       else:
         nums = verse_num_re.findall(body)
         if nums:
-          vid = nums[-1].strip()
+          vid = nums[-1].strip().replace("।", ".")
           if vid.endswith(":"):
             vid = vid[:-1] + ".१"
       if vid:

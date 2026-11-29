@@ -1,74 +1,127 @@
+import argparse
 import os
+import shutil
+from pathlib import Path
 
-import doc_curation.md.library
 import regex
 from bs4 import BeautifulSoup
 
-import doc_curation.md.library.arrangement
-from doc_curation.md import library
-from doc_curation.md.content_processor import include as include_helper
-from doc_curation.md.library import metadata_helper
+from doc_curation.md.content_processor.commentary import sutra_aligner
+from doc_curation.md.library import arrangement
 from doc_curation.scraping.html_scraper import souper
 from doc_curation.scraping.wisdom_lib import para_translation
-
-ref_dir = "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/sUtram/vasiShTha-dharma-sUtram/vishvAsa-prastutiH"
-
-
-def fix_filenames():
-  def sub_path_id_maker(x):
-    x = str(x)
-    base_name = os.path.basename(x)
-    if base_name == "_index.md":
-      return None
-    elif "_" in base_name:
-      return arrangement.get_sub_path_id(sub_path=regex.sub(".+/", "", str(x)), basename_id_pattern=r"(\d\du?_\d\d)")
-    else:
-      return "%s_%s" % (os.path.basename(os.path.dirname(x)), base_name.replace(".md", ""))
-  metadata_helper.copy_metadata_and_filename(dest_dir="/home/vvasuki/gitland/vishvAsa/vedAH/static/yajuH/taittirIyam/sUtram/gobhila/gRhyam/oldenberg", ref_dir=ref_dir, sub_path_id_maker=sub_path_id_maker)
+from indic_transliteration import sanscript
 
 
-def fix_includes():
-  md_files = doc_curation.md.library.get_md_files_from_path(dir_path="/home/vvasuki/gitland/vishvAsa/vedAH/content/yajuH/taittirIyam/sUtram/gobhila/gRhyam/sUtra-TIkAH", file_pattern="[0-9][0-9]*.md")
-  md_files = [f for f in md_files if os.path.basename(f.file_path) ]
-  
-  def include_fixer(match):
-    return include_helper.alt_include_adder(match=match, source_dir="vishvAsa-prastutiH", alt_dirs=["haradattaH", "sudarshanaH", "oldenberg"])
-
-  for md_file in md_files:
-    include_helper.transform_include_lines(md_file=md_file, transformer=include_helper.old_include_remover)
-    include_helper.transform_include_lines(md_file=md_file, transformer=include_fixer)
-    md_file.transform(content_transformer=lambda content, m: regex.sub("\n\n+", "\n\n", content), dry_run=False)
+CONTENT_ROOT = Path("/home/vvasuki/gitland/vishvAsa/vedAH_Rk/content")
+SOURCE_FILE = CONTENT_ROOT / "vasiShTha-dharma-sUtram.md"
+TARGET_BASE = CONTENT_ROOT / "sUtram" / "vasiShTha-dharma-sUtram"
+SARVA_PRASTUTI_DIR = TARGET_BASE / "sarva-prastutiH"
+STATIC_BASE = Path("/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/sUtram/vasiShTha-dharma-sUtram")
+BUHLER_DIR = STATIC_BASE / "buhler"
+BUHLER_ATTRIBUTION = (
+  "<details><summary>Bühler - विस्तारः (द्रष्टुं नोद्यम्)</summary>\n\n"
+  "George Bühler, *The Sacred Laws of the Āryas as taught in the Schools of Āpastamba, "
+  "Gautama, Vāsiṣṭha, and Baudhāyana*, Part II: *Vāsiṣṭha and Baudhāyana* "
+  "(Sacred Books of the East, Vol. 14, 1882).\n"
+  "</details>"
+)
 
 
 def english_dest_path_maker(url, base_dir):
   html = souper.get_html(url=url)
-  soup = BeautifulSoup(html, 'html.parser')
+  soup = BeautifulSoup(html, "html.parser")
   title = souper.title_from_element(soup, title_css_selector="h1")
+
   def deromanize(match):
     import roman
     return str(roman.fromRoman(match.group(1)))
+
   title = title.replace("Chapter ", "")
   title = regex.sub("([IVX]+)", deromanize, title)
   subpath = "%02d" % int(title)
   return os.path.join(base_dir, subpath + ".md")
 
 
-def fix_buhler():
-  # Off by 1 in 4 as well. Then:
-  base_dir = "/home/vvasuki/gitland/vishvAsa/vedAH/static/yajuH/taittirIyam/sUtram/gobhila/gRhyam/oldenberg/11"
-  # Merge 11, 12
-  # library.shift_contents(base_dir, start_index=12, new_content_offset=1)
-  arrangement.shift_contents(base_dir, start_index=23, substitute_content_offset=1)
-  os.remove(os.path.join(base_dir, "25.md"))
-  os.remove(os.path.join(base_dir, "26.md"))
-  
+def dump_buhler():
+  para_translation.dump_serially(
+    start_url="https://www.wisdomlib.org/hinduism/book/vasistha-dharmasutra/d/doc116363.html",
+    base_dir=str(BUHLER_DIR),
+    dest_path_maker=english_dest_path_maker,
+  )
+  para_translation.split(base_dir=str(BUHLER_DIR))
 
 
-if __name__ == '__main__':
-  # fix_includes()
-  base_dir = ref_dir.replace("vishvAsa-prastutiH", "buhler")
-  para_translation.dump_serially(start_url="https://www.wisdomlib.org/hinduism/book/vasistha-dharmasutra/d/doc116363.html", base_dir=base_dir, dest_path_maker=english_dest_path_maker)
-  para_translation.split(base_dir=base_dir)
-  # fix_oldenberg()
-  # fix_filenames()
-  pass
+def integrate_buhler(*, dry_run: bool = False, delete_obsolete: bool = False) -> dict:
+  """Split Vasiṣṭha Dharmasūtra into ``sUtram/vasiShTha-dharma-sUtram/sarva-prastutiH/`` with Bühler."""
+  raw_text = SOURCE_FILE.read_text(encoding="utf-8")
+  credits_block, chapters = sutra_aligner.parse_vasistha_chapters(raw_text)
+
+  total_buhler_used = 0
+  rendered_chapters: dict[str, str] = {}
+  for ch_info in chapters:
+    ch = ch_info["chapter"]
+    key = f"{ch:02d}"
+    b_units = sutra_aligner.load_buhler_chapter_units(BUHLER_DIR / key, ch)
+    out_md, steps = sutra_aligner.render_vasistha_chapter(ch_info, b_units)
+    total_buhler_used += len({lbl for s in steps for lbl in s.buhler_labels})
+    rendered_chapters[key] = out_md
+
+  sutram_idx = (
+    '+++\n'
+    'title = "+सूत्रम्"\n'
+    'unicode_script = "devanagari"\n'
+    '+++\n'
+  )
+  vas_idx = (
+    '+++\n'
+    'title = "+वसिष्ठ-धर्मसूत्रम्"\n'
+    'unicode_script = "devanagari"\n'
+    'aliases = ["/vasiShTha-dharma-sUtram/"]\n'
+    '+++\n'
+  )
+  sp_idx_parts = [
+    '+++\n'
+    'title = "+सर्व-प्रस्तुतिः"\n'
+    'unicode_script = "devanagari"\n'
+    '+++'
+  ]
+  if credits_block:
+    sp_idx_parts.append(credits_block)
+  sp_idx_parts.append(BUHLER_ATTRIBUTION)
+  sp_idx = "\n\n".join(sp_idx_parts) + "\n"
+
+  if not dry_run:
+    SARVA_PRASTUTI_DIR.mkdir(parents=True, exist_ok=True)
+    sutram_idx_path = CONTENT_ROOT / "sUtram" / "_index.md"
+    if not sutram_idx_path.exists():
+      sutram_idx_path.write_text(sutram_idx, encoding="utf-8")
+    (TARGET_BASE / "_index.md").write_text(vas_idx, encoding="utf-8")
+    (SARVA_PRASTUTI_DIR / "_index.md").write_text(sp_idx, encoding="utf-8")
+    for key, text in rendered_chapters.items():
+      (SARVA_PRASTUTI_DIR / f"{key}.md").write_text(text, encoding="utf-8")
+    arrangement.fix_index_files(dir_path=str(TARGET_BASE), transliteration_target=sanscript.DEVANAGARI, dry_run=False)
+    # Restore aliases on TARGET_BASE/_index.md if fix_index_files rewrote frontmatter
+    cur_vas_idx = (TARGET_BASE / "_index.md").read_text(encoding="utf-8")
+    if 'aliases = ["/vasiShTha-dharma-sUtram/"]' not in cur_vas_idx:
+      (TARGET_BASE / "_index.md").write_text(vas_idx, encoding="utf-8")
+    if delete_obsolete:
+      if SOURCE_FILE.exists():
+        SOURCE_FILE.unlink()
+      if BUHLER_DIR.exists():
+        shutil.rmtree(BUHLER_DIR)
+      if STATIC_BASE.exists() and not any(STATIC_BASE.iterdir()):
+        STATIC_BASE.rmdir()
+
+  return {
+    "chapters": len(rendered_chapters),
+    "buhler_used": total_buhler_used,
+  }
+
+
+if __name__ == "__main__":
+  parser = argparse.ArgumentParser(description="Integrate Bühler into Vasiṣṭha Dharmasūtra.")
+  parser.add_argument("--dry-run", action="store_true")
+  parser.add_argument("--delete-obsolete", action="store_true")
+  args = parser.parse_args()
+  print(integrate_buhler(dry_run=args.dry_run, delete_obsolete=args.delete_obsolete))

@@ -1307,6 +1307,53 @@ def test_quote_parameter_prefill_surgical_deinclude_and_fixer(tmp_path):
   assert '> <details><summary><h4>सर्वाष् टीकाः …{Loading}…</h4></summary>\n>\n> टीका\n>\n> </details>' in fixed_q
 
 
+def test_surgical_prefill_only_if_empty_preserves_custom_and_fills_new(tmp_path):
+  import pytest
+
+  static_dir = tmp_path / "notes" / "static" / "sub"
+  static_dir.mkdir(parents=True)
+  (static_dir / "child.md").write_text(
+    '+++\ntitle = "Child"\n+++\nChild body.\n',
+    encoding="utf-8",
+  )
+  (static_dir / "outer.md").write_text(
+    '+++\ntitle = "Outer"\n+++\n<div class="js_include" url="/notes/sub/child.md"></div>\n',
+    encoding="utf-8",
+  )
+  content_dir = tmp_path / "notes" / "content" / "host"
+  content_dir.mkdir(parents=True)
+  host = content_dir / "h.md"
+  orig = (
+    '+++\ntitle = "Host"\n+++\n\n'
+    '<div class="js_include" url="/notes/sub/outer.md">\n'
+    '<details open><summary>विश्वास-प्रस्तुतिः ...{Loading}...</summary>\n\n'
+    'Custom +++(override)+++ <div class="js_include" url="/notes/sub/child.md"></div>\n\n'
+    '</details>\n'
+    '</div>\n\n'
+    '<div class="js_include" includeTitle="true" newlevelforh1="4" title="विश्वास-प्रस्तुतिः" url="/notes/sub/child.md">\n'
+    '</div>\n'
+  )
+  host.write_text(orig, encoding="utf-8")
+
+  with pytest.raises(ValueError):
+    include_helper.surgical_prefill_content(
+      orig, str(host), hugo_base_dir=str(tmp_path), only_if_prefilled=True, only_if_empty=True
+    )
+
+  include_helper.surgical_prefill_includes(
+    dir_path=str(content_dir), hugo_base_dir=str(tmp_path), only_if_empty=True
+  )
+  after = host.read_text(encoding="utf-8")
+  assert "Custom +++(override)+++ <div class=\"js_include\" url=\"/notes/sub/child.md\"></div>" in after
+  assert '<div class="js_include" includeTitle="true" newlevelforh1="4" title="विश्वास-प्रस्तुतिः" url="/notes/sub/child.md">\nChild body.\n</div>' in after
+  # Idempotent on second run
+  again, n2 = include_helper.surgical_prefill_content(
+    after, str(host), hugo_base_dir=str(tmp_path), only_if_empty=True
+  )
+  assert n2 == 0 and again == after
+
+
+
 
 
 

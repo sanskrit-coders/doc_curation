@@ -222,6 +222,9 @@ def test_add_verse_ids_to_prastuti_and_nested_include_safety():
     "+++(अस्य विस्तारो [ऽत्र](https://example.org/x))+++  \n"
     "क्रियमाणोपकारे तु  \n"
     "भेषजाग्नि-क्रियासु च  ॥ ३.२८३: ॥\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "वेदो धर्ममूलम् ॥ १।१ \n"
     "</details>\n"
   )
   out = add_verse_ids_to_prastuti(src)
@@ -230,6 +233,8 @@ def test_add_verse_ids_to_prastuti_and_nested_include_safety():
   assert "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nअन्तर्भूतं वाक्यम्" in out
   # nested +++([link](url))+++ annotation stripped cleanly & trailing ':' normalized to '.१'
   assert "<details open><summary>विश्वास-प्रस्तुतिः - ३.२८३.१ क्रियमाणोपकारे</summary>" in out
+  # danda-separated sūtra marker without closing ॥ normalized cleanly
+  assert "<details open><summary>विश्वास-प्रस्तुतिः - १.१ वेदो धर्ममूलम्</summary>" in out
   # idempotent
   assert add_verse_ids_to_prastuti(out) == out
 
