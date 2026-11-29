@@ -123,7 +123,7 @@ def preclean_chapter_raw(text: str, filename: str) -> str:
     # Fix spurious [^...]: lacuna corruption from earlier conversion
     text = regex.sub(r"\[\^(\.+)\]:", r"\1:", text)
     text = regex.sub(r"\[\^\.(\d+)\]:", r"[^\1]:", text)
-    if filename == "22_vaishikaH.md":
+    if filename in ("22_sAmAnyAbhinayaH.md", "22_vaishikaH.md"):
         text = text.replace("[^59]:", "59:")
 
     # Convert <!-- APPARATUS / COMMENTARY !--> blocks into explicit details

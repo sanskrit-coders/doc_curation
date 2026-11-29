@@ -68,6 +68,9 @@ def test_preclean_chapter_raw():
     cleaned_01 = nsp.preclean_chapter_raw(raw_01_unwrapped, "01_nATyotpattiH.md")
     assert "<details><summary>Abh</summary>\n\nकेवलटीकापाठः।\n</details>" in cleaned_01
 
+    assert nsp.preclean_chapter_raw("[^59]: पाठः", "22_sAmAnyAbhinayaH.md") == "59: पाठः"
+    assert nsp.preclean_chapter_raw("[^59]: पाठः", "22_vaishikaH.md") == "59: पाठः"
+
 
 def test_strip_fn_with_map_preserves_leading_and_double_danda():
     raw = "[^p001_m_1]ब्रह्मणा यदभिहितं तच्छृणुध्वम् ।।"
