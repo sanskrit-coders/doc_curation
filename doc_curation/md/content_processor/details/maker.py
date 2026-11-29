@@ -8,8 +8,10 @@ from doc_curation.md.content_processor import get_quasi_section_int_map
 from doc_curation.md.content_processor.details.common import (
   _normalize_spaces,
   _remap_source_matches,
+  count_details_tags,
   get_top_level_detail_spans,
   parse_top_level_details,
+  transform_outside_spans,
 )
 from doc_curation.md.content_processor.details.model import Detail
 from doc_curation.md.content_processor.details.transformer import merge_successive
@@ -108,16 +110,133 @@ def interleave_from_file(md_files, source_file, dest_pattern=r"[^\d०-९೦-�
   if len(missing_dest_indices) > 0:
     logging.warning(f"Could not get indices in source: {missing_dest_indices}")
 
-def pattern_to_details(content, title="टीका", pattern=patterns.TAMIL_BLOCK, content_group=1, title_suffix_group=None, attributes_str=None):
+_FRONTMATTER_RE = regex.compile(r"\A(?:\+\+\+.*?\n\+\+\+|---.*?\n---)(?:\r?\n)*", flags=regex.DOTALL)
+
+
+def _split_frontmatter(content):
+  match = _FRONTMATTER_RE.match(content or "")
+  if match is None:
+    return "", content or ""
+  return match.group(0), (content or "")[match.end():]
+
+
+def pattern_to_details(
+  content,
+  title="टीका",
+  pattern=patterns.TAMIL_BLOCK,
+  content_group=1,
+  title_suffix_group=None,
+  attributes_str=None,
+  skip_existing_details=True,
+  skip_js_includes=True,
+  merge_adjacent=True,
+):
   def _detail_maker(match):
     local_title = title
     if title_suffix_group is not None:
       local_title = f"{title} - {match.group(title_suffix_group)}"
     detail = Detail(title=local_title, content=match.group(content_group).strip())
     return detail.to_md_html(attributes_str=attributes_str) + "\n\n"
-  content = regex.sub(pattern, _detail_maker, content)
-  content = merge_successive(content)
-  return content
+
+  fm, body = _split_frontmatter(content)
+  body = transform_outside_spans(
+    body,
+    lambda gap: regex.sub(pattern, _detail_maker, gap),
+    skip_details=skip_existing_details,
+    skip_js_includes=skip_js_includes,
+  )
+  out = fm + body
+  if merge_adjacent:
+    out = merge_successive(out)
+  return out
+
+
+def paragraphs_to_details(
+  content,
+  paragraph_predicate,
+  title="तमिऴ्",
+  heading_predicate=None,
+  include_preceding_heading=True,
+  exclude_blockquotes=True,
+  skip_existing_details=True,
+  skip_js_includes=True,
+  merge_adjacent=False,
+  attributes_str=None,
+):
+  """Wrap non-quoted bare paragraphs matching ``paragraph_predicate`` into ``<details>`` blocks.
+
+  Operates strictly outside existing ``<details>`` and ``<div class="js_include">`` spans
+  using :func:`transform_outside_spans`. Contiguous matching paragraphs within a gap
+  (including an immediately preceding heading matching ``heading_predicate`` or
+  ``paragraph_predicate`` when ``include_preceding_heading=True``) are grouped into a
+  single :class:`Detail` block. Blockquotes starting with ``>`` are never wrapped when
+  ``exclude_blockquotes=True``.
+  """
+  fm, body = _split_frontmatter(content)
+  h_pred = heading_predicate if heading_predicate is not None else paragraph_predicate
+
+  def _wrap_gap(gap: str) -> str:
+    if not gap.strip():
+      return gap
+    lead_ws = gap[:len(gap) - len(gap.lstrip("\r\n"))]
+    trail_ws = gap[len(gap.rstrip("\r\n")):]
+    core = gap[len(lead_ws):len(gap) - len(trail_ws)] if trail_ws else gap[len(lead_ws):]
+    if not core:
+      return gap
+
+    chunks = regex.split(r"(\n{2,})", core)
+    paras = [chunks[i] for i in range(0, len(chunks), 2)]
+    seps = [chunks[i] for i in range(1, len(chunks), 2)]
+
+    is_heading = [bool(regex.match(r"^\s*#+\s+", p)) for p in paras]
+    is_quote = [exclude_blockquotes and p.lstrip().startswith(">") for p in paras]
+    matches = [False] * len(paras)
+    for idx, p in enumerate(paras):
+      if is_quote[idx] or is_heading[idx]:
+        continue
+      matches[idx] = bool(paragraph_predicate(p))
+
+    if include_preceding_heading:
+      for idx in range(len(paras) - 2, -1, -1):
+        if is_heading[idx] and not is_quote[idx] and matches[idx + 1] and h_pred(paras[idx]):
+          matches[idx] = True
+
+    if not any(matches):
+      return gap
+
+    out_chunks = []
+    idx = 0
+    while idx < len(paras):
+      if not matches[idx]:
+        out_chunks.append(paras[idx])
+        if idx < len(seps):
+          out_chunks.append(seps[idx])
+        idx += 1
+        continue
+      run = [paras[idx]]
+      while idx + 1 < len(paras) and matches[idx + 1]:
+        idx += 1
+        run.append(paras[idx])
+      wrapped = Detail(title=title, content="\n\n".join(p.strip() for p in run)).to_md_html(
+        attributes_str=attributes_str
+      )
+      out_chunks.append(wrapped)
+      if idx < len(seps):
+        out_chunks.append(seps[idx])
+      idx += 1
+
+    return f"{lead_ws}{''.join(out_chunks)}{trail_ws}"
+
+  body = transform_outside_spans(
+    body,
+    _wrap_gap,
+    skip_details=skip_existing_details,
+    skip_js_includes=skip_js_includes,
+  )
+  out = fm + body
+  if merge_adjacent:
+    out = merge_successive(out, title_filter=regex.escape(title))
+  return out
 
 def sections_to_details(content, pattern=r"(?<=\n|^)\###+ +(\S.+)\s+(\S[^\#<]+?)(?=[\#<]|$)"):
   def _detail_maker(match):
@@ -160,7 +279,18 @@ def shlokas_to_details(content, pattern=None, title_base="टीका"):
 def shlokas_to_muula_viprastuti_details(content, shloka_processor=lambda x:x, pattern=None, id_position=-1):
   if "विश्वास-प्रस्तुतिः" in content:
     logging.warning("विश्वास-प्रस्तुतिः found. Returning")
-    content = regex.sub(r"(?<=/details>|^)\s*([^<]+?)\s*(?=<details|$)", lambda x: shlokas_to_muula_viprastuti_details(content=x.group(0), pattern=pattern, id_position=id_position), content)
+    def _wrap_gap(gap):
+      stripped = gap.strip()
+      if not stripped:
+        return gap
+      lead = gap[:len(gap) - len(gap.lstrip())]
+      trail = gap[len(gap.rstrip()):]
+      return (
+        f"{lead}"
+        f"{shlokas_to_muula_viprastuti_details(content=stripped, pattern=pattern, id_position=id_position)}"
+        f"{trail}"
+      )
+    content = transform_outside_spans(content, _wrap_gap, skip_details=True, skip_js_includes=True)
     return content
   from doc_curation import sanskrit as sanskrit_helper
   from doc_curation.utils import patterns
@@ -351,21 +481,33 @@ def wrap_into_detail(content, title, attributes_str=None):
   return Detail(title=title, content=content.strip()).to_md_html(attributes_str=attributes_str)
 
 def non_detail_parts_to_detail(content, title, attributes_str=""):
-
-  if title in ["विश्वास-प्रस्तुतिः", "मूलम् (वचनम्)"] and not "open" in attributes_str:
+  if title in ["विश्वास-प्रस्तुतिः", "मूलम् (वचनम्)"] and "open" not in attributes_str:
     attributes_str = " open"
-  content = regex.sub(r"(/details>|\n##+ .*)\s*([^<#]+?)\s*(?=<details|\n#|$)", rf"\1\n\n<details{attributes_str}><summary>{title}</summary>\n\n\2\n</details>\n\n", content)
-  content = regex.sub(r"(?<=/details>|^)\s*([^<#]+?)\s*(?=<details|\n#|$)", rf"\n\n<details{attributes_str}><summary>{title}</summary>\n\n\1\n</details>\n\n", content)
-  content = regex.sub(rf"<details{attributes_str}><summary>{title}</summary>\n\n*</details>", "", content)
+
+  def _wrap_non_details(slice_text):
+    parts = regex.split(r"((?:^|\n)#+[^\n]*)", slice_text)
+    out = []
+    for part in parts:
+      if regex.match(r"^(?:\n)?#+[^\n]*$", part):
+        out.append(part)
+      elif part.strip():
+        out.append(
+          f"\n\n<details{attributes_str}><summary>{title}</summary>\n\n{part.strip()}\n</details>\n\n"
+        )
+      else:
+        out.append(part)
+    return "".join(out)
+
+  content = transform_outside_spans(
+    content, _wrap_non_details, skip_details=True, skip_js_includes=True
+  )
   content = _normalize_spaces(content)
-  
   return content
 
 
 def _check_details_balanced(text, label="content"):
   """Raise ValueError if `<details` and `</details>` counts disagree."""
-  opens = len(regex.findall(r"<details\b", text))
-  closes = len(regex.findall(r"</details>", text))
+  opens, closes = count_details_tags(text)
   if opens != closes:
     raise ValueError(
       f"Unbalanced <details> tags in {label}: {opens} open vs {closes} close."

@@ -34,7 +34,18 @@ def transliterate(text, source_script=sanscript.IAST, dest_script=sanscript.DEVA
     text = regex.sub(r"(?<=\n|^)>", r"≫", text)
 
     if sanscript.SCHEMES[source_script].is_roman:
-      text = regex.sub(r"(?<=<details><summary>)(.*Eng.*)</summary>([\s\S]+?)(?=</details>)", r"{{\1}}</summary>{{\2}}", text)
+      from doc_curation.md.content_processor.details.common import replace_detail_blocks
+      def _protect_eng_detail(block):
+        open_tag = block.raw[:block.open_end - block.start]
+        close_tag = block.raw[block.close_start - block.start:]
+        return f"{open_tag}<summary>{{{{{block.title_raw}}}}}</summary>{{{{{block.body_raw}}}}}{close_tag}"
+      text = replace_detail_blocks(
+        text,
+        _protect_eng_detail,
+        title_pattern=r".*Eng.*",
+        skip_js_includes=False,
+        recursive=True,
+      )
     c = sanscript.transliterate(text, source_script, dest_script, suspend_on=set(("<", "{{")), suspend_off=set((">", "}}")))
     if not sanscript.SCHEMES[dest_script].is_roman:
       c = sanscript.SCHEMES[dest_script].dot_for_numeric_ids(c)

@@ -15,14 +15,12 @@ Reuses REF_PATTERN / Footnote from :mod:`helper`.
 """
 
 import regex
+from doc_curation.md.content_processor.details import common as details_common
 
 DEF_LINE_RE = regex.compile(r"^(\[\^?[^\]\n:]+\]):(.*)$")
 BRACKET_REF_RE = regex.compile(r"\[(\^?[^\]\n:]+?)\](?!:)")
 PLAIN_NUM_RE = regex.compile(r"[०-९\d]+(?:\s*,\s*[०-९\d]+)*")
 VERSE_NUM_RE = regex.compile(r"॥[^॥\n]*॥")
-OPEN_RE = regex.compile(r"<details[^>]*>")
-CLOSE_RE = regex.compile(r"</details>")
-SUMMARY_RE = regex.compile(r"<summary>(.*?)</summary>", regex.DOTALL)
 
 
 def key_of(raw_id):
@@ -31,19 +29,16 @@ def key_of(raw_id):
 
 def parse_details(text):
   """Return list of blocks: dict(open, inner, close, close_end, summary)."""
-  events = [(m.start(), m.end(), "open") for m in OPEN_RE.finditer(text)]
-  events += [(m.start(), m.end(), "close") for m in CLOSE_RE.finditer(text)]
-  events.sort()
-  stack, blocks = [], []
-  for s, e, kind in events:
-    if kind == "open":
-      stack.append((s, e))
-    elif stack:
-      o, oe = stack.pop()
-      m = SUMMARY_RE.search(text, oe, e)
-      blocks.append({"open": o, "inner": e, "close": s, "close_end": e,
-                     "summary": m.group(1).strip() if m else ""})
-  return blocks
+  return [
+    {
+      "open": b.start,
+      "inner": b.body_start,
+      "close": b.close_start,
+      "close_end": b.end,
+      "summary": b.title,
+    }
+    for b in details_common.parse_details(text, recursive=True, require_summary=False)
+  ]
 
 
 def line_depths(text, blocks):

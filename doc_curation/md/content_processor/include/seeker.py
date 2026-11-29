@@ -5,9 +5,10 @@ import os
 from urllib.parse import urljoin
 
 import regex
+from doc_curation.md.content_processor.details import common as details_common
 
-_DIV_TAG_RE = regex.compile(r"<div\b[^>]*>|</div>", regex.S)
-_DETAILS_TAG_RE = regex.compile(r"<details\b[^>]*>|</details>", regex.S)
+_DIV_TAG_RE = details_common._DIV_TAG_RE
+_DETAILS_TAG_RE = details_common._DETAIL_TAG_RE
 _OPEN_DIV_RE = regex.compile(r"<div\b[^>]*>", regex.S)
 _TAG_BALANCE_RE = regex.compile(r"<(/?)(details|div)\b[^>]*>", regex.S)
 _ATTR_URL_RE = regex.compile(r"""\burl=["']([^"']+)["']""", regex.IGNORECASE)

@@ -1,12 +1,21 @@
 import collections
 import copy
+import dataclasses
 import logging
 
 import regex
 from bs4 import BeautifulSoup, Comment, NavigableString
 from bs4.element import PageElement
 from doc_curation.md import content_processor
-from doc_curation.md.content_processor.details.common import _denumerify, _get_number, _normalize_spaces
+from doc_curation.md.content_processor import section_helper
+from doc_curation.md.content_processor.details.common import (
+  _denumerify,
+  _get_number,
+  _normalize_spaces,
+  parse_details,
+  split_details_and_gaps,
+  transform_top_level_details,
+)
 from doc_curation.md.content_processor.details.model import Detail
 from doc_curation.md.content_processor.details.seeker import get_nieghbor_detail
 from doc_curation.md.content_processor.footnote.helper import Footnote
@@ -292,8 +301,34 @@ def insert_adjascent_element(content, metadata, title, new_element, inserter=Pag
   return content_processor._make_content_from_soup(soup=soup)
 
 def remove_adjascent_duplicates(content):
-  content = regex.sub(r"(<details><summary>.+</summary>[^<]+</details>)\n+(?=\1)", "", content)
-  return content
+  segments = split_details_and_gaps(content, skip_js_includes=False, require_summary=True)
+  if not segments:
+    return content
+  out = []
+  prev_raw = None
+  pending_ws = ""
+  for block, seg in segments:
+    if block is None:
+      if prev_raw is not None and not seg.strip("\n"):
+        pending_ws += seg
+      else:
+        if pending_ws:
+          out.append(pending_ws)
+          pending_ws = ""
+        prev_raw = None
+        out.append(seg)
+    else:
+      if prev_raw is not None and "\n" in pending_ws and block.raw == prev_raw:
+        pending_ws = ""
+      else:
+        if pending_ws:
+          out.append(pending_ws)
+          pending_ws = ""
+        out.append(seg)
+        prev_raw = block.raw
+  if pending_ws:
+    out.append(pending_ws)
+  return "".join(out)
 
 def rearrange_details(content, metadata, titles, *args, if_adjacent=False, **kwargs):
   # UNTESTED
@@ -392,6 +427,17 @@ def _rearrange_adjacent_details(soup, details, titles):
     return _normalize_spaces(content_processor._make_content_from_soup(soup=soup))
   return content_processor._make_content_from_soup(soup=soup)
 
+def _shift_detail_block(blk, offset):
+  return dataclasses.replace(
+    blk,
+    start=offset + blk.start,
+    end=offset + blk.end,
+    body_start=offset + blk.body_start,
+    close_start=offset + blk.close_start,
+    open_end=offset + blk.open_end,
+  )
+
+
 def merge_details(content, titles):
   """Merge source details into the corresponding target detail of the same unit.
 
@@ -411,93 +457,60 @@ def merge_details(content, titles):
   source_titles = {t.strip() for t in titles[1:]}
   if not source_titles:
     return content
-  tag_re = regex.compile(r"</details>|<details[^>]*>")
-  summary_re = regex.compile(r"<summary>(.*?)</summary>", flags=regex.DOTALL)
-
-  def split_top_level(text, base=0):
-    spans, depth, start = [], 0, None
-    for m in tag_re.finditer(text):
-      if m.group().startswith("</"):
-        if depth > 0:
-          depth -= 1
-          if depth == 0:
-            spans.append((base + start, base + m.end()))
-            start = None
-      else:
-        if depth == 0:
-          start = m.start()
-        depth += 1
-    return spans
-
-  def title_of(s, e):
-    m = summary_re.search(content[s:e])
-    return (m.group(1) or "").strip() if m else ""
 
   # Flat unit-flow sequence, descending into wrappers (one level).
   seq = []
-  for (s, e) in split_top_level(content):
-    t = title_of(s, e)
-    inner_start = content.find("</summary>", s, e)
-    inner_start = inner_start + len("</summary>") if inner_start != -1 else e
-    if t and t not in source_titles and t != target_title and inner_start < e:
-      inner = content[inner_start:e]
-      kids = [k for k in split_top_level(inner, base=inner_start)
-              if title_of(*k)]
-      if kids and all(title_of(*k) != "विश्वास-प्रस्तुतिः" for k in kids):
-        seq.extend([(ks, ke, title_of(ks, ke), True) for (ks, ke) in kids])
+  for blk in parse_details(content, recursive=False, require_summary=True):
+    t = blk.title
+    if t and t not in source_titles and t != target_title:
+      kids = [k for k in parse_details(blk.body_raw, recursive=False, require_summary=True) if k.title]
+      if kids and all(k.title != "विश्वास-प्रस्तुतिः" for k in kids):
+        seq.extend(_shift_detail_block(k, blk.body_start) for k in kids)
         continue
-    seq.append((s, e, t, False))
+    seq.append(blk)
+
   # Units split at विश्वास-प्रस्तुतिः.
   units, cur = [], []
-  for item in seq:
-    if item[2] == "विश्वास-प्रस्तुतिः":
+  for blk in seq:
+    if blk.title == "विश्वास-प्रस्तुतिः":
       if cur:
         units.append(cur)
       cur = []
     else:
-      cur.append(item)
+      cur.append(blk)
   if cur:
     units.append(cur)
 
-  def inner_of(s, e):
-    m = summary_re.search(content[s:e])
-    close = content.rfind("</details>", s, e)
-    if m is None or close == -1:
-      return ""
-    return content[s + m.end():close]
-
-  # (target_span, [source_spans]) in document order.
+  # (target_block, source_block) in document order.
   merges = []
   for u in units:
-    targets = [i for (i, x) in enumerate(u) if x[2] == target_title]
+    targets = [i for (i, x) in enumerate(u) if x.title == target_title]
     if not targets:
       continue
     for (i, x) in enumerate(u):
-      if x[2] not in source_titles:
+      if x.title not in source_titles:
         continue
       prev = [t for t in targets if t < i]
-      tgt = prev[-1] if prev else min([t for t in targets if t > i])
-      merges.append((u[tgt], x))
+      tgt_idx = prev[-1] if prev else min(t for t in targets if t > i)
+      merges.append((u[tgt_idx], x))
   if not merges:
     return content
+
   # Group sources per target, preserving document order.
   by_target = collections.OrderedDict()
   for (tgt, src) in merges:
-    by_target.setdefault((tgt[0], tgt[1]), []).append(src)
+    by_target.setdefault((tgt.start, tgt.end), (tgt, []))[1].append(src)
   edits = []
-  for ((ts, te), srcs) in by_target.items():
-    m = summary_re.search(content[ts:te])
-    close = content.rfind("</details>", ts, te)
-    mend = ts + m.end()
-    head = content[ts:mend]
-    body = content[mend:close].rstrip()
-    for (ss, se, _st, _w) in srcs:
-      src_body = inner_of(ss, se).strip()
+  for (tgt, srcs) in by_target.values():
+    head = content[tgt.start:tgt.body_start]
+    body = tgt.body_raw.rstrip()
+    for src in srcs:
+      src_body = src.body
       if src_body:
         body = body + "\n\n" + src_body
-    edits.append((ts, te, head + body + "\n</details>"))
-    for (ss, se, _st, _w) in srcs:
-      edits.append((ss, se, ""))
+    edits.append((tgt.start, tgt.end, head + body + "\n</details>"))
+    for src in srcs:
+      edits.append((src.start, src.end, ""))
   out = content
   for (s, e, rep) in sorted(edits, key=lambda x: -x[0]):
     out = out[:s] + rep + out[e:]
@@ -519,58 +532,30 @@ def lift_details_out_of_wrapper(content, titles, wrapper_title="सर्वा�
   if isinstance(titles, str):
     titles = [titles]
   wanted = {t.strip() for t in titles}
-  tag_re = regex.compile(r"</details>|<details[^>]*>")
-  summary_re = regex.compile(r"<summary>(.*?)</summary>", flags=regex.DOTALL)
-
-  def split_level(text, base=0, level=0):
-    """Spans at relative depth `level` (top-level = 0)."""
-    spans, depth, start = [], 0, None
-    for m in tag_re.finditer(text):
-      if m.group().startswith("</"):
-        if depth > 0:
-          depth -= 1
-          if depth == level and start is not None:
-            spans.append((base + start, base + m.end()))
-            start = None
-      else:
-        if depth == level:
-          start = m.start()
-        depth += 1
-    return spans
-
-  def title_of(s, e):
-    m = summary_re.search(content[s:e])
-    return (m.group(1) or "").strip() if m else ""
 
   edits = []
-  for (s, e) in split_level(content):
-    if title_of(s, e) != wrapper_title:
+  for blk in parse_details(content, recursive=False, require_summary=True):
+    if blk.title != wrapper_title:
       continue
-    m = summary_re.search(content[s:e])
-    whead_end = s + m.end()
-    close = content.rfind("</details>", s, e)
-    inner = content[whead_end:close]
-    kids = split_level(inner, base=whead_end, level=0)
-    # (absolute spans of direct children with titles)
-    kids = [(ks, ke) for (ks, ke) in kids if title_of(ks, ke)]
+    kids = [k for k in parse_details(blk.body_raw, recursive=False, require_summary=True) if k.title]
     if not kids:
       continue
-    lifts = [(ks, ke) for (ks, ke) in kids if title_of(ks, ke) in wanted]
+    lifts = [k for k in kids if k.title in wanted]
     if not lifts:
       continue
-    keeps = [(ks, ke) for (ks, ke) in kids if title_of(ks, ke) not in wanted]
+    keeps = [k for k in kids if k.title not in wanted]
     # Non-details residue inside wrapper (stray text)?
-    rest = inner
-    for (ks, ke) in sorted(kids, reverse=True):
-      rest = rest[:ks - whead_end] + rest[ke - whead_end:]
-    lifted = "\n\n".join(content[ks:ke] for (ks, ke) in lifts)
+    rest = blk.body_raw
+    for k in sorted(kids, key=lambda item: item.start, reverse=True):
+      rest = rest[:k.start] + rest[k.end:]
+    lifted = "\n\n".join(k.raw for k in lifts)
     if keeps or rest.strip():
-      kept = "\n\n".join(content[ks:ke] for (ks, ke) in keeps)
-      body = (kept + ("\n\n" + rest.strip() if rest.strip() else ""))
-      new_wrapper = content[s:whead_end] + "\n\n" + body + "\n</details>"
-      edits.append((s, e, lifted + "\n\n" + new_wrapper))
+      kept = "\n\n".join(k.raw for k in keeps)
+      body = kept + ("\n\n" + rest.strip() if rest.strip() else "")
+      new_wrapper = content[blk.start:blk.body_start] + "\n\n" + body + "\n</details>"
+      edits.append((blk.start, blk.end, lifted + "\n\n" + new_wrapper))
     else:
-      edits.append((s, e, lifted))
+      edits.append((blk.start, blk.end, lifted))
   if not edits:
     return content
   out = content
@@ -579,14 +564,14 @@ def lift_details_out_of_wrapper(content, titles, wrapper_title="सर्वा�
   out = _normalize_spaces(out)
   return out
 
-def merge_successive(content, title_filter=".*"):
+def merge_successive(content, title_filter=".*", top_level_only=True):
   # Stray usage of < can fool the soup parser. Hence the below.
   if "details" not in content:
     return content
   soup = content_processor._soup_from_content(content=content)
   if soup is None:
     return content
-  details = soup.select("details")
+  details = soup.select("body>details" if top_level_only else "details")
   final_details = []
   prev_detail = None
   prev_detail_tag = None
@@ -607,6 +592,17 @@ def merge_successive(content, title_filter=".*"):
   content = content_processor._make_content_from_soup(soup=soup)
   content = _normalize_spaces(content)
   return content
+
+
+def bold_detail_headings(content, title_pattern=None, suffix="", skip_js_includes=True, recursive=False):
+  """Convert Markdown `#` headings inside ``<details>`` blocks to bold lines via ``details`` helpers."""
+  return transform_top_level_details(
+    content,
+    body_transformer=lambda body: section_helper.headings_to_bold(body, suffix=suffix),
+    title_pattern=title_pattern,
+    skip_js_includes=skip_js_includes,
+    recursive=recursive,
+  )
 
 def set_id_from_neighbor(content, target_title_pattern=".*", ref_title_pattern="मूलम्.+", seek_before=True, metadata=None):
   def copy_id(detail_tag, *args, **kwargs):

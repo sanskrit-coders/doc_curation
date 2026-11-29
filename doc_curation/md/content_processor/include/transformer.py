@@ -11,7 +11,6 @@ from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include.maker import make_alt_include
 from doc_curation.md.content_processor.include.seeker import (
   _ATTR_URL_RE,
-  _DETAILS_TAG_RE,
   _DIV_TAG_RE,
   _OPEN_DIV_RE,
   check_tag_balance,
@@ -122,7 +121,6 @@ def fix_rel_urls(content, from_path, to_path):
 _TAG_ATTR_RE = regex.compile(
   r"""\b([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?"""
 )
-_SUMMARY_TAG_RE = regex.compile(r"<summary\b[^>]*>(.*?)</summary>", flags=regex.DOTALL | regex.IGNORECASE)
 _INNER_HTML_TAG_RE = regex.compile(r"<[^>]+>")
 
 
@@ -197,23 +195,16 @@ def filter_details_by_pattern(
   use_summary_path = bool(details_pat is not None and details_pattern and "/" in details_pattern)
 
   def _collect(text: str, out: list[str], summary_prefix: str = "") -> None:
-    for start, end in details_common.get_top_level_detail_spans(text):
-      block = text[start:end]
-      m_open = regex.match(r"<details\b[^>]*>", block, flags=regex.IGNORECASE)
-      after_open = m_open.end() if m_open else 0
-      m_sum = _SUMMARY_TAG_RE.search(block, after_open)
-      if m_sum and "<details" in block[after_open:m_sum.start()].lower():
-        m_sum = None
-      summary_raw = m_sum.group(1) if m_sum else ""
+    for block_obj in details_common.parse_details(text, recursive=False, require_summary=False):
+      block = block_obj.raw
+      summary_raw = block_obj.title_raw
       summary_text = _INNER_HTML_TAG_RE.sub("", summary_raw).strip()
       summary_path = (
         (f"{summary_prefix}/{summary_text}" if summary_text else summary_prefix)
         if summary_prefix
         else summary_text
       )
-      close_idx = block.rfind("</details>")
-      body_start = m_sum.end() if m_sum else after_open
-      body_raw = block[body_start:close_idx] if close_idx > body_start else ""
+      body_raw = block_obj.body_raw
       summary_matches = (
         details_pat is None
         or bool(details_pat.search(summary_text))
@@ -516,10 +507,6 @@ def prefill_includes(dir_path, file_name_filter=None, dry_run=False, *args, **kw
   library.apply_function(fn=MdFile.transform, dir_path=dir_path, content_transformer=lambda x, metadata: transform_includes_with_soup(x, metadata, transformer=prefill_include, *args, **kwargs), file_name_filter=file_name_filter, dry_run=dry_run)
 
 
-_LOADING_WRAPPER_RE = regex.compile(
-  r"^(\s*<details[^>]*><summary>(?:<h(\d+)>)?(?:(?!</summary>).)*?(?:\.\.\.|…)\{Loading\}(?:\.\.\.|…)(?:(?!</summary>).)*?(?:</h\d+>)?\s*</summary>)(.*)(</details>\s*)$",
-  regex.S,
-)
 _HASH_LOADING_RE = regex.compile(
   r"^(\s*(#+)\s+[^\n]*?(?:\.\.\.|…)\{Loading\}(?:\.\.\.|…)\s*\n)(.*)$",
   regex.S,
@@ -528,15 +515,39 @@ _HASH_LOADING_RE = regex.compile(
 
 def _has_balanced_details(text):
   """Return True iff every ``<details>``/``</details>`` inside ``text`` nests cleanly and closes back to depth 0."""
-  depth = 0
-  for m in _DETAILS_TAG_RE.finditer(text):
-    if m.group(0).startswith("<details"):
-      depth += 1
-    else:
-      depth -= 1
-      if depth < 0:
-        return False
-  return depth == 0
+  return details_common.has_balanced_details(text)
+
+
+def _extract_heading_from_summary(title_raw: str) -> tuple[str | None, str]:
+  """If ``title_raw`` is wrapped in ``<hN>...</hN>``, return ``(str(N), inner_title)``."""
+  m_h = regex.match(r"^\s*<h(\d+)\b[^>]*>(.*?)</h\1>\s*$", title_raw, flags=regex.S | regex.IGNORECASE)
+  if m_h:
+    return m_h.group(1), m_h.group(2)
+  return None, title_raw
+
+
+def _parse_single_outer_details(text: str):
+  """Return the sole outer :class:`DetailBlock` if ``text`` is a single balanced ``<details>`` block."""
+  blocks = details_common.parse_details(text, recursive=False, require_summary=True)
+  if len(blocks) != 1:
+    return None
+  blk = blocks[0]
+  if text[:blk.start].strip() or text[blk.end:].strip():
+    return None
+  if not details_common.has_balanced_details(blk.body_raw):
+    return None
+  return blk
+
+
+def _match_loading_details_wrapper(text: str):
+  """Return ``(block, h_lvl_str_or_none, inner_title)`` for a single ``{Loading}`` wrapper."""
+  blk = _parse_single_outer_details(text)
+  if blk is None:
+    return None
+  h_lvl, inner_title = _extract_heading_from_summary(blk.title_raw)
+  if not regex.search(r"(?:\.\.\.|…)\{Loading\}(?:\.\.\.|…)", blk.title_raw):
+    return None
+  return blk, h_lvl, inner_title
 
 
 def find_js_include_divs(content):
@@ -615,12 +626,13 @@ def surgical_prefill_content(
     cur_body = content[b_start:b_end]
     unquoted_body, stripped_levels = _strip_leading_blockquote(cur_body)
     body_for_match = unquoted_body if stripped_levels > 0 else cur_body
-    m_wrap = _LOADING_WRAPPER_RE.match(body_for_match)
-    if m_wrap and not _has_balanced_details(m_wrap.group(3)):
-      m_wrap = None
-    m_hash = None if m_wrap else _HASH_LOADING_RE.match(body_for_match)
-    if m_wrap:
-      wrap_head, h_lvl_str, old_inner, wrap_tail = m_wrap.group(1), m_wrap.group(2), m_wrap.group(3), m_wrap.group(4)
+    loading_match = _match_loading_details_wrapper(body_for_match)
+    m_hash = None if loading_match else _HASH_LOADING_RE.match(body_for_match)
+    if loading_match:
+      blk, h_lvl_str, _inner_title = loading_match
+      wrap_head = body_for_match[:blk.body_start]
+      old_inner = blk.body_raw
+      wrap_tail = body_for_match[blk.close_start:]
       raw_nl = h_lvl_str if h_lvl_str else attrs.get("newlevelforh1")
       h1_level = _effective_h1_level(raw_nl, default_level=2)
       rendered = _prepare_included_content(inc_meta, inc_content, attrs, url, target_fp, container_file_path, h1_level)
@@ -901,16 +913,13 @@ def _extract_existing_wrapper(cur_body: str, max_quote_levels: int = 0):
   """Return ``(inner_body, summary_title, h1_level, is_open_or_none)`` from a prefilled ``js_include`` body."""
   unquoted_body, stripped_levels = _strip_leading_blockquote(cur_body)
   candidate = unquoted_body if stripped_levels > 0 else cur_body
-  m_wrap = _LOADING_WRAPPER_RE.match(candidate)
-  if m_wrap and not _has_balanced_details(m_wrap.group(3)):
-    m_wrap = None
-  if m_wrap:
-    wrap_head, h_lvl_str, old_inner = m_wrap.group(1), m_wrap.group(2), m_wrap.group(3)
-    m_sum = regex.search(r"<summary>(.*?)</summary>", wrap_head, regex.S)
-    summary_title = _clean_loading_title(m_sum.group(1)) if m_sum else ""
+  loading_match = _match_loading_details_wrapper(candidate)
+  if loading_match:
+    blk, h_lvl_str, _inner_title = loading_match
+    summary_title = _clean_loading_title(blk.title)
     h1_level = int(h_lvl_str) if h_lvl_str else None
-    is_open = bool(regex.search(r"<details\b[^>]*\bopen\b", wrap_head))
-    return old_inner.strip(), summary_title, h1_level, is_open
+    is_open = "open" in _extract_open_tag_attrs(candidate[blk.start:blk.open_end])
+    return blk.body_raw.strip(), summary_title, h1_level, is_open
   m_hash = _HASH_LOADING_RE.match(candidate)
   if m_hash:
     wrap_head, hashes, old_inner = m_hash.group(1), m_hash.group(2), m_hash.group(3)

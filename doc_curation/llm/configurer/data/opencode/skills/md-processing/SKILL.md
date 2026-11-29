@@ -21,7 +21,13 @@ For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarv
 
 
 ### Details blocks
-`doc_curation.md.content_processor.details` has several nifty utilities. See `maker`, `transformer`, `seeker` subpackages. For wrapping bare Sanskrit text into `विश्वास-प्रस्तुतिः` / `मूलम्` details blocks or splitting existing coarse blocks into fine sense-unit blocks, use the `text_to_blocks` skill. For cluster anatomy, commentary/translation interleaving, and wrapping non-`विश्वास-प्रस्तुतिः` clusters into `सर्वा अवतारिकाः` / `सर्वाष् टीकाः`, see the `commentary_translation` skill.
+`doc_curation.md.content_processor.details` has several nifty utilities. See `common`, `model`, `maker`, `transformer`, `seeker` subpackages. For wrapping bare Sanskrit text into `विश्वास-प्रस्तुतिः` / `मूलम्` details blocks or splitting existing coarse blocks into fine sense-unit blocks, use the `text_to_blocks` skill. For cluster anatomy, commentary/translation interleaving, and wrapping non-`विश्वास-प्रस्तुतिः` clusters into `सर्वा अवतारिकाः` / `सर्वाष् टीकाः`, see the `commentary_translation` skill.
+
+- **Forbid ad-hoc `<details>` regexes — `details` package reuse is mandatory:** **Never** write ad-hoc regexes (e.g. `<details[^>]*>.*?</details>`, `re.finditer(r"<details...", ...)`) or hand-rolled line/depth-tracking loops to parse, extract, count, wrap, or transform `<details>` blocks. Ad-hoc scanners fail on nested `<details>`, tag attributes, and prefilled `js_include` snapshots. Always use `doc_curation.md.content_processor.details`:
+  - **Scanning & in-place transforms:** `details.common.get_js_include_spans`, `details.common.get_top_level_detail_spans(..., skip_js_includes=True)`, `details.common.parse_top_level_details(..., skip_js_includes=True)`, `details.common.transform_top_level_details(...)`, `details.transformer.transform_details_with_soup`, `details.transformer.transform_detail_tags_with_soup`, `details.transformer.bold_detail_headings`, `details.transformer.transliterate_details`.
+  - **Creating & wrapping:** `details.maker.paragraphs_to_details`, `details.maker.pattern_to_details`, `details.maker.wrap_into_detail`, `details.model.Detail`, `details.transformer.merge_successive`.
+  - **Querying:** `details.seeker.*`.
+  - If an existing `details` helper mishandles a case (such as skipping `js_include`s/existing details or supporting recursion), fix or extend the helper inside `doc_curation.md.content_processor.details` with a regression test in `tests/md/` instead of writing a bespoke parser.
 
 #### Preserving `<details>` block structure & invariants
 
@@ -29,7 +35,7 @@ For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarv
 - **Verify invariants before writing:** For any block splitting, merging, or commentary/avatārikā separation, assert that:
   1. The whitespace-stripped character stream of each layer (`विश्वास-प्रस्तुतिः`, translations, `मूलम्`, `*टीका`, `*अवतारिका`/`*विनियोगः`) is unchanged before and after (except where text is intentionally moved between layers).
   2. `<details>` / `</details>` and `<div` / `</div>` tag counts are balanced.
-- **Nested-`<details>` leaf-regex hazard:** Whenever inner `<details>` blocks (e.g. commentaries, translations, `मूलम्`, `पद-पाठः`) live inside outer wrapper blocks (`सर्वाष् टीकाः`, `सर्वा अवतारिकाः` — see the `commentary_translation` skill), naive non-nested `<details[^>]*><summary>([^<]*)</summary>(.*?)</details>` regexes swallow the first inner child `<details>` into the wrapper. Parse hierarchically with `details.common.parse_top_level_details` or forbid nested opens (`(?:(?!<details\b).)*?`) when matching leaf `<details>` blocks.
+- **Nested-`<details>` hazard:** Whenever inner `<details>` blocks (e.g. commentaries, translations, `मूलम्`, `पद-पाठः`) live inside outer wrapper blocks (`सर्वाष् टीकाः`, `सर्वा अवतारिकाः` — see the `commentary_translation` skill), shallow regexes swallow the first inner child `</details>` into the outer block. Always parse and transform hierarchically using `details.common.parse_top_level_details`, `details.common.transform_top_level_details`, or `details.transformer.transform_detail_tags_with_soup` (never custom `<details>` regexes).
 
 ### Footnotes
 `doc_curation.md.content_processor.footnote` — has useful code. `footnote_helper.define_footnotes_near_use` is the usual entry point; other fixers (`fix_plain_footnotes`, `fix_sup_footnotes`, `add_page_id_to_ref_ids`, `comments_to_footnotes`) are shown in `doc_curation_projects/general_tasks/content/footnote_fix.py`.

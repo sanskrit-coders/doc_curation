@@ -3811,7 +3811,7 @@ def _derive_paninian_krdanta_and_compound_accents(
       # Unprefixed `क्त` participle (`गृहीत᳓म्`): प्रत्ययस्वर पा॰ ३.१.३ on stem-final syllable
       end_idx = _stem_final_syl_idx(bare, n_syl)
       out.setdefault(tuple("U" if i == end_idx else "" for i in range(n_syl)), "क्तः प्रत्ययस्वरः पा॰ ३.१.३")
-    elif "tfn" in krt:
+    elif "tfn" in krt and not k["prefixes"]:
       # तृन् = नित् (पा॰ ६.१.१९७ आद्युदात्तम्, e.g. `दा᳓ता`)
       out.setdefault(tuple("U" if i == 0 else "" for i in range(n_syl)), "तृन् नित् आद्युदात्तम् पा॰ ६.१.१९७")
     elif "tfc" in krt:
@@ -3829,7 +3829,12 @@ def _derive_paninian_krdanta_and_compound_accents(
       out.setdefault(tuple("U" if i == idx else "" for i in range(n_syl)), "शतुरनुमो नद्यजादी पा॰ ६.१.१७३")
     elif ("SAnac" in krt or "Satf" in krt) and not k["prefixes"] and not k["sanadi"] and k["gana"] in ("BvAdi", "divAdi") and k["prayoga"] == "kartari":
       # Active present participle of bhvādi/divādi (`श्रा᳓म्यन्तः`, `दी᳓प्यमानः`): root udātta पा॰ ३.१.४ / ३.१.६९ / ६.१.१९७
-      rule = "दिवादिभ्यः श्यन् पा॰ ३.१.६९, पा॰ ६.१.१९७" if k["gana"] == "divAdi" else "शतृ पा॰ ३.१.४ / ६.१.१९७"
+      if k["gana"] == "divAdi":
+        rule = "दिवादिभ्यः श्यन् पा॰ ३.१.६९, पा॰ ६.१.१९७"
+      elif "SAnac" in krt:
+        rule = "शानच्, शप् पा॰ ३.१.६८, पा॰ ३.१.४"
+      else:
+        rule = "शतृ पा॰ ३.१.४ / ६.१.१९७"
       out.setdefault(tuple("U" if i == 0 else "" for i in range(n_syl)), rule)
     elif ("SAnac" in krt or "Satf" in krt) and k["prayoga"] in ("karmaRi", "BAve"):
       # Passive participle (`चर्य᳓माणम्`): यक् पा॰ ३.१.६७, पा॰ ३.१.३; skip homophonous passive when active `divAdi` `श्यन्` applies

@@ -25,6 +25,7 @@ Do not add or drop accent marks here — see the `accenting` skill.
 - Sources: `~/gitland/indic-transliteration/keyman-keyboards/release/optitrans/` — five OPTITRANS keyboards (`optitrans_devanagari_sanskrit_pre_vedic`, `optitrans_iso15919_sanskrit`, `optitrans_kannada_sanskrit`, `optitrans_tamil_subscripted_sanskrit`, `optitrans_telugu_sanskrit`). Each has `source/*.kmn` (+ `help/*.php`, `welcome/welcome.htm`, `HISTORY.md`); sibling keyboards are the convention reference for shared rules (dandas, vedic accents, dashes).
 - Edit workflow: edit the `.kmn`, bump `&KEYBOARDVERSION`, update help/welcome/`HISTORY.md`, then `kmc build .` in the keyboard directory and confirm zero errors/warnings. Never commit the stray `keymanweb.js` engine copy from `build/`.
 - Sideload: copy each keyboard's `build/` outputs (`*.js`, `*.kmp`, `*.kmx`, `*.kvk` — not `keymanweb.js`/`test.html`) into `~/gitland/vishvAsa/notes/content/computing/os/input/keyman_indic/` (a git submodule: check status inside `content/`). That page's `test.md` loads the `.js` files via KeymanWeb for browser testing; `_index.md` documents install (double-click the `.kmp`) and build.
+- test.html in the build directory allows the human to test the keyboard - serve & launch it as needed.
 
 ### m17n
 

@@ -285,13 +285,6 @@ def fix_pandoc_md(text):
 
 LLM_PROOFREADING_STATE_SUMMARY = "LLM proofreading state"
 
-_LLM_PROOFREADING_STATE_RE = regex.compile(
-  r"<details(?:\s+open)?\s*>\s*<summary>\s*"
-  + regex.escape(LLM_PROOFREADING_STATE_SUMMARY)
-  + r"\s*</summary>(.*?)</details>",
-  flags=regex.DOTALL,
-)
-
 _PAGE_ID_CORE_PATTERN = (
   r"[0-9]+[a-zA-Z]?"
   r"|(?=[ivxlcdmIVXLCDM]+\]\])(?i:m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))"
@@ -308,14 +301,25 @@ def _coerce_md_file(md_file):
   return MdFile(file_path=str(md_file))
 
 
+def _find_llm_proofreading_state_block(text: str):
+  from doc_curation.md.content_processor.details.common import parse_details
+  blocks = parse_details(
+    text,
+    title_pattern=regex.escape(LLM_PROOFREADING_STATE_SUMMARY),
+    skip_js_includes=False,
+    recursive=True,
+  )
+  return blocks[0] if blocks else None
+
+
 def strip_llm_proofreading_state(text: str) -> tuple[str, str | None]:
   """Remove an ``LLM proofreading state`` details block from Markdown body text."""
-  match = _LLM_PROOFREADING_STATE_RE.search(text)
-  if match is None:
+  block = _find_llm_proofreading_state_block(text)
+  if block is None:
     return text, None
-  state_text = match.group(1).strip()
-  before = text[:match.start()].rstrip()
-  after = text[match.end():].lstrip("\n")
+  state_text = block.body
+  before = text[:block.start].rstrip()
+  after = text[block.end:].lstrip("\n")
   if before and after:
     stripped = f"{before}\n\n{after}"
   else:
@@ -341,16 +345,16 @@ def set_llm_proofreading_state(md_file, state_text: str, dry_run: bool = False):
     metadata, content = md.read()
   else:
     metadata, content = {}, ""
-  block = Detail(title=LLM_PROOFREADING_STATE_SUMMARY, content=state_text.strip()).to_md_html().strip()
-  match = _LLM_PROOFREADING_STATE_RE.search(content)
-  if match is not None:
-    new_content = f"{content[:match.start()]}{block}{content[match.end():]}"
+  block_html = Detail(title=LLM_PROOFREADING_STATE_SUMMARY, content=state_text.strip()).to_md_html().strip()
+  existing = _find_llm_proofreading_state_block(content)
+  if existing is not None:
+    new_content = f"{content[:existing.start]}{block_html}{content[existing.end:]}"
   else:
     body = content.lstrip("\n")
-    new_content = f"{block}\n\n{body}" if body else block
+    new_content = f"{block_html}\n\n{body}" if body else block_html
   if not dry_run:
     md.dump_to_file(metadata=metadata, content=new_content, dry_run=dry_run)
-  return block
+  return block_html
 
 
 def remove_llm_proofreading_state(md_file, dry_run: bool = False) -> bool:

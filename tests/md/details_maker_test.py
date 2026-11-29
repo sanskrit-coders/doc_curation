@@ -225,3 +225,131 @@ def test_interleave_paired_rejects_unbalanced_details():
     maker.extract_paired_details(
       "<details><summary>व्याख्या</summary>\n\nअपूर्णम्\n",
     )
+
+
+def test_bold_detail_headings_skips_js_include_and_handles_nested():
+  from doc_curation.md.content_processor.details import transformer
+
+  src = (
+    "# बाह्यम्\n\n"
+    '<div class="js_include" url="/x.md">\n'
+    "<details><summary>तमिऴ्</summary>\n\n"
+    "## न परिवर्तनीयम्\n\nपाठः\n</details>\n"
+    "</div>\n\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>तमिऴ्</summary>\n\n"
+    "### १० अर्च्चऩम्\n\n"
+    "## **पूर्वमेव स्थूलम्**\n\n"
+    "वाक्यम्\n"
+    "</details>\n\n"
+    "### बाह्य-लघ्वी\n"
+    "</details>\n"
+  )
+  out = transformer.bold_detail_headings(
+    src, title_pattern=r".*(?:तमि|द्राविड).*", recursive=True
+  )
+  assert "# बाह्यम्" in out
+  assert "## न परिवर्तनीयम्" in out
+  assert "**१० अर्च्चऩम्**" in out
+  assert "**पूर्वमेव स्थूलम्**" in out and "****" not in out
+  # Non-matching outer wrapper heading is untouched
+  assert "### बाह्य-लघ्वी" in out
+  assert out.count("<details") == out.count("</details>")
+  assert transformer.bold_detail_headings(
+    out, title_pattern=r".*(?:तमि|द्राविड).*", recursive=True
+  ) == out
+
+
+def test_paragraphs_to_details_and_pattern_to_details_respect_spans_and_quotes():
+  src = (
+    "+++\ntitle = 'test'\n+++\n\n"
+    "## संस्कृतम्\n\n"
+    "संस्कृत-वाक्यम् ।\n\n"
+    "> तमिल-वाक्यम् उद्धृतम्\n\n"
+    "## तमिळ्-शीर्षकम्\n\n"
+    "पिरम्मचारि सॆय्य वेण्डुम्।\n\n"
+    "द्वितीयम् तमिऴ् वाक्यम्।\n\n"
+    '<div class="js_include" url="/inc.md">\n'
+    "<details><summary>मूलम्</summary>\n\n"
+    "सॆय्य वेण्डुम् इदम्।\n"
+    "</details>\n"
+    "</div>\n\n"
+    "<details><summary>तमिऴ्</summary>\n\n"
+    "पूर्वमेव वेष्टितम्।\n"
+    "</details>\n"
+  )
+  is_tam = lambda p: ("वेण्डुम्" in p or "तमि" in p)
+  out = maker.paragraphs_to_details(src, paragraph_predicate=is_tam, title="तमिऴ्")
+  assert "## संस्कृतम्" in out
+  assert "> तमिल-वाक्यम् उद्धृतम्\n\n<details><summary>तमिऴ्</summary>" in out
+  # Preceding Tamil heading and consecutive bare paragraphs wrapped together
+  assert "<details><summary>तमिऴ्</summary>\n\n## तमिळ्-शीर्षकम्\n\nपिरम्मचारि सॆय्य वेण्डुम्।\n\nद्वितीयम् तमिऴ् वाक्यम्।\n</details>" in out
+  # Existing details & js_include untouched and idempotent
+  assert out.count("<summary>तमिऴ्</summary>") == 2
+  assert "सॆय्य वेण्डुम् इदम्।" in out
+  assert maker.paragraphs_to_details(out, paragraph_predicate=is_tam, title="तमिऴ्") == out
+
+  # pattern_to_details also skips existing details & js_include
+  src_pat = (
+    "<details><summary>तमिऴ्</summary>\n\nவணக்கம்\n</details>\n\n"
+    "நமஸ்காரம்\n"
+  )
+  out_pat = maker.pattern_to_details(src_pat, title="द्राविडम्")
+  assert "<summary>तमिऴ्</summary>\n\nவணக்கம்\n</details>" in out_pat
+  assert "<summary>द्राविडम्</summary>\n\nநமஸ்காரம்\n</details>" in out_pat
+
+
+def test_common_parse_split_replace_and_remove_nested_details():
+  from doc_curation.md.content_processor.details import common
+
+  src = (
+    "Intro line.\n\n"
+    '<div class="js_include" url="/inc.md">\n'
+    "<details><summary>Included</summary>\n\ninc body\n</details>\n"
+    "</div>\n\n"
+    "<details open><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>सायण-भाष्यम्</summary>\n\nभाष्यम्।\n</details>\n\n"
+    "<details><summary>LLM_PROOFREADING_STATE</summary>\n\nstate\n</details>\n"
+    "</details>\n\n"
+    "Outro line.\n"
+  )
+
+  top = common.parse_details(src, skip_js_includes=True)
+  assert len(top) == 1
+  assert top[0].attrs == "open"
+  assert top[0].title == "सर्वाष् टीकाः"
+  assert top[0].has_children is True
+
+  leaves = common.parse_details(src, skip_js_includes=True, leaves_only=True)
+  assert [b.title for b in leaves] == ["सायण-भाष्यम्", "LLM_PROOFREADING_STATE"]
+
+  all_blocks = common.parse_details(src, skip_js_includes=True, recursive=True)
+  assert [b.title for b in all_blocks] == ["सर्वाष् टीकाः", "सायण-भाष्यम्", "LLM_PROOFREADING_STATE"]
+
+  segs = common.split_details_and_gaps(src, skip_js_includes=True)
+  assert "".join(text for _, text in segs) == src
+  assert [b.title if b else None for b, _ in segs] == [None, "सर्वाष् टीकाः", None]
+
+  stripped_state = common.remove_details(src, title_pattern="LLM_PROOFREADING_STATE", recursive=True)
+  assert "LLM_PROOFREADING_STATE" not in stripped_state
+  assert "सायण-भाष्यम्" in stripped_state
+  assert "Included" in stripped_state
+
+  stripped_all = common.remove_details(src, skip_js_includes=True)
+  assert "सर्वाष् टीकाः" not in stripped_all
+  assert "Intro line." in stripped_all
+  assert "Outro line." in stripped_all
+  assert "Included" in stripped_all
+
+  # Ensure an outer wrapper lacking <summary> never steals a child's <summary>.
+  no_outer_summary = (
+    "<details>\n"
+    "<details><summary>Child</summary>\n\nx\n</details>\n"
+    "</details>\n"
+  )
+  parsed_nosum = common.parse_details(no_outer_summary, require_summary=False)
+  assert len(parsed_nosum) == 1
+  assert parsed_nosum[0].has_summary is False
+  assert parsed_nosum[0].title == ""
+  assert common.check_details_balanced(src) is True
+  assert common.check_details_balanced("<details><summary>x</summary>\ny\n") is False

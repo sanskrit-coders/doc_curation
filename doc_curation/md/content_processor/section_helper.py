@@ -366,8 +366,16 @@ def section_headings_to_details(content, prev_detail_title="मूलम्(.*)"
   return new_content
 
 
-def headings_to_bold(content,suffix="॥"):
-  return regex.sub(r"^(#+) *(.+)[॥ ]*", rf"**\2{suffix}**", content, flags=regex.MULTILINE)
+def headings_to_bold(content, suffix="॥"):
+  def _repl(match):
+    text = match.group(2).strip()
+    if suffix:
+      text = text.rstrip("॥ ")
+    if text.startswith("**") and text.endswith("**") and len(text) > 4:
+      text = text[2:-2].strip()
+    return f"**{text}{suffix}**"
+
+  return regex.sub(r"^(#+) +(.+?)[ ]*$", _repl, content, flags=regex.MULTILINE)
 
 
 def fix_headers(content: str, h1_level: int) -> str:

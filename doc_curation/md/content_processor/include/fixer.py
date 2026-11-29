@@ -13,10 +13,12 @@ from doc_curation.md.content_processor.include.seeker import (
   check_tag_balance,
 )
 from doc_curation.md.content_processor.include.transformer import (
-  _LOADING_WRAPPER_RE,
   _effective_h1_level,
+  _extract_heading_from_summary,
   _has_balanced_details,
+  _match_loading_details_wrapper,
   _parse_quote_level,
+  _parse_single_outer_details,
   _quote_markdown,
   _strip_leading_blockquote,
   find_js_include_divs,
@@ -34,10 +36,6 @@ _DEFAULT_EXCLUDE_DIR_NAMES = (".git", "public", "themes", "resources", "node_mod
 _DEFAULT_EXCLUDE_DIR_PREFIXES = ("build_",)
 
 _OPEN_TAG_ATTR_RE = regex.compile(r"""([A-Za-z_:][A-Za-z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?""")
-_HEADING_DETAILS_WRAPPER_RE = regex.compile(
-  r"^(\s*<details[^>]*><summary>\s*<h(\d+)>([^<]*?)</h\2>\s*</summary>)(.*)(</details>\s*)$",
-  regex.S,
-)
 _LOADING_SUFFIX_RE = regex.compile(r"\s*(?:\.\.\.|…)\{Loading\}(?:\.\.\.|…)\s*$")
 
 
@@ -160,19 +158,20 @@ def _match_wrapper_details(
   known_heading_titles: Collection[str] = (),
 ) -> tuple[str | None, str, str] | None:
   """Return ``(h_level_or_none, summary_title, inner_body)`` for an outer wrapper ``<details>``."""
-  m_load = _LOADING_WRAPPER_RE.match(body)
-  if m_load and _has_balanced_details(m_load.group(3)):
-    head = m_load.group(1)
-    m_sum = regex.search(r"<summary>(?:<h\d+>)?(.*?)(?:</h\d+>)?</summary>", head, regex.S)
-    raw_sum = _LOADING_SUFFIX_RE.sub("", m_sum.group(1)).strip() if m_sum else ""
-    return m_load.group(2), raw_sum, m_load.group(3)
+  loading_match = _match_loading_details_wrapper(body)
+  if loading_match is not None:
+    blk, h_lvl, inner_title = loading_match
+    raw_sum = _LOADING_SUFFIX_RE.sub("", regex.sub(r"<[^>]+>", "", inner_title)).strip()
+    return h_lvl, raw_sum, blk.body_raw
 
   if known_heading_titles:
-    m_hd = _HEADING_DETAILS_WRAPPER_RE.match(body)
-    if m_hd and _has_balanced_details(m_hd.group(4)):
-      raw_title = _LOADING_SUFFIX_RE.sub("", m_hd.group(3)).strip()
-      if raw_title in known_heading_titles:
-        return m_hd.group(2), raw_title, m_hd.group(4)
+    blk = _parse_single_outer_details(body)
+    if blk is not None:
+      h_lvl, inner_title = _extract_heading_from_summary(blk.title_raw)
+      if h_lvl is not None:
+        raw_title = _LOADING_SUFFIX_RE.sub("", regex.sub(r"<[^>]+>", "", inner_title)).strip()
+        if raw_title in known_heading_titles:
+          return h_lvl, raw_title, blk.body_raw
   return None
 
 
