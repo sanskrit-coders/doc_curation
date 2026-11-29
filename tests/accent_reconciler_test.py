@@ -584,6 +584,44 @@ def test_sync_padapatha_and_vp_summary_counts_headers_only():
   assert "<summary>विश्वास-प्रस्तुतिः (1/2 व्यत्यस्त-स्वराः)</summary>" in out_dir
   assert len(logs_dir) == 1
 
+  # 3. Sandhi-merged [[OLD|NEW]] covering 2 vyatyasta padas: keep PP arrow count (2/3), not 1/3.
+  merged_md = (
+    "<details open><summary>विश्वास-प्रस्तुतिः (1/3 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "[[वार्ष्णो᳓ऽयक्ष्यतेति|वार्ष्णो᳙ऽयक्ष्यते᳓ति]] ।\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - 2/3 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- वा᳓र्ष्णः (*TS*-1)\n"
+    "- अ᳓यक्ष्यत → **अयक्ष्यत** (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "- इति → **इ᳓ति** (*TS*-1796)\n"
+    "</details>\n"
+  )
+  out_merged, logs_merged = sync_vp_summary_counts(merged_md)
+  assert "<summary>विश्वास-प्रस्तुतिः (2/3 व्यत्यस्त-स्वराः)</summary>" in out_merged
+  assert len(logs_merged) == 1
+  assert sync_vp_summary_counts(out_merged) == (out_merged, [])
+
+  # 4. When paired PP is inside js_include (pp_total is None), leave VP summary untouched;
+  #    and for accepted SB blocks (n_sug == 0, pp_vyat > 0), keep (N/P) by default.
+  inc_and_accepted_md = (
+    "<details open><summary>विश्वास-प्रस्तुतिः (3/14 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "[[उ᳓त्पुनामीत्यच्छिद्रेण|उ᳓त्पुनामी᳓त्य᳓च्छिद्रेण]] [[रश्मिभिरि᳓ति|रश्मि᳓भिरि᳓ति]] ।\n"
+    "</details>\n\n"
+    '<div class="js_include" url="/x.md">\n'
+    "<details><summary>पद-पाठः (यान्त्रिकः - काण्व-ब्राह्मणम् - 3/14 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- सः᳓ (*TS*-1)\n"
+    "</details>\n"
+    "</div>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः (2/2 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "अग्निः᳓ ई᳓ळे ।\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - काण्व-ब्राह्मणम् - 2/2 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- अग्निः → **अग्निः᳓** (*TS*-403)\n"
+    "- ईळे → **ई᳓ळे** (*RV*-1)\n"
+    "</details>\n"
+  )
+  out_ia, logs_ia = sync_vp_summary_counts(inc_and_accepted_md)
+  assert (out_ia, logs_ia) == (inc_and_accepted_md, [])
+
 
 def test_hyphenate_dual_accent_bullets_skips_includes_and_provenance():
   from doc_curation.sanskrit.accent.reconciler import hyphenate_dual_accent_bullets

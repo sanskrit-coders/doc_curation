@@ -1729,14 +1729,19 @@ def sync_vp_summary_counts(
   markdown_text: str,
   *,
   skip_js_includes: bool = True,
-  prefer_inline_suggestions: bool = True,
+  prefer_inline_suggestions: bool = False,
 ) -> tuple[str, list[str]]:
   """Recompute ``(N/M व्यत्यस्त-स्वराः)`` headers on ``विश्वास-प्रस्तुतिः`` blocks without editing bodies.
 
-  - Counts inline ``[[OLD|NEW]]`` spans (excluding ``[[!!]]``) in each ``विश्वास-प्रस्तुतिः`` body.
-  - When paired with a following canonical ``पद-पाठः (यान्त्रिकः...)`` block in the same cluster, uses its
-    bullet count as denominator ``M`` (and, for non-ŚB direct-fill blocks without ``[[OLD|NEW]]``, preserves
-    the paired ``पद-पाठः`` arrow count when ``prefer_inline_suggestions=False`` or when the cluster is direct-fill).
+  - Counts inline ``[[OLD|NEW]]`` spans (excluding ``[[!!]]``) in each ``विश्वास-प्रस्तुतिः`` body, and pairs with
+    the following non-included canonical ``पद-पाठः (यान्त्रिकः...)`` block's bullet count as denominator ``M``.
+  - If no paired canonical ``पद-पाठः`` is present in the cluster outside ``js_include`` spans (``pp_total is None``),
+    leaves the ``विश्वास-प्रस्तुतिः`` header untouched so clusters whose ``पद-पाठः`` lives inside a ``js_include`` are
+    not miscounted.
+  - By default (``prefer_inline_suggestions=False``), sets numerator ``N = pp_vyat`` (matching
+    :func:`reconcile_markdown_blocks` and *padapāṭha* validation), handling sandhi-merged ``[[OLD|NEW]]`` spans and
+    direct-fill / accepted clusters uniformly. When ``prefer_inline_suggestions=True``, falls back to ``n_sug`` if
+    ``pp_vyat == 0`` and strips ``(N/M)`` when ``n_sug == 0`` on ŚB clusters.
   - Leaves ``यन्त्र-स्वरः``, ``स्वराः पूर्याः``, and plain headers with 0 suggestions untouched.
   """
   dmatches = details_common.parse_details(markdown_text, skip_js_includes=skip_js_includes, leaves_only=True)
@@ -1792,14 +1797,13 @@ def sync_vp_summary_counts(
     if pp_total is None and fallback_pp is not None:
       pp_total, pp_vyat = fallback_pp
 
-    old_denom = int(dm.group(2)) if dm else 0
-    denom = pp_total if pp_total is not None else old_denom
-    if denom <= 0:
+    if pp_total is None or pp_total <= 0:
       continue
+    denom = pp_total
 
-    if n_sug > 0:
-      new_n = n_sug
-    elif prefer_inline_suggestions and (is_sb_cluster or pp_total is None or pp_vyat == 0):
+    if prefer_inline_suggestions and n_sug > 0:
+      new_n = pp_vyat if pp_vyat > 0 else n_sug
+    elif prefer_inline_suggestions and (is_sb_cluster or pp_vyat == 0):
       new_n = 0
     else:
       new_n = pp_vyat
@@ -1822,7 +1826,7 @@ def sync_padapatha_and_vp_summary_counts(
   markdown_text: str,
   *,
   skip_js_includes: bool = True,
-  prefer_inline_suggestions: bool = True,
+  prefer_inline_suggestions: bool = False,
 ) -> tuple[str, list[str]]:
   """Sync both ``पद-पाठः (यान्त्रिकः...)`` and ``विश्वास-प्रस्तुतिः`` summary counts without editing bodies."""
   out1, logs1 = sync_padapatha_summary_counts(markdown_text, skip_js_includes=skip_js_includes)
