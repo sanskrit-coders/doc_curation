@@ -15,6 +15,7 @@ from doc_curation.sanskrit.accent.reconciler import (
   PP_HEADER_RE,
   bare_devanagari,
   find_js_include_spans,
+  get_inherited_padapatha_source,
   has_us_accents,
   parse_padapatha_items,
   split_padapatha_line_comment,
@@ -170,6 +171,8 @@ UPASARGA_PREFIXES: tuple[str, ...] = (
 SIMPLEX_TINANTA_ALLOWLIST: frozenset[str] = frozenset({
   "विक्थाः",
   "आजन्त",
+  "अजनयः",
+  "अवाः",
   "विद्युः",
   "विद्रे",
   "विजते",
@@ -181,8 +184,23 @@ SIMPLEX_TINANTA_ALLOWLIST: frozenset[str] = frozenset({
   "सुवतु",
   "सुवन्तु",
   "सुवताम्",
+  "सुवन्ताम्",
+  "अतिरतम्",
+  "आनश",
+  "विहि",
+  "वित्से",
+  "ततनः",
+  "रिषण्यः",
+  "दुवस्य",
   "अभवत्",
   "अभिनत्",
+  "अगृभ्णाम्",
+  "अपस्पृधेथाम्",
+  "अदत्ताम्",
+  "अशपत्",
+  "अगतम्",
+  "अगतः",
+  "अजानि",
   "अभूत्",
   "अभुवन्",
   "अब्रुवन्",
@@ -302,6 +320,8 @@ SIMPLEX_TINANTA_ALLOWLIST: frozenset[str] = frozenset({
   "अपप्तत्",
   "सुवामसि",
   "सुवामि",
+  "सुक्रतूयसि",
+  "सुक्रतूयसे",
   "सन्तु",
   "सन्ति",
   "स्यन्दन्ते",
@@ -391,6 +411,7 @@ SIMPLEX_TINANTA_ALLOWLIST: frozenset[str] = frozenset({
   "विद्म",
   "विद्मसि",
   "विदथ",
+  "विदाथ",
   "विदतुः",
   "विदः",
   "विदत्",
@@ -639,6 +660,7 @@ DEFAULT_VERIFIED_AA_HIATUSES: frozenset[tuple[str, str]] = frozenset({
   ("अमुष्य", "ओम्"),
   ("ता", "अतुर्यथुः"),
   ("ता", "अविसृष्टौ"),
+  ("भरन्ता", "अस्मयुम्"),
   ("सरमा", "इति"),
   ("च", "उग्रात्"),
   ("वह्नि-शिखा", "अणीयस्-ऊर्ध्वा"),
@@ -684,6 +706,9 @@ DEFAULT_VERIFIED_AA_HIATUSES: frozenset[tuple[str, str]] = frozenset({
   ("अन्तरिक्षप्र", "उरोः"),
   ("उभा", "उपांशु"),
   ("उभा", "उप-अंशु"),
+  ("आ", "अन्तरिक्षम्"),
+  ("जित्वा", "एव"),
+  ("महित्वा", "अदृंहथाः"),
 })
 
 
@@ -801,10 +826,10 @@ def find_unexplained_aa_hiatuses(
   hits: list[tuple[str, str, str]] = []
   for pi in range(len(padas) - 1):
     w1, w2 = padas[pi], padas[pi + 1]
-    if (w1, w2) in allow:
-      continue
     w1_c = w1.replace("-", "")
     w2_c = w2.replace("-", "")
+    if (w1, w2) in allow or (w1_c, w2_c) in allow:
+      continue
     if not w1_c or not w2_c or w2_c[0] not in _deva_vowels:
       continue
     c1 = w1_c[-1]
@@ -1036,7 +1061,11 @@ _ENCLITIC_8118_ALLOWLIST: frozenset[str] = frozenset({
 _NON_8118_ANUDATTA_TAGS: tuple[str, ...] = tuple(t for t in VALID_ANUDATTA_RULE_TAGS if t != "८.१.१८")
 
 
-def find_unlicensed_unaccented_padas(pp_lines: Sequence[str]) -> list[str]:
+def find_unlicensed_unaccented_padas(
+  pp_lines: Sequence[str],
+  *,
+  allow_bare_inherited: bool = False,
+) -> list[str]:
   """Return padapāṭha bullet lines whose target has 0 accents without a valid Pāṇini ``8.1.*``/``2.4.*`` nighāta license."""
   hits: list[str] = []
   for ln in pp_lines:
@@ -1044,6 +1073,8 @@ def find_unlicensed_unaccented_padas(pp_lines: Sequence[str]) -> list[str]:
     if not it_list:
       continue
     it = it_list[0]
+    if allow_bare_inherited and not it.prov:
+      continue
     if "?" in it.ref or has_us_accents(it.ref):
       continue
     bare = bare_devanagari(it.ref)
@@ -1119,13 +1150,15 @@ def find_unsplit_upasarga_tinantas(
     if (
       bare in SIMPLEX_TINANTA_ALLOWLIST
       or bare in ("अवद्यात्", "उपास्य", "आवः")
+      or (bare == "अविशताम्" and "लङ्" in it.prov)
+      or (bare == "हतः" and any(k in it.prov for k in ("लट्", "√हन्")))
       or bare.startswith((
         "विन्द", "विध्य", "विद्यति", "विद्यते", "विद्ध", "विवेश", "विविश", "विविच", "विविदिष", "विविदु", "विदेय", "विद्रते", "विदाम", "विनक्", "विच्य", "विजत", "विजन्त", "विजे",
         "सुन्व", "सुनो", "सुनु", "सुण्व", "सुणो", "सुणु", "सुषाव", "सुषुव", "सुस्र", "सुषुप", "सुषूद",
         "प्रथ", "प्रच्छ", "पृच्छ", "प्रीण", "प्रक्ष्य",
         "अवृण", "अवृध", "अवृज", "अवृत", "अवृह", "अववृत्र", "अववृत", "अतिष्ठ", "अप्रीण", "अपद्य", "अपादय", "अवप", "अपश्य", "अपत", "अपिब",
         "अवद", "अवह", "अभव", "अभज", "अनय", "अविन्द", "अविध्य", "अवर्त", "अवर्ध", "अवस",
-        "अप्लव", "अपाव", "अपुना", "अपुन", "अपच", "अपृच्छ", "अपृण", "अप्रथ", "अवच", "अवोच", "अवर्ष्", "अवात्स", "अवादिष", "अवादी", "अपिपतिष", "अपीपिप", "अपीपद",
+        "अप्लव", "अप्लाय", "अपाव", "अपुना", "अपुन", "अपच", "अपृच्छ", "अपृण", "अप्रथ", "अवच", "अवोच", "अवर्ष्", "अवात्स", "अवादिष", "अवादी", "अपिपतिष", "अपीपिप", "अपीपद",
         "अपूपुर", "अवेदिष", "अवेपय", "अभिषज्", "अभिष्ण", "अध्याय", "अधुक्ष", "अप्लाव", "अस्पृक्ष",
         "आप्न", "आप्य", "आपय", "आदय", "आदित्य", "आश्नु", "आश्न", "आर्ध्य", "आञ्च", "आवथ", "आसात", "आसास", "आशिष", "निन्य", "निन्द", "शंसिष",
       ))
@@ -1215,7 +1248,7 @@ def find_unsplit_upasarga_tinantas(
 
 def find_multi_udatta_padas(pp_lines: Sequence[str]) -> list[str]:
   """Return padapāṭha bullets whose target ``ref`` carries >1 US accent, dependent marks, or illegal enclitic accents."""
-  dual_accent_stems = ("बृहस्पति", "बृहस्पत", "ब्रह्मणस्पति", "ब्रह्मणस्पत", "वाचस्पति", "वाचस्पत", "शचीपति", "शचीपत", "वनस्पति", "वनस्पत", "सदसस्पति", "जगतस्पति", "रायस्पोष", "रायःपोष", "शुभस्पती", "शुभःपती", "नराशंस", "नराशँस", "तनूनपात्", "द्यावा", "मित्रावरुण", "मित्रा-वरुण", "इन्द्रावरुण", "इन्द्राग्नी", "इन्द्राविष्णू", "इन्द्राबृहस्पती", "इन्द्रासोमा", "अग्नीषोम", "सोमारुद्र", "अहोरात्र", "परिधातवै", "परि-धातवै")
+  dual_accent_stems = ("बृहस्पति", "बृहस्पत", "ब्रह्मणस्पति", "ब्रह्मणस्पत", "वाचस्पति", "वाचस्पत", "शचीपति", "शचीपत", "वनस्पति", "वनस्पत", "सदसस्पति", "जगतस्पति", "रायस्पोष", "रायःपोष", "शुभस्पती", "शुभःपती", "नराशंस", "नराशँस", "तनूनपात्", "द्यावा", "मित्रावरुण", "मित्रा-वरुण", "इन्द्रावरुण", "इन्द्राग्नी", "इन्द्राविष्णू", "इन्द्राबृहस्पती", "इन्द्रासोमा", "अग्नीषोम", "सोमारुद्र", "अहोरात्र", "परिधातवै", "परि-धातवै", "उषासानक्त", "उषासा-नक्त", "नक्तोषासा", "नक्त-उषासा", "शुनासीर", "शुना-सीर", "इध्माबर्हि", "इध्मा-बर्हि")
   always_anudatta_enclitics = frozenset({"च", "मे", "नः", "वः", "त्वा", "ह", "स्म"})
   hits: list[str] = []
   for ln in pp_lines:
@@ -1415,7 +1448,9 @@ def find_tinanta_sutra_on_non_tinanta(pp_lines: Sequence[str]) -> list[str]:
     if tin_adhikara_re.search(it.prov) and not negated_sutra_re.search(it.prov):
       prev_bare = bares[i - 1] if i > 0 else ""
       bad = False
-      if bare == "याः" and any(k in it.prov for k in ("√या", "याति", "यातेः", "लुङ्", "लङ्", "लेट्")):
+      if (bare == "याः" and any(k in it.prov for k in ("√या", "याति", "यातेः", "लुङ्", "लङ्", "लेट्"))) or (
+        bare == "एताम्" and any(k in it.prov for k in ("लोट्", "√इ"))
+      ):
         if nom_prov_re.search(it.prov):
           bad = True
       elif bare in pronoun_non_tin or bare in particle_gati_non_tin:
@@ -1431,7 +1466,7 @@ def find_tinanta_sutra_on_non_tinanta(pp_lines: Sequence[str]) -> list[str]:
           bad = True
       elif nom_prov_re.search(it.prov):
         bad = True
-      elif bare.endswith("स्य") and bare != "अस्य" and not (
+      elif bare.endswith("स्य") and bare not in ("अस्य", "दुवस्य") and not (
         bare == "स्य" and (prev_bare in UPASARGA_PREFIXES or verb_explicit_re.search(it.prov))
       ) and not bare.endswith(
         ("स्यति", "स्यते", "स्यसि", "स्यथ", "स्यामि", "स्यामः", "स्यन्ते", "स्यन्ति", "स्यस्व")
@@ -1876,7 +1911,8 @@ def find_vp_integrity_issues(vp_body: str) -> list[str]:
   """Check a ``विश्वास-प्रस्तुतिः`` block for ``virama+vowel`` glitches or unbalanced ``[[|]]`` brackets."""
   issues: list[str] = []
   # Glitches like `्अ` (without intervening space) usually come from broken syl joining.
-  for m in re.finditer(r".{0,10}्[अआइईउऊऋएऐओऔ].{0,10}", vp_body):
+  # Legal Sanskrit hiatus `र्ऋ` (e.g. `निर्ऋतिः`, `नाभिर्ऋतस्य`) cannot fuse into a mātrā and is allowed.
+  for m in re.finditer(r".{0,10}(?:(?<!र)्ऋ|्[अआइईउऊएऐओऔ]).{0,10}", vp_body):
     issues.append(f"virama_vowel: {m.group(0)!r}")
   cleaned = re.sub(r"\[\[(?:\d+|P\d+|\?+|!+|[^\[\]\n|]+\|[^\[\]\n|]+)\]\]", "", vp_body)
   if "[[" in cleaned or "]]" in cleaned:
@@ -1998,8 +2034,9 @@ def validate_padapatha_block(
         )
       )
 
+  has_inherited_note = get_inherited_padapatha_source(pp_body) is not None
   if check_zero_accent:
-    for ln in find_unlicensed_unaccented_padas(pp_lines):
+    for ln in find_unlicensed_unaccented_padas(pp_lines, allow_bare_inherited=has_inherited_note):
       issues.append(
         AccentValidationIssue(
           "unlicensed_anudatta",

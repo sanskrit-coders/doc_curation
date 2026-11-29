@@ -1,11 +1,21 @@
 from doc_curation.md.content_processor.ocr_helper import (
   LLM_PROOFREADING_STATE_SUMMARY,
+  align_entries_to_pages,
   audit_proofread_dir,
   complete_llm_proofreading,
+  decolumnize_two_column_markdown,
+  decolumnize_two_column_page,
+  extract_page_segments,
+  find_column_split_fraction,
   get_llm_proofreading_state,
   get_gemini_flash_mangled_sanskrit_files,
+  insert_page_markers_from_witness,
   remove_llm_proofreading_state,
+  reorder_page_entries_by_witness,
+  segment_reference_entries,
   set_llm_proofreading_state,
+  split_two_column_image,
+  split_two_column_images,
   validate_proofread_markdown,
 )
 from doc_curation.md.file import MdFile
@@ -224,3 +234,171 @@ def test_audit_proofread_dir_skips_local_and_tracks_state(tmp_path):
 
   with_index = audit_proofread_dir(tmp_path, include_index_files=True)
   assert "_index.md" in with_index
+
+
+def test_validate_proofread_markdown_strict_markers_and_unbracketed_pipes(tmp_path):
+  doc = (
+    "[[P10]] Vessel [[madant],|madantī,]] with [[foo [1]|foo 1]] and [[a|b|c]].\n\n"
+    "[[P11]] Clean [[|inserted]] edit vs [[noise|]] and [[blank| ]] deletions.\n\n"
+    "O | Fire and Patnivat|\n"
+    "| stray border line\n\n"
+    "| Col A | Col B |\n"
+    "| --- | --- |\n"
+    "| ok [[x|y]] | ok [[|z]] |\n\n"
+    "Escaped \\| pipe, inline `a | b` and ``c | d``, and <img alt=\"x|y\"> stay clean.\n\n"
+    "```text\n"
+    "raw | code | pipe\n"
+    "```"
+  )
+  default_rep = validate_proofread_markdown(doc, expected_pages=[10, 11], ignore_html_tags=("img",))
+  assert default_rep["ok"] is True
+  assert default_rep["inner_bracket_corrections"] == ["[[madant],|madantī,]]", "[[foo [1]|foo 1]]"]
+  assert default_rep["multi_pipe_corrections"] == ["[[a|b|c]]"]
+  assert default_rep["empty_right_corrections"] == ["[[noise|]]", "[[blank| ]]"]
+  assert default_rep["unbracketed_pipes"] == [
+    "L5: O | Fire and Patnivat|",
+    "L6: | stray border line",
+  ]
+
+  strict_rep = validate_proofread_markdown(doc, expected_pages=[10, 11], ignore_html_tags=("img",), strict_markers=True)
+  assert strict_rep["ok"] is False
+
+  clean_strict = validate_proofread_markdown(
+    "[[P10]] Clean [[madant!|madantī]] and [[|added]].\n\n"
+    "| A | B |\n|---|---|\n| 1 | 2 |\n",
+    expected_pages=[10],
+    strict_markers=True,
+  )
+  assert clean_strict["ok"] is True
+
+  f = tmp_path / "strict_fail.md"
+  MdFile(file_path=str(f), frontmatter_type=MdFile.TOML).dump_to_file(
+    metadata={"title": "Strict"},
+    content="[[P10]] Stray | pipe.",
+    dry_run=False,
+  )
+  assert audit_proofread_dir(tmp_path)["strict_fail.md"]["ok"] is True
+  assert audit_proofread_dir(tmp_path, strict_markers=True)["strict_fail.md"]["ok"] is False
+
+
+def test_find_column_split_fraction_and_split_two_column_image(tmp_path):
+  from PIL import Image, ImageDraw
+
+  w, h = 1000, 800
+  im = Image.new("L", (w, h), 255)
+  draw = ImageDraw.Draw(im)
+  # Draw off-center text columns leaving the bright gutter around x = 425..475 (mid 0.45).
+  draw.rectangle([30, 80, 420, 740], fill=40)
+  draw.rectangle([485, 80, 960, 740], fill=40)
+
+  frac = find_column_split_fraction(im)
+  assert 0.42 <= frac <= 0.485
+
+  p1 = tmp_path / "p-001.png"
+  p2 = tmp_path / "p-002.png"
+  im.save(p1)
+  im.save(p2)
+
+  left_im, right_im = split_two_column_image(p1)
+  assert left_im.width < w and right_im.width < w
+  assert left_im.height == h and right_im.height == h
+
+  out_dir = tmp_path / "cols"
+  pairs = split_two_column_images(tmp_path, out_dir)
+  assert len(pairs) == 2
+  assert pairs[0][0].name == "p-001_c1.png" and pairs[0][0].is_file()
+  assert pairs[1][1].name == "p-002_c2.png" and pairs[1][1].is_file()
+
+
+def test_decolumnize_two_column_page_and_markdown():
+  single_page = (
+    "सरोजकलिका [[a|b]] by भास्वत् | सिद्धान्तबिन्दु [[c|d]]\n"
+    "धर्म and पूर्व-पश्चिम Con-     | — by पुरुषोत्तम.\n"
+    "tains notes.                     \n"
+    "                                 | Appendix note."
+  )
+  decol = decolumnize_two_column_page(single_page, unwrap_latin_hyphens=True)
+  assert decol == (
+    "सरोजकलिका [[a|b]] by भास्वत्\n"
+    "धर्म and पूर्व-पश्चिम Contains notes.\n\n"
+    "सिद्धान्तबिन्दु [[c|d]]\n"
+    "— by पुरुषोत्तम.\n"
+    "Appendix note."
+  )
+
+  space_aligned = (
+    "Agniṣṭoma, 1133               Āgrayaṇa, 1106\n"
+    "                               continued on right\n"
+    "Agnihotra, 998"
+  )
+  assert decolumnize_two_column_page(space_aligned) == (
+    "Agniṣṭoma, 1133\n"
+    "Agnihotra, 998\n\n"
+    "Āgrayaṇa, 1106\n"
+    "continued on right"
+  )
+
+  multi_page = (
+    "[[P1143]]\n"
+    "Left 1          Right 1\n\n"
+    "[[P1144]]\n"
+    "Left 2 | Right 2"
+  )
+  assert decolumnize_two_column_markdown(multi_page) == (
+    "[[P1143]]\n"
+    "Left 1\n\n"
+    "Right 1\n\n"
+    "[[P1144]]\n"
+    "Left 2\n\n"
+    "Right 2"
+  )
+
+
+def test_extract_page_segments_and_witness_alignment():
+  sample = "Intro prelude.\n\n[[P10]] Page ten text [[P11]] Page eleven text."
+  prelude, segs = extract_page_segments(sample)
+  assert prelude == "Intro prelude.\n\n"
+  assert segs == [("10", " Page ten text "), ("11", " Page eleven text.")]
+  assert prelude + "".join(f"[[P{pid}]]{body}" for pid, body in segs) == sample
+
+  witness_raw = (
+    "सरोजकलिका by भास्वत्कविरत्न.\n"
+    "Dis-\nsertations on dharma.\n\n"
+    "स्मृतिचन्द्रिका by वामदेवभट्टाचार्य.\n\n"
+    "होरिलस्मृति m. in स्मृतिसारोद्धार.\n"
+  )
+  entries = segment_reference_entries(witness_raw, unwrap_latin_hyphens=True)
+  assert entries == [
+    "सरोजकलिका by भास्वत्कविरत्न. Dissertations on dharma.",
+    "स्मृतिचन्द्रिका by वामदेवभट्टाचार्य.",
+    "होरिलस्मृति m. in स्मृतिसारोद्धार.",
+  ]
+
+  noisy_ocr = (
+    "[[P100]] सरोजकालिका by भास्वत्कविरत्न dissertatians on dharma.\n\n"
+    "[[P101]] (long continuation of page 100 entry)\n\n"
+    "[[P102]] स्मृतीचन्द्रिका by वामदेवभट्टाचार्य | होरिलस्मृति स्मृतिसारोद्धार"
+  )
+  alignments = align_entries_to_pages(entries, noisy_ocr)
+  assert [a["page_id"] for a in alignments] == ["100", "102", "102"]
+
+  annotated, summary = insert_page_markers_from_witness(entries, noisy_ocr)
+  assert summary["skipped_pages"] == ["101"]
+  assert summary["assigned_pages"] == ["100", "102"]
+  rep = validate_proofread_markdown(annotated, expected_pages=[100, 102], strict_markers=True)
+  assert rep["ok"] is True
+
+  scrambled_ocr = [
+    "स्मृतिसारोद्धार होरिलस्मृति",
+    "सरोजकालिका भास्वत्कविरत्न",
+    "extra orphan noise",
+    "स्मृतीचन्द्रिका वामदेवभट्टाचार्य",
+  ]
+  reordered = reorder_page_entries_by_witness(scrambled_ocr, entries)
+  assert reordered["ordered_ocr_blocks"] == [
+    "सरोजकालिका भास्वत्कविरत्न",
+    "स्मृतीचन्द्रिका वामदेवभट्टाचार्य",
+    "स्मृतिसारोद्धार होरिलस्मृति",
+  ]
+  assert reordered["unmatched_ocr"] == [2]
+  assert reordered["unmatched_witness"] == []

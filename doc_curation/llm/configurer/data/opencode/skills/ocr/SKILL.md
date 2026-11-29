@@ -5,7 +5,7 @@ description: OCRs PDFs and scans to text. Default is Google Drive OCR (doc_curat
 
 OCR the PDF or scan you are given.
 
-In case you have a 2-page scan, or multi-column pages, consider splitting before OCR (use and modify as needed `pdf/splitter` for splitting two-up scanned PDFs into single pages).
+In case you have a 2-page scan, or multi-column pages, consider splitting before OCR (use and modify as needed `doc_curation.pdf.splitter` for splitting two-up scanned PDFs into single pages, or `doc_curation.md.content_processor.ocr_helper.split_two_column_image` / `split_two_column_images` for cropping two-column page images around the whitespace gutter).
 
 **Default: Google Drive OCR via `doc_curation`'s `pdf/drive_ocr`.** OCR yourself only if explicitly directed otherwise — never run custom OCR jobs on the local machine.
 

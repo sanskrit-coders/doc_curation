@@ -1,7 +1,7 @@
 name = "proofread"
 description = """Proofreads and edits Markdown — cleanup, page markers, footnotes, doubtful readings. No hyphenation."""
 prompt = """
-Load the proofreader-hyphenator skill and apply its proofreading-state/metadata, cleanup, doubtful-readings and final-formatting sections to the given Markdown:
+Load the proofreader-hyphenator skill and apply its proofreading-state/metadata, cleanup, doubtful-readings, final-formatting and strict validation sections to the given Markdown:
 
 {{args}}
 

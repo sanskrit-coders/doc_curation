@@ -1035,7 +1035,9 @@ def run_paippalada_padapatha_and_accent(
       (avp_spec, False, [("पद-पाठः (यान्त्रिकः - पैप्पलादम्)", pp_md)], str(src_fp))
       for src_fp, pp_md in entries[:1]  # one Paippalāda padapāṭha per shared target slot
     ]
-    new_t = merge_tika_additions(old_cleaned, tgt_spec, additions, hugo_base_dir=str(hugo_base_dir))
+    new_t = merge_tika_additions(
+      old_cleaned, tgt_spec, additions, hugo_base_dir=str(hugo_base_dir), target_path=str(up_sv_fp)
+    )
     if new_t != old_t:
       if not cascade._balanced_tags(new_t):
         raise ValueError(f"Unbalanced tags merging AV-P padapatha into {up_sv_fp}")

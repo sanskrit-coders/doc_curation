@@ -61,7 +61,7 @@ interrupted, rate-limited, or pruned agent sessions:
     start new chapters or heavy batches: validate and save any already-finished
     clean slices/files, update `<details><summary>LLM proofreading state</summary>`
     with exact progress/offsets/pending files, and **stop** cleanly.
-- **On completion — remove state and record `proofreader` metadata:**
+- **On completion, unlesss specifically asked to save some info — remove state and record `proofreader` metadata:**
   - Once proofreading of the file (or the directory covered by `_index.md`) is
     complete, **remove** the `<details><summary>LLM proofreading state</summary>...</details>`
     block cleanly (leaving no extra blank lines after frontmatter).
@@ -72,6 +72,10 @@ interrupted, rate-limited, or pruned agent sessions:
     proofreading completes). Preserve any existing entries without duplicating
     (using TOML `proofreader = ["..."]` under `+++` — preferred — or YAML
     `proofreader:` list under `---`; add TOML frontmatter if none existed).
+  - For scripted updates, use `get_llm_proofreading_state`,
+    `set_llm_proofreading_state`, `remove_llm_proofreading_state`, and
+    `complete_llm_proofreading` in
+    `doc_curation.md.content_processor.ocr_helper`.
 
 ## Text cleanup and normalization
 
@@ -352,6 +356,44 @@ To process only details blocks, use `gemini.process_details_with_keys` instead
 (using `bare-hyphenator.md` in the same directory when processing `मूलम्` or
 standalone detail blocks).
 
+## Validation, two-column scans, and witness alignment (`ocr_helper`)
+
+`doc_curation.md.content_processor.ocr_helper` provides deterministic verification
+and scan/witness helpers for coding-agent proofreading passes:
+
+- **Strict marker & structure validation:** Run
+  `validate_proofread_markdown(..., strict_markers=True)` (single string) or
+  `audit_proofread_dir(..., strict_markers=True)` (directory audit returning
+  per-file reports and `proofreaders` frontmatter metadata). Pass
+  `strict_markers=True` explicitly (it defaults to `False` for legacy callers)
+  so `report["ok"]` also rejects:
+  - `inner_bracket_corrections`: literal `[` or `]` inside unnested `[[...|...]]`
+  - `multi_pipe_corrections`: more than one `|` inside `[[...]]`
+  - `empty_right_corrections`: empty replacement side `[[OLD|]]` (`[[|NEW]]`
+    insertions remain valid)
+  - `unbracketed_pipes`: stray `|` outside fenced code blocks, GFM tables,
+    balanced `[[...]]`, escaped `\|`, inline backtick spans, and HTML `<...>` tags
+  Combine with `ignore_html_tags=("details", "summary", "img", "br")`,
+  `check_headings=True` (`section_helper.audit_headings`), and
+  `ignore_unspaced_page_markers=True` when intentional mid-word `[[Pnnn]]` breaks
+  exist.
+- **Two-column scan image & OCR text helpers:**
+  - Before vision/OCR reading on two-column pages (indices, glossaries,
+    appendices), crop left/right strips with overlap around the detected
+    whitespace gutter using `find_column_split_fraction`,
+    `split_two_column_image`, or `split_two_column_images` (lazy-imports
+    `PIL.Image`).
+  - When existing OCR mixes columns side-by-side (`|` dividers or wide space
+    gaps), restore left-then-right reading order per page via
+    `extract_page_segments`, `decolumnize_two_column_page`, and
+    `decolumnize_two_column_markdown`.
+- **Parallel witness & reference alignment:** When a clean reference edition or
+  alternate OCR witness exists alongside scanned pages (`[[Pnnn]]`), use
+  `segment_reference_entries`, `align_entries_to_pages`,
+  `insert_page_markers_from_witness`, and `reorder_page_entries_by_witness` to
+  align entries monotonically (Viterbi DP with script-aware diacritic folding),
+  transfer missing `[[Pnnn]]` markers, or un-scramble column-shuffled blocks.
+
 ## Report
 
-Report the edits and hyphenation performed, which random spot-checks you ran (and any blocks you redid/fixed after tool execution), whether `LLM proofreading state` was updated (in progress) or removed with `proofreader` metadata updated (on completion), and list anything left for a human — doubtful readings, missing source images, style rules that did not apply.
+Report the edits and hyphenation performed, validation results (`validate_proofread_markdown(..., strict_markers=True)` / `audit_proofread_dir(..., strict_markers=True)`), which random spot-checks you ran (and any blocks you redid/fixed after tool execution), whether `LLM proofreading state` was updated (in progress) or removed with `proofreader` metadata updated (on completion), and list anything left for a human — doubtful readings, missing source images, style rules that did not apply.

@@ -734,3 +734,64 @@ def test_vi_sya_imperative_and_enclitic_i():
     ["- आव᳓थुः (आमन्त्रितं पूर्वमविद्यमानवत् पा॰ ८.१.७२, *RV*-1)"],
     forbid_compound_upasarga_tinanta=True,
   ) == []
+
+
+def test_vedic_dual_accent_simplex_and_hyphenated_hiatus():
+  from doc_curation.sanskrit.accent.validator import (
+    find_multi_udatta_padas,
+    find_unexplained_aa_hiatuses,
+    find_unsplit_upasarga_tinantas,
+  )
+
+  # Devatā-dvandva dual accents (पा॰ ६.२.१४१)
+  assert find_multi_udatta_padas([
+    "- उषा᳓सा-न᳓क्ता (*TS*-1, *TB*-5)",
+    "- न᳓क्तोषा᳓सा (*TS*-6, *VS-M*-3)",
+    "- शु᳓ना-सी᳓राय (*TS*-1, *TB*-1)",
+    "- इध्मा᳓-बर्हिः᳓ (*TS*-1, *TB*-4)",
+  ]) == []
+  # Simplex augmented & denominative tiṅantas
+  assert find_unsplit_upasarga_tinantas([
+    "- अगृभ्णाम् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *MS*-1)",
+    "- सुक्रतूयसि (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *RV*-1)",
+    "- अदत्ताम् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *MS*-1)",
+  ]) == []
+  # Verified Vedic hiatuses match even when padapāṭha token is hyphenated
+  assert find_unexplained_aa_hiatuses(
+    ["- भ᳓रन्ता (*MS*-1)", "- अस्म-यु᳓म् (*TS*-1)"],
+    "अग्निं᳓ भ᳓रन्ता अस्मयु᳓म्",
+  ) == []
+
+
+def test_ks_ms_simplex_and_inherited_padapatha_guards():
+  from doc_curation.sanskrit.accent.validator import (
+    find_tinanta_sutra_on_non_tinanta,
+    find_unexplained_aa_hiatuses,
+    find_unsplit_upasarga_tinantas,
+  )
+
+  # Verified simplex augmented verbs and disambiguated duals with explicit lakāra/dhātu provenance
+  assert find_unsplit_upasarga_tinantas([
+    "- अप्लायत (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *KS*-1)",
+    "- अविशताम् (तिङन्तम् अनुदात्तम्, लङ्, पा॰ ८.१.२८, *MS*-1)",
+  ]) == []
+  assert find_tinanta_sutra_on_non_tinanta([
+    "- हतः (तिङन्तम् अनुदात्तम्, लट्, पा॰ ८.१.२८, *MS*-1)",
+    "- एताम् (तिङन्तम् अनुदात्तम्, लोट्, पा॰ ८.१.२८, *KS*-1)",
+  ]) == []
+  assert find_unexplained_aa_hiatuses(
+    ["- जित्वा᳓ (*TS*-1)", "- ए᳓व (*TS*-10)"],
+    "जित्वा᳓ ए᳓व",
+  ) == []
+  assert find_unexplained_aa_hiatuses(
+    ["- महि-त्वा᳓ (*TS*-1)", "- अदृंहथाः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)"],
+    "महित्वा᳓ अदृंहथाः",
+  ) == []
+  # Bare inherited padas under the authoritative-source note pass cleanly
+  inherited_body = (
+    "(Non-differing pada-s from the almost identical AV-1.7.7)\n\n"
+    "- त्व᳓म्\n"
+    "- अग्ने\n"
+    "- नय (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *AV*-10)\n"
+  )
+  assert validate_padapatha_block("पद-पाठः (यान्त्रिकः)", inherited_body) == []

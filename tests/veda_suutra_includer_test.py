@@ -1,8 +1,12 @@
 """Tests for doc_curation_projects.veda.suutra_includer."""
 
+from doc_curation.md.content_processor.include import transformer
 from doc_curation_projects.veda.suutra_includer import (
   audit_slp1_mantra_coverage,
   extract_rk_vps_to_static,
+  is_forbidden_canonical_target,
+  is_taittiriya_or_shakala_target,
+  make_details_pattern,
   to_slp1_words,
 )
 
@@ -66,3 +70,100 @@ def test_extract_rk_vps_to_static(tmp_path):
   updated_canon = canon_file.read_text(encoding="utf-8")
   assert f'url="{live["extracted"][0]["vp_url"]}"' in updated_canon
   assert "वा॒यव᳓ स्थ" in updated_canon
+
+
+def test_canonical_target_path_filters():
+  # Taittirīya Sārasvata Kāṭhaka (*TK*) is allowed; Caraka-Kāṭhaka (*KS*) and Kapiṣṭhala are forbidden
+  tk_content = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sArasvata-vibhAgaH/kAThakam/sarva-prastutiH/1/5.md"
+  tk_static = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/kAThakam/Rk/vishvAsa-prastutiH/1/01.md"
+  ks_path = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/kAThakam/kaTha-kapiShTalAH/saMhitA/sarva-prastutiH/01.md"
+  kapisthala_only = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/kaTha-kapiShTalAH/01.md"
+  caraka_kathaka = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/kAThakam/saMhitA/01.md"
+  assert not is_forbidden_canonical_target(tk_content)
+  assert not is_forbidden_canonical_target(tk_static)
+  assert is_taittiriya_or_shakala_target(tk_content)
+  assert is_taittiriya_or_shakala_target(tk_static)
+  for bad in ("", ks_path, kapisthala_only, caraka_kathaka, "kAThakam/saMhitA/01.md"):
+    assert is_forbidden_canonical_target(bad)
+    assert not is_taittiriya_or_shakala_target(bad)
+
+  # Paddhati, mUlam, Bhattabhashkara, foreign śākhās vs allowed Taittirīya/Śākala targets
+  mantradi_static = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/taittirIyam/sUtram/ApastambaH/gRhyam/paddhatiH/mantrAdi/01.md"
+  other_paddhati = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/baudhAyanaH/gRhyam/paddhatiH/x.md"
+  paraskara = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/vAjasaneyam/sUtram/pAraskara-gRhyam/01.md"
+  rv_static = "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/vishvAsa-prastutiH/01/001/01_agnimILe.md"
+  rv_khilam = "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/content/shAkalam/khilam/01.md"
+  rv_content = "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/content/shAkalam/saMhitA/sarva-prastutiH/01/001.md"
+  for forbidden in (
+    other_paddhati,
+    "/repo/taittirIyam/mUlam/01.md",
+    "/repo/taittirIyam/private/01.md",
+    "/repo/taittirIyam/bhaTTa-bhAskara-bhAShyam/01.md",
+    "/repo/vedAH/atharva/paippalAdam/01.md",
+    "/repo/vedAH_sAma/01.md",
+  ):
+    assert is_forbidden_canonical_target(forbidden)
+    assert not is_taittiriya_or_shakala_target(forbidden)
+
+  assert is_taittiriya_or_shakala_target(mantradi_static)
+  assert is_taittiriya_or_shakala_target(rv_static)
+  assert is_taittiriya_or_shakala_target(rv_khilam)
+  assert not is_taittiriya_or_shakala_target(paraskara)
+  assert not is_taittiriya_or_shakala_target(rv_content)
+
+
+def test_make_details_pattern_and_transformer_parity():
+  import pytest
+
+  with pytest.raises(ValueError):
+    make_details_pattern([], ["विश्वास-प्रस्तुतिः - ०१ क"])
+
+  all_titles = [
+    "विश्वास-प्रस्तुतिः - ०१ अग्निम्",
+    "विश्वास-प्रस्तुतिः - ०१ अग्निम् (1/4 व्यत्यस्त-स्वराः)",
+    "विश्वास-प्रस्तुतिः - ०२ वायुम्",
+    "अन्या - विश्वास-प्रस्तुतिः - ०३ इन्द्रम्",
+    "विश्वास-प्रस्तुतिः - ०३ इन्द्रम्",
+    "विश्वास-प्रस्तुतिः - १० सूर्यम्",
+  ]
+
+  # Single title that is a prefix of another title gets ^...$ anchoring
+  pat1 = make_details_pattern(["विश्वास-प्रस्तुतिः - ०१ अग्निम्"], all_titles)
+  assert pat1.startswith("^") and pat1.endswith("$")
+
+  # Unique single title (not a substring of any other) keeps clean escaped form
+  pat2 = make_details_pattern(["विश्वास-प्रस्तुतिः - ०२ वायुम्"], all_titles)
+  assert not pat2.startswith("^")
+
+  # Duplicate single title collapses cleanly
+  assert make_details_pattern(["विश्वास-प्रस्तुतिः - ०२ वायुम्", "विश्वास-प्रस्तुतिः - ०२ वायुम्"], all_titles) == pat2
+
+  # Numbered multi-title falls back when an unrelated summary contains substring "विश्वास-प्रस्तुतिः - ०३",
+  # and succeeds cleanly with compact form when target numbers are unambiguous!
+  pat_ambig = make_details_pattern(
+    ["विश्वास-प्रस्तुतिः - ०२ वायुम्", "अन्या - विश्वास-प्रस्तुतिः - ०३ इन्द्रम्"],
+    all_titles,
+  )
+  assert pat_ambig.startswith("^(?:")
+  pat_compact = make_details_pattern(
+    ["विश्वास-प्रस्तुतिः - ०२ वायुम्", "विश्वास-प्रस्तुतिः - १० सूर्यम्"],
+    all_titles,
+  )
+  assert pat_compact == r"^विश्वास-प्रस्तुतिः - (?:०२|१०)(?:\s|$).*"
+
+  # End-to-end verification with transformer.filter_details_by_pattern
+  sample_md = "\n\n".join(
+    f"<details open><summary>{t}</summary>\n\nBody of {t}\n</details>"
+    for t in all_titles
+  )
+  for selected in (
+    ["विश्वास-प्रस्तुतिः - ०१ अग्निम्"],
+    ["विश्वास-प्रस्तुतिः - ०२ वायुम्"],
+    ["विश्वास-प्रस्तुतिः - ०२ वायुम्", "विश्वास-प्रस्तुतिः - १० सूर्यम्"],
+    ["विश्वास-प्रस्तुतिः - ०३ इन्द्रम्", "विश्वास-प्रस्तुतिः - १० सूर्यम्"],
+  ):
+    pat = make_details_pattern(selected, all_titles)
+    filtered = transformer.filter_details_by_pattern(sample_md, details_pattern=pat)
+    for t in all_titles:
+      expected = t in selected
+      assert (f"Body of {t}" in filtered) is expected

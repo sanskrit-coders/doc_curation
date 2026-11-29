@@ -1030,6 +1030,83 @@ def test_denovo_accented_8128_gati_verb_and_noninit_vocative_audits():
   voc_hits = [f for f in mixed_findings if f.category == "non_initial_accented_vocative"]
   assert len(voc_hits) == 1
 
+  verb_phit_md = """<details><summary>मूलम् (GR)</summary>
+
+इन्द्रं हुवे वृत्रहणं पुरन्दरम् ।
+कुष्ठो नो विश्वतस् पातु ।
+अशरीकं शाशद्महे वयम् ॥
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- इ᳓न्द्रम् (*RV*-359/1345)
+- हुवे᳓ (*RV*-27)
+- वृत्र-ह᳓णम् (*RV*-10)
+- पुरम्-दर᳓म् (*RV*-5)
+- कु᳓ष्ठः (*AV*-5)
+- नः (अनुदात्तम्, पा॰ ८.१.१८)
+- विश्व᳓तः (*RV*-65)
+- पा᳓तु (*AV*-5/7)
+- अ᳓-शरीकम् (फिषोऽन्त उदात्तः फि॰ १.१)
+- शाशद्महे᳓ (फिषोऽन्त उदात्तः फि॰ १.१)
+- वय᳓म् (*RV*-100)
+</details>
+"""
+  vp_findings, _ = audit_padapatha_markdown(verb_phit_md, path="avp_verb_phit.md", include_validator_issues=False)
+  mv_hits = [f.line for f in vp_findings if f.category == "main_clause_accented_verb"]
+  phit_hits = [f for f in vp_findings if f.category == "known_false_svara_antipattern"]
+  assert any("हुवे᳓" in l for l in mv_hits) and any("पा᳓तु" in l for l in mv_hits)
+  assert any("शाशद्महे᳓" in f.line and "finite verb" in f.detail for f in phit_hits)
+  assert any("अ᳓-शरीकम्" in f.line and "ādyudātta" in f.detail for f in phit_hits)
+
+  ok_sub_md = """<details><summary>मूलम् (GR)</summary>
+
+पातु नो देवी सरस्वती ।
+यो नः पातु हन्तु च ।
+महे देवाय हिंसिषम् ॥
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- पा᳓तु (*AV*-5/7)
+- नः (अनुदात्तम्, पा॰ ८.१.१८)
+- देवी᳓ (*RV*-42)
+- स᳓रस्वती (*RV*-20)
+- यः᳓ (*RV*-1038)
+- नः (अनुदात्तम्, पा॰ ८.१.१८)
+- पा᳓तु (यद्वृत्तान्नित्यम् पा॰ ८.१.६६)
+- ह᳓न्तु (यद्वृत्तान्नित्यम् पा॰ ८.१.६६)
+- च (अनुदात्तम्, पा॰ ८.१.१८)
+- महे᳓ (फिषोऽन्त उदात्तः फि॰ १.१)
+- देवा᳓य (*RV*-50)
+- हिंसिष᳓म् (फिषोऽन्त उदात्तः फि॰ १.१)
+</details>
+"""
+  ok_sub_findings, _ = audit_padapatha_markdown(ok_sub_md, path="avp_sub_ok.md", include_validator_issues=False)
+  assert not [f for f in ok_sub_findings if f.category == "main_clause_accented_verb" and "हिंसिष" not in f.line]
+  phit_sub = [f for f in ok_sub_findings if f.category == "known_false_svara_antipattern"]
+  assert len(phit_sub) == 1 and "हिंसिष᳓म्" in phit_sub[0].line
+
+
+def test_validator_allows_vidatha_simplex_and_ks_aa_antariksham_hiatus():
+  md = """<details><summary>मूलम् - काठकम्</summary>
+
+न᳓ तं᳓ विदाथ । आ अन्तरिक्षम् ऋषयः प्रथन्तु ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - काठकम्)</summary>
+
+- न᳓ (*TS*-758)
+- त᳓म् (*TS*-356/4761)
+- विदाथ (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-1, *RV*-1)
+- आ᳓ (*TS*-1105)
+- अन्त᳓रिक्षम् (*TS*-105/180)
+- ऋ᳓षयः (*TS*-21/56)
+- प्रथन्तु (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-1)
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(md, path="ks_simplex_hiatus.md", include_validator_issues=True)
+  val_issues = [f for f in findings if f.category == "validator_issue"]
+  assert val_issues == []
+
+
 
 
 

@@ -1,6 +1,7 @@
 """Helpers for resolving Vedic mantras in sūtra/paddhati Markdown to canonical ``js_include`` blocks."""
 from __future__ import annotations
 
+from collections.abc import Sequence
 import dataclasses
 import functools
 import pathlib
@@ -19,6 +20,82 @@ _GLOSS_RE = re.compile(r"\+\+\+.*?\+\+\+", flags=re.S)
 _TAG_RE = re.compile(r"<[^>]+>")
 _NON_SLP1_WORD_RE = re.compile(r"[^a-zA-Z'~]+")
 _ABBREV_SPLIT_RE = re.compile(r"[॰\+]+|\.{2,}")
+_FORBIDDEN_SEGMENT_RE = re.compile(r"(?:^|/)(?:mUlam|private|bhaTTa-bhAskara-bhAShyam|paippalAdam|vedAH_sAma)(?:/|$)")
+_KATHAKA_SEGMENT_RE = re.compile(r"(?:^|/)kAThakam(?:/|$)")
+_TAITT_KATHAKA_SEGMENT_RE = re.compile(r"(?:^|/)taittirIyam/sArasvata-vibhAgaH/kAThakam(?:/|$)")
+_APASTAMBA_MANTRADI_RE = re.compile(r"(?:^|/)taittirIyam/sUtram/ApastambaH/gRhyam/paddhatiH/mantrAdi(?:/|$)")
+_NUMBERED_VP_TITLE_RE = re.compile(r"^विश्वास-प्रस्तुतिः\s*-\s*([०-९0-9]+(?:\.[०-९0-9]+)?)(?:\s|$)")
+
+
+def is_forbidden_canonical_target(file_path: str | pathlib.Path) -> bool:
+  """Return True for raw, private, paddhati, or unsupported-śākhā paths.
+
+  Specifically rejects Caraka-Kāṭhaka (``kAThakam/`` and ``kaTha-kapiShTalAH``) while
+  allowing Taittirīya's own Sārasvata-vibhāga Kāṭhaka section
+  (``taittirIyam/sArasvata-vibhAgaH/kAThakam/``), and rejects ``paddhatiH/`` outside
+  Āpastamba's canonical ``mantrAdi/`` mantra index.
+  """
+  norm = str(file_path or "").replace("\\", "/").strip()
+  if not norm:
+    return True
+  if _FORBIDDEN_SEGMENT_RE.search(norm):
+    return True
+  if re.search(r"(?:^|/)paddhatiH(?:/|$)", norm) and not _APASTAMBA_MANTRADI_RE.search(norm):
+    return True
+  if (_KATHAKA_SEGMENT_RE.search(norm) and not _TAITT_KATHAKA_SEGMENT_RE.search(norm)) or "kaTha-kapiShTalAH" in norm:
+    return True
+  return False
+
+
+def is_taittiriya_or_shakala_target(file_path: str | pathlib.Path) -> bool:
+  """Return True if ``file_path`` is an allowed Taittirīya or Śākala-RV canonical target."""
+  if is_forbidden_canonical_target(file_path):
+    return False
+  norm = str(file_path).replace("\\", "/").strip()
+  if re.search(r"(?:^|/)sUtram(?:/|$)", norm) and "taittirIyam/sUtram/" not in norm:
+    return False
+  return (
+    "taittirIyam/" in norm
+    or "vedAH_Rk/static/shAkalam/" in norm
+    or "vedAH_Rk/content/shAkalam/khilam/" in norm
+  )
+
+
+def make_details_pattern(
+  titles: Sequence[str],
+  all_summary_titles: Sequence[str],
+) -> str:
+  """Build an unambiguous ``detailsPattern`` regex matching ``titles`` among ``all_summary_titles``.
+
+  Intended for ``regex.search`` / JS ``RegExp.test`` parity in ``filter_details_by_pattern``.
+  """
+  unique_titles = list(dict.fromkeys(titles))
+  if not unique_titles:
+    raise ValueError("titles must be non-empty")
+
+  if len(unique_titles) == 1:
+    title = unique_titles[0]
+    pat = re.escape(title)
+    hits = [t for t in all_summary_titles if re.search(pat, t)]
+    if len(hits) != 1 or hits[0] != title:
+      return f"^{pat}$"
+    return pat
+
+  nums: list[str] = []
+  for title in unique_titles:
+    m = _NUMBERED_VP_TITLE_RE.match(title)
+    if not m:
+      nums = []
+      break
+    nums.append(m.group(1))
+  if nums and len(set(nums)) == len(nums):
+    alt = "|".join(re.escape(n) for n in nums)
+    pat = rf"^विश्वास-प्रस्तुतिः - (?:{alt})(?:\s|$).*"
+    hits = [t for t in all_summary_titles if re.search(pat, t)]
+    if len(hits) == len(unique_titles) and set(hits) == set(unique_titles):
+      return pat
+
+  return "^(?:" + "|".join(re.escape(t) for t in unique_titles) + ")$"
 
 
 @dataclasses.dataclass(frozen=True)

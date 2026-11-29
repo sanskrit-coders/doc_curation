@@ -235,7 +235,11 @@ def sweep_partial_inline_tikas(
 
       old_sarva = sarva_fp.read_text(encoding="utf-8")
       new_sarva = merge_tika_additions(
-        old_sarva, target_spec, [(spec, exact_reading, grp.inline_tika_items, str(fp))], hugo_base_dir=hugo_base_dir,
+        old_sarva,
+        target_spec,
+        [(spec, exact_reading, grp.inline_tika_items, str(fp))],
+        hugo_base_dir=hugo_base_dir,
+        target_path=str(sarva_fp),
       )
       if new_sarva != old_sarva:
         if not _balanced_tags(new_sarva):
@@ -864,7 +868,13 @@ def _migrate_combined_yajuh_tree(
       else:
         if target_fp.is_file():
           old_t = target_fp.read_text(encoding="utf-8")
-          new_t = merge_tika_additions(old_t, all_specs[ent.corpus], [(src_spec, is_exact, tk_items, str(y_fp))], hugo_base_dir=hugo_base_dir)
+          new_t = merge_tika_additions(
+            old_t,
+            all_specs[ent.corpus],
+            [(src_spec, is_exact, tk_items, str(y_fp))],
+            hugo_base_dir=hugo_base_dir,
+            target_path=str(target_fp),
+          )
           if new_t != old_t:
             if not _balanced_tags(new_t):
               raise ValueError(f"Unbalanced tags in {target_fp}")
@@ -1030,7 +1040,13 @@ def run_stage_cascade(
         changed_paths.extend(ch_callers)
       elif target_sarva_fp.is_file():
         old_t = target_sarva_fp.read_text(encoding="utf-8")
-        new_t = merge_tika_additions(old_t, all_specs[ent.corpus], [(src_spec, is_exact, tika_items, str(sarva_fp))], hugo_base_dir=hugo_base_dir)
+        new_t = merge_tika_additions(
+          old_t,
+          all_specs[ent.corpus],
+          [(src_spec, is_exact, tika_items, str(sarva_fp))],
+          hugo_base_dir=hugo_base_dir,
+          target_path=str(target_sarva_fp),
+        )
         if new_t != old_t:
           if not _balanced_tags(new_t):
             raise ValueError(f"Unbalanced tags in {target_sarva_fp}")
@@ -1213,7 +1229,13 @@ def run_stage_cascade(
 
       if target_fp.is_file():
         old_t = target_fp.read_text(encoding="utf-8")
-        new_t = merge_tika_additions(old_t, all_specs[ent.corpus], [(src_spec, is_exact, use_tikas, str(c_fp))], hugo_base_dir=hugo_base_dir)
+        new_t = merge_tika_additions(
+          old_t,
+          all_specs[ent.corpus],
+          [(src_spec, is_exact, use_tikas, str(c_fp))],
+          hugo_base_dir=hugo_base_dir,
+          target_path=str(target_fp),
+        )
         if new_t != old_t:
           if not _balanced_tags(new_t):
             raise ValueError(f"Unbalanced tags in {target_fp}")

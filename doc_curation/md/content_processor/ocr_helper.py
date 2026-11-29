@@ -1,5 +1,8 @@
+from collections.abc import Sequence
 import os
 from pathlib import Path
+import statistics
+import unicodedata
 
 import pandas
 import regex
@@ -452,9 +455,12 @@ def _collect_footnote_issues(text):
 
 
 def _collect_editorial_bracket_issues(text):
-  """Check ``[[OLD|NEW]]``, ``[[??]]``, nested markers, and unclosed brackets."""
+  """Check ``[[OLD|NEW]]``, ``[[??]]``, inner brackets, multi-pipes, empty-right, nested markers, and unclosed brackets."""
   self_identical_corrections = []
   both_empty_corrections = []
+  empty_right_corrections = []
+  inner_bracket_corrections = []
+  multi_pipe_corrections = []
   nested_marker_corrections = []
   unclosed_brackets = []
   illegible_spans = []
@@ -505,12 +511,20 @@ def _collect_editorial_bracket_issues(text):
             nested_marker_corrections.append(token)
           elif inner == "??":
             illegible_spans.append(token)
-          elif "|" in inner:
-            old, new = inner.split("|", 1)
-            if old == "" and new == "":
-              both_empty_corrections.append(token)
-            elif old == new:
-              self_identical_corrections.append(token)
+          else:
+            if "[" in inner or "]" in inner:
+              inner_bracket_corrections.append(token)
+            pipe_count = inner.count("|")
+            if pipe_count > 1:
+              multi_pipe_corrections.append(token)
+            elif pipe_count == 1:
+              old, new = inner.split("|", 1)
+              if old == "" and new == "":
+                both_empty_corrections.append(token)
+              elif new.strip() == "":
+                empty_right_corrections.append(token)
+              elif old == new:
+                self_identical_corrections.append(token)
           start = -1
         i += 2
         continue
@@ -522,10 +536,78 @@ def _collect_editorial_bracket_issues(text):
   return {
     "self_identical_corrections": self_identical_corrections,
     "both_empty_corrections": both_empty_corrections,
+    "empty_right_corrections": empty_right_corrections,
+    "inner_bracket_corrections": inner_bracket_corrections,
+    "multi_pipe_corrections": multi_pipe_corrections,
     "nested_marker_corrections": nested_marker_corrections,
     "unclosed_brackets": unclosed_brackets,
     "illegible_spans": illegible_spans,
   }
+
+
+_FENCE_LINE_RE = regex.compile(r"^\s*(?:>\s*)*(`{3,}|~{3,})")
+_TABLE_SEP_WITH_BORDER_RE = regex.compile(r"^\|(?:\s*:?-{1,}:?\s*\|)+\s*$")
+_TABLE_SEP_RE = regex.compile(r"^\|?(?:\s*:?-{2,}:?\s*\|)+\s*(?:\s*:?-{2,}:?\s*)?\|?$")
+_BALANCED_EDITORIAL_TOKEN_RE = regex.compile(r"\[\[(?:(?!\[\[|\]\]).)*\]\]")
+_INLINE_CODE_RE = regex.compile(r"(?P<bt>`+)[^\n]*?(?P=bt)")
+
+
+def _strip_balanced_editorial_tokens(line: str) -> str:
+  prev = None
+  cleaned = line
+  while prev != cleaned:
+    prev = cleaned
+    cleaned = _BALANCED_EDITORIAL_TOKEN_RE.sub("", cleaned)
+  return cleaned
+
+
+def _is_table_separator_line(line: str) -> bool:
+  stripped = regex.sub(r"^(?:\s*>)*\s*", "", line).strip()
+  return bool(_TABLE_SEP_WITH_BORDER_RE.match(stripped) or _TABLE_SEP_RE.match(stripped))
+
+
+def _collect_unbracketed_pipe_issues(text: str) -> list[str]:
+  """Return ``L{n}: ...`` strings for stray unescaped ``|`` outside tables, code, HTML tags, and ``[[...]]``."""
+  lines = text.splitlines()
+  skip = [False] * len(lines)
+
+  fence_char = None
+  fence_len = 0
+  for idx, line in enumerate(lines):
+    m = _FENCE_LINE_RE.match(line)
+    if fence_char is None:
+      if m:
+        fence_char = m.group(1)[0]
+        fence_len = len(m.group(1))
+        skip[idx] = True
+    else:
+      skip[idx] = True
+      if m and m.group(1)[0] == fence_char and len(m.group(1)) >= fence_len:
+        fence_char = None
+        fence_len = 0
+
+  for idx, line in enumerate(lines):
+    if skip[idx] or not _is_table_separator_line(line):
+      continue
+    skip[idx] = True
+    if idx > 0 and not skip[idx - 1] and "|" in lines[idx - 1].replace("\\|", ""):
+      skip[idx - 1] = True
+    j = idx + 1
+    while j < len(lines) and not skip[j] and lines[j].strip() and "|" in lines[j].replace("\\|", ""):
+      skip[j] = True
+      j += 1
+
+  hits = []
+  for idx, line in enumerate(lines):
+    if skip[idx] or "|" not in line:
+      continue
+    cleaned = _strip_balanced_editorial_tokens(line)
+    cleaned = cleaned.replace("\\|", "")
+    cleaned = _INLINE_CODE_RE.sub("", cleaned)
+    cleaned = regex.sub(r"<[^>]+>", "", cleaned)
+    if "|" in cleaned:
+      hits.append(f"L{idx + 1}: {line.strip()[:80]}")
+  return hits
 
 
 _EDITORIAL_OLD_SUGGESTION_PATTERN = regex.compile(
@@ -549,6 +631,7 @@ def validate_proofread_markdown(
   ignore_html_tags=(),
   check_headings: bool = False,
   ignore_unspaced_page_markers: bool = False,
+  strict_markers: bool = False,
 ) -> dict:
   """Validate multi-page scan-proofread Markdown structure and editorial markers.
 
@@ -558,11 +641,16 @@ def validate_proofread_markdown(
   / ``[[FN_CONT*]]``), ``[^id]`` footnote pairing and duplicates, ``[[OLD|NEW]]``
   bracket hygiene (ignoring asterisks in ``OLD`` halves), raw HTML tags,
   unbalanced italic asterisks, and collects editorial flags for human review.
+
+  When ``strict_markers`` is True, literal ``[``/``]`` inside ``[[...]]``,
+  multi-pipe ``[[...|...|...]]`` tokens, empty-right ``[[OLD|]]`` markers, and
+  unbracketed non-table ``|`` characters also fail ``report["ok"]``.
   """
   body, state_text = strip_llm_proofreading_state(text)
   page_info = _collect_page_marker_issues(body, expected_pages=expected_pages)
   fn_info = _collect_footnote_issues(body)
   bracket_info = _collect_editorial_bracket_issues(body)
+  unbracketed_pipes = _collect_unbracketed_pipe_issues(body)
 
   leftover_tags = regex.findall(r"\[\[(?:CONT|CONT_HYPH|FN_CONT)[^\]]*\]\]", body)
   flags = regex.findall(rf"\[\[(?!(?:P(?:{_PAGE_ID_CORE_PATTERN})\]\]|(?:CONT|CONT_HYPH|FN_CONT)\b))[^\]]+\]\]", body)
@@ -582,6 +670,7 @@ def validate_proofread_markdown(
     **page_info,
     **fn_info,
     **bracket_info,
+    "unbracketed_pipes": unbracketed_pipes,
     "leftover_tags": leftover_tags,
     "flags": flags,
     "html_tags": html_tags,
@@ -591,6 +680,12 @@ def validate_proofread_markdown(
     from doc_curation.md.content_processor.section_helper import audit_headings
     report["heading_issues"] = audit_headings(body)
 
+  strict_failures = (
+    report["inner_bracket_corrections"]
+    or report["multi_pipe_corrections"]
+    or report["empty_right_corrections"]
+    or report["unbracketed_pipes"]
+  )
   report["ok"] = not (
     report["missing_pages"]
     or report["duplicate_pages"]
@@ -608,6 +703,7 @@ def validate_proofread_markdown(
     or report["html_tags"]
     or report["odd_asterisk_paragraphs"]
     or report.get("heading_issues")
+    or (strict_markers and strict_failures)
   )
   return report
 
@@ -618,6 +714,7 @@ def audit_proofread_dir(
   ignore_html_tags=("details", "summary", "img", "br"),
   check_headings: bool = False,
   ignore_unspaced_page_markers: bool = False,
+  strict_markers: bool = False,
   include_index_files: bool = False,
   skip_dir_names=("local",),
 ) -> dict[str, dict]:
@@ -641,7 +738,511 @@ def audit_proofread_dir(
       ignore_html_tags=ignore_html_tags,
       check_headings=check_headings,
       ignore_unspaced_page_markers=ignore_unspaced_page_markers,
+      strict_markers=strict_markers,
     )
     report["proofreaders"] = metadata.get("proofreader", [])
     results[str(md_path.relative_to(root))] = report
   return results
+
+
+def find_column_split_fraction(
+  image_or_path,
+  *,
+  search_range: tuple[float, float] = (0.42, 0.58),
+  y_range: tuple[float, float] = (0.12, 0.90),
+) -> float:
+  """Estimate the bright whitespace column gutter fraction of a two-column page image."""
+  from PIL import Image
+
+  opened = False
+  if isinstance(image_or_path, (str, Path)):
+    im = Image.open(image_or_path)
+    opened = True
+  else:
+    im = image_or_path
+  try:
+    w, h = im.size
+    if w <= 2 or h <= 2:
+      return 0.5
+    x0 = max(0, min(w - 1, int(w * search_range[0])))
+    x1 = max(x0 + 1, min(w, int(w * search_range[1])))
+    y0 = max(0, min(h - 1, int(h * y_range[0])))
+    y1 = max(y0 + 1, min(h, int(h * y_range[1])))
+    strip = im.crop((x0, y0, x1, y1)).convert("L")
+    resampling = getattr(Image, "Resampling", Image)
+    profile_im = strip.resize((strip.width, 1), resample=resampling.BOX)
+    cols = list(profile_im.getdata())
+    if not cols or max(cols) == min(cols):
+      return 0.5
+    win = max(3, len(cols) // 16)
+    half = win // 2
+    best_idx = max(
+      range(len(cols)),
+      key=lambda i: sum(cols[max(0, i - half):min(len(cols), i + half + 1)])
+      / max(1, min(len(cols), i + half + 1) - max(0, i - half)),
+    )
+    return (x0 + best_idx + 0.5) / w
+  finally:
+    if opened:
+      im.close()
+
+
+def split_two_column_image(
+  image_path: str | Path,
+  output_dir: str | Path | None = None,
+  *,
+  gutter: float | None = None,
+  overlap: float = 0.02,
+  margin_x: float = 0.02,
+  y_crop: tuple[float, float] = (0.0, 1.0),
+  suffix_format: str = "_c{col}.png",
+):
+  """Crop a two-column page scan into left/right overlapping strips around the detected whitespace gutter."""
+  from PIL import Image
+
+  src = Path(image_path)
+  with Image.open(src) as im:
+    w, h = im.size
+    split = find_column_split_fraction(im) if gutter is None else float(gutter)
+    y0 = max(0, min(h - 1, int(h * y_crop[0])))
+    y1 = max(y0 + 1, min(h, int(h * y_crop[1])))
+    left_box = (
+      max(0, int(w * margin_x)),
+      y0,
+      min(w, int(w * min(1.0, split + overlap))),
+      y1,
+    )
+    right_box = (
+      max(0, int(w * max(0.0, split - overlap))),
+      y0,
+      max(1, min(w, int(w * (1.0 - margin_x)))),
+      y1,
+    )
+    left_img = im.crop(left_box).copy()
+    right_img = im.crop(right_box).copy()
+
+  if output_dir is None:
+    return left_img, right_img
+
+  out_root = Path(output_dir)
+  out_root.mkdir(parents=True, exist_ok=True)
+  left_path = out_root / f"{src.stem}{suffix_format.format(col=1)}"
+  right_path = out_root / f"{src.stem}{suffix_format.format(col=2)}"
+  left_img.save(left_path)
+  right_img.save(right_path)
+  return left_path, right_path
+
+
+def split_two_column_images(
+  image_paths_or_dir: str | Path | Sequence[str | Path],
+  output_dir: str | Path,
+  *,
+  extensions: tuple[str, ...] = (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp"),
+  **kwargs,
+) -> list[tuple[Path, Path]]:
+  """Split a directory or sequence of two-column page images into ordered ``(left, right)`` column crops."""
+  if isinstance(image_paths_or_dir, (str, Path)):
+    src_dir = Path(image_paths_or_dir)
+    ext_set = {e.lower() for e in extensions}
+    paths = sorted(p for p in src_dir.iterdir() if p.is_file() and p.suffix.lower() in ext_set)
+  else:
+    paths = [Path(p) for p in image_paths_or_dir]
+  return [split_two_column_image(p, output_dir=output_dir, **kwargs) for p in paths]
+
+
+def extract_page_segments(text: str) -> tuple[str, list[tuple[str, str]]]:
+  """Split ``text`` into ``(prelude, [(page_id, body_slice), ...])`` across ``[[P...]]`` markers."""
+  matches = list(_PAGE_MARKER_RE.finditer(text or ""))
+  if not matches:
+    return text or "", []
+  prelude = text[:matches[0].start()]
+  segments: list[tuple[str, str]] = []
+  for idx, m in enumerate(matches):
+    end = matches[idx + 1].start() if idx + 1 < len(matches) else len(text)
+    segments.append((m.group(1), text[m.end():end]))
+  return prelude, segments
+
+
+def _protected_token_spans(line: str) -> list[tuple[int, int]]:
+  return [(m.start(), m.end()) for m in regex.finditer(r"\[\[(?:(?!\[\[|\]\]).)*\]\]", line)]
+
+
+def _in_spans(idx: int, spans: list[tuple[int, int]]) -> bool:
+  return any(start <= idx < end for start, end in spans)
+
+
+def _split_column_row(
+  line: str,
+  *,
+  min_gap_spaces: int,
+  column_pipe: bool,
+  split_col: int | None,
+):
+  spans = _protected_token_spans(line)
+  if column_pipe:
+    for m in regex.finditer(r"(?<!\\)\|", line):
+      if not _in_spans(m.start(), spans):
+        return line[:m.start()].strip(), line[m.end():].strip(), m.end()
+
+  gap_re = regex.compile(rf"(?<=\S)(?:\t| {{{min_gap_spaces},}})(?=\S)")
+  gaps = [m for m in gap_re.finditer(line) if not _in_spans(m.start(), spans)]
+  if not gaps:
+    return None
+  if len(gaps) == 1 or split_col is None:
+    chosen = max(gaps, key=lambda m: (m.end() - m.start(), m.end()))
+  else:
+    chosen = min(gaps, key=lambda m: (abs(m.end() - split_col), -(m.end() - m.start())))
+  return line[:chosen.start()].strip(), line[chosen.end():].strip(), chosen.end()
+
+
+def _clean_column_lines(lines: list[str], *, unwrap_latin_hyphens: bool) -> list[str]:
+  trimmed = list(lines)
+  while trimmed and not trimmed[0]:
+    trimmed.pop(0)
+  while trimmed and not trimmed[-1]:
+    trimmed.pop()
+  collapsed: list[str] = []
+  for ln in trimmed:
+    if not ln and (not collapsed or not collapsed[-1]):
+      continue
+    collapsed.append(ln)
+  if unwrap_latin_hyphens and collapsed:
+    joined = "\n".join(collapsed)
+    joined = regex.sub(r"([A-Za-z])- *\n([A-Za-z])", r"\1\2", joined)
+    collapsed = joined.splitlines()
+  return collapsed
+
+
+def decolumnize_two_column_page(
+  text: str,
+  *,
+  split_col: int | None = None,
+  min_gap_spaces: int = 4,
+  column_pipe: bool = True,
+  unwrap_latin_hyphens: bool = False,
+) -> str:
+  """Reorder a single page's side-by-side two-column OCR text into left column followed by right column."""
+  raw_lines = (text or "").splitlines()
+  inferred_starts: list[int] = []
+  for ln in raw_lines:
+    if not ln.strip():
+      continue
+    split = _split_column_row(ln, min_gap_spaces=min_gap_spaces, column_pipe=column_pipe, split_col=split_col)
+    if split is not None and split[0] and split[1]:
+      inferred_starts.append(split[2])
+
+  target_col = split_col if split_col is not None else (
+    int(statistics.median(inferred_starts)) if inferred_starts else None
+  )
+  if split_col is not None:
+    indent_thresh = max(min_gap_spaces, int(split_col * 0.65))
+  elif target_col is not None and target_col >= 15:
+    indent_thresh = max(12, int(target_col * 0.65))
+  else:
+    indent_thresh = None
+
+  left_col: list[str] = []
+  right_col: list[str] = []
+  for ln in raw_lines:
+    stripped = ln.strip()
+    if not stripped:
+      left_col.append("")
+      right_col.append("")
+      continue
+    split = _split_column_row(ln, min_gap_spaces=min_gap_spaces, column_pipe=column_pipe, split_col=target_col)
+    if split is not None:
+      lpart, rpart, _ = split
+      if lpart:
+        left_col.append(lpart)
+      if rpart:
+        right_col.append(rpart)
+      continue
+    leading = len(ln) - len(ln.lstrip(" \t"))
+    if indent_thresh is not None and leading >= indent_thresh:
+      right_col.append(stripped)
+    else:
+      left_col.append(stripped)
+
+  left_clean = _clean_column_lines(left_col, unwrap_latin_hyphens=unwrap_latin_hyphens)
+  right_clean = _clean_column_lines(right_col, unwrap_latin_hyphens=unwrap_latin_hyphens)
+  if left_clean and right_clean:
+    return "\n".join(left_clean) + "\n\n" + "\n".join(right_clean)
+  return "\n".join(left_clean or right_clean)
+
+
+def decolumnize_two_column_markdown(text: str, **kwargs) -> str:
+  """Apply :func:`decolumnize_two_column_page` independently inside each ``[[P...]]`` page segment."""
+  prelude, segments = extract_page_segments(text)
+  if not segments:
+    return decolumnize_two_column_page(text, **kwargs)
+
+  out_parts: list[str] = []
+  if prelude.strip():
+    out_parts.append(decolumnize_two_column_page(prelude, **kwargs))
+  for pid, body in segments:
+    decol = decolumnize_two_column_page(body, **kwargs)
+    if decol:
+      sep = "\n\n" if body.startswith("\n\n") else ("\n" if body.startswith("\n") else " ")
+      out_parts.append(f"[[P{pid}]]{sep}{decol}")
+    else:
+      out_parts.append(f"[[P{pid}]]")
+  return "\n\n".join(part for part in out_parts if part)
+
+
+def segment_reference_entries(
+  text: str,
+  *,
+  unwrap_latin_hyphens: bool = False,
+) -> list[str]:
+  """Split blank-line-separated reference/index entries and unwrap wrapped physical lines cleanly."""
+  entries: list[str] = []
+  for raw_block in regex.split(r"\n\s*\n", (text or "").strip()):
+    lines = [ln.strip() for ln in raw_block.splitlines() if ln.strip()]
+    if not lines:
+      continue
+    if unwrap_latin_hyphens:
+      joined = "\n".join(lines)
+      joined = regex.sub(r"([A-Za-z])- *\n([A-Za-z])", r"\1\2", joined)
+      lines = [ln.strip() for ln in joined.splitlines() if ln.strip()]
+    merged = regex.sub(r"\s+", " ", " ".join(lines)).strip()
+    if merged:
+      entries.append(merged)
+  return entries
+
+
+def _normalize_alignment_surface(text: str) -> str:
+  """Normalize OCR/witness text for script-aware alignment (resolved edits, folded Latin diacritics)."""
+  s = _EDITORIAL_OLD_SUGGESTION_PATTERN.sub(r"\1", text or "")
+  s = regex.sub(r"\[\^[^\]\n]+\]:?", " ", s)
+  s = _PAGE_MARKER_RE.sub(" ", s)
+  s = s.replace("[[??]]", " ")
+  s = unicodedata.normalize("NFD", s)
+  out_chars: list[str] = []
+  for ch in s:
+    if out_chars and unicodedata.category(ch).startswith("M") and out_chars[-1].isascii() and out_chars[-1].isalpha():
+      continue
+    out_chars.append(ch)
+  s = unicodedata.normalize("NFC", "".join(out_chars)).lower()
+  s = s.replace("ँ", "ं").replace("।", " ").replace("॥", " ")
+  return regex.sub(r"[^\p{L}\p{N}]+", " ", s).strip()
+
+
+def _alignment_features(text: str) -> tuple[str, list[str], set[str], set[str]]:
+  norm = _normalize_alignment_surface(text)
+  tokens = [tok for tok in norm.split() if len(tok) >= 2]
+  if not tokens and norm:
+    tokens = norm.split()
+  trigrams: set[str] = set()
+  for tok in tokens:
+    if len(tok) < 3:
+      trigrams.add(tok)
+    else:
+      trigrams.update(tok[i:i + 3] for i in range(len(tok) - 2))
+  return norm, tokens, set(tokens), trigrams
+
+
+def _score_entry_against_page(entry_feats, page_feats) -> float:
+  _, e_tokens, e_word_set, e_trigrams = entry_feats
+  _, _, p_word_set, p_trigrams = page_feats
+  if not e_tokens or not (p_word_set or p_trigrams):
+    return 0.0
+  head = e_tokens[0]
+  if head in p_word_set:
+    head_score = 1.0
+  elif len(head) >= 3:
+    h_tris = {head[i:i + 3] for i in range(len(head) - 2)}
+    head_score = len(h_tris & p_trigrams) / len(h_tris) if h_tris else 0.0
+  else:
+    head_score = 0.0
+  word_hits = len(e_word_set & p_word_set) / len(e_word_set) if e_word_set else 0.0
+  tri_recall = len(e_trigrams & p_trigrams) / len(e_trigrams) if e_trigrams else 0.0
+  return 0.45 * head_score + 0.30 * word_hits + 0.25 * tri_recall
+
+
+def _score_entry_pair(a_feats, b_feats) -> float:
+  _, a_tokens, a_words, a_tris = a_feats
+  _, b_tokens, b_words, b_tris = b_feats
+  if not a_tokens or not b_tokens:
+    return 0.0
+  ha, hb = a_tokens[0], b_tokens[0]
+  if ha == hb:
+    head_score = 1.0
+  else:
+    ta = {ha[i:i + 3] for i in range(max(1, len(ha) - 2))} if len(ha) >= 3 else {ha}
+    tb = {hb[i:i + 3] for i in range(max(1, len(hb) - 2))} if len(hb) >= 3 else {hb}
+    head_score = (2.0 * len(ta & tb)) / (len(ta) + len(tb))
+  word_jacc = len(a_words & b_words) / len(a_words | b_words) if (a_words or b_words) else 0.0
+  tri_dice = (2.0 * len(a_tris & b_tris)) / (len(a_tris) + len(b_tris)) if (a_tris or b_tris) else 0.0
+  return 0.45 * head_score + 0.30 * word_jacc + 0.25 * tri_dice
+
+
+def align_entries_to_pages(
+  entries: Sequence[str],
+  ocr_text: str,
+  *,
+  step_cost: float = 0.01,
+  skip_penalty: float = 0.08,
+  min_score: float = 0.35,
+) -> list[dict]:
+  """Monotonically align ordered witness ``entries`` to ``[[P...]]`` pages in ``ocr_text`` via Viterbi DP."""
+  entry_list = list(entries)
+  if not entry_list:
+    return []
+  _, segments = extract_page_segments(ocr_text)
+  if not segments:
+    raise ValueError("ocr_text must contain at least one [[Pnnn]] page marker")
+
+  page_ids = [pid for pid, _ in segments]
+  page_feats = [_alignment_features(body) for _, body in segments]
+  entry_feats = [_alignment_features(entry) for entry in entry_list]
+  n_entries = len(entry_list)
+  n_pages = len(page_ids)
+
+  scores = [
+    [_score_entry_against_page(entry_feats[i], page_feats[p]) for p in range(n_pages)]
+    for i in range(n_entries)
+  ]
+  dp = [[0.0] * n_pages for _ in range(n_entries)]
+  back = [[0] * n_pages for _ in range(n_entries)]
+
+  for p in range(n_pages):
+    extra_skip = skip_penalty if p > 1 else 0.0
+    dp[0][p] = scores[0][p] - step_cost * p - extra_skip
+
+  for i in range(1, n_entries):
+    best_skip_val = float("-inf")
+    best_skip_idx = 0
+    for q in range(n_pages):
+      best_prev_val = dp[i - 1][q]
+      best_prev_idx = q
+      if q >= 1:
+        next_cand = dp[i - 1][q - 1] - step_cost
+        if next_cand > best_prev_val:
+          best_prev_val = next_cand
+          best_prev_idx = q - 1
+      if q >= 2:
+        skip_enter = dp[i - 1][q - 2] - 2 * step_cost - skip_penalty
+        shifted_skip = best_skip_val - step_cost
+        if skip_enter >= shifted_skip:
+          best_skip_val = skip_enter
+          best_skip_idx = q - 2
+        else:
+          best_skip_val = shifted_skip
+        if best_skip_val > best_prev_val:
+          best_prev_val = best_skip_val
+          best_prev_idx = best_skip_idx
+      dp[i][q] = best_prev_val + scores[i][q]
+      back[i][q] = best_prev_idx
+
+  last_p = max(range(n_pages), key=lambda p: dp[n_entries - 1][p])
+  chosen = [0] * n_entries
+  chosen[n_entries - 1] = last_p
+  for i in range(n_entries - 1, 0, -1):
+    chosen[i - 1] = back[i][chosen[i]]
+
+  return [
+    {
+      "entry": entry_list[i],
+      "page_id": page_ids[chosen[i]],
+      "page_index": chosen[i],
+      "score": round(scores[i][chosen[i]], 4),
+      "low_confidence": scores[i][chosen[i]] < min_score,
+    }
+    for i in range(n_entries)
+  ]
+
+
+def insert_page_markers_from_witness(
+  entries: Sequence[str],
+  ocr_text: str,
+  **kwargs,
+) -> tuple[str, dict]:
+  """Prepend ``[[P...]]`` markers to witness ``entries`` using monotonic page alignment."""
+  _, segments = extract_page_segments(ocr_text)
+  page_ids = [pid for pid, _ in segments]
+  alignments = align_entries_to_pages(entries, ocr_text, **kwargs)
+  if not alignments:
+    return "", {
+      "alignments": [],
+      "assigned_pages": [],
+      "skipped_pages": page_ids,
+      "low_confidence_entries": [],
+    }
+
+  out_entries: list[str] = []
+  assigned_pages: list[str] = []
+  seen_pages: set[str] = set()
+  for rec in alignments:
+    pid = rec["page_id"]
+    entry = rec["entry"].strip()
+    if pid not in seen_pages:
+      seen_pages.add(pid)
+      assigned_pages.append(pid)
+      out_entries.append(f"[[P{pid}]] {entry}")
+    else:
+      out_entries.append(entry)
+
+  skipped_pages = [pid for pid in page_ids if pid not in seen_pages]
+  low_conf = [idx for idx, rec in enumerate(alignments) if rec["low_confidence"]]
+  summary = {
+    "alignments": alignments,
+    "assigned_pages": assigned_pages,
+    "skipped_pages": skipped_pages,
+    "low_confidence_entries": low_conf,
+  }
+  return "\n\n".join(out_entries), summary
+
+
+def reorder_page_entries_by_witness(
+  ocr_blocks: Sequence[str],
+  witness_entries: Sequence[str],
+  *,
+  min_score: float = 0.25,
+) -> dict:
+  """Reorder column-scrambled ``ocr_blocks`` to match the true order of ``witness_entries``."""
+  ocr_list = list(ocr_blocks)
+  witness_list = list(witness_entries)
+  o_feats = [_alignment_features(b) for b in ocr_list]
+  w_feats = [_alignment_features(w) for w in witness_list]
+
+  candidates = [
+    (_score_entry_pair(o_feats[oi], w_feats[wi]), wi, oi)
+    for wi in range(len(witness_list))
+    for oi in range(len(ocr_list))
+  ]
+  candidates.sort(key=lambda item: (-item[0], item[1], item[2]))
+
+  matched_o: set[int] = set()
+  matched_w: dict[int, tuple[int, float]] = {}
+  for score, wi, oi in candidates:
+    if score < min_score:
+      break
+    if wi in matched_w or oi in matched_o:
+      continue
+    matched_w[wi] = (oi, score)
+    matched_o.add(oi)
+
+  pairs: list[dict] = []
+  ordered_ocr: list[str] = []
+  unmatched_witness: list[int] = []
+  for wi in range(len(witness_list)):
+    if wi in matched_w:
+      oi, score = matched_w[wi]
+      pairs.append({
+        "witness_index": wi,
+        "witness": witness_list[wi],
+        "ocr_index": oi,
+        "ocr": ocr_list[oi],
+        "score": round(score, 4),
+      })
+      ordered_ocr.append(ocr_list[oi])
+    else:
+      unmatched_witness.append(wi)
+
+  unmatched_ocr = [i for i in range(len(ocr_list)) if i not in matched_o]
+  return {
+    "pairs": pairs,
+    "ordered_ocr_blocks": ordered_ocr,
+    "unmatched_ocr": unmatched_ocr,
+    "unmatched_witness": unmatched_witness,
+  }

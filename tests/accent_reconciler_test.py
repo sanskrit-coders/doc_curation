@@ -611,6 +611,120 @@ def test_hyphenate_dual_accent_bullets_skips_includes_and_provenance():
   assert hyphenate_dual_accent_bullets(out) == (out, 0)
 
 
+def test_transform_outside_includes_preserves_include_spans():
+  from doc_curation.sanskrit.accent.reconciler import transform_outside_includes
+
+  md = (
+    "before FOO\n"
+    '<div class="js_include" url="/vedAH/foo.md">\n'
+    "inside FOO\n"
+    "</div>\n"
+    "after FOO\n"
+  )
+  out = transform_outside_includes(md, lambda s: s.replace("FOO", "BAR"))
+  assert out == (
+    "before BAR\n"
+    '<div class="js_include" url="/vedAH/foo.md">\n'
+    "inside FOO\n"
+    "</div>\n"
+    "after BAR\n"
+  )
+
+
+def test_sync_yantra_vp_block_voc_gati_verb_and_yan_svarita():
+  from doc_curation.sanskrit.accent.reconciler import sync_yantra_vp_block
+
+  pp = (
+    "- अ᳓ग्ने (*RV*-100)\n"
+    "- त्व᳓म् (*RV*-100)\n"
+    "- इ᳓न्द्र (अपादादौ आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)\n"
+    "- प्र᳓ (*RV*-100)\n"
+    "- नय (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "- य᳓त् (*RV*-100)\n"
+    "- आ (तिङि चोदात्तवति पा॰ ८.१.७१)\n"
+    "- भ᳓रसि (*RV*-10)\n"
+    "- हुवे (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "- वि᳓ (*RV*-100)\n"
+    "- अनिजम् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+  )
+  # Note: इ᳓न्द्र should be unaccented in PP for 8.1.19; test actual unaccented PP form + exact/sandhi/gati/verb/yan-svarita
+  pp = pp.replace("- इ᳓न्द्र (अपादादौ", "- इन्द्र (अपादादौ")
+  vp = (
+    "\n"
+    "अ᳓ग्ने त्व᳓म् इ᳓न्द्र प्र᳓ न᳓य ।\n"
+    "य᳓त् आ᳓ भ᳓रसि त᳓त् हुवे᳓ ।\n"
+    "हुवे᳓ ते व्य् अ᳙निजम् ॥\n"
+  )
+  out, st = sync_yantra_vp_block(vp, pp, include_standalone_verbs=True)
+  # Pāda-start अ᳓ग्ने and हुवे᳓ preserved; non-initial इ᳓न्द्र, प्र᳓ न᳓य, आ᳓ भ᳓रसि, non-initial हुवे᳓ synced; व्य् अ᳙निजम् preserved!
+  assert "अ᳓ग्ने त्व᳓म् इन्द्र प्र᳓ नय ।" in out
+  assert "य᳓त् आ भ᳓रसि त᳓त् हुवे ।" in out
+  assert "हुवे᳓ ते व्य् अ᳙निजम् ॥" in out
+  assert st["vp_voc_exact_sync"] == 1
+  assert st["vp_gati_verb_sync"] == 1
+  assert st["vp_sub_gati_sync"] == 1
+  assert st["vp_standalone_verb_sync"] == 1
+  # Idempotent on second pass
+  out2, st2 = sync_yantra_vp_block(out, pp, include_standalone_verbs=True)
+  assert out2 == out
+  assert sum(st2.values()) == 0
+
+  # Visarga-drop nominal homograph guard: जीवः᳓ एषः -> जीव᳓ एषः must NOT be stripped when verb जीव (8.1.28) also occurs
+  pp_hom = (
+    "- जरा᳓म् (*AV*-5)\n"
+    "- जीवः᳓ (*RV*-10)\n"
+    "- एषः᳓ (*RV*-50)\n"
+    "- जीव (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+  )
+  vp_hom = "\nजरां᳓ प्रे᳓प्सतु जीव᳓ एष᳓ ॥\n"
+  out_hom, st_hom = sync_yantra_vp_block(vp_hom, pp_hom, include_standalone_verbs=True)
+  assert "जीव᳓ एष᳓" in out_hom
+  assert st_hom["vp_standalone_verb_sync"] == 0
+
+
+def test_sync_yantra_vp_markdown_inline_and_include(tmp_path):
+  from doc_curation.sanskrit.accent.reconciler import sync_yantra_vp_markdown
+
+  static_file = tmp_path / "vedAH" / "static" / "atharva" / "sample.md"
+  static_file.parent.mkdir(parents=True)
+  static_file.write_text(
+    "<details><summary>पद-पाठः (यान्त्रिकः — पैप्पलादम्)</summary>\n\n"
+    "- कु᳓ष्ठः (*AV*-5)\n"
+    "- नः (अनुदात्तम्, पा॰ ८.१.१८)\n"
+    "- पातु (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "</details>\n",
+    encoding="utf-8",
+  )
+
+  md = (
+    "<details><summary>विश्वास-प्रस्तुतिः - १.१ (यन्त्र-स्वरः)</summary>\n\n"
+    "कु᳓ष्ठो नः पा᳓तु ॥\n"
+    "</details>\n"
+    '<div class="js_include" url="/vedAH/atharva/sample.md">\n'
+    "<!-- untouched inside include -->\n"
+    "<details><summary>विश्वास-प्रस्तुतिः - १.१ (यन्त्र-स्वरः)</summary>\n\n"
+    "कु᳓ष्ठो नः पा᳓तु ॥\n"
+    "</details>\n"
+    "</div>\n\n"
+    "<details><summary>विश्वास-प्रस्तुतिः - १.२ (यन्त्र-स्वरः)</summary>\n\n"
+    "दे᳓वो नः पा᳓तु ॥\n"
+    "</details>\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n"
+    "- दे᳓वः (*RV*-100)\n"
+    "- नः (अनुदात्तम्, पा॰ ८.१.१८)\n"
+    "- पातु (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "</details>\n"
+  )
+  out, totals = sync_yantra_vp_markdown(md, hugo_base_dir=str(tmp_path), include_standalone_verbs=True)
+  assert totals["vp_standalone_verb_sync"] == 2
+  # Outside includes updated
+  assert "विश्वास-प्रस्तुतिः - १.१ (यन्त्र-स्वरः)</summary>\n\nकु᳓ष्ठो नः पातु ॥" in out
+  assert "विश्वास-प्रस्तुतिः - १.२ (यन्त्र-स्वरः)</summary>\n\nदे᳓वो नः पातु ॥" in out
+  # Inside js_include untouched
+  assert "<!-- untouched inside include -->\n<details><summary>विश्वास-प्रस्तुतिः - १.१ (यन्त्र-स्वरः)</summary>\n\nकु᳓ष्ठो नः पा᳓तु ॥" in out
+
+
+
 
 
 

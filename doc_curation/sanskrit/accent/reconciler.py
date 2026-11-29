@@ -5,8 +5,9 @@ from __future__ import annotations
 import dataclasses
 import difflib
 import functools
+import os
 import re
-from typing import AbstractSet, Sequence
+from typing import AbstractSet, Callable, Sequence
 
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
@@ -222,6 +223,16 @@ def is_solid_provenance(prov: str) -> bool:
 
 
 _TRAILING_PP_COMMENT_RE = re.compile(r"(?:\s*\+\+\+.*?\+\+\+)+\s*$")
+INHERITED_PADAPATHA_NOTE_RE = re.compile(
+  r"^\(Non-differing pada-s from the almost identical ([^)]+)\)\s*$",
+  re.MULTILINE,
+)
+
+
+def get_inherited_padapatha_source(pp_body: str) -> str | None:
+  """Return the referenced mantra ID if ``pp_body`` carries a ``(Non-differing pada-s from the almost identical <REF>)`` header."""
+  m = INHERITED_PADAPATHA_NOTE_RE.search(pp_body)
+  return m.group(1).strip() if m else None
 
 
 def split_padapatha_line_comment(line: str) -> tuple[str, str]:
@@ -234,6 +245,7 @@ def split_padapatha_line_comment(line: str) -> tuple[str, str]:
 
 def parse_padapatha_items(pp_body: str) -> list[PadapathaItem]:
   """Parse bullet lines of a ``पद-पाठः (यान्त्रिकः)`` block into structured items."""
+  inh_src = get_inherited_padapatha_source(pp_body)
   items: list[PadapathaItem] = []
   for raw_line in pp_body.splitlines():
     if not raw_line.startswith("- "):
@@ -250,7 +262,10 @@ def parse_padapatha_items(pp_body: str) -> list[PadapathaItem]:
         items.append(PadapathaItem(ar=p, ref=p, prov=prov, vyat=False, solid=is_solid_provenance(prov)))
       else:
         p = line[2:].split(" (")[0].strip()
-        items.append(PadapathaItem(ar=p, ref=p, prov="", vyat=False, solid=False))
+        if inh_src:
+          items.append(PadapathaItem(ar=p, ref=p, prov=f"from {inh_src}", vyat=False, solid=True))
+        else:
+          items.append(PadapathaItem(ar=p, ref=p, prov="", vyat=False, solid=False))
   return items
 
 
@@ -1798,6 +1813,7 @@ def sync_padapatha_and_vp_summary_counts(
 
 DUAL_ACCENT_COMPOUND_HYPHEN_MAP: tuple[tuple[str, str], ...] = (
   ("बृ᳓हस्प᳓ति", "बृ᳓हस्-प᳓ति"),
+  ("बृ᳓हस्प᳓ती", "बृ᳓हस्-प᳓ती"),
   ("बृ᳓हस्प᳓तय", "बृ᳓हस्-प᳓तय"),
   ("बृ᳓हस्प᳓ते", "बृ᳓हस्-प᳓ते"),
   ("व᳓नस्प᳓ति", "व᳓नस्-प᳓ति"),
@@ -1818,6 +1834,9 @@ DUAL_ACCENT_COMPOUND_HYPHEN_MAP: tuple[tuple[str, str], ...] = (
   ("इ᳓न्द्रासो᳓म", "इ᳓न्द्रा-सो᳓म"),
   ("इ᳓न्द्रापू᳓ष", "इ᳓न्द्रा-पू᳓ष"),
   ("इ᳓न्द्राबृ᳓हस्प᳓ति", "इ᳓न्द्रा-बृ᳓हस्-प᳓ति"),
+  ("उषा᳓सान᳓क्त", "उषा᳓सा-न᳓क्त"),
+  ("राय᳓स्पो᳓ष", "राय᳓स्-पो᳓ष"),
+  ("शु᳓नासी᳓र", "शु᳓ना-सी᳓र"),
 )
 
 
@@ -1992,3 +2011,393 @@ def reconcile_vprastuti_and_tiikaa_texts(
   if new_vp_body == vp_body:
     return vprastuti_text, []
   return vp_hdr + new_vp_body, logs
+
+
+def transform_outside_includes(text: str, fn: Callable[[str], str]) -> str:
+  """Apply ``fn`` strictly to segments outside ``<div class="js_include">...</div>`` spans."""
+  spans = sorted(find_js_include_spans(text))
+  if not spans:
+    return fn(text)
+  out: list[str] = []
+  last = 0
+  for a, b in spans:
+    if a > last:
+      out.append(fn(text[last:a]))
+    out.append(text[a:b])
+    last = max(last, b)
+  if last < len(text):
+    out.append(fn(text[last:]))
+  return "".join(out)
+
+
+_YANTRA_PURE_VOC_SG_SET: frozenset[str] = frozenset({
+  "अग्ने", "इन्द्र", "वरुण", "देव", "राजन्", "जातवेदः", "बृहस्पते", "प्रजापते",
+  "पृथिवि", "सवितः", "वायो", "विष्णो", "सोम", "मघवन्", "शक्र", "रुद्र",
+  "ब्रह्मन्", "भगवन्", "अश्विन्", "पूषन्", "वाचस्पते", "वनस्पते", "गृहपते", "विश्वकर्मन्",
+  "देवि", "राज्ञि", "सरस्वति", "ओषधे", "अदिते", "इन्द्राणि", "वरुणानि", "अर्यमन्",
+  "पते", "नृपते", "गोपते", "विश्पते", "भूतपते", "पशुपते", "क्षेत्रपते",
+  "सखे", "ऋषे", "अद्रिवः", "हरिवः", "शचीवः", "वज्रिन्", "विभावसो",
+})
+
+_YANTRA_UPASARGA_SET: frozenset[str] = frozenset({
+  "प्र", "परा", "अप", "सम्", "अनु", "अव", "निस्", "निर्", "निः", "दुस्", "दुर्", "दुः",
+  "वि", "आ", "नि", "अधि", "अपि", "अति", "सु", "उत्", "उद्", "अभि", "प्रति", "परि", "उप",
+})
+
+_YANTRA_VOC_SANDHI_RULES: tuple[tuple[str, str, frozenset[str]], ...] = (
+  (r"^अ[᳓᳙]ग्न$", "अग्ने", frozenset()),
+  (r"^ओ[᳓᳙]षध$", "ओषधे", frozenset()),
+  (r"^म[᳓᳙]घवन्न्$", "मघवन्", frozenset()),
+  (r"^रा[᳓᳙]जन्न्$", "राजन्", frozenset()),
+  (r"^राज[᳓᳙]न्न्$", "राजन्", frozenset()),
+  (r"^स[᳓᳙]वित(?:र्|स्|ः)$", "सवितः", frozenset()),
+  (r"^सवित[᳓᳙](?:र्|स्|ः)$", "सवितः", frozenset()),
+  (r"^जा[᳓᳙]तवेद(?:ो|स्|ः|र्|)$", "जातवेदः", frozenset()),
+  (r"^बृ[᳓᳙]हस्पत$", "बृहस्पते", frozenset()),
+  (r"^प्र[᳓᳙]जापत$", "प्रजापते", frozenset()),
+  (r"^प्रजा[᳓᳙]पत$", "प्रजापते", frozenset()),
+  (r"^व[᳓᳙]नस्पत$", "वनस्पते", frozenset()),
+  (r"^वा[᳓᳙]चस्पत$", "वाचस्पते", frozenset()),
+  (r"^पृ[᳓᳙]थिव्य्$", "पृथिवि", frozenset({"पृथिवी", "पृथिवीः"})),
+  (r"^दे[᳓᳙]व्य्$", "देवि", frozenset({"देवी", "देवीः"})),
+  (r"^स[᳓᳙]रस्वत्य्$", "सरस्वति", frozenset({"सरस्वती", "सरस्वतीः"})),
+  (r"^अ[᳓᳙]दित$", "अदिते", frozenset()),
+)
+
+_YANTRA_JS_INCLUDE_URL_RE = re.compile(
+  r'<div\b[^>]*\bclass="[^"]*\bjs_include\b[^"]*"[^>]*url="([^"]+)"[^>]*>', re.I
+)
+
+
+def _yantra_gati_vp_regex(gati_bare: str) -> str:
+  """Accented-only ``गति`` surface regex (never matches unaccented *yaṇ*-sandhi ``व्य्``/``न्य्``)."""
+  mapping = {
+    "सम्": r"(?:स[᳓᳙]म्|सं[᳓᳙]|स[᳓᳙]ञ्|स[᳓᳙]न्)",
+    "निः": r"(?:नि[᳓᳙]ः|नि[᳓᳙]र्|नि[᳓᳙]ष्|नि[᳓᳙]स्|निः[᳓᳙])",
+    "उत्": r"(?:उ[᳓᳙]त्|उ[᳓᳙]द्|उ[᳓᳙]ज्|उ[᳓᳙]च्)",
+    "अभि": r"(?:अभि[᳓᳙]|अ᳓भि|अ᳓भ्य्)",
+    "प्रति": r"प्र[᳓᳙]ति",
+    "परि": r"(?:प[᳓᳙]रि|प᳓र्य्)",
+    "अनु": r"(?:अ[᳓᳙]नु|अ᳓न्व्)",
+    "अति": r"(?:अ[᳓᳙]ति|अ᳓त्य्)",
+    "अधि": r"(?:अ[᳓᳙]धि|अ᳓ध्य्)",
+    "अप": r"अ[᳓᳙]प",
+    "अपि": r"(?:अ[᳓᳙]पि|अ᳓प्य्)",
+    "अव": r"अ[᳓᳙]व",
+    "उप": r"उ[᳓᳙]प",
+    "प्र": r"प्र[᳓᳙]",
+    "परा": r"परा[᳓᳙]",
+    "वि": r"वि[᳓᳙]",
+    "नि": r"नि[᳓᳙]",
+    "आ": r"आ[᳓᳙]",
+  }
+  return mapping.get(gati_bare, re.escape(gati_bare))
+
+
+def _yantra_verb_vp_regex(verb_bare: str) -> str:
+  """Surface regex matching ``verb_bare`` with optional US marks and common final sandhi."""
+  stem = verb_bare
+  tail_pat = ""
+  for suf, pat in (
+    ("ताम्", r"(?:ताम्|तां)"),
+    ("न्ति", r"(?:न्ति|न्त्य्|न्त)"),
+    ("न्ते", r"(?:न्ते|न्त)"),
+    ("न्तु", r"(?:न्तु|न्त्व्)"),
+    ("स्व", r"(?:स्व|स्वा)"),
+    ("म्", r"(?:म्|ं|न्|ञ्|ङ्|ँ)"),
+    ("तु", r"(?:तु|त्व्)"),
+    ("ति", r"(?:ति|त्य्)"),
+    ("ते", r"(?:ते|त)"),
+    ("हे", r"(?:हे|ह)"),
+    ("वे", r"(?:वे|व)"),
+    ("सि", r"(?:सि|स्य्)"),
+    ("हि", r"(?:हि|ह्य्)"),
+    ("धि", r"(?:धि|ध्य्)"),
+  ):
+    if stem.endswith(suf):
+      stem = stem[: -len(suf)]
+      tail_pat = pat
+      break
+  chars_pat = "".join(re.escape(ch) + r"[᳓᳙]?" for ch in stem)
+  return (chars_pat + tail_pat + r"[᳓᳙]?") if tail_pat else chars_pat
+
+
+def sync_yantra_vp_block(
+  vp_body: str,
+  pp_body: str,
+  *,
+  include_standalone_verbs: bool = True,
+  pure_voc_set: AbstractSet[str] | None = None,
+) -> tuple[str, dict[str, int]]:
+  """Sync a de-novo ``विश्वास-प्रस्तुतिः (यन्त्र-स्वरः)`` block against its paired ``पद-पाठः``.
+
+  Updates:
+  1. Main-clause ``गति`` + unaccented ``पा॰ ८.१.२८`` verb (strips udātta ``᳓`` on verb only; preserves ``पा॰ ८.२.४`` ``᳙``).
+  2. Subordinate ``पा॰ ८.१.७१`` unaccented ``गति`` immediately before an accented verb.
+  3. Non-pāda-initial ``पा॰ ८.१.१९`` unaccented vocatives (exact and unambiguous sandhi forms).
+  4. Optional standalone non-pāda-initial ``पा॰ ८.१.२८`` unaccented verbs (skips word 0 of each pāda; preserves ``᳙``).
+  """
+  voc_set = _YANTRA_PURE_VOC_SG_SET if pure_voc_set is None else pure_voc_set
+  items = parse_padapatha_items(pp_body)
+  stats: dict[str, int] = {
+    "vp_gati_verb_sync": 0,
+    "vp_sub_gati_sync": 0,
+    "vp_voc_exact_sync": 0,
+    "vp_voc_sandhi_sync": 0,
+    "vp_standalone_verb_sync": 0,
+  }
+  if not items:
+    return vp_body, stats
+
+  unacc_vocs: set[str] = set()
+  unacc_verbs_8128: set[str] = set()
+  accented_padas: set[str] = set()
+  noninit_accented_padas: set[str] = set()
+  accented_sandhi_stems: set[str] = set()
+  main_gati_verbs: list[tuple[str, str]] = []
+  sub_gati_verbs: list[tuple[str, str]] = []
+
+  for i, it in enumerate(items):
+    ref = it.ref.strip("* ")
+    prov = it.prov or ""
+    bare = bare_devanagari(ref).replace("-", "")
+    has_acc = US_UDATTA in ref or US_SVARITA in ref
+    if has_acc:
+      accented_padas.add(bare)
+      if bare.endswith("ः"):
+        # Visarga drops before vowels / voiced consonants (e.g. जीवः᳓ एषः -> जीव᳓ एषः).
+        accented_sandhi_stems.add(bare[:-1])
+      if i > 0 and "पादादि" not in prov and "वाक्यादि" not in prov:
+        noninit_accented_padas.add(bare)
+    if not has_acc and "८.१.१९" in prov and bare in voc_set:
+      unacc_vocs.add(bare)
+    if not has_acc and "८.१.२८" in prov and "-" not in ref and bare:
+      unacc_verbs_8128.add(bare)
+    if i + 1 < len(items):
+      nxt = items[i + 1]
+      nxt_ref = nxt.ref.strip("* ")
+      nxt_prov = nxt.prov or ""
+      nxt_bare = bare_devanagari(nxt_ref).replace("-", "")
+      nxt_acc = US_UDATTA in nxt_ref or US_SVARITA in nxt_ref
+      if bare in _YANTRA_UPASARGA_SET and has_acc and not nxt_acc and "८.१.२८" in nxt_prov:
+        main_gati_verbs.append((bare, nxt_bare))
+      elif bare in _YANTRA_UPASARGA_SET and not has_acc and "८.१.७१" in prov and nxt_acc:
+        sub_gati_verbs.append((bare, nxt_bare))
+
+  new_body = vp_body
+
+  # 1. Main-clause accented gati + unaccented verb (udātta-only strip; word boundary required)
+  for gati_b, verb_b in main_gati_verbs:
+    pat = re.compile(
+      rf"(?:^|(?<=[\s।॥]))({_yantra_gati_vp_regex(gati_b)}\s*)({_yantra_verb_vp_regex(verb_b)})(?=\s|[।॥,]|$)"
+    )
+
+    def _deacc_verb(m: re.Match) -> str:
+      g_part, v_part = m.group(1), m.group(2)
+      if US_UDATTA not in v_part:
+        return m.group(0)
+      stats["vp_gati_verb_sync"] += 1
+      return g_part + v_part.replace(US_UDATTA, "")
+
+    new_body = pat.sub(_deacc_verb, new_body)
+
+  # 2. Subordinate unaccented gati (८.१.७१) + accented verb (only when verb is accented)
+  for gati_b, verb_b in sub_gati_verbs:
+    pat = re.compile(
+      rf"(?:^|(?<=[\s।॥]))({_yantra_gati_vp_regex(gati_b)})(\s*{_yantra_verb_vp_regex(verb_b)})(?=\s|[।॥,]|$)"
+    )
+
+    def _deacc_gati(m: re.Match) -> str:
+      g_part, v_part = m.group(1), m.group(2)
+      if (US_UDATTA not in g_part and US_SVARITA not in g_part) or (US_UDATTA not in v_part and US_SVARITA not in v_part):
+        return m.group(0)
+      stats["vp_sub_gati_sync"] += 1
+      return g_part.replace(US_UDATTA, "").replace(US_SVARITA, "") + v_part
+
+    new_body = pat.sub(_deacc_gati, new_body)
+
+  # 3 & 4. Non-initial vocatives + optional standalone non-initial पा॰ ८.१.२८ verbs
+  safe_standalone_verbs = (
+    {v for v in unacc_verbs_8128 if v not in noninit_accented_padas and v not in accented_sandhi_stems}
+    if include_standalone_verbs
+    else set()
+  )
+  verb_sandhi_patterns: list[re.Pattern[str]] = [
+    re.compile(rf"^{_yantra_verb_vp_regex(vb)}$") for vb in sorted(safe_standalone_verbs)
+  ]
+  if not unacc_vocs and not safe_standalone_verbs:
+    return new_body, stats
+
+  out_lines: list[str] = []
+  for ln in new_body.splitlines(keepends=True):
+    if US_UDATTA not in ln and US_SVARITA not in ln:
+      out_lines.append(ln)
+      continue
+    segs = re.split(r"([।॥]+)", ln)
+    new_segs: list[str] = []
+    for seg in segs:
+      if not seg or re.fullmatch(r"[।॥]+", seg):
+        new_segs.append(seg)
+        continue
+      parts = re.split(r"(\s+)", seg)
+      word_idx = 0
+      for pi, part in enumerate(parts):
+        if not part or part.isspace():
+          continue
+        is_first = word_idx == 0
+        word_idx += 1
+        if is_first or (US_UDATTA not in part and US_SVARITA not in part) or "+++" in part:
+          continue
+        m_p = re.match(r"^([^\s।॥,.;!?]+)([।॥,.;!?]*)$", part)
+        if not m_p:
+          continue
+        tok, punct = m_p.group(1), m_p.group(2)
+        bare = re.sub(r"[᳓᳙\-]", "", tok)
+        if bare in unacc_vocs:
+          parts[pi] = tok.replace(US_UDATTA, "").replace(US_SVARITA, "") + punct
+          stats["vp_voc_exact_sync"] += 1
+          continue
+        matched_sandhi = False
+        for rx, canon, blockers in _YANTRA_VOC_SANDHI_RULES:
+          if canon in unacc_vocs and not (blockers & accented_padas) and re.match(rx, tok):
+            parts[pi] = tok.replace(US_UDATTA, "").replace(US_SVARITA, "") + punct
+            stats["vp_voc_sandhi_sync"] += 1
+            matched_sandhi = True
+            break
+        if matched_sandhi:
+          continue
+        if "जातवेदः" in unacc_vocs and tok.startswith("जा᳓तवेदो᳓"):
+          parts[pi] = "जातवेदो᳓" + tok[len("जा᳓तवेदो᳓") :] + punct
+          stats["vp_voc_sandhi_sync"] += 1
+          continue
+        if (
+          "इन्द्र" in unacc_vocs
+          and "इन्द्रः" not in accented_padas
+          and "इन्द्रा" not in accented_padas
+          and re.match(r"^इ᳓न्द्र(?:ा|ो|े|ै|ौ|र्)", tok)
+          and tok not in ("इ᳓न्द्रेण", "इ᳓न्द्रस्य", "इ᳓न्द्राय", "इ᳓न्द्रात्", "इ᳓न्द्रम्", "इ᳓न्द्राग्नि", "इ᳓न्द्राग्नी")
+        ):
+          parts[pi] = "इन्द्र" + tok[len("इ᳓न्द्र") :] + punct
+          stats["vp_voc_sandhi_sync"] += 1
+          continue
+        if safe_standalone_verbs and US_UDATTA in tok:
+          if bare in safe_standalone_verbs or any(vp_rx.match(tok) for vp_rx in verb_sandhi_patterns):
+            parts[pi] = tok.replace(US_UDATTA, "") + punct
+            stats["vp_standalone_verb_sync"] += 1
+      new_segs.append("".join(parts))
+    out_lines.append("".join(new_segs))
+  return "".join(out_lines), stats
+
+
+def _resolve_include_url_local(url: str, hugo_base_dir: str) -> str | None:
+  clean = url.strip().split("#", 1)[0].split("?", 1)[0]
+  if not clean.startswith("/"):
+    return None
+  parts = clean.lstrip("/").split("/", 1)
+  if len(parts) != 2:
+    return None
+  repo, rel = parts
+  for sub in ("static", "content"):
+    cand = os.path.join(hugo_base_dir, repo, sub, rel)
+    if os.path.isfile(cand):
+      return cand
+    if os.path.isfile(cand + ".md"):
+      return cand + ".md"
+  return None
+
+
+def sync_yantra_vp_markdown(
+  markdown_text: str,
+  *,
+  hugo_base_dir: str = "/home/vvasuki/gitland/vishvAsa",
+  static_text_cache: dict[str, str] | None = None,
+  include_standalone_verbs: bool = True,
+  prefer_summary_substring: str = "पैप्पलादम्",
+) -> tuple[str, dict[str, int]]:
+  """Sync all ``विश्वास-प्रस्तुतिः ... (यन्त्र-स्वरः)`` blocks in ``markdown_text`` outside ``js_include`` spans.
+
+  Pairs each VP block with either its inline ``पद-पाठः (यान्त्रिकः...)`` block or the resolved
+  ``<div class="js_include" url="...">`` companion file (preferring ``prefer_summary_substring``).
+  """
+  totals: dict[str, int] = {
+    "vp_gati_verb_sync": 0,
+    "vp_sub_gati_sync": 0,
+    "vp_voc_exact_sync": 0,
+    "vp_voc_sandhi_sync": 0,
+    "vp_standalone_verb_sync": 0,
+  }
+  if "यन्त्र-स्वरः" not in markdown_text:
+    return markdown_text, totals
+  cache = {} if static_text_cache is None else static_text_cache
+  inc_spans = sorted(find_js_include_spans(markdown_text))
+
+  def _in_inc(pos: int) -> bool:
+    for a, b in inc_spans:
+      if a <= pos < b:
+        return True
+      if a > pos:
+        break
+    return False
+
+  vp_matches = [
+    m
+    for m in LEAF_DETAILS_RE.finditer(markdown_text)
+    if not _in_inc(m.start()) and "विश्वास-प्रस्तुतिः" in m.group(1) and "यन्त्र-स्वरः" in m.group(1)
+  ]
+  if not vp_matches:
+    return markdown_text, totals
+
+  inline_pps = [
+    m
+    for m in LEAF_DETAILS_RE.finditer(markdown_text)
+    if not _in_inc(m.start()) and m.group(1).strip().startswith("पद-पाठः (यान्त्रिकः")
+  ]
+  replacements: list[tuple[int, int, str]] = []
+  for vi, vm in enumerate(vp_matches):
+    w_start = vm.end()
+    w_end = vp_matches[vi + 1].start() if vi + 1 < len(vp_matches) else len(markdown_text)
+    pp_body: str | None = None
+    for pm in inline_pps:
+      if w_start <= pm.start() < w_end:
+        pp_body = pm.group(2)
+        break
+    if pp_body is None:
+      for im in _YANTRA_JS_INCLUDE_URL_RE.finditer(markdown_text, w_start, w_end):
+        resolved = _resolve_include_url_local(im.group(1), hugo_base_dir)
+        if resolved and os.path.isfile(resolved):
+          stxt = cache.get(resolved)
+          if stxt is None:
+            with open(resolved, encoding="utf-8") as fh:
+              stxt = fh.read()
+            cache[resolved] = stxt
+          cand: str | None = None
+          for spm in LEAF_DETAILS_RE.finditer(stxt):
+            ss = spm.group(1).strip()
+            if ss.startswith("पद-पाठः (यान्त्रिकः"):
+              if prefer_summary_substring and prefer_summary_substring in ss:
+                cand = spm.group(2)
+                break
+              if cand is None:
+                cand = spm.group(2)
+          if cand is not None:
+            pp_body = cand
+            break
+    if pp_body is None:
+      continue
+    old_vp = vm.group(2)
+    new_vp, st = sync_yantra_vp_block(old_vp, pp_body, include_standalone_verbs=include_standalone_verbs)
+    for k, v in st.items():
+      totals[k] += v
+    if new_vp != old_vp:
+      replacements.append((vm.start(2), vm.end(2), new_vp))
+
+  if not replacements:
+    return markdown_text, totals
+  out: list[str] = []
+  pos = 0
+  for a, b, rep in replacements:
+    out.append(markdown_text[pos:a])
+    out.append(rep)
+    pos = b
+  out.append(markdown_text[pos:])
+  return "".join(out), totals

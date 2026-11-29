@@ -185,8 +185,22 @@ _GATI_NEXT_NOUN_EXEMPT = frozenset({
   "मृत्यु", "इषु", "पृथु", "मृदु", "आशु", "पुरु", "उरु", "गुरु", "लघु", "बहु",
   "द्वे", "स्वे", "ह्वे", "अश्व", "विश्व", "सर्व", "ह्रस्व", "द्वेषांसि", "वासांसि",
   "शिरः", "मनः", "तमः", "नमः", "यशः", "वचः", "तेजः", "ओजः", "सहः", "महः", "रथः",
-  "ताम्", "याम्", "माम्", "वाम्", "गाम्", "द्याम्", "स्वाम्", "काम्", "ऊर्ध्वम्",
+  "ताम्", "याम्", "माम्", "वाम्", "गाम्", "द्याम्", "स्वाम्", "काम्", "ऊर्ध्वम्", "देवताम्", "जनताम्",
 })
+_UNAMBIGUOUS_MAIN_CLAUSE_VERBS = frozenset({
+  "कृधि", "कृणुहि", "कृणु", "कृणुत", "कृण्मसि", "दध्मसि", "वृहामसि", "नाशयामसि",
+  "वदामसि", "चरामसि", "खनामसि", "हरामसि", "ह्वयामसि", "यजामसि", "जयामसि", "अजामसि",
+  "जम्भयामसि", "नयामसि", "सुवामसि", "गमामसि", "भरामसि", "सृजामसि", "ददामसि", "पश्यामसि",
+  "हुवे", "ईडे", "ईमहे", "हवामहे", "शाशद्महे", "जीगीमहे", "क्षदामहे", "शिशीमहे", "मृज्महे", "हृयामहे",
+  "पातु", "हन्तु", "अवतु", "रक्षतु", "दधातु", "ददातु", "भवतु", "नयतु", "करोतु", "गच्छतु", "तिष्ठतु",
+  "अस्तु", "सन्तु", "स्याम", "स्यात्", "स्युः", "असि", "अस्मि", "अस्ति", "सन्ति",
+  "देहि", "धेहि", "जहि", "एहि", "याहि", "पाहि", "मत्स्व", "जुषस्व", "पवस्व", "मादयस्व",
+  "हिंसिषम्", "भिनद्मि", "ह्वयामि", "ब्रवीमि", "वदामि", "ददामि", "दधामि", "करोमि", "कृणोमि",
+  "नय", "वह", "भव", "भर", "दह", "सृज", "यच्छ", "रक्ष", "पाताम्", "तपताम्", "शुष्यताम्",
+  "कल्पयाति", "जयाति", "नयाति", "शमयाति", "जनयाति", "धारयाति", "वर्धयाति", "यावयाति",
+  "नयताम्", "गमन्तु", "आसते", "विशन्ते", "गच्छन्ते", "सुण्वन्ति", "मिनन्ति", "तिरन्ति", "बभूव",
+})
+_MAIN_VERB_SUBORD_TRIGGERS = _YAD_RELATIVE_SET | frozenset({"हि", "नेत्", "चेत्", "कुवित्", "नहि", "च", "वा"})
 _BLOCKED_61182_OBLIQUES = frozenset({
   "गवा", "गवे", "गोभिः", "गोभ्यः", "गोसु", "गोः",
   "शुना", "शुने", "शुनः", "शुनि", "श्वभिः", "श्वभ्यः",
@@ -765,6 +779,35 @@ def _check_provenance_guards(
       )
     )
 
+  if "फि॰ १.१" in prov_head_8128:
+    phit_syls, phit_mks = reconciler.syllables_with_marks(new_w)
+    if "-" not in new_w and (
+      new_bare in _UNAMBIGUOUS_MAIN_CLAUSE_VERBS
+      or (
+        len(phit_syls) >= 3
+        and new_bare.endswith(("ामसि", "ीमसि", "ुमसि", "ामहे", "ीमहे", "ुमहे", "द्महे", "स्महे", "ावहे", "ीवहे", "ध्वे", "सिषम्"))
+      )
+    ):
+      findings.append(
+        AuditFinding(
+          "known_false_svara_antipattern",
+          path,
+          ln,
+          f"फि॰ १.१ (प्रातिपदिकान्तोदात्तः) misapplied to finite verb '{new_w}'",
+        )
+      )
+    else:
+      acc_pos = [k for k, mk in enumerate(phit_mks) if mk]
+      if len(phit_syls) >= 2 and acc_pos == [0]:
+        findings.append(
+          AuditFinding(
+            "known_false_svara_antipattern",
+            path,
+            ln,
+            f"'{new_w}' is ādyudātta, contradicting फिषोऽन्त उदात्तः फि॰ १.१",
+          )
+        )
+
   if (
     ("८.१.६६" in prov or ("८.१.२८" in prov and "तिङन्त" in prov))
     and "न तिङन्त" not in prov
@@ -959,6 +1002,7 @@ def audit_padapatha_markdown(
         )
       )
   for blk in blocks:
+    has_inherited_note = reconciler.get_inherited_padapatha_source(blk.pp_body) is not None
     pp_lines = [ln.strip() for ln in blk.pp_body.splitlines() if ln.strip().startswith("- ")]
     parsed = [(ln, parse_padapatha_items(ln)) for ln in pp_lines]
     flat = [(ln, its[0]) for ln, its in parsed if its]
@@ -971,6 +1015,8 @@ def audit_padapatha_markdown(
 
     for idx_it, (ln, it) in enumerate(flat):
       prov = it.prov
+      if has_inherited_note and not prov:
+        continue
       ar = it.ar
       ref = it.ref
       is_arrow = it.vyat
@@ -1180,7 +1226,7 @@ def audit_padapatha_markdown(
         "८.१.१९" in prov_primary
         and "न पा॰ ८.१.१९" not in prov_primary
         and "२.१.२" not in prov_primary
-        and bare_ref not in ("सम्राट्", "भगवति", "आङ्गिरसि", "सरस्वति", "भूमि", "शमि")
+        and bare_ref not in ("सम्राट्", "भगवति", "आङ्गिरसि", "सरस्वति", "भूमि", "शमि", "प्रवत्वति", "अरुन्धति")
       ):
         has_acc_8119 = bool(SVARA_MARK_RE.search(new_tok))
         is_bad_hal = bare_ref.endswith("्") and not bare_ref.endswith(("न्", "त्", "र्"))
@@ -1317,6 +1363,57 @@ def audit_padapatha_markdown(
               path,
               ln,
               f"non-pāda-initial accented vocative '{new_tok}' (expected anudātta by पा॰ ८.१.१९)",
+            )
+          )
+
+      if (
+        idx_it > 0
+        and "-" not in new_tok
+        and bare_ref in _UNAMBIGUOUS_MAIN_CLAUSE_VERBS
+        and SVARA_MARK_RE.search(new_tok)
+        and not any(
+          k in prov
+          for k in (
+            "शतृ", "शानच्", "क्त", "कृत्", "प्रातिपदिक", "समास", "ल्युट्", "आमन्त्रित",
+            "८.१.६६", "८.१.३०", "८.१.३१", "८.१.३२", "८.१.३३", "८.१.३४", "८.१.३५", "८.१.३६",
+            "८.१.३८", "८.१.४७", "८.१.५१", "८.१.५६", "८.१.५७", "८.१.५८", "८.१.५९",
+            "८.१.६३", "८.१.६४", "८.१.६५", "८.१.७२", "८.१.२९",
+            "वाक्याद", "पादाद", "तिङः", "अप्रवृत्त", "चवायोग", "प्रश्ने", "नञ्",
+          )
+        )
+        and prev_bare not in _UPASARGA_BARE_SET
+        and prev_bare not in ("निः", "दुः")
+        and prev_bare not in _PURE_VOC_SG_SET
+        and prev_bare not in _UNAMBIGUOUS_MAIN_CLAUSE_VERBS
+        and "आमन्त्रित" not in prev_prov_gati
+        and "तिङन्त" not in prev_prov_gati
+        and next_bare not in ("इव", "चन", "चित्", "यत्", "यद्", "हि", "तु")
+        and not any(w in _MAIN_VERB_SUBORD_TRIGGERS for w in clause_bare)
+      ):
+        src_mv = accent.strip_accents((blk.mula or blk.vp or "").strip())
+        mv_probe = bare_ref[: min(len(bare_ref), 4)]
+        mv_init_pat = rf"(?:^|[।॥\n]\s*[-+]?(?:\+\+\+\([^)]*\)\+\+\+\s*)?){re.escape(mv_probe)}"
+        n_mv_init = len(re.findall(mv_init_pat, src_mv)) if (src_mv and mv_probe) else 0
+        mv_at_start = False
+        if n_mv_init > 0:
+          n_mv_all = len(re.findall(re.escape(mv_probe), src_mv))
+          if n_mv_init >= n_mv_all:
+            mv_at_start = True
+          else:
+            prev_core_mv = re.sub(r"[ःम्न्]$", "", prev_bare)
+            prev_tail_mv = prev_core_mv[-2:] if len(prev_core_mv) >= 2 else prev_core_mv
+            if prev_tail_mv and re.search(
+              rf"{re.escape(prev_tail_mv)}[^\n।॥]{{0,5}}[।॥\n]\s*[-+]?(?:\+\+\+\([^)]*\)\+\+\+\s*)?{re.escape(mv_probe)}",
+              src_mv,
+            ):
+              mv_at_start = True
+        if not mv_at_start:
+          findings.append(
+            AuditFinding(
+              "main_clause_accented_verb",
+              path,
+              ln,
+              f"non-pāda-initial main-clause accented finite verb '{new_tok}' (expected anudātta by पा॰ ८.१.२८)",
             )
           )
 

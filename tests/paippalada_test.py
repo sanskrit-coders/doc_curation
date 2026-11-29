@@ -689,3 +689,272 @@ def test_avp_step4_repairs_ote_enclitics_verbs_and_par_map():
   assert "सु-षू" not in su_res.pp_markdown and "- सुषूदिम (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८" in su_res.pp_markdown
   adv_res = solve_avp_mantra("अद्वेष्यप्रतीकाशो जिगीवाँ अपराजितः ॥", lex, counter, None, unit_kind="rk")
   assert "अद्वेष्य-प्रतीकाश" in adv_res.pp_markdown and "अ᳓द्व " not in adv_res.pp_markdown
+
+
+def test_redundant_mechanical_padapatha_suppression_and_pruning():
+  from doc_curation_projects.veda.dedup.commentary_merger import (
+    is_redundant_mechanical_padapatha,
+    prune_redundant_mechanical_padapathas,
+  )
+
+  specs = load_corpus_specs()
+  av, avp, rv, ks = specs["AV"], specs["AV-P"], specs["RV"], specs["KS"]
+
+  # 1. Exact/orthographic identical AV-P (only +++(...)+++ note / spacing) next to canonical AV padapāṭha -> suppressed!
+  av_target = (
+    '+++\ntitle = "02"\n+++\n\n'
+    "<details><summary>मूलम् - शौनकम्</summary>\n\n"
+    "आज्य॑स्य परमेष्ठि॒ञ्जात॑वेद॒स्तनू॑वशिन्।\n"
+    "अग्ने॑ तौ॒लस्य॒ प्राशा॑न यातु॒धाना॒न्वि ला॑पय ॥\n"
+    "</details>\n\n"
+    "<details><summary>मूलम् - पैप्पलादम् (GR)</summary>\n\n"
+    "आज्यस्य परमेष्ठिञ्\nजातवेदस् तनूवशिन् ।\n"
+    "अग्ने तौलस्य प्राशान +++(Bhatt. prāśān)+++\nयातुधानान् वि लापय ॥\n"
+    "</details>\n\n"
+    "<details><summary>पदपाठः</summary>\n\n"
+    "आज्य॑स्य। प॒र॒मे॒स्थि॒न्। जात॑वेदः। तनू॑वशिन्। अग्ने॑। तौ॒लस्य॑। प्र। अ॒शा॒न॒। या॒तु॒धाना॑न्। वि। ला॒प॒य॒।\n"
+    "</details>\n"
+  )
+  merged_exact = merge_tika_additions(
+    av_target,
+    av,
+    [(avp, False, [("पद-पाठः (यान्त्रिकः - पैप्पलादम्)", "- आ᳓ज्यस्य (*AV*-1)\n- लापय (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)")], "/tmp/avp.md")],
+  )
+  assert "पद-पाठः (यान्त्रिकः - पैप्पलादम्)" not in merged_exact
+
+  # 2. Genuine 1-word variant (`वह` vs `नय`) -> kept!
+  av_variant_target = (
+    '+++\ntitle = "07"\n+++\n\n'
+    "<details><summary>मूलम् - शौनकम्</summary>\n\n"
+    "त्वम॑ग्ने यातु॒धाना॒नुप॑बद्धाँ इ॒हा व॑ह।\n"
+    "</details>\n\n"
+    "<details><summary>मूलम् - पैप्पलादम् (GR)</summary>\n\n"
+    "त्वम् अग्ने यातुधानान् उपबद्धान् इहा नय ।\n"
+    "</details>\n\n"
+    "<details><summary>पदपाठः</summary>\n\n"
+    "त्वम्। अ॒ग्ने॒। या॒तु॒ऽधाना॑न्। उप॑ऽबध्दान्। इ॒ह। आ। व॒ह॒।\n"
+    "</details>\n"
+  )
+  merged_var = merge_tika_additions(
+    av_variant_target,
+    av,
+    [(avp, False, [("पद-पाठः (यान्त्रिकः - पैप्पलादम्)", "- त्व᳓म् (*AV*-1)\n- अग्ने (पा॰ ८.१.१९)\n- यातु-धा᳓नान् (*AV*-1)\n- उ᳓प-बद्धान् (*MW*)\n- इह᳓ (*AV*-1)\n- आ᳓ (*AV*-1)\n- नय (पा॰ ८.१.२८)")], "/tmp/avp7.md")],
+  )
+  assert "<summary>पद-पाठः (यान्त्रिकः - पैप्पलादम्)</summary>" in merged_var
+
+  # 3. Accented KS identical to RV modulo ळ/ड, no vyatyasta -> suppressed; WITH vyatyasta -> kept!
+  rv_target = (
+    '+++\ntitle = "01"\n+++\n\n'
+    "<details><summary>मूलम् - शाकलम्</summary>\n\nअ॒ग्निमी॑ळे पु॒रोहि॑तम् ॥\n</details>\n\n"
+    "<details><summary>मूलम् - काठकम्</summary>\n\nअग्नि᳓म् ईडे पुरो᳓हितम् ॥\n</details>\n\n"
+    "<details><summary>पद-पाठः</summary>\n\nअ॒ग्निम् । ई॒ळे॒ । पु॒रःऽहि॑तम् ॥\n</details>\n"
+  )
+  merged_ks_clean = merge_tika_additions(
+    rv_target,
+    rv,
+    [(ks, False, [("पद-पाठः (यान्त्रिकः - काठकम्)", "- अग्नि᳓म् (*RV*-1)\n- ईडे (पा॰ ८.१.२८)\n- पुरः-हि᳓तम् (*RV*-1)")], "/tmp/ks.md")],
+  )
+  assert "पद-पाठः (यान्त्रिकः - काठकम्)" not in merged_ks_clean
+
+  merged_ks_vyat = merge_tika_additions(
+    rv_target,
+    rv,
+    [(ks, False, [("पद-पाठः (यान्त्रिकः - काठकम् - 1/3 व्यत्यस्त-स्वराः)", "- अग्निम् → **अग्नि᳓म्** (स्वर-लोपः, *RV*-1)\n- ईडे (पा॰ ८.१.२८)\n- पुरः-हि᳓तम् (*RV*-1)")], "/tmp/ks.md")],
+  )
+  assert "पद-पाठः (यान्त्रिकः - काठकम् - 1/3 व्यत्यस्त-स्वराः)" in merged_ks_vyat
+
+  # 4. Pruner handles ellipsis-expanded same_canon_padas, keeps ŚB & non-canonical variants untouched.
+  doc = (
+    '+++\ntitle = "01"\n+++\n\n'
+    "<details><summary>मूलम् - शाकलम्</summary>\n\nयत्ते॑ य॒मम् ॥\n</details>\n\n"
+    "<details><summary>मूलम् - पैप्पलादम् (GR)</summary>\n\nयत् ते (…) ॥ +++(see 1bcd)+++\n</details>\n\n"
+    "<details><summary>पद-पाठः</summary>\n\nयत् । ते॒ । य॒मम् ॥\n</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - पैप्पलादम्)</summary>\n\n- य᳓त् (*RV*-1)\n- ते (पा॰ ८.१.१८)\n- यम᳓म् (*RV*-1)\n</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - माध्यन्दिन-ब्राह्मणम्)</summary>\n\n- य᳓त् (*RV*-1)\n- ते (पा॰ ८.१.१८)\n- यम᳓म् (*RV*-1)\n</details>\n"
+  )
+  pruned, removed = prune_redundant_mechanical_padapathas(doc, host_shAkha="शाकलम्")
+  assert removed == [("पद-पाठः (यान्त्रिकः - पैप्पलादम्)", "same_canon_padas")]
+  assert "पद-पाठः (यान्त्रिकः - पैप्पलादम्)" not in pruned
+  assert "पद-पाठः (यान्त्रिकः - माध्यन्दिन-ब्राह्मणम्)" in pruned
+
+  # 5. Two non-canonical variants matching each other (not the canonical śākhā) must NOT prune each other!
+  two_vars = [
+    ("मूलम् - शौनकम्", "यां त्वा रात्र्युपास्महे"),
+    ("मूलम् - काठकम्", "ये त्वा रात्र्युपासते"),
+    ("मूलम् - पैप्पलादम् (GR)", "ये त्वा रात्र्य् उपासते"),
+    ("पदपाठः", "याम्। त्वा। रात्रि। उपऽआस्महे।"),
+  ]
+  assert is_redundant_mechanical_padapatha(
+    "पद-पाठः (यान्त्रिकः - पैप्पलादम्)", "- ये᳓ (*AV*-1)\n- त्वा (पा॰ ८.१.१८)\n- रात्रि (पा॰ ८.१.१९)\n- उप (*AV*-1)\n- आ᳓सते (*AV*-1)",
+    two_vars, host_shAkha="शौनकम्",
+  ) is None
+
+
+def test_compact_variant_mechanical_padapatha_copies_authoritative_padas():
+  from doc_curation.sanskrit.accent import auditor, reconciler, validator
+  from doc_curation_projects.veda.dedup.commentary_merger import (
+    compact_variant_mechanical_padapathas,
+    infer_canonical_mantra_ref,
+  )
+
+  # 1. Reference inference across AV, RV, VS-M, TS, and sibling canonical padapāṭhas.
+  assert (
+    infer_canonical_mantra_ref(
+      "/home/vvasuki/gitland/vishvAsa/vedAH/static/atharva/shaunakam/rUDha-saMhitA/sarvASh_TIkAH/01/007_yAtudhAnanAshanam/07_tvamagne.md",
+      "पदपाठः",
+    )
+    == "AV-1.7.7"
+  )
+  assert (
+    infer_canonical_mantra_ref(
+      "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/sarvASh_TIkAH/01/003/09_vishve_devAso.md",
+      "पद-पाठः",
+    )
+    == "RV-1.3.9"
+  )
+  assert (
+    infer_canonical_mantra_ref(
+      "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/vAjasaneyam/mAdhyandinam/saMhitA/Rk/sarvASh_TIkAH/17/04_samudrasya.md",
+      "पदपाठः - दयानन्दादि",
+    )
+    == "VS-M-17.4"
+  )
+  assert (
+    infer_canonical_mantra_ref(
+      "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/saMhitA/Rk/sarvASh_TIkAH/1/1_darshapUrNamAsAdi/05_haviHproxaNAdiH/devo_vas.md",
+      "पद-पाठः",
+    )
+    == "TS-1.1.5"
+  )
+  assert (
+    infer_canonical_mantra_ref(
+      "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/sarvASh_TIkAH/01/003/09_vishve_devAso.md",
+      "पदपाठः - तैत्तिरीयः",
+    )
+    == "TS"
+  )
+
+  # 2. AV 1.7.7 with 1 differing verb (`नय` vs `वह`), `बध्दान्` typo in canonical, and dropped final `॒` on `वृ॒श्च॒तु`.
+  av_1_7_7 = (
+    '+++\ntitle = "०७ त्वमग्ने"\n+++\n\n'
+    "<details><summary>मूलम् - शौनकम्</summary>\n\n"
+    "त्वम॑ग्ने यातु॒धाना॒नुप॑बद्धाँ इ॒हा व॑ह।  \n"
+    "अथै॑षा॒मिन्द्रो॒ वज्रे॒णापि॑ शी॒र्षाणि॑ वृश्चतु ॥\n"
+    "</details>\n\n"
+    "<details><summary>मूलम् - पैप्पलादम् (GR)</summary>\n\n"
+    "त्वम् अग्ने यातुधानान् उपबद्धान् इहा नय ।  \n"
+    "अथैषाम् इन्द्रो वज्रेण-अपि शीर्षाणि वृश्चतु ॥\n"
+    "</details>\n\n"
+    "<details><summary>पदपाठः</summary>\n\n"
+    "त्वम्। अ॒ग्ने॒। या॒तु॒ऽधाना॑न्। उप॑ऽबध्दान्। इ॒ह। आ। व॒ह॒। अथ॑। ए॒षा॒म्। इन्द्रः॑। वज्रे॑ण। अपि॑। शी॒र्षाणि॑। वृ॒श्च॒तु।\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - पैप्पलादम्)</summary>\n\n"
+    "- त्व᳓म् (*AV*-336/628)\n"
+    "- अग्ने (अपादादौ आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)\n"
+    "- यातु-धा᳓नान् (*AV*-21/42)\n"
+    "- उ᳓प-बद्धान् (*MW* ŚBr.)\n"
+    "- इह᳓ (*AV*-262)\n"
+    "- आ᳓ (*AV*-1040)\n"
+    "- नय (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-3)\n"
+    "- अ᳓थ (*AV*-68)\n"
+    "- एषाम् (अन्वादेशे अनुदात्तम्, पा॰ २.४.३२, *AV*-65)\n"
+    "- इ᳓न्द्रः (*AV*-306/606)\n"
+    "- व᳓ज्रेण (*AV*-18/54)\n"
+    "- अ᳓पि (*AV*-94)\n"
+    "- शीर्षा᳓णि (*AV*-5/17)\n"
+    "- वृश्चतु (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "</details>\n"
+  )
+  fp_av = "/home/vvasuki/gitland/vishvAsa/vedAH/static/atharva/shaunakam/rUDha-saMhitA/sarvASh_TIkAH/01/007_yAtudhAnanAshanam/07_tvamagne.md"
+  out_av, infos = compact_variant_mechanical_padapathas(av_1_7_7, file_path=fp_av, host_shAkha="शौनकम्")
+  assert len(infos) == 1
+  assert infos[0][1]["ref"] == "AV-1.7.7"
+  assert infos[0][1]["copied"] == 13
+  assert infos[0][1]["differing"] == 1
+  assert "(Non-differing pada-s from the almost identical AV-1.7.7)" in out_av
+  assert "\n- उ᳓प-बद्धान्\n" in out_av  # preserves clean द्ध spelling instead of canonical OCR ध्द
+  assert "\n- वृश्चतु\n" in out_av  # handles dropped trailing ॒ on वृ॒श्च॒तु without adding fake udātta
+  assert "\n- नय (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-3)\n" in out_av  # keeps differing pada provenance
+  # Idempotent on re-run
+  out_av2, infos2 = compact_variant_mechanical_padapathas(out_av, file_path=fp_av, host_shAkha="शौनकम्")
+  assert out_av2 == out_av and infos2 == []
+  # Validator, auditor, and reconciler all accept bare copied bullets cleanly!
+  assert validator.validate_accented_markdown(out_av) == []
+  findings, n_blks = auditor.audit_padapatha_markdown(out_av, path=fp_av, include_validator_issues=True)
+  assert n_blks == 1 and findings == []
+  pp_body = out_av.split("<summary>पद-पाठः (यान्त्रिकः - पैप्पलादम्)</summary>")[1].split("</details>")[0]
+  parsed_its = reconciler.parse_padapatha_items(pp_body)
+  assert len(parsed_its) == 14
+  assert parsed_its[0].ref == "त्व᳓म्" and parsed_its[0].solid and parsed_its[0].prov == "from AV-1.7.7"
+  assert parsed_its[6].ref == "नय" and "८.१.२८" in parsed_its[6].prov
+
+  # 3. Accented MS keeps genuine svara difference (`ए᳓व` vs canonical `एव᳓`) as a differing pada!
+  ms_doc = (
+    '+++\ntitle = "03"\n+++\n\n'
+    "<details><summary>मूलम् - शौनकम्</summary>\n\nइ॒हैवाग्ने॒ अधि॑ धारया र॒यिम् ॥\n</details>\n\n"
+    "<details><summary>मूलम् - मैत्रायणीयम्</summary>\n\nइहै᳓वाग्ने᳓ अ᳓धि धारया रयि᳓म् ॥\n</details>\n\n"
+    "<details><summary>पदपाठः</summary>\n\nइ॒ह। ए॒व। अ॒ग्ने॒। अधि॑। धा॒र॒य॒। र॒यिम्।\n</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - मैत्रायणीयम्)</summary>\n\n"
+    "- इह᳓ (*TS*-100)\n"
+    "- ए᳓व (*RV*-31)\n"
+    "- अग्ने (अपादादौ आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)\n"
+    "- अ᳓धि (*TS*-300)\n"
+    "- धारय (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-10)\n"
+    "- रयि᳓म् (*RV*-100)\n"
+    "</details>\n"
+  )
+  out_ms, infos_ms = compact_variant_mechanical_padapathas(ms_doc, host_shAkha="शौनकम्")
+  assert len(infos_ms) == 1
+  assert "\n- ए᳓व (*RV*-31)\n" in out_ms  # genuine MS accent variant NOT overwritten
+  assert "\n- इह᳓\n" in out_ms and "\n- अ᳓धि\n" in out_ms
+
+  # 4. Unaccented AVP fixes wrong mechanical vocative accent (`मरु᳓तः` -> `- मरुतः`) from authoritative AV padapāṭha.
+  avp_voc = (
+    '+++\ntitle = "01"\n+++\n\n'
+    "<details><summary>मूलम् - शौनकम्</summary>\n\nअ॒स्मिन् य॒ज्ञे म॑रुतो मृडता नः ॥\n</details>\n\n"
+    "<details><summary>मूलम् - पैप्पलादम् (GR)</summary>\n\nअस्मिन् यज्ञे मरुतो मृडत नः ॥\n</details>\n\n"
+    "<details><summary>पदपाठः</summary>\n\nअ॒स्मिन्। य॒ज्ञे। म॒रु॒तः॒। मृ॒डत॑। नः॒।\n</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - पैप्पलादम्)</summary>\n\n"
+    "- अस्मि᳓न् (*TS*-50)\n"
+    "- यज्ञे᳓ (*TS*-50)\n"
+    "- मरु᳓तः (*TS*-46/82)\n"
+    "- मृडत (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *RV*-5)\n"
+    "- नः (अनुदात्तम्, पा॰ ८.१.१८, *TS*-587)\n"
+    "</details>\n"
+  )
+  out_voc, infos_voc = compact_variant_mechanical_padapathas(avp_voc, host_shAkha="शौनकम्")
+  assert len(infos_voc) == 1
+  assert "\n- मरुतः\n" in out_voc
+  assert infos_voc[0][1]["accent_overrides"] == [("मरु᳓तः", "मरुतः")]
+  assert validator.validate_accented_markdown(out_voc) == []
+  assert auditor.audit_padapatha_markdown(out_voc, include_validator_issues=True)[0] == []
+
+  # 5. EK canonical padapāṭha is NEVER used as an authoritative accent source.
+  ek_only = (
+    '+++\ntitle = "01"\n+++\n\n'
+    "<details><summary>मूलम् - काठकम्</summary>\n\nदेवो᳓ वः सविता᳓ पुनातु ॥\n</details>\n\n"
+    "<details><summary>पद-पाठः (एकाग्निकाण्डम्)</summary>\n\nदे॒वः । वः॒ । स॒वि॒ता । पु॒ना॒तु॒ ।\n</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - काठकम्)</summary>\n\n"
+    "- देवः᳓ (*TS*-66)\n- वः (अनुदात्तम्, पा॰ ८.१.१८)\n- सविता᳓ (*TS*-50)\n- पुनातु (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "</details>\n"
+  )
+  out_ek, infos_ek = compact_variant_mechanical_padapathas(ek_only, host_shAkha="एकाग्निकाण्डम्")
+  assert out_ek == ek_only and infos_ek == []
+
+  # 6. Standalone TS parigraha `उदिति॑` resolves to `उ᳓त्` cleanly.
+  ts_parigraha = (
+    '+++\ntitle = "देवो वस् सविता"\n+++\n\n'
+    "<details><summary>मूलम् - तैत्तिरीयम्</summary>\n\nदे॒वो व॑स्सवि॒तोत्पु॑नातु ॥\n</details>\n\n"
+    "<details><summary>मूलम् - काठकम्</summary>\n\nदेवो वस्सवितोत्पुनातु ॥\n</details>\n\n"
+    "<details><summary>पद-पाठः</summary>\n\nदे॒वः । वः॒ । स॒वि॒ता । उदिति॑ । पु॒ना॒तु॒ । वसोः॑ ।\n</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - काठकम्)</summary>\n\n"
+    "- देवः᳓ (*TS*-66)\n- वः (अनुदात्तम्, पा॰ ८.१.१८)\n- सविता᳓ (*TS*-50)\n- उ᳓त् (*TS*-274)\n- पुनातु (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "</details>\n"
+  )
+  fp_ts = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/saMhitA/Rk/sarvASh_TIkAH/1/1_darshapUrNamAsAdi/05_haviHproxaNAdiH/devo_vas.md"
+  out_ts, infos_ts = compact_variant_mechanical_padapathas(ts_parigraha, file_path=fp_ts, host_shAkha="तैत्तिरीयम्")
+  assert len(infos_ts) == 1 and infos_ts[0][1]["copied"] == 5 and infos_ts[0][1]["differing"] == 0
+  assert "(Non-differing pada-s from the almost identical TS-1.1.5)" in out_ts
+  assert "\n- उ᳓त्\n" in out_ts
+
+
