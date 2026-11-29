@@ -81,8 +81,18 @@ def _normalize_spaces(content):
 
 _DETAIL_TAG_RE = regex.compile(r"</details\s*>|<details\b([^>]*)>", flags=regex.IGNORECASE)
 _DIV_TAG_RE = regex.compile(r"<div\b[^>]*>|</div>", flags=regex.IGNORECASE)
+_JS_INCLUDE_CLASS_RE = regex.compile(
+  r"""\bclass=(?:"[^"]*\bjs_include\b[^"]*"|'[^']*\bjs_include\b[^']*'|js_include\b)""",
+  flags=regex.IGNORECASE,
+)
 _SUMMARY_RE = regex.compile(r"<summary\b[^>]*>(.*?)</summary\s*>", flags=regex.DOTALL | regex.IGNORECASE)
 _OPEN_DETAIL_TAG_RE = regex.compile(r"<details\b", flags=regex.IGNORECASE)
+
+
+def is_js_include_open_tag(open_tag: str) -> bool:
+  """Return True iff ``open_tag`` is an opening ``<div ...>`` tag with class ``js_include``."""
+  stripped = (open_tag or "").lstrip()
+  return stripped[:4].lower() == "<div" and bool(_JS_INCLUDE_CLASS_RE.search(stripped))
 
 
 def _find_own_summary(content, open_end, close_start):
@@ -190,7 +200,7 @@ def get_js_include_spans(content):
           start = None
     else:
       if depth == 0:
-        if "js_include" in tok:
+        if _JS_INCLUDE_CLASS_RE.search(tok):
           start = match.start()
           depth = 1
       else:

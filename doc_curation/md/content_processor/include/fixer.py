@@ -11,6 +11,12 @@ import regex
 from doc_curation.md.content_processor.include.seeker import (
   _iter_markdown_files,
   check_tag_balance,
+  format_open_tag as _format_open_tag,
+  get_tag_attr as _get_attr,
+  parse_js_includes,
+  parse_open_tag_attrs as _parse_open_tag_attrs,
+  set_collapsed_class as _set_collapsed_class,
+  set_tag_attr as _set_attr,
 )
 from doc_curation.md.content_processor.include.transformer import (
   _effective_h1_level,
@@ -35,7 +41,6 @@ DEFAULT_VP_TITLE_ALIASES = frozenset({"विश्वासप्रस्त�
 _DEFAULT_EXCLUDE_DIR_NAMES = (".git", "public", "themes", "resources", "node_modules")
 _DEFAULT_EXCLUDE_DIR_PREFIXES = ("build_",)
 
-_OPEN_TAG_ATTR_RE = regex.compile(r"""([A-Za-z_:][A-Za-z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?""")
 _LOADING_SUFFIX_RE = regex.compile(r"\s*(?:\.\.\.|…)\{Loading\}(?:\.\.\.|…)\s*$")
 
 
@@ -62,95 +67,11 @@ class IncludeTitleFixReport:
   scanned_files: int = 0
 
 
-def _parse_open_tag_attrs(open_tag: str) -> list[tuple[str, str | None, str]]:
-  inner = open_tag[4:-1].strip()
-  attrs: list[tuple[str, str | None, str]] = []
-  for m in _OPEN_TAG_ATTR_RE.finditer(inner):
-    key = m.group(1)
-    if m.group(2) is not None:
-      attrs.append((key, m.group(2), '"'))
-    elif m.group(3) is not None:
-      attrs.append((key, m.group(3), "'"))
-    elif m.group(4) is not None:
-      attrs.append((key, m.group(4), ""))
-    else:
-      attrs.append((key, None, ""))
-  return attrs
-
-
-def _format_open_tag(attrs: list[tuple[str, str | None, str]]) -> str:
-  parts = ["<div"]
-  for key, val, quote in attrs:
-    if val is None:
-      parts.append(key)
-    else:
-      q = quote or '"'
-      parts.append(f"{key}={q}{val}{q}")
-  return " ".join(parts) + ">"
-
-
-def _get_attr(attrs: list[tuple[str, str | None, str]], name: str) -> str | None:
-  lname = name.lower()
-  for key, val, _ in attrs:
-    if key.lower() == lname:
-      return val
-  return None
-
-
-def _set_attr(
-  attrs: list[tuple[str, str | None, str]],
-  name: str,
-  value: str | None,
-) -> list[tuple[str, str | None, str]]:
-  lname = name.lower()
-  found = False
-  out: list[tuple[str, str | None, str]] = []
-  for key, val, quote in attrs:
-    if key.lower() == lname:
-      found = True
-      if value is not None:
-        out.append((name if key.lower() in ("title", "includetitle", "class") else key, value, quote or '"'))
-    else:
-      out.append((key, val, quote))
-  if found or value is None:
-    return out
-  inserted = False
-  ordered: list[tuple[str, str | None, str]] = []
-  for item in out:
-    if not inserted and item[0].lower() in ("unfilled", "url"):
-      ordered.append((name, value, '"'))
-      inserted = True
-    ordered.append(item)
-  if not inserted:
-    ordered.append((name, value, '"'))
-  return ordered
-
-
-def _set_collapsed_class(
-  attrs: list[tuple[str, str | None, str]],
-  collapsed: bool,
-) -> list[tuple[str, str | None, str]]:
-  cls_val = _get_attr(attrs, "class") or "js_include"
-  tokens = cls_val.split()
-  if collapsed:
-    if "collapsed" not in tokens:
-      tokens.append("collapsed")
-  else:
-    tokens = [t for t in tokens if t != "collapsed"]
-  return _set_attr(attrs, "class", " ".join(tokens))
-
-
 def _outermost_js_include_divs(content: str) -> list[tuple[int, int, int, int, int, str]]:
-  all_divs = find_js_include_divs(content)
-  outer: list[tuple[int, int, int, int, int, str]] = []
-  covered: list[tuple[int, int]] = []
-  for div in sorted(all_divs, key=lambda d: (d[0], -(d[4] - d[0]))):
-    if any(a <= div[0] and div[4] <= b for a, b in covered):
-      continue
-    outer.append(div)
-    covered.append((div[0], div[4]))
-  outer.sort(key=lambda d: d[0])
-  return outer
+  return [
+    (b.start, b.open_end, b.body_start, b.body_end, b.end, b.open_tag)
+    for b in parse_js_includes(content, recursive=False)
+  ]
 
 
 def _match_wrapper_details(

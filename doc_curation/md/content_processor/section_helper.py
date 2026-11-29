@@ -1,5 +1,6 @@
 from bs4.element import PageElement
 from tqdm import tqdm
+import dataclasses
 import itertools
 import logging
 
@@ -618,3 +619,260 @@ def apply_heading_outline(
     errors.append(f"PROSE_PARITY_MISMATCH (orig={len(orig_tokens)}, new={len(new_tokens)})")
   errors.extend(audit_headings(result))
   return result, errors
+
+
+_TOML_FM_PREFIX_RE = regex.compile(r"\A\+\+\+\r?\n[\s\S]*?\r?\n\+\+\+[ \t]*(?:\r?\n|\Z)")
+_YAML_FM_PREFIX_RE = regex.compile(r"\A---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|\Z)")
+_FENCED_CODE_RE = regex.compile(r"(?ms)^[ \t]*(?P<fence>```|~~~)[^\n]*\r?\n.*?^[ \t]*(?P=fence)[ \t]*$")
+_ATX_HEADING_RE = regex.compile(r"(?m)^(?P<hashes>#{1,6})[ \t]+(?P<title>[^\r\n]*?)[ \t]*$")
+_ATX_HEADING_WS_RE = regex.compile(r"(?m)^[ \t]*(?P<hashes>#{1,6})[ \t]+(?P<title>[^\r\n]*?)[ \t]*$")
+
+
+@dataclasses.dataclass(frozen=True)
+class HeadingMatch:
+  """One ATX Markdown heading line located inside document text."""
+
+  level: int
+  title: str
+  line: str
+  start: int
+  end: int
+
+  @property
+  def normalized_title(self) -> str:
+    return regex.sub(r"\s+", " ", self.title).strip()
+
+
+@dataclasses.dataclass(frozen=True)
+class RawSection:
+  """One character-exact Markdown section (``level == 0`` for leading preamble)."""
+
+  level: int
+  title: str
+  heading_line: str
+  start: int
+  end: int
+  raw: str
+
+  @property
+  def body(self) -> str:
+    """Section text after the heading line (or full ``raw`` for preamble)."""
+    if self.level == 0:
+      return self.raw
+    nl = self.raw.find("\n")
+    return "" if nl == -1 else self.raw[nl + 1:]
+
+  @property
+  def normalized_title(self) -> str:
+    return regex.sub(r"\s+", " ", self.title).strip()
+
+
+def _frontmatter_end_offset(content: str) -> int:
+  m = _TOML_FM_PREFIX_RE.match(content) or _YAML_FM_PREFIX_RE.match(content)
+  return m.end() if m else 0
+
+
+def find_headings(
+  content: str,
+  *,
+  min_level: int = 1,
+  max_level: int = 6,
+  allow_leading_whitespace: bool = False,
+  skip_details: bool = False,
+  skip_js_includes: bool = False,
+  skip_frontmatter: bool = True,
+  skip_fenced_code: bool = True,
+) -> list[HeadingMatch]:
+  """Find ATX Markdown headings (``# ...`` .. ``###### ...``) in character-offset order."""
+  if not content or "#" not in content:
+    return []
+
+  start_pos = _frontmatter_end_offset(content) if skip_frontmatter else 0
+  protected: list[tuple[int, int]] = []
+  if skip_details or skip_js_includes:
+    from doc_curation.md.content_processor.details import common as details_common
+    protected.extend(
+      details_common._get_disjoint_protected_spans(
+        content,
+        skip_details=skip_details,
+        skip_js_includes=skip_js_includes,
+      )
+    )
+  if skip_fenced_code and ("```" in content or "~~~" in content):
+    for fm_m in _FENCED_CODE_RE.finditer(content, pos=start_pos):
+      protected.append((fm_m.start(), fm_m.end()))
+  if len(protected) > 1:
+    protected.sort()
+    merged: list[tuple[int, int]] = []
+    for s, e in protected:
+      if merged and s <= merged[-1][1]:
+        merged[-1] = (merged[-1][0], max(merged[-1][1], e))
+      else:
+        merged.append((s, e))
+    protected = merged
+
+  pat = _ATX_HEADING_WS_RE if allow_leading_whitespace else _ATX_HEADING_RE
+  p_idx = 0
+  n_prot = len(protected)
+  matches: list[HeadingMatch] = []
+  for m in pat.finditer(content, pos=start_pos):
+    pos = m.start()
+    while p_idx < n_prot and protected[p_idx][1] <= pos:
+      p_idx += 1
+    if p_idx < n_prot and protected[p_idx][0] <= pos < protected[p_idx][1]:
+      continue
+    lvl = len(m.group("hashes"))
+    if min_level <= lvl <= max_level:
+      matches.append(
+        HeadingMatch(
+          level=lvl,
+          title=m.group("title").strip(),
+          line=m.group(0),
+          start=m.start(),
+          end=m.end(),
+        )
+      )
+  return matches
+
+
+def split_raw_sections(
+  content: str,
+  *,
+  level: int = 2,
+  min_level: int | None = None,
+  max_level: int | None = None,
+  exact_level: bool = True,
+  skip_details: bool = False,
+  skip_js_includes: bool = False,
+  skip_frontmatter: bool = True,
+  include_empty_preamble: bool = False,
+) -> list[RawSection]:
+  """Split ``content`` into character-exact :class:`RawSection` chunks preserving formatting."""
+  min_lvl = level if (min_level is None and exact_level) else (1 if min_level is None else min_level)
+  max_lvl = level if max_level is None else max_level
+  headings = find_headings(
+    content,
+    min_level=min_lvl,
+    max_level=max_lvl,
+    skip_details=skip_details,
+    skip_js_includes=skip_js_includes,
+    skip_frontmatter=skip_frontmatter,
+  )
+  if not headings:
+    if not content and not include_empty_preamble:
+      return []
+    return [RawSection(level=0, title="", heading_line="", start=0, end=len(content), raw=content)]
+
+  sections: list[RawSection] = []
+  first_start = headings[0].start
+  if first_start > 0 or include_empty_preamble:
+    sections.append(
+      RawSection(
+        level=0,
+        title="",
+        heading_line="",
+        start=0,
+        end=first_start,
+        raw=content[:first_start],
+      )
+    )
+  for idx, h in enumerate(headings):
+    sec_end = headings[idx + 1].start if idx + 1 < len(headings) else len(content)
+    sections.append(
+      RawSection(
+        level=h.level,
+        title=h.title,
+        heading_line=h.line,
+        start=h.start,
+        end=sec_end,
+        raw=content[h.start:sec_end],
+      )
+    )
+  return sections
+
+
+def split_preamble_and_raw_sections(
+  content: str,
+  *,
+  level: int = 2,
+  min_level: int | None = None,
+  max_level: int | None = None,
+  exact_level: bool = True,
+  skip_details: bool = False,
+  skip_js_includes: bool = False,
+  skip_frontmatter: bool = True,
+) -> tuple[str, list[RawSection]]:
+  """Return ``(preamble_text, heading_sections)`` for ``content``."""
+  secs = split_raw_sections(
+    content,
+    level=level,
+    min_level=min_level,
+    max_level=max_level,
+    exact_level=exact_level,
+    skip_details=skip_details,
+    skip_js_includes=skip_js_includes,
+    skip_frontmatter=skip_frontmatter,
+    include_empty_preamble=True,
+  )
+  if not secs:
+    return "", []
+  return secs[0].raw, secs[1:]
+
+
+def strip_headings(
+  content: str,
+  *,
+  min_level: int = 1,
+  max_level: int = 6,
+  title_pattern: str | None = None,
+  allow_leading_whitespace: bool = False,
+  skip_details: bool = False,
+  skip_js_includes: bool = False,
+  skip_frontmatter: bool = True,
+  remove_prefix_only: bool = False,
+) -> str:
+  """Remove matching ATX heading lines (or only their leading ``#+ `` marker) from ``content``."""
+  if not content or "#" not in content:
+    return content
+  title_rx = regex.compile(title_pattern) if isinstance(title_pattern, str) else title_pattern
+  headings = find_headings(
+    content,
+    min_level=min_level,
+    max_level=max_level,
+    allow_leading_whitespace=allow_leading_whitespace,
+    skip_details=skip_details,
+    skip_js_includes=skip_js_includes,
+    skip_frontmatter=skip_frontmatter,
+  )
+  if title_rx is not None:
+    headings = [h for h in headings if title_rx.search(h.title)]
+  if not headings:
+    return content
+
+  out = content
+  for h in reversed(headings):
+    if remove_prefix_only:
+      prefix_end = out.find("#", h.start, h.end)
+      while prefix_end < h.end and out[prefix_end] == "#":
+        prefix_end += 1
+      while prefix_end < h.end and out[prefix_end] in " \t":
+        prefix_end += 1
+      out = out[:h.start] + out[prefix_end:]
+    else:
+      s, e = h.start, h.end
+      if out[e:e + 2] == "\r\n":
+        e += 2
+      elif e < len(out) and out[e] == "\n":
+        e += 1
+      elif s > 0 and out[s - 1] == "\n":
+        s -= 1
+      out = out[:s] + out[e:]
+  return out
+
+
+def bold_to_headings(content: str, *, level: int = 2, strip_parens: bool = False) -> str:
+  """Convert standalone bold heading lines ``**Title**`` (or ``**(Title)**``) into ATX headings."""
+  prefix = "#" * max(1, min(6, int(level)))
+  if strip_parens:
+    return regex.sub(r"(?<=^|\n)\*\*\((.+?)\)\*\*(?=$|\n)", rf"{prefix} \1", content)
+  return regex.sub(r"(?m)^\*\*(.+?)\*\*$", rf"{prefix} \1", content)

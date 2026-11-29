@@ -11,6 +11,7 @@ from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent.reconciler import (
   PP_HEADER_RE,
   bare_devanagari,
@@ -2147,7 +2148,7 @@ def validate_accented_markdown(
   """Validate all ``पद-पाठः (यान्त्रिकः)`` and ``विश्वास-प्रस्तुतिः`` blocks in one Markdown document."""
   issues: list[AccentValidationIssue] = []
   if check_html_balance:
-    if not details_common.has_balanced_details(text) or text.count("<div") != text.count("</div>"):
+    if not include_seeker.has_balanced_tags(text):
       issues.append(AccentValidationIssue("tag_unbalanced", "Mismatched <details> or <div> closing tags"))
 
   blocks = [
@@ -2260,7 +2261,7 @@ def validate_paired_vp_and_tk(
   """Validate a split ``vishvAsa-prastutiH`` (``vp``) + ``sarvASh_TIkAH`` (``tk`` = ``टीका``/``मूलम्``/``पद-पाठः``) file pair."""
   js_tk = find_js_include_spans(tk_text)
   tk_outer = _strip_spans(tk_text, js_tk)
-  if check_html_balance and (not details_common.has_balanced_details(tk_text) or tk_text.count("<div") != tk_text.count("</div>")):
+  if check_html_balance and not include_seeker.has_balanced_tags(tk_text):
     issues = [AccentValidationIssue("tag_unbalanced", "Mismatched <details> or <div> closing tags")]
   else:
     issues = []

@@ -18,7 +18,9 @@ from typing import AbstractSet, Sequence
 
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent.reconciler import (
   US_SVARITA,
   US_UDATTA,
@@ -40,14 +42,10 @@ from doc_curation.sanskrit.accent.shatapatha_solver import (
   us_padasvara_to_entry,
 )
 
-_JS_INCLUDE_OPEN_RE = re.compile(r"<div\b[^>]*\bclass=[\"'][^\"']*\bjs_include\b[^\"']*[\"'][^>]*>", re.I)
-_JS_INCLUDE_URL_RE = re.compile(r"""url=(["'])(?P<url>/[^"']+)\1""")
-
-
 def extract_js_include_url(tag_html: str) -> str | None:
   """Extract the leading ``/...`` URL from a ``<div class="js_include" ...>`` opening tag."""
-  m = _JS_INCLUDE_URL_RE.search(tag_html)
-  return m.group("url") if m else None
+  url = include_seeker.extract_include_url(tag_html)
+  return url if (url and url.startswith("/")) else None
 
 
 def resolve_veda_static_path(url: str, hugo_base_dir: str = "/home/vvasuki/gitland/vishvAsa") -> str | None:
@@ -677,7 +675,7 @@ class VedicCorpusCounter:
       if os.path.basename(fp) in ("_index.md", "file_list.md"):
         continue
       txt = open(fp, encoding="utf-8", errors="ignore").read()
-      sections = re.split(r"(?=\n##[ \t]+)", txt)
+      sections = [s.raw for s in section_helper.split_raw_sections(txt, level=2)]
       for sec in sections:
         blocks = [
           (clean_vs_summary(b.title), b.body_raw)
@@ -730,7 +728,7 @@ class VedicCorpusCounter:
         inc = find_js_include_spans(txt)
         if inc:
           txt = _strip_spans(txt, inc)
-      sections = re.split(r"(?=\n##[ \t]+)", txt)
+      sections = [s.raw for s in section_helper.split_raw_sections(txt, level=2)]
       for sec in sections:
         inc_sec = find_js_include_spans(sec) if corpus in ("ŚB", "SB-M", "SB-K") else []
         blocks = [

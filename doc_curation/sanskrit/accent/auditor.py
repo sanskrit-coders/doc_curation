@@ -64,6 +64,7 @@ from typing import Sequence
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent import reconciler, validator
 from doc_curation.sanskrit.accent.provenance import (
   VedicCorpusCounter,
@@ -73,7 +74,6 @@ from doc_curation.sanskrit.accent.provenance import (
 from doc_curation.sanskrit.accent.reconciler import US_SVARITA, US_UDATTA, parse_padapatha_items
 
 PP_SUMMARY_RE = re.compile(r"^पद-पाठः\s*\(यान्त्रिकः")
-_JS_INCLUDE_URL_RE = re.compile(r'<div\s+class="js_include"[^>]*url=["\']([^"\']+)["\'][^>]*>')
 CORPUS_COUNT_TAG_RE = re.compile(r"\*(?:TS|RV|TB|TK|AV|SB-M|SB-K|ŚB|VS-M|VS-K|VS|KS|MS)\*-\d+(?:/\d+)?")
 SUTRA_REF_RE = re.compile(r"(?:पा[॰०]|फि[॰०]|उणा(?:दि)?[॰०]|वा[॰०])")
 SVARA_MARK_RE = re.compile(rf"[{US_UDATTA}{US_SVARITA}]")
@@ -525,10 +525,9 @@ def extract_canonical_padapatha_blocks(
 def audit_vp_file_for_tiikaa_includes(vp_text: str, *, path: str = "") -> list[AuditFinding]:
   """Flag ``vishvAsa-prastutiH/`` files that ``js_include`` a ``sarvASh_TIkAH/`` file or embed ``पद-पाठः (यान्त्रिकः)``."""
   findings: list[AuditFinding] = []
-  for m in _JS_INCLUDE_URL_RE.finditer(vp_text):
-    url = m.group(1)
-    if "/sarvASh_TIkAH/" in url:
-      findings.append(AuditFinding("vp_includes_tiikaa", path, url, "VP file js_includes sarvASh_TIkAH"))
+  for blk in include_seeker.parse_js_includes(vp_text, recursive=True, require_url=True):
+    if "/sarvASh_TIkAH/" in blk.url:
+      findings.append(AuditFinding("vp_includes_tiikaa", path, blk.url, "VP file js_includes sarvASh_TIkAH"))
   if not findings and "पद-पाठः (यान्त्रिकः" in vp_text:
     findings.append(AuditFinding("vp_includes_tiikaa", path, "पद-पाठः (यान्त्रिकः)", "VP file contains padapatha block"))
   return findings
@@ -536,9 +535,8 @@ def audit_vp_file_for_tiikaa_includes(vp_text: str, *, path: str = "") -> list[A
 
 def _has_external_ek_vp_include(vp_text: str) -> bool:
   """Return True if ``vp_text`` ``js_include``s a ``vishvAsa-prastutiH`` outside ``ekAgnikANDam/``."""
-  for m in _JS_INCLUDE_URL_RE.finditer(vp_text):
-    url = m.group(1)
-    if "/vishvAsa-prastutiH/" in url and "ekAgnikANDam/" not in url:
+  for blk in include_seeker.parse_js_includes(vp_text, recursive=True, require_url=True):
+    if "/vishvAsa-prastutiH/" in blk.url and "ekAgnikANDam/" not in blk.url:
       return True
   return False
 

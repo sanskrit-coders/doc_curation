@@ -8,6 +8,7 @@ import pathlib
 import re
 
 from curation_utils import file_helper
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.commentary import helper as commentary_helper
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include import seeker
@@ -214,13 +215,12 @@ def audit_slp1_mantra_coverage(
 
 
 def _infer_include_level(text: str, pos: int, *, default: str = "4") -> str:
-  sec_start = 0
-  for hm in re.finditer(r"^##\s+", text[:pos], re.M):
-    sec_start = hm.start()
-  lvls_sec = re.findall(r'newlevelforh1="(\d+)"', text[sec_start:pos])
+  hs = section_helper.find_headings(text[:pos], min_level=2, max_level=2, skip_frontmatter=False)
+  sec_start = hs[-1].start if hs else 0
+  lvls_sec = [b.h1_level for b in seeker.parse_js_includes(text[sec_start:pos], recursive=True) if b.h1_level and b.h1_level.isdigit()]
   if lvls_sec:
     return lvls_sec[-1]
-  lvls_all = re.findall(r'newlevelforh1="(\d+)"', text)
+  lvls_all = [b.h1_level for b in seeker.parse_js_includes(text, recursive=True) if b.h1_level and b.h1_level.isdigit()]
   return lvls_all[-1] if lvls_all else default
 
 
@@ -304,13 +304,11 @@ def extract_rk_vps_to_static(
         if sum_end != -1 and "सर्वाष् टीकाः" in orig_text[j:sum_end]:
           raise ValueError(f"Unclosed ST details at {canon_p}:{orig_idx}")
     elif orig_text.startswith("<div", j):
-      jm = re.match(r"<div\s+([^>]*)>", orig_text[j:])
-      if jm and "सर्वाष् टीकाः" in jm.group(1) and "js_include" in jm.group(1):
+      inc_blocks = seeker.parse_js_includes(orig_text[j:], recursive=False)
+      if inc_blocks and inc_blocks[0].start == 0 and "सर्वाष् टीकाः" in inc_blocks[0].open_tag:
         st_kind = "EXISTING_INC"
-        um = re.search(r'url="([^"]+)"', jm.group(1))
-        lm = re.search(r'newlevelforh1="(\d+)"', jm.group(1))
-        st_url = um.group(1) if um else None
-        st_lvl = lm.group(1) if lm else None
+        st_url = inc_blocks[0].url or None
+        st_lvl = inc_blocks[0].h1_level if (inc_blocks[0].h1_level and inc_blocks[0].h1_level.isdigit()) else None
 
     if st_kind == "NONE":
       raise RuntimeError(f"Missing paired सर्वाष् टीकाः block/include after Rk VP {canon_p}:{orig_idx}")

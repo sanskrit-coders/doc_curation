@@ -4,7 +4,7 @@ import textwrap
 
 import regex
 from doc_curation.md import library
-from doc_curation.md.content_processor import get_quasi_section_int_map
+from doc_curation.md.content_processor import get_quasi_section_int_map, section_helper
 from doc_curation.md.content_processor.details.common import (
   _normalize_spaces,
   _remap_source_matches,
@@ -199,7 +199,10 @@ def paragraphs_to_details(
     paras = [chunks[i] for i in range(0, len(chunks), 2)]
     seps = [chunks[i] for i in range(1, len(chunks), 2)]
 
-    is_heading = [bool(regex.match(r"^\s*#+\s+", p)) for p in paras]
+    is_heading = [
+      bool(p.strip()) and bool(section_helper.find_headings(p.splitlines()[0], allow_leading_whitespace=True, skip_frontmatter=False))
+      for p in paras
+    ]
     is_quote = [exclude_blockquotes and p.lstrip().startswith(">") for p in paras]
     matches = [False] * len(paras)
     for idx, p in enumerate(paras):
@@ -531,9 +534,14 @@ def _find_empty_leaf_heading_ends(content, detail_spans):
     return any(s <= pos < e for s, e in detail_spans)
 
   headings = [
-    (m.start(), m.end(), len(m.group(1)))
-    for m in regex.finditer(r"(?m)^[ \t]*(#{1,6})[ \t]+[^\n]*?(?=[ \t]*\r?$)", content)
-    if not _in_details(m.start())
+    (h.start, h.end, h.level)
+    for h in section_helper.find_headings(
+      content,
+      allow_leading_whitespace=True,
+      skip_details=True,
+      skip_frontmatter=False,
+    )
+    if not _in_details(h.start)
   ]
   empty_ends = []
   for idx, (_, h_end, level) in enumerate(headings):

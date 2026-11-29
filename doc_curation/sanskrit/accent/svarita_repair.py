@@ -6,6 +6,7 @@ import pathlib
 import re
 from collections.abc import Sequence
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include.transformer import surgical_prefill_transitive
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
@@ -382,8 +383,8 @@ def repair_svarita_leaks_in_markdown(
       if US_SVARITA not in blk.body_raw:
         continue
       nxt_vp = blocks[b_idx + 1].start if b_idx + 1 < len(blocks) else len(body)
-      m_hd = re.search(r"\n## ", body[blk.end:nxt_vp])
-      tail_end = min(blk.end + m_hd.start(), blk.end + 40000) if m_hd else min(nxt_vp, blk.end + 40000)
+      nxt_h2 = section_helper.find_headings(body[blk.end:nxt_vp], min_level=2, max_level=2, skip_frontmatter=False)
+      tail_end = min(blk.end + nxt_h2[0].start, blk.end + 40000) if nxt_h2 else min(nxt_vp, blk.end + 40000)
       tail_ctx = body[blk.end:tail_end]
       mu_txt = _extract_details_body(tail_ctx, "मूलम् - काण्वम्") or _extract_details_body(tail_ctx, "मूलम् - माध्यन्दिनम्") or _extract_details_body(tail_ctx, "मूलम्")
       pp_txt = _extract_details_body(tail_ctx, "पदपाठः - काण्वः") or _extract_details_body(tail_ctx, "पदपाठः")

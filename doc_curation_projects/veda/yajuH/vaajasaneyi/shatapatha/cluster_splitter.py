@@ -31,6 +31,7 @@ from doc_curation.llm.proofreader.interleave_aligner import (
   score_segment_against_cores,
 )
 from doc_curation.llm.proofreader.translation_aligner import find_core_anchor_hits
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.commentary.helper import wrap_vedic_details
 from doc_curation.md.content_processor.details.common import parse_details
 from doc_curation.sanskrit.accent.reconciler import (
@@ -70,7 +71,6 @@ from doc_curation.sanskrit.accent.validator import validate_accented_markdown
 # Constants & grammatical sets
 # ---------------------------------------------------------------------------
 
-_H2_SPLIT_RE = re.compile(r"(?m)(?=^##\s+)")
 _FN_DEF_BLOCK_RE = re.compile(r"(?m)^\[\^([^\]]+)\]:[^\n]*(?:\n(?:[ \t]+[^\n]+|\s*(?=\n[ \t]+\S)))*")
 _FN_REF_RE = re.compile(r"\[\^([^\]]+)\](?!:)")
 _TRAIL_KANDIKA_NUM_RE = re.compile(r"([।॥]+\s*[०-९\d]+\s*॥+)\s*$")
@@ -2369,9 +2369,8 @@ def build_sbm_parallel_hints(sbm_sarva_root: str | os.PathLike[str]) -> list[tup
     if p.name in ("_index.md", "file_list.md"):
       continue
     txt = p.read_text(encoding="utf-8")
-    for part in _H2_SPLIT_RE.split(txt):
-      if not part.startswith("## "):
-        continue
+    for sec_obj in section_helper.split_preamble_and_raw_sections(txt, level=2)[1]:
+      part = sec_obj.raw
       blocks = {b.title: b.body for b in parse_details(part, skip_js_includes=False, leaves_only=True)}
       vis = blocks.get("मूलम् - विस्वरम्", "")
       egg = blocks.get("Eggeling", "")
@@ -2419,9 +2418,9 @@ def reorder_sb_translations_below_vp(text: str) -> str:
   """Place pure translation blocks (``Eggeling``, ``C R Swaminathan``, etc.) directly below ``विश्वास-प्रस्तुतिः``."""
   if not text or "<details" not in text:
     return text
-  parts = _H2_SPLIT_RE.split(text)
   out_parts: list[str] = []
-  for part in parts:
+  for sec_obj in section_helper.split_raw_sections(text, level=2):
+    part = sec_obj.raw
     if "<summary>सर्वाष् टीकाः</summary>" in part:
       edits: list[tuple[int, int, str]] = []
       prev_is_vp = False
@@ -2486,13 +2485,13 @@ def split_sb_markdown_text(
 ) -> SplitResult:
   """Split all multi-unit kaṇḍikā clusters inside one SBM or SBK Markdown document."""
   was_wrapped = "<summary>सर्वाष् टीकाः</summary>" in text
-  sections = _H2_SPLIT_RE.split(text)
-  if len(sections) <= 1:
+  sections = section_helper.split_raw_sections(text, level=2)
+  if not any(s.level > 0 for s in sections):
     out = format_sb_canonical_blocks(text) if wrap_sarva else text
     return SplitResult(out, out != text, 0, 0, 0, [])
 
   # Precompute each section's parsed clusters and next section's leading US mark for exact audit
-  sec_clusters = [parse_section_clusters(sec) if sec.startswith("## ") else [] for sec in sections]
+  sec_clusters = [parse_section_clusters(s.raw) if s.level > 0 else [] for s in sections]
   first_mark_by_sec: list[str | None] = []
   for clist in sec_clusters:
     if clist and clist[0].vp_body:
@@ -2509,15 +2508,16 @@ def split_sb_markdown_text(
   fallbacks: list[str] = []
   changed = False
 
-  for si, sec in enumerate(sections):
-    if not sec.startswith("## "):
+  for si, sec_obj in enumerate(sections):
+    sec = sec_obj.raw
+    if sec_obj.level == 0:
       out_secs.append(sec)
       continue
     clist = sec_clusters[si]
     if not clist:
       out_secs.append(sec)
       continue
-    hdr = sec.splitlines()[0].strip()
+    hdr = sec_obj.heading_line.strip()
     orig_c += len(clist)
 
     # Idempotency guard: if section already contains >= 2 sequential sub-clusters

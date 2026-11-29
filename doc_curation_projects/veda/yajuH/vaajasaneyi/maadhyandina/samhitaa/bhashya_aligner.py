@@ -12,7 +12,9 @@ import regex
 from indic_transliteration import sanscript
 
 from doc_curation.llm.proofreader import cross_recension, interleave_aligner, interleave_helper
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent.provenance import normalize_panini_abbreviations
 
 STATIC_SAMHITA_DIR = pathlib.Path(
@@ -683,7 +685,7 @@ def extract_old_mahidhara_pool(
     if not path.exists():
       continue
     txt = path.read_text()
-    secs = [s for s in regex.split(r"(?m)^(?=## )", txt) if s.startswith("## ")]
+    secs = [s.raw for s in section_helper.split_preamble_and_raw_sections(txt, level=2)[1]]
     for idx, sec in enumerate(secs, 1):
       blocks = [
         b.body
@@ -694,9 +696,12 @@ def extract_old_mahidhara_pool(
       body = "\n\n".join(b for b in blocks if b)
       if not body:
         # Check static sarvASh_TIkAH file for this section if included
-        m_inc = regex.search(r'url="[^"]*/sarvASh_TIkAH/\d{2}/([^"]+)"', sec)
-        if m_inc:
-          s_path = static_tikah_dir / f"{ch:02d}" / m_inc.group(1)
+        st_blk = next(
+          iter(include_seeker.parse_js_includes(sec, recursive=True, url_pattern=rf"/sarvASh_TIkAH/{ch:02d}/")),
+          None,
+        )
+        if st_blk:
+          s_path = static_tikah_dir / f"{ch:02d}" / st_blk.url.split(f"/sarvASh_TIkAH/{ch:02d}/", 1)[1]
           if s_path.exists():
             s_blocks = [
               b.body
@@ -804,7 +809,7 @@ def build_reconciled_corpus(
   sub_mulas_by_key: dict[tuple[int, int], list[str]] = {}
   for ch in range(1, 41):
     txt = (content_dir / "sarva-prastutiH" / f"{ch:02d}.md").read_text()
-    secs = [s for s in regex.split(r"(?m)^(?=## )", txt) if s.startswith("## ")]
+    secs = [s.raw for s in section_helper.split_preamble_and_raw_sections(txt, level=2)[1]]
     sec_counts[ch] = len(secs)
     for v, sec in enumerate(secs, 1):
       cores = [
@@ -1251,19 +1256,6 @@ def render_static_sarvash_tikah(
   return cleaned.rstrip() + "\n" + insertion + "\n"
 
 
-def _find_matching_div_end(text: str, div_open_start: int) -> int | None:
-  """Return character index right after the matching closing `</div>` for `div_open_start`."""
-  depth = 0
-  for m in regex.finditer(r"<div\b[^>]*>|</div>", text[div_open_start:]):
-    if m.group(0).startswith("</div>"):
-      depth -= 1
-      if depth == 0:
-        return div_open_start + m.end()
-    else:
-      depth += 1
-  return None
-
-
 def render_host_section(
   sec_text: str,
   plan: list[dict[str, dict[str, str]]],
@@ -1278,55 +1270,49 @@ def render_host_section(
   body = _strip_existing_managed_blocks(sec_text[hdr_nl + 1 :])
 
   # Case A: js_include section
-  vp_inc_re = regex.compile(
-    r'(<div\s+class="js_include"[^>]*url="[^"]*/vishvAsa-prastutiH/[^"]*"[^>]*>)',
-    flags=regex.S,
-  )
-  st_div_re = regex.compile(
-    r'<div\s+class="js_include[^"]*"[^>]*url="([^"]*/sarvASh_TIkAH/([^"]+))"[^>]*>\s*',
-    flags=regex.S,
-  )
-  m_vp_inc = vp_inc_re.search(body)
-  m_st_div = st_div_re.search(body)
-  if m_vp_inc and m_st_div:
-    div_end = _find_matching_div_end(body, m_st_div.start())
-    if div_end is not None:
-      div_inner_start = m_st_div.end()
-      div_inner_end = body.rfind("</div>", div_inner_start, div_end)
-      div_inner = body[div_inner_start:div_inner_end] if div_inner_end != -1 else ""
-      det_blocks = details_common.parse_details(
-        div_inner,
-        skip_js_includes=False,
-        recursive=False,
-        require_summary=True,
+  top_incs = include_seeker.parse_js_includes(body, recursive=False, require_url=True)
+  vp_inc = next((b for b in top_incs if "/vishvAsa-prastutiH/" in b.url), None)
+  st_inc = next((b for b in top_incs if "/sarvASh_TIkAH/" in b.url), None)
+  if vp_inc and st_inc:
+    div_inner = st_inc.body_raw
+    det_blocks = details_common.parse_details(
+      div_inner,
+      skip_js_includes=False,
+      recursive=False,
+      require_summary=True,
+    )
+    if len(det_blocks) == 1 and "सर्वाष् टीकाः" in det_blocks[0].title:
+      det = det_blocks[0]
+      raw_inner = div_inner[det.body_start : det.close_start]
+      lead_len = len(raw_inner) - len(raw_inner.lstrip())
+      trail_len = len(raw_inner) - len(raw_inner.rstrip())
+      inner_start = st_inc.body_start + det.body_start + lead_len
+      inner_end = st_inc.body_start + det.close_start - trail_len
+      c = plan[0]
+      upper_str = _format_sarva_avatarikah(c)
+
+      rel_static = st_inc.url.split("/sarvASh_TIkAH/", 1)[1]
+      u_tika = c["uvata"].get("tika", "")
+      m_tika = c["mahidhara"].get("tika", "")
+
+      static_update = None
+      if static_tikah_dir is not None:
+        s_path = static_tikah_dir / rel_static
+        if s_path.exists():
+          new_static = render_static_sarvash_tikah(s_path.read_text(), u_tika, m_tika)
+          static_update = (s_path, new_static)
+
+      # Update host fallback content inside sarvASh_TIkAH js_include identically!
+      new_inner = render_static_sarvash_tikah(body[inner_start:inner_end], u_tika, m_tika)
+      body = body[:inner_start] + new_inner + body[inner_end:]
+      vp_after = next(
+        (b for b in include_seeker.parse_js_includes(body, recursive=False, require_url=True) if "/vishvAsa-prastutiH/" in b.url),
+        None,
       )
-      if len(det_blocks) == 1 and "सर्वाष् टीकाः" in det_blocks[0].title:
-        det = det_blocks[0]
-        raw_inner = div_inner[det.body_start : det.close_start]
-        lead_len = len(raw_inner) - len(raw_inner.lstrip())
-        trail_len = len(raw_inner) - len(raw_inner.rstrip())
-        inner_start = div_inner_start + det.body_start + lead_len
-        inner_end = div_inner_start + det.close_start - trail_len
-        c = plan[0]
-        upper_str = _format_sarva_avatarikah(c)
-
-        rel_static = m_st_div.group(2)
-        u_tika = c["uvata"].get("tika", "")
-        m_tika = c["mahidhara"].get("tika", "")
-
-        static_update = None
-        if static_tikah_dir is not None:
-          s_path = static_tikah_dir / rel_static
-          if s_path.exists():
-            new_static = render_static_sarvash_tikah(s_path.read_text(), u_tika, m_tika)
-            static_update = (s_path, new_static)
-
-        # Update host fallback content inside sarvASh_TIkAH js_include identically!
-        new_inner = render_static_sarvash_tikah(body[inner_start:inner_end], u_tika, m_tika)
-        body = body[:inner_start] + new_inner + body[inner_end:]
-        body = vp_inc_re.sub(lambda mm: upper_str + mm.group(1), body, count=1)
-        body = regex.sub(r"\n{3,}", "\n\n", body)
-        return hdr + body.lstrip("\n"), static_update
+      if vp_after is not None:
+        body = body[: vp_after.start] + upper_str + body[vp_after.start :]
+      body = regex.sub(r"\n{3,}", "\n\n", body)
+      return hdr + body.lstrip("\n"), static_update
 
   # Case B: inline / split-mantra section
   vp_matches = [
@@ -1414,9 +1400,10 @@ def apply_all_bhashyas(
   for ch in range(1, 41):
     ch_path = content_dir / "sarva-prastutiH" / f"{ch:02d}.md"
     txt = ch_path.read_text()
-    secs = regex.split(r"(?m)^(?=## )", txt)
-    new_secs = [secs[0]]
-    for v_idx, sec in enumerate(secs[1:], 1):
+    preamble, sec_objs = section_helper.split_preamble_and_raw_sections(txt, level=2)
+    new_secs = [preamble]
+    for v_idx, sec_obj in enumerate(sec_objs, 1):
+      sec = sec_obj.raw
       k = f"{ch}.{v_idx}"
       stats["sections_processed"] += 1
       r = recs.get(k, {"uvata": "", "mahidhara": ""})

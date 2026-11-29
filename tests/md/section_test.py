@@ -148,3 +148,68 @@ def test_apply_heading_outline_splits_preserves_footnotes_and_checks_parity():
     _, bad_errors = section_helper.apply_heading_outline(raw, bad_headings)
     assert any("LEVEL_JUMP" in e for e in bad_errors)
     assert any("SPLIT_NOT_UNIQUE" in e for e in bad_errors)
+
+
+def test_find_headings_split_raw_sections_strip_and_bold():
+    md = (
+        "+++\n"
+        'title = "Doc"\n'
+        "# ## Not a heading in TOML\n"
+        "+++\n\n"
+        "Intro line\n\n"
+        "```bash\n"
+        "## Not a heading in code\n"
+        "```\n\n"
+        '<div class="js_include" url="/x.md">\n'
+        "## Nested Include Heading\n"
+        "</div>\n\n"
+        "## 01  First \n\n"
+        "Body one\n\n"
+        "<details><summary>Note</summary>\n\n"
+        "## Heading Inside Details\n\n"
+        "</details>\n\n"
+        "## 02 Second\n\n"
+        "Body two\n"
+    )
+
+    outer_h2 = section_helper.find_headings(
+        md,
+        min_level=2,
+        max_level=2,
+        skip_details=True,
+        skip_js_includes=True,
+    )
+    assert [h.normalized_title for h in outer_h2] == ["01 First", "02 Second"]
+
+    all_secs = section_helper.split_raw_sections(md, level=2, skip_details=True, skip_js_includes=True)
+    assert len(all_secs) == 3
+    assert all_secs[0].level == 0 and "Intro line" in all_secs[0].raw
+    assert all_secs[1].normalized_title == "01 First"
+    assert "## Heading Inside Details" in all_secs[1].body
+    assert all_secs[2].normalized_title == "02 Second"
+    assert "".join(s.raw for s in all_secs) == md
+
+    preamble, h_secs = section_helper.split_preamble_and_raw_sections(
+        md, level=2, skip_details=True, skip_js_includes=True
+    )
+    assert preamble == all_secs[0].raw
+    assert [s.title for s in h_secs] == ["01  First", "02 Second"]
+
+    stripped = section_helper.strip_headings(
+        md, min_level=2, max_level=2, skip_details=True, skip_js_includes=True
+    )
+    assert "## 01" not in stripped
+    assert "## Heading Inside Details" in stripped
+    assert "## Nested Include Heading" in stripped
+
+    prefix_stripped = section_helper.strip_headings(
+        "## ०१ अध्याय\n\nText\n\n## ०२ मन्त्रः\n",
+        min_level=2,
+        max_level=2,
+        title_pattern=r"अध्याय",
+        remove_prefix_only=True,
+    )
+    assert prefix_stripped == "०१ अध्याय\n\nText\n\n## ०२ मन्त्रः\n"
+
+    assert section_helper.bold_to_headings("**(Subhead)**\nBody", strip_parens=True) == "## Subhead\nBody"
+    assert section_helper.bold_to_headings("**Subhead**\nBody") == "## Subhead\nBody"

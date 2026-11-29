@@ -10,6 +10,7 @@ from bs4 import BeautifulSoup
 
 from curation_utils import file_helper
 from doc_curation.ebook import pandoc_helper
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.file import MdFile
 
 # Configurable settings
@@ -126,7 +127,7 @@ def convert_to_markdown(html_elem):
     return converter.handle(str(html_elem))
   elif text is None:
     text = html_elem.get_text("\n\n").strip()
-  text = regex.sub(r"^\*\*(.+?)\*\*$", r"## \1", text, flags=regex.MULTILINE)
+  text = section_helper.bold_to_headings(text, level=2)
   text = regex.sub(r"\n\n\n+", r"\n\n", text)
   return text
 

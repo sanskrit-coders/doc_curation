@@ -13,6 +13,7 @@ from pathlib import Path
 import subprocess
 import regex
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.validator import (
   AccentValidationIssue,
@@ -26,7 +27,7 @@ _SVARA_RE = regex.compile(r"[\u0951-\u0954\u1cd0-\u1cff]")
 _NON_LETTER_RE = regex.compile(r"[^अ-हऀ-ॿa-zA-Z]")
 _HALANT_HYPH_VOW_RE = regex.compile(r"\S*्[-–][आअइईउऊएऐओऔ]\S*")
 _DEFAULT_COLOPHON_PATTERNS = ("इति शुक्लयजुः",)
-_DEFAULT_HEADING_PREFIX_RE = regex.compile(r"(?m)^## (?=(?:[^\n]*(?:ध्यायः|दशकः|प्रपाठकः|काण्डम्|अनुवाकः)))")
+_DEFAULT_HEADING_TITLE_PATTERN = r"(?:ध्यायः|दशकः|प्रपाठकः|काण्डम्|अनुवाकः)"
 
 
 @dataclass
@@ -75,7 +76,7 @@ def check_source_roundtrip(
   rendered_md: str,
   source_md: str,
   *,
-  heading_prefix_re: regex.Pattern = _DEFAULT_HEADING_PREFIX_RE,
+  heading_prefix_re: regex.Pattern | None = None,
   strip_source_glosses: bool = True,
 ) -> tuple[int, int] | None:
   """Verify ``rendered_md`` preserves ``source_md`` characters across bare headings & ``मूलम्``."""
@@ -85,7 +86,18 @@ def check_source_roundtrip(
       parts.append(seg)
     elif blk.title == "मूलम्" or blk.title.startswith("मूलम् "):
       parts.append(blk.body)
-  reconstructed = heading_prefix_re.sub("", "".join(parts))
+  joined = "".join(parts)
+  if heading_prefix_re is not None:
+    reconstructed = heading_prefix_re.sub("", joined)
+  else:
+    reconstructed = section_helper.strip_headings(
+      joined,
+      min_level=2,
+      max_level=2,
+      title_pattern=_DEFAULT_HEADING_TITLE_PATTERN,
+      remove_prefix_only=True,
+      skip_frontmatter=False,
+    )
   cmp_src = regex.sub(r"\+\+\+\([^)]*\)\+\+\+", "", source_md) if strip_source_glosses else source_md
   a = regex.sub(r"\s+", "", cmp_src)
   b = regex.sub(r"\s+", "", reconstructed)

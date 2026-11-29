@@ -50,17 +50,13 @@ DANDA_PATH = Path(
 STATIC_REPO = Path("/home/vvasuki/gitland/vishvAsa/kalpAntaram/static")
 HUGO_BASE_DIR = "/home/vvasuki/gitland/vishvAsa"
 
-_MANU_SARVA_DIV_RE = regex.compile(
-  r'<div class="js_include[^>]*url="/kalpAntaram/smRtiH/manuH/sarvASh_TIkAH/([^"]+)"',
-)
-
-
 def _iter_vp_with_sarva_includes(text: str) -> list[tuple[int, int, str, str]]:
   """Return ``(cluster_start, div_tag_end, vp_body, rel_url)`` for each open VP + ``sarvASh_TIkAH`` include pair."""
   results: list[tuple[int, int, str, str]] = []
+  sarva_pref = "/kalpAntaram/smRtiH/manuH/sarvASh_TIkAH/"
   prev_pos = 0
-  for m_div in _MANU_SARVA_DIV_RE.finditer(text):
-    slice_text = text[prev_pos : m_div.start()]
+  for inc in include_seeker.parse_js_includes(text, recursive=False, url_pattern=f"^{regex.escape(sarva_pref)}"):
+    slice_text = text[prev_pos : inc.start]
     vp_blks = details_common.parse_details(
       slice_text,
       skip_js_includes=True,
@@ -73,6 +69,11 @@ def _iter_vp_with_sarva_includes(text: str) -> list[tuple[int, int, str, str]]:
         "open" in last.attrs.lower().split()
         and regex.fullmatch(r"विश्वास-प्रस्तुतिः(?:\s*-\s*[^<]*)?", last.title)
         and not slice_text[last.end :].strip()
+      ):
+        rel_url = inc.url[len(sarva_pref) :]
+        results.append((prev_pos + last.start, inc.open_end, last.body_raw.strip(), rel_url))
+    prev_pos = inc.open_end
+  return results
       ):
         results.append((prev_pos + last.start, m_div.end(), last.body, m_div.group(1)))
     prev_pos = m_div.end()
@@ -268,16 +269,18 @@ def repair_sarva_prastuti_and_external(*, dry_run: bool = False) -> dict[str, in
 
   if DANDA_PATH.exists():
     danda_txt = DANDA_PATH.read_text()
-    if "/kalpAntaram/smRtiH/manuH/gangAnatha-mUlAnuvAdaH/08/299_bhAryA_putrash.md" in danda_txt:
-      new_danda = regex.sub(
-        r'<div class="js_include[^>]*url="/kalpAntaram/smRtiH/manuH/gangAnatha-mUlAnuvAdaH/08/299_bhAryA_putrash\.md".*?'
-        r'<div class="js_include[^>]*url="/kalpAntaram/smRtiH/manuH/buhler/08/299_bhAryA_putrash\.md".*?</div>\n*',
-        '<div class="js_include collapsed" newlevelforh1="4" title="सर्वाष् टीकाः" unfilled="" url="/kalpAntaram/smRtiH/manuH/sarvASh_TIkAH/08/299_bhAryA_putrash.md">\n</div>\n\n',
-        danda_txt,
-        count=1,
-        flags=regex.DOTALL,
-      )
-      if new_danda != danda_txt:
+    g_url = "/kalpAntaram/smRtiH/manuH/gangAnatha-mUlAnuvAdaH/08/299_bhAryA_putrash.md"
+    b_url = "/kalpAntaram/smRtiH/manuH/buhler/08/299_bhAryA_putrash.md"
+    if g_url in danda_txt:
+      incs = include_seeker.parse_js_includes(danda_txt, recursive=False)
+      g_inc = next((b for b in incs if b.url == g_url), None)
+      b_inc = next((b for b in incs if g_inc and b.start >= g_inc.end and b.url == b_url), None)
+      if g_inc and b_inc:
+        s_end = b_inc.end
+        while s_end < len(danda_txt) and danda_txt[s_end] == "\n":
+          s_end += 1
+        rep = '<div class="js_include collapsed" newlevelforh1="4" title="सर्वाष् टीकाः" unfilled="" url="/kalpAntaram/smRtiH/manuH/sarvASh_TIkAH/08/299_bhAryA_putrash.md">\n</div>\n\n'
+        new_danda = danda_txt[: g_inc.start] + rep + danda_txt[s_end:]
         if not dry_run:
           DANDA_PATH.write_text(new_danda)
         stats["fixed_danda"] = 1

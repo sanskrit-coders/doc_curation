@@ -5,13 +5,12 @@ import dataclasses
 import re
 from typing import Sequence
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details.common import parse_top_level_details
-from doc_curation.sanskrit.accent.reconciler import find_js_include_spans
+from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.section_parser import render_js_include_stub
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.tika_merger import format_details_block
-
-_URL_RE = re.compile(r"""url=["']([^"']+)["']""")
 
 
 @dataclasses.dataclass
@@ -48,11 +47,10 @@ class MantraGroup:
 def tokenize_markdown_body(body: str) -> list[HostToken]:
   """Tokenize body cleanly into non-overlapping top-level `text`, `details`, and `include` spans."""
   spans: list[tuple[int, int, str, object]] = []
-  inc_spans = find_js_include_spans(body)
-  for a, b in inc_spans:
-    raw = body[a:b]
-    m_url = _URL_RE.search(raw)
-    spans.append((a, b, "include", (m_url.group(1) if m_url else "", raw)))
+  top_incs = include_seeker.parse_js_includes(body, recursive=False)
+  inc_spans = [(b.start, b.end) for b in top_incs]
+  for blk in top_incs:
+    spans.append((blk.start, blk.end, "include", (blk.url, blk.raw)))
   for a, b, ttl, inner in parse_top_level_details(body):
     if any((ia <= a and b <= ib) or (a <= ia and ib <= b) for ia, ib in inc_spans):
       continue
@@ -136,7 +134,7 @@ def group_mantra_units(tokens: Sequence[HostToken]) -> list[MantraGroup]:
   while i < len(tokens):
     tok = tokens[i]
     if tok.kind == "text":
-      if "____" in tok.raw or re.search(r"(?m)^##+\s", tok.raw):
+      if "____" in tok.raw or section_helper.find_headings(tok.raw, min_level=2, skip_frontmatter=False):
         pending_av = None
       i += 1
       continue

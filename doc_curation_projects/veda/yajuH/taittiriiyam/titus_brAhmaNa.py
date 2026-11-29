@@ -6,6 +6,7 @@ import os
 import regex
 
 from doc_curation import book_data
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.file import MdFile
 from doc_curation.scraping.misc_sites import titus
 from indic_transliteration import sanscript
@@ -28,7 +29,7 @@ def dump_text(base_dir):
             titus.navigate_to_part(base_page_url=titus_url, level_3_id=kaanda_index, level_3_frame="etaindex", level_4_id=prapaaThaka)
             sentences = titus.get_text()
             content = "  \n".join(sentences)
-            content = regex.sub(r"\n### .+", "", content)
+            content = section_helper.strip_headings(content, min_level=3, max_level=3, skip_frontmatter=False)
             # Fix TITUS encoding: ái -> aí, áu -> aú (diphthongs with udAtta)
             content = regex.sub(r"ái", r"ai\u0301", content)
             content = regex.sub(r"áu", r"au\u0301", content)

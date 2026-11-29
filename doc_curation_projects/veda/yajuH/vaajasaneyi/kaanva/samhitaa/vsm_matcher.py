@@ -6,6 +6,7 @@ import pathlib
 import re
 from collections import defaultdict
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation_projects.veda.yajuH.vaajasaneyi.kaanva.samhitaa.config import (
   VSM_SARVA_PRASTUTI_DIR,
@@ -28,7 +29,8 @@ def build_vsm_index(vsm_sarva_dir: pathlib.Path = VSM_SARVA_PRASTUTI_DIR) -> dic
 
   for ch in range(1, 41):
     txt = (vsm_sarva_dir / f"{ch:02d}.md").read_text()
-    for v_idx, sec in enumerate((s for s in re.split(r"(?m)^(?=## )", txt) if s.startswith("## ")), 1):
+    for v_idx, sec_obj in enumerate(section_helper.split_preamble_and_raw_sections(txt, level=2)[1], 1):
+      sec = sec_obj.raw
       clusters: list[dict[str, str]] = []
       cur: dict[str, str] | None = None
       for blk in details_common.parse_details(

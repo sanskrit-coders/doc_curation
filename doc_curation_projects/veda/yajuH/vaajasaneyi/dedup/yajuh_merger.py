@@ -6,6 +6,7 @@ import re
 from collections import defaultdict
 from typing import Sequence
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.sanskrit.accent import us_converter
 
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.norm import (
@@ -60,9 +61,12 @@ def _load_vsm_non_rk_sections(vsm_dir: pathlib.Path) -> tuple[dict, list[dict]]:
   parsed_by_ch: dict = {}
   slots: list[dict] = []
   for ch in range(1, 41):
-    parts = re.split(r"(?m)^(?=## )", (vsm_dir / f"{ch:02d}.md").read_text(encoding="utf-8"))
+    preamble, secs = section_helper.split_preamble_and_raw_sections(
+      (vsm_dir / f"{ch:02d}.md").read_text(encoding="utf-8"), level=2
+    )
     sec_list: list[tuple[str, list[VskSubBlock]]] = []
-    for k_idx, sec in enumerate(parts[1:], 1):
+    for k_idx, sec_obj in enumerate(secs, 1):
+      sec = sec_obj.raw
       _, subs = parse_vsk_section(sec, ch, k_idx)
       sec_list.append((sec, subs))
       vp_indices = [idx for idx, s in enumerate(subs) if not s.is_js_include and s.vp.strip()]
@@ -84,7 +88,7 @@ def _load_vsm_non_rk_sections(vsm_dir: pathlib.Path) -> tuple[dict, list[dict]]:
           "slot_id": len(slots), "ch": ch, "k": k_idx, "sub_idx": idx, "trailing_idx": trailing_idx,
           "vp": s.vp, "pb": pb, "pa": normalize_phonetic(s.vp, include_accents=True, fold_orthography=True),
         })
-    parsed_by_ch[ch] = (parts[0], sec_list)
+    parsed_by_ch[ch] = (preamble, sec_list)
   return parsed_by_ch, slots
 
 
@@ -99,9 +103,12 @@ def _match_vsk_chapters_to_yajuh(
   merged_vsk_span2 = 0
 
   for ch in range(1, 41):
-    parts = re.split(r"(?m)^(?=## )", (vsk_dir / f"{ch:02d}.md").read_text(encoding="utf-8"))
+    preamble, secs = section_helper.split_preamble_and_raw_sections(
+      (vsk_dir / f"{ch:02d}.md").read_text(encoding="utf-8"), level=2
+    )
     sec_records = []
-    for k_idx, sec in enumerate(parts[1:], 1):
+    for k_idx, sec_obj in enumerate(secs, 1):
+      sec = sec_obj.raw
       _, subs = parse_vsk_section(sec, ch, k_idx)
       repl: dict[int, tuple[int, int]] = {}
       used: set[int] = set()
@@ -126,7 +133,7 @@ def _match_vsk_chapters_to_yajuh(
           matched_vsk_blocks += 1
           merged_vsk_span2 += int(sp == 2)
       sec_records.append((sec, subs, repl))
-    vsk_parsed_by_ch[ch] = (parts[0], sec_records)
+    vsk_parsed_by_ch[ch] = (preamble, sec_records)
   return vsk_matches_by_slot, vsk_parsed_by_ch, matched_vsk_blocks, merged_vsk_span2
 
 

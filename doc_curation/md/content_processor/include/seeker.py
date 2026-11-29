@@ -2,6 +2,7 @@ import argparse
 import dataclasses
 import logging
 import os
+from collections.abc import Sequence
 from urllib.parse import urljoin
 
 import regex
@@ -9,11 +10,261 @@ from doc_curation.md.content_processor.details import common as details_common
 
 _DIV_TAG_RE = details_common._DIV_TAG_RE
 _DETAILS_TAG_RE = details_common._DETAIL_TAG_RE
-_OPEN_DIV_RE = regex.compile(r"<div\b[^>]*>", regex.S)
-_TAG_BALANCE_RE = regex.compile(r"<(/?)(details|div)\b[^>]*>", regex.S)
+_OPEN_DIV_RE = regex.compile(r"<div\b[^>]*>", regex.S | regex.IGNORECASE)
+_TAG_BALANCE_RE = regex.compile(r"<(/?)(details|div)\b[^>]*>", regex.S | regex.IGNORECASE)
 _ATTR_URL_RE = regex.compile(r"""\burl=["']([^"']+)["']""", regex.IGNORECASE)
 _EXTERNAL_URL_RE = regex.compile(r"^(?:https?:|mailto:|javascript:|#)", regex.IGNORECASE)
-_JS_INCLUDE_CLASS_RE = regex.compile(r"""\bclass=["'][^"']*\bjs_include\b""", regex.IGNORECASE)
+_JS_INCLUDE_CLASS_RE = details_common._JS_INCLUDE_CLASS_RE
+is_js_include_open_tag = details_common.is_js_include_open_tag
+_OPEN_TAG_ATTR_RE = regex.compile(r"""([A-Za-z_:][A-Za-z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?""")
+
+
+def parse_open_tag_attrs(open_tag: str) -> list[tuple[str, str | None, str]]:
+  """Parse attributes of a ``<div ...>`` opening tag preserving case and quotes."""
+  inner = open_tag.strip()
+  if inner.startswith("<"):
+    m_head = regex.match(r"^<\s*\w+\b", inner)
+    if m_head:
+      inner = inner[m_head.end():]
+  if inner.endswith(">"):
+    inner = inner[:-1].rstrip("/")
+  inner = inner.strip()
+  attrs: list[tuple[str, str | None, str]] = []
+  for m in _OPEN_TAG_ATTR_RE.finditer(inner):
+    key = m.group(1)
+    if m.group(2) is not None:
+      attrs.append((key, m.group(2), '"'))
+    elif m.group(3) is not None:
+      attrs.append((key, m.group(3), "'"))
+    elif m.group(4) is not None:
+      attrs.append((key, m.group(4), ""))
+    else:
+      attrs.append((key, None, ""))
+  return attrs
+
+
+def format_open_tag(attrs: Sequence[tuple[str, str | None, str]]) -> str:
+  """Serialize parsed attribute tuples back into an opening ``<div ...>`` tag."""
+  parts = ["<div"]
+  for key, val, quote in attrs:
+    if val is None:
+      parts.append(key)
+    else:
+      q = quote or '"'
+      parts.append(f"{key}={q}{val}{q}")
+  return " ".join(parts) + ">"
+
+
+def get_tag_attr(attrs_or_tag: Sequence[tuple[str, str | None, str]] | str, name: str) -> str | None:
+  """Return attribute value (case-insensitive name) from parsed attributes or an opening tag."""
+  attrs = parse_open_tag_attrs(attrs_or_tag) if isinstance(attrs_or_tag, str) else attrs_or_tag
+  lname = name.lower()
+  for key, val, _ in attrs:
+    if key.lower() == lname:
+      return val
+  return None
+
+
+def set_tag_attr(
+  attrs: Sequence[tuple[str, str | None, str]],
+  name: str,
+  value: str | None,
+) -> list[tuple[str, str | None, str]]:
+  """Set or delete an attribute in parsed opening-tag tuples, preserving quote conventions."""
+  lname = name.lower()
+  found = False
+  out: list[tuple[str, str | None, str]] = []
+  for key, val, quote in attrs:
+    if key.lower() == lname:
+      found = True
+      if value is not None:
+        out.append((name if key.lower() in ("title", "includetitle", "class") else key, value, quote or '"'))
+    else:
+      out.append((key, val, quote))
+  if found or value is None:
+    return out
+  inserted = False
+  ordered: list[tuple[str, str | None, str]] = []
+  for item in out:
+    if not inserted and item[0].lower() in ("unfilled", "url"):
+      ordered.append((name, value, '"'))
+      inserted = True
+    ordered.append(item)
+  if not inserted:
+    ordered.append((name, value, '"'))
+  return ordered
+
+
+def set_collapsed_class(
+  attrs: Sequence[tuple[str, str | None, str]],
+  collapsed: bool,
+) -> list[tuple[str, str | None, str]]:
+  """Add or remove the ``collapsed`` class token on parsed ``js_include`` tag attributes."""
+  cls_val = get_tag_attr(attrs, "class") or "js_include"
+  tokens = cls_val.split()
+  if collapsed:
+    if "collapsed" not in tokens:
+      tokens.append("collapsed")
+  else:
+    tokens = [t for t in tokens if t != "collapsed"]
+  return set_tag_attr(attrs, "class", " ".join(tokens))
+
+
+def attrs_to_dict(open_tag: str) -> dict[str, str]:
+  """Parse an HTML opening tag into a lowercase-keyed dict (valueless flags map to ``\"\"``)."""
+  return {key.lower(): ("" if val is None else val) for key, val, _ in parse_open_tag_attrs(open_tag)}
+
+
+def extract_include_url(open_tag_or_block: "str | JsIncludeBlock") -> str | None:
+  """Return the ``url`` attribute from a ``<div class='js_include' ...>`` tag or :class:`JsIncludeBlock`."""
+  if isinstance(open_tag_or_block, JsIncludeBlock):
+    return open_tag_or_block.url or None
+  return get_tag_attr(open_tag_or_block, "url")
+
+
+@dataclasses.dataclass(frozen=True)
+class JsIncludeBlock:
+  """Parsed ``<div class="js_include" ...>...</div>`` block with balanced boundaries."""
+
+  start: int
+  open_end: int
+  close_start: int
+  end: int
+  open_tag: str
+  raw: str
+  body_raw: str
+  url: str
+  title: str | None
+  h1_level: str | None
+  collapsed: bool
+  depth: int = 0
+  has_nested_includes: bool = False
+
+  @property
+  def body_start(self) -> int:
+    return self.open_end
+
+  @property
+  def body_end(self) -> int:
+    return self.close_start
+
+  @property
+  def body(self) -> str:
+    return self.body_raw.strip()
+
+  def attrs_dict(self) -> dict[str, str]:
+    return attrs_to_dict(self.open_tag)
+
+  def get_attr(self, name: str, default: str | None = None) -> str | None:
+    val = get_tag_attr(self.open_tag, name)
+    return default if val is None else val
+
+
+def parse_js_includes(
+  content: str,
+  *,
+  recursive: bool = True,
+  url_pattern: str | None = None,
+  title_pattern: str | None = None,
+  require_url: bool = False,
+) -> list[JsIncludeBlock]:
+  """Return balanced :class:`JsIncludeBlock` items sorted by document offset.
+
+  Properly handles multi-class ``js_include`` declarations (e.g.
+  ``class="collapsed js_include"``), arbitrary attribute ordering, nested plain
+  ``<div>`` containers, and nested ``js_include`` snapshots. Setting
+  ``recursive=False`` keeps only outermost top-level ``js_include`` blocks.
+  """
+  if not content or "js_include" not in content.lower():
+    return []
+
+  url_rx = regex.compile(url_pattern) if isinstance(url_pattern, str) else url_pattern
+  title_rx = regex.compile(title_pattern) if isinstance(title_pattern, str) else title_pattern
+
+  stack: list[list] = []
+  js_depth = 0
+  blocks: list[JsIncludeBlock] = []
+
+  for match in _DIV_TAG_RE.finditer(content):
+    tok = match.group(0)
+    if not tok.lower().startswith("</"):
+      is_js = is_js_include_open_tag(tok)
+      if is_js:
+        if js_depth > 0:
+          for frame in reversed(stack):
+            if frame[3]:
+              frame[5] = True
+              break
+        my_js_depth = js_depth
+        js_depth += 1
+      else:
+        my_js_depth = js_depth
+      stack.append([match.start(), match.end(), tok, is_js, my_js_depth, False])
+    elif stack:
+      s_open, e_open, open_tok, is_js, my_js_depth, has_nested = stack.pop()
+      if is_js:
+        js_depth -= 1
+        if not recursive and my_js_depth > 0:
+          continue
+        parsed_attrs = parse_open_tag_attrs(open_tok)
+        url = get_tag_attr(parsed_attrs, "url") or ""
+        if require_url and not url:
+          continue
+        if url_rx is not None and not url_rx.search(url):
+          continue
+        title = get_tag_attr(parsed_attrs, "title")
+        if title_rx is not None and not title_rx.search(title or ""):
+          continue
+        cls_tokens = (get_tag_attr(parsed_attrs, "class") or "").split()
+        blocks.append(
+          JsIncludeBlock(
+            start=s_open,
+            open_end=e_open,
+            close_start=match.start(),
+            end=match.end(),
+            open_tag=open_tok,
+            raw=content[s_open:match.end()],
+            body_raw=content[e_open:match.start()],
+            url=url,
+            title=title,
+            h1_level=get_tag_attr(parsed_attrs, "newlevelforh1"),
+            collapsed=("collapsed" in cls_tokens),
+            depth=my_js_depth,
+            has_nested_includes=has_nested,
+          )
+        )
+
+  blocks.sort(key=lambda b: b.start)
+  return blocks
+
+
+def get_js_include_spans(
+  content: str,
+  *,
+  recursive: bool = False,
+  url_pattern: str | None = None,
+  title_pattern: str | None = None,
+) -> list[tuple[int, int]]:
+  """Return balanced ``(start, end)`` spans of ``js_include`` blocks."""
+  return [
+    (blk.start, blk.end)
+    for blk in parse_js_includes(
+      content,
+      recursive=recursive,
+      url_pattern=url_pattern,
+      title_pattern=title_pattern,
+    )
+  ]
+
+
+def innermost_js_include(pos: int, includes: Sequence[JsIncludeBlock]) -> JsIncludeBlock | None:
+  """Return the innermost :class:`JsIncludeBlock` enclosing character position ``pos``."""
+  best: JsIncludeBlock | None = None
+  for blk in includes:
+    if blk.start <= pos < blk.end:
+      if best is None or blk.depth > best.depth or (blk.depth == best.depth and blk.start > best.start):
+        best = blk
+  return best
 
 
 @dataclasses.dataclass(frozen=True)
@@ -151,7 +402,7 @@ def check_tag_balance(content: str, file_path: str = "") -> TagBalanceIssue | No
   underflow = False
   for m in _TAG_BALANCE_RE.finditer(content):
     is_close = m.group(1) == "/"
-    if m.group(2) == "details":
+    if m.group(2).lower() == "details":
       det += -1 if is_close else 1
       if det < 0:
         underflow = True
@@ -162,6 +413,26 @@ def check_tag_balance(content: str, file_path: str = "") -> TagBalanceIssue | No
   if underflow or det != 0 or div != 0:
     return TagBalanceIssue(file_path=file_path, details_delta=det, div_delta=div, underflow=underflow)
   return None
+
+
+def has_balanced_divs(content: str) -> bool:
+  """Return True iff every ``<div>`` and ``</div>`` nests cleanly without underflow."""
+  depth = 0
+  for m in _DIV_TAG_RE.finditer(content or ""):
+    if m.group(0).lower().startswith("</"):
+      depth -= 1
+      if depth < 0:
+        return False
+    else:
+      depth += 1
+  return depth == 0
+
+
+def has_balanced_tags(content: str, *, skip_js_includes: bool = False) -> bool:
+  """Return True iff ``<details>`` and ``<div>`` tags are balanced cleanly."""
+  if not skip_js_includes:
+    return check_tag_balance(content or "") is None
+  return has_balanced_divs(content) and details_common.has_balanced_details(content, skip_js_includes=True)
 
 
 def audit_includes_in_content(
@@ -179,12 +450,11 @@ def audit_includes_in_content(
   resolver = resolve_hugo_include_file_path if strict else resolve_include_file_path
   for m in _OPEN_DIV_RE.finditer(content):
     tok = m.group(0)
-    if not _JS_INCLUDE_CLASS_RE.search(tok):
+    if not is_js_include_open_tag(tok):
       continue
-    m_url = _ATTR_URL_RE.search(tok)
-    if not m_url:
+    url = extract_include_url(tok)
+    if not url:
       continue
-    url = m_url.group(1)
     if _is_ignored_include_url(url):
       continue
     if url_prefix is not None and not url.startswith(url_prefix):

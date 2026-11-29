@@ -1,9 +1,11 @@
+from bisect import bisect_right
 import csv
 import os
 import re
 import urllib.request
 
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.include import seeker as include_seeker
 
 NON_VINIYOGA_AHA = (
     "विशेषणमाह", "दृष्टान्तमाह", "हेतुमाह", "अर्थमाह",
@@ -416,6 +418,15 @@ def _details_by_start_line(text):
     return by_line
 
 
+def _includes_by_start_line(text):
+    by_line = {}
+    for blk in include_seeker.parse_js_includes(text, recursive=True):
+        start_line = text[:blk.start].count("\n")
+        end_line = text[:max(blk.start, blk.end - 1)].count("\n")
+        by_line.setdefault(start_line, (blk, end_line))
+    return by_line
+
+
 def _is_commentary(line_idx, details_by_line):
     info = details_by_line.get(line_idx)
     if info and info[0].title in _COMMENTARY_TITLES:
@@ -430,12 +441,14 @@ def _is_viniyoga_block(line_idx, details_by_line):
     return None, None
 
 
-def _is_vishvasa(line, line_idx, details_by_line):
+def _is_vishvasa(line_idx, details_by_line, inc_by_line=None):
     info = details_by_line.get(line_idx)
-    return (
-        (info is not None and info[0].title.startswith("विश्वास-प्रस्तुतिः"))
-        or (line.startswith('<div class="js_include"') and ("vishvAsa-prastutiH" in line or "sarva-prastutiH" in line))
-    )
+    if info is not None and info[0].title.startswith("विश्वास-प्रस्तुतिः"):
+        return True
+    if inc_by_line and line_idx in inc_by_line:
+        url = inc_by_line[line_idx][0].url
+        return "vishvAsa-prastutiH" in url or "sarva-prastutiH" in url
+    return False
 
 
 def _norm_viniyoga(text):
@@ -460,20 +473,19 @@ def _remove_empty_commentaries(lines):
     return result
 
 
-def _resolve_include_url(div_line):
-    match = re.search(r'url="([^"]+)"', div_line)
-    if not match:
+def _resolve_include_url(div_line, current_file_path=None):
+    url = include_seeker.extract_include_url(div_line)
+    if not url:
         return None
-    url = match.group(1)
-    if url.startswith("/vedAH_yajuH/"):
-        return "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/" + url[len("/vedAH_yajuH/"):]
-    if url.startswith("/vedAH_Rk/"):
-        return "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/" + url[len("/vedAH_Rk/"):]
-    return None
+    return include_seeker.resolve_include_file_path(
+        url=url,
+        hugo_base_dir="/home/vvasuki/gitland/vishvAsa",
+        current_file_path=current_file_path,
+    )
 
 
-def _strip_viniyoga_from_include_target(div_line, commentary_label):
-    target_path = _resolve_include_url(div_line)
+def _strip_viniyoga_from_include_target(div_line, commentary_label, current_file_path=None):
+    target_path = _resolve_include_url(div_line, current_file_path=current_file_path)
     if not target_path or not os.path.exists(target_path):
         return
     with open(target_path, encoding="utf-8") as handle:
@@ -512,6 +524,7 @@ def separate_viniyogas(md_file):
     metadata, content = md_file.read()
     lines = content.split("\n")
     details_by_line = _details_by_start_line(content)
+    inc_by_line = _includes_by_start_line(content)
     output = []
     index = 0
     div_stack = []
@@ -522,29 +535,31 @@ def separate_viniyogas(md_file):
 
     while index < len(lines):
         line = lines[index]
-        if line.startswith('<div class="js_include"'):
-            in_normal_scope = not div_stack or "01_kumbheShTakA__" in div_stack[-1]
-            if in_normal_scope and "01_kumbheShTakA__" not in line:
-                if _is_vishvasa(line, index, details_by_line):
+        if index in inc_by_line:
+            inc_blk, inc_end_line = inc_by_line[index]
+            top_tag = div_stack[-1][0] if div_stack else ""
+            in_normal_scope = not div_stack or "01_kumbheShTakA__" in top_tag
+            if in_normal_scope and "01_kumbheShTakA__" not in inc_blk.open_tag:
+                if _is_vishvasa(index, details_by_line, inc_by_line):
                     if seen_body_since_vishvasa:
                         current_unit_viniyogas = {}
                         current_vishvasa_index = len(output)
                         seen_body_since_vishvasa = False
                     elif current_vishvasa_index is None:
                         current_vishvasa_index = len(output)
-                elif "sarvASh_TIkAH" in line:
+                elif "sarvASh_TIkAH" in inc_blk.url:
                     seen_body_since_vishvasa = True
-            div_stack.append(line)
+            div_stack.append((inc_blk.open_tag, inc_end_line))
             output.append(line)
             index += 1
             continue
         if div_stack:
-            if "</div>" in line:
+            top_div, top_end_line = div_stack[-1]
+            if index >= top_end_line:
                 div_stack.pop()
                 output.append(line)
                 index += 1
                 continue
-            top_div = div_stack[-1]
             if "01_kumbheShTakA__" in top_div:
                 pass
             elif "/sarvASh_TIkAH/" in top_div and (("brAhmaNam" in md_file.file_path) == ("brAhmaNam" in top_div)):
@@ -579,7 +594,7 @@ def separate_viniyogas(md_file):
             index = v_end_idx + 1
             continue
 
-        if _is_vishvasa(line, index, details_by_line):
+        if _is_vishvasa(index, details_by_line, inc_by_line):
             if seen_body_since_vishvasa:
                 current_unit_viniyogas = {}
                 current_vishvasa_index = len(output)
@@ -596,8 +611,9 @@ def separate_viniyogas(md_file):
         commentary_label, end = _is_commentary(index, details_by_line)
         if commentary_label and end is not None:
             seen_body_since_vishvasa = True
+            top_div = div_stack[-1][0] if div_stack else ""
             if not (
-                div_stack and "/sarvASh_TIkAH/" in div_stack[-1] and "_____" in "\n".join(lines[index + 1:end])
+                div_stack and "/sarvASh_TIkAH/" in top_div and "_____" in "\n".join(lines[index + 1:end])
             ):
                 viniyoga, remaining = _extract_viniyoga(lines[index + 1:end], commentary_label)
                 sangraha_lines = []
@@ -607,8 +623,8 @@ def separate_viniyogas(md_file):
                         remaining = remaining[:sangraha_index]
                         break
                 if viniyoga:
-                    if div_stack and "/sarvASh_TIkAH/" in div_stack[-1]:
-                        _strip_viniyoga_from_include_target(div_stack[-1], commentary_label)
+                    if div_stack and "/sarvASh_TIkAH/" in top_div:
+                        _strip_viniyoga_from_include_target(top_div, commentary_label, current_file_path=md_file.file_path)
                     title = "भास्करोक्त-विनियोगः" if commentary_label == "भट्टभास्कर-टीका" else "सायणोक्त-विनियोगः"
                     if title in current_unit_viniyogas:
                         v_start, v_end = current_unit_viniyogas[title]

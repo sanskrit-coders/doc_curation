@@ -30,6 +30,7 @@ from typing import AbstractSet, Any, Sequence
 
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.reconciler import (
   PadapathaItem,
@@ -686,12 +687,11 @@ class _FileClusterSlot:
 
 def _parse_file_slots(md_text: str) -> list[_FileClusterSlot]:
   slots: list[_FileClusterSlot] = []
-  for part in re.split(r"(?m)(?=^##\s+)", md_text):
-    m_hdr = re.match(r"^##\s+([^\n]+)", part)
-    if not m_hdr:
+  for sec_obj in section_helper.split_raw_sections(md_text, level=2):
+    if sec_obj.level == 0 or not sec_obj.normalized_title:
       continue
-    norm_hdr = re.sub(r"\s+", " ", m_hdr.group(1).strip())
-    for cl in _extract_vp_clusters(part):
+    norm_hdr = sec_obj.normalized_title
+    for cl in _extract_vp_clusters(sec_obj.raw):
       vp_sum = cl.vp_match.title if cl.vp_match is not None else "विश्वास-प्रस्तुतिः"
       vp_body = cl.vp_match.body if cl.vp_match is not None else ""
       pp_body = cl.existing_pp_match.body if cl.existing_pp_match is not None else ""
@@ -1339,15 +1339,15 @@ def audit_full_sb_corpus(
 
     # Collect all section clusters in file order and check misplaced padapāṭha blocks per section.
     slots: list[_FileClusterSlot] = []
-    raw_parts = re.split(r"(?m)(?=^##\s+)", txt)
-    if not any(re.match(r"^##\s+", p) for p in raw_parts) and "विश्वास-प्रस्तुतिः" in txt and "पद-पाठः (यान्त्रिकः" in txt:
+    raw_parts = section_helper.split_raw_sections(txt, level=2)
+    if not any(p.level > 0 and p.normalized_title for p in raw_parts) and "विश्वास-प्रस्तुतिः" in txt and "पद-पाठः (यान्त्रिकः" in txt:
       body_no_fm = re.sub(r"^(?:\+\+\+.*?\+\+\+|---.*?---)\s*", "", txt, count=1, flags=re.S)
-      raw_parts = [f"## ०१\n\n{body_no_fm}"]
-    for part in raw_parts:
-      m_hdr = re.match(r"^##\s+([^\n]+)", part)
-      if not m_hdr:
+      raw_parts = section_helper.split_raw_sections(f"## ०१\n\n{body_no_fm}", level=2)
+    for sec_obj in raw_parts:
+      if sec_obj.level == 0 or not sec_obj.normalized_title:
         continue
-      norm_hdr = re.sub(r"\s+", " ", m_hdr.group(1).strip())
+      part = sec_obj.raw
+      norm_hdr = sec_obj.normalized_title
       sec_js_spans = find_js_include_spans(part)
       clusters = _extract_vp_clusters(part)
       inline_scope_url = "/vAjasaneyam/kANvam/shatapatha-brAhmaNam/" if is_sbk_root else "/vAjasaneyam/mAdhyandinam/shatapatha-brAhmaNam/"

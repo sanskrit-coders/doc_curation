@@ -26,8 +26,10 @@ logging.basicConfig(
 
 from tqdm import tqdm
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.commentary import multi_merger as cm
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.include import transformer as include_transformer
 from doc_curation.md.file import MdFile
 from doc_curation.md.library import get_md_files_from_path
 
@@ -307,7 +309,7 @@ def repair_manas_file(path, dry_run=False):
   details = cm._parse_details(new_content)
   spans = [(d["start"], d["end"]) for d in details]
   # Section bounds from ## headers (repairs never cross sections).
-  section_breaks = [0] + [m.start() for m in regex.finditer(r"(?m)^#{1,6}\s+.*$", new_content)] + [len(new_content)]
+  section_breaks = [0] + [h.start for h in section_helper.find_headings(new_content, skip_frontmatter=False)] + [len(new_content)]
 
   def _section_of(pos):
     for i in range(len(section_breaks) - 1):
@@ -324,8 +326,8 @@ def repair_manas_file(path, dry_run=False):
     # Strip frontmatter (first gap), headers, divs.
     if prev == 0:
       gap = regex.sub(r"\A\s*\+{3}.*?\+{3}\s*", "", gap, flags=regex.S)
-    gap = regex.sub(r"(?m)^#{1,6}\s+.*$", "", gap)
-    gap = regex.sub(r"<div[^>]*>.*?</div>|<div[^>]*>", "", gap, flags=regex.S)
+    gap = section_helper.strip_headings(gap, skip_frontmatter=False)
+    gap = include_transformer.strip_js_includes(gap, recursive=False, collapse_blank_lines=False)
     for run in _gap_verse_runs(gap):
       run_text = "\n".join(run)
       run_norm = manas_norm(run_text)

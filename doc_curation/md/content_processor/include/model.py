@@ -1,27 +1,55 @@
 class Include(object):
-  def __init__(self, url, field_names=None, classes=None, title=None, h1_level=2, extra_attributes=""):
+  def __init__(
+    self,
+    url,
+    field_names=None,
+    classes=None,
+    title=None,
+    h1_level=2,
+    extra_attributes="",
+    include_title=None,
+    collapsed=False,
+    unfilled=False,
+    body=" ",
+  ):
     self.url = url
-    self.field_names=field_names
+    self.field_names = field_names
     self.classes = classes
     self.title = title
     self.h1_level = h1_level
     self.extra_attributes = extra_attributes
-
+    self.include_title = include_title
+    self.collapsed = collapsed
+    self.unfilled = unfilled
+    self.body = body
 
   def to_html_str(self):
-    field_names_str = ""
-    if self.field_names is not None:
-      field_names_str = "fieldNames=\"%s\"" % (",".join(self.field_names))
-    classes_str = ""
-    if self.classes is not None:
-      classes_str = " ".join(self.classes)
-    extra_attributes =  "%s %s" % (self.extra_attributes, " ".join([field_names_str]))
+    cls_tokens = ["js_include"]
+    if self.classes:
+      cls_tokens.extend(c for c in self.classes if c and c not in cls_tokens)
+    if self.collapsed and "collapsed" not in cls_tokens:
+      cls_tokens.append("collapsed")
+
+    attrs = [f'class="{" ".join(cls_tokens)}"', f'url="{self.url}"']
+    if self.h1_level is not None:
+      attrs.append(f'newLevelForH1="{int(self.h1_level)}"' if isinstance(self.h1_level, int) else f'newLevelForH1="{self.h1_level}"')
+
     if self.title == "FILE_TITLE":
-      title_str = 'includeTitle="true"'
-    elif self.title is not None:
-      title_str = "title=\"%s\"" % self.title
+      attrs.append('includeTitle="true"')
     else:
-      title_str = None
-    if title_str is not None:
-      extra_attributes = "%s %s" % (title_str, extra_attributes)
-    return """<div class="js_include %s" url="%s"  newLevelForH1="%d" %s> </div>"""  % (classes_str,self.url, self.h1_level, extra_attributes)
+      if self.include_title is not None:
+        it_val = str(self.include_title).lower() if isinstance(self.include_title, bool) else str(self.include_title)
+        attrs.append(f'includeTitle="{it_val}"')
+      if self.title is not None:
+        attrs.append(f'title="{self.title}"')
+
+    if self.field_names is not None:
+      attrs.append(f'fieldNames="{",".join(self.field_names)}"')
+    if self.unfilled:
+      attrs.append("unfilled")
+    extra = (self.extra_attributes or "").strip()
+    if extra:
+      attrs.append(extra)
+
+    body_str = " " if self.body is None else self.body
+    return f'<div {" ".join(attrs)}>{body_str}</div>'

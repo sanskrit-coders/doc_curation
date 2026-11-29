@@ -8,7 +8,8 @@ import shutil
 import subprocess
 from typing import Sequence
 
-from doc_curation.md.content_processor.include import transformer
+from doc_curation.md.content_processor import section_helper
+from doc_curation.md.content_processor.include import seeker as include_seeker, transformer
 from doc_curation.md.content_processor.include.seeker import resolve_include_file_path
 from doc_curation.sanskrit.accent import us_converter
 from doc_curation.md.content_processor.details import common as details_common
@@ -48,10 +49,7 @@ from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.tika_merger import forma
 
 
 def _balanced_tags(text: str) -> bool:
-  return (
-    details_common.has_balanced_details(text, skip_js_includes=False)
-    and len(re.findall(r"<div\b", text)) == text.count("</div>")
-  )
+  return include_seeker.has_balanced_tags(text)
 
 
 def _iter_md_files(dir_path: pathlib.Path | None) -> list[pathlib.Path]:
@@ -69,7 +67,7 @@ def _detect_heading_level(text: str, spec: VedaCorpusSpec) -> int:
     return int(m.group(1))
   if spec.heading_level > 0:
     return spec.heading_level
-  if re.search(r"(?m)^###\s+\S", text):
+  if section_helper.find_headings(text, min_level=3, max_level=3, skip_frontmatter=False):
     return 4
   return 3 if spec.name in ("VS-M", "VS-K", "SB-M", "SB-K") else 4
 
@@ -430,9 +428,6 @@ def build_target_index(
   return InvertedVedaIndex(entries, target_names), inline_hosts
 
 
-_CALLER_URL_RE = re.compile(r"""url=(["'])(/[^"']+)\1""")
-
-
 class UrlCallerIndex:
   """Single-pass reverse index mapping `js_include` URLs to caller `.md` files."""
 
@@ -460,8 +455,9 @@ class UrlCallerIndex:
       txt = fp.read_text(encoding="utf-8", errors="ignore")
       if "js_include" not in txt:
         continue
-      for m in _CALLER_URL_RE.finditer(txt):
-        self.by_url.setdefault(m.group(2), set()).add(fp)
+      for blk in include_seeker.parse_js_includes(txt, recursive=True, require_url=True):
+        if blk.url.startswith("/"):
+          self.by_url.setdefault(blk.url, set()).add(fp)
 
   def files_for(self, url: str) -> list[pathlib.Path]:
     return sorted(self.by_url.get(url, ()))
@@ -490,7 +486,7 @@ def _rewrite_url_across_callers(
 ) -> list[str]:
   """Update every `<div class="js_include"... url="{old_url}">` across all `vishvAsa` repos."""
   touched: list[str] = []
-  url_attr_rx = re.compile(rf"""url=(["']){re.escape(old_url)}\1""")
+  url_rx = f"^{re.escape(old_url)}$"
   candidates = url_index.files_for(old_url) if url_index is not None else [
     fp for root in caller_roots if root.exists() for fp in sorted(root.rglob("*.md")) if fp.is_file()
   ]
@@ -503,13 +499,15 @@ def _rewrite_url_across_callers(
     new_txt = txt
     added_urls: list[str] = []
     if replacement_html is not None:
-      from doc_curation.md.content_processor.include.transformer import find_js_include_divs
-      spans = [(a, e) for a, _, _, _, e, tok in find_js_include_divs(txt) if url_attr_rx.search(tok)]
+      spans = [(b.start, b.end) for b in include_seeker.parse_js_includes(txt, recursive=True, url_pattern=url_rx)]
       for a, e in reversed(spans):
         new_txt = new_txt[:a] + replacement_html + new_txt[e:]
-      added_urls = [m.group(2) for m in _CALLER_URL_RE.finditer(replacement_html)]
+      added_urls = [b.url for b in include_seeker.parse_js_includes(replacement_html, recursive=True, require_url=True)]
     elif new_url is not None:
-      new_txt = url_attr_rx.sub(f'url="{new_url}"', txt)
+      def _swap_url(blk: include_seeker.JsIncludeBlock) -> str:
+        attrs = include_seeker.set_tag_attr(include_seeker.parse_open_tag_attrs(blk.open_tag), "url", new_url)
+        return include_seeker.format_open_tag(attrs) + blk.body_raw + "</div>"
+      new_txt = transformer.replace_js_includes(txt, _swap_url, recursive=True, url_pattern=url_rx)
       added_urls = [new_url]
     if new_txt != txt:
       if not _balanced_tags(new_txt):
@@ -934,7 +932,7 @@ def _group_gap_clean(tokens: Sequence[HostToken], g0: MantraGroup, g1: MantraGro
   start1 = g1.vp_token_idx if g1.vp_token_idx is not None else len(tokens)
   for k in range(end0, start1):
     t = tokens[k]
-    if t.kind != "text" or "____" in t.raw or re.search(r"(?m)^##+\s", t.raw):
+    if t.kind != "text" or "____" in t.raw or section_helper.find_headings(t.raw, min_level=2, skip_frontmatter=False):
       return False
   return True
 

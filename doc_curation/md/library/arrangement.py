@@ -6,6 +6,7 @@ from functools import lru_cache
 
 import regex
 
+from doc_curation.md.content_processor.include.model import Include
 from doc_curation.md.file import MdFile
 from doc_curation.md.library import metadata_helper, get_md_files_from_path
 from indic_transliteration import sanscript
@@ -200,7 +201,7 @@ def make_include_files(dest_dir, source_dir, start_index=None, end_index=None, d
       index_str = sanscript.transliterate(f"{dest_index:02d}", _to=sanscript.DEVANAGARI, _from=sanscript.IAST)
       metadata["title"] = f"{index_str} {md_file.get_title() or ''}".strip()
       url = md_file.file_path.replace("/home/vvasuki/gitland/vishvAsa/", "/").replace("/static/", "/").replace("/content/", "/").replace("_index.md", "").replace(".md", "")
-      md = f'<div class="js_include" url="{url}"  newLevelForH1="1" includeTitle="true">\n\n{content}\n</div>'
+      md = Include(url=url, h1_level=1, include_title=True, body=f"\n\n{content}\n").to_html_str()
       md_file_dest.dump_to_file(metadata=metadata, content=md, dry_run=dry_run)
 
 
@@ -237,7 +238,7 @@ def migrate_and_include(files, location_computer, new_url_computer, dry_run=Fals
   for f in files:
     md_file = MdFile(file_path=f)
     (metadata, _) = md_file.read()
-    md = """<div class="js_include" url="%s"  newLevelForH1="1" includeTitle="true"> </div>""" % new_url_computer(str(f))
+    md = Include(url=new_url_computer(str(f)), h1_level=1, include_title=True).to_html_str()
     logging.info("Inclusion in old file : %s", md)
     md_file.dump_to_file(metadata=metadata, content=md, dry_run=dry_run)
 

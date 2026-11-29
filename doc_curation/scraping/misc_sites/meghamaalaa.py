@@ -5,7 +5,7 @@ from collections import OrderedDict
 from curation_utils import scraping
 from doc_curation.md.library import arrangement
 from doc_curation.md import content_processor
-from doc_curation.md.content_processor import space_helper
+from doc_curation.md.content_processor import section_helper, space_helper
 from curation_utils.file_helper import get_storage_name
 from doc_curation import sanskrit as sanskrit_helper
 
@@ -49,7 +49,7 @@ def fix_text(text, source_script):
   text = regex.sub(r"</?div.*?>", "", text)
   text = regex.sub(r"\*\*ः", "ः**", text)
   text = regex.sub(r"(\*{1,2})ः\1", "ः", text)
-  text = regex.sub(r"(?<=^|\n)\*\*\((.+?)\)\*\*(?=$|\n)", r"## \1", text)
+  text = section_helper.bold_to_headings(text, level=2, strip_parens=True)
   text = space_helper.fix_markup(text)
   text = regex.sub("\n.+?Audio Archive.+?\n", "", text)
   text = regex.sub("\n\n\n+", "\n\n", text)

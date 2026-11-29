@@ -23,6 +23,7 @@ from doc_curation.sanskrit.accent.auditor import (
 )
 
 from doc_curation.sanskrit.accent.padapatha_fixer import (
+  PadapathaRepairStats,
   SAFE_ANVADESHA_2432,
   SAFE_ENCLITIC_8118,
   SAFE_UNLIC_VOCATIVES,
@@ -34,6 +35,8 @@ from doc_curation.sanskrit.accent.padapatha_fixer import (
   repair_asya_tinanta_misapplied,
   repair_broken_splits_and_dropped_accents,
   repair_non_initial_accented_vocatives,
+  repair_padapatha_directories,
+  repair_padapatha_document,
   repair_padapatha_markdown,
   repair_sandhi_leaks,
   repair_spurious_trailing_visarga,
@@ -235,6 +238,7 @@ __all__ = [
   "MAJOR_AUTO_CORPORA",
   "PadaCandidate",
   "PadapathaItem",
+  "PadapathaRepairStats",
   "ParsedSamhitaSection",
   "SAFE_ANVADESHA_2432",
   "SAFE_ENCLITIC_8118",
@@ -353,6 +357,8 @@ __all__ = [
   "repair_broken_splits_and_dropped_accents",
   "repair_gretil_svarita_leaks_in_vp",
   "repair_non_initial_accented_vocatives",
+  "repair_padapatha_directories",
+  "repair_padapatha_document",
   "repair_padapatha_markdown",
   "repair_sandhi_leaks",
   "repair_spurious_trailing_visarga",

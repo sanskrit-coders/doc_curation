@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 from typing import Sequence
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
 
@@ -114,11 +115,11 @@ def match_and_rewrite_vsk_sections(
   for ch in range(1, 41):
     fp = vsk_dir / f"{ch:02d}.md"
     txt = fp.read_text(encoding="utf-8")
-    parts = re.split(r"(?m)^(?=## )", txt)
+    preamble, secs = section_helper.split_preamble_and_raw_sections(txt, level=2)
     out_secs: list[str] = []
 
-    for k_idx, sec in enumerate(parts[1:], 1):
-      heading, subs = parse_vsk_section(sec, ch, k_idx)
+    for k_idx, sec_obj in enumerate(secs, 1):
+      heading, subs = parse_vsk_section(sec_obj.raw, ch, k_idx)
       sub_pbs = [
         "" if sub.is_js_include else normalize_phonetic(sub.vp, include_accents=False, fold_orthography=True)
         for sub in subs
@@ -187,7 +188,7 @@ def match_and_rewrite_vsk_sections(
       out_secs.append(render_vsk_section(heading, new_subs))
 
     if not dry_run:
-      fp.write_text(parts[0] + "\n".join(out_secs).rstrip() + "\n", encoding="utf-8")
+      fp.write_text(preamble + "\n".join(out_secs).rstrip() + "\n", encoding="utf-8")
   return dict(merged_by_rk), stats
 
 

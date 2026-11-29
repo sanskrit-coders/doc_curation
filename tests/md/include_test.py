@@ -1353,7 +1353,71 @@ def test_surgical_prefill_only_if_empty_preserves_custom_and_fills_new(tmp_path)
   assert n2 == 0 and again == after
 
 
+def test_balanced_js_include_parsers_replacers_and_balance_helpers(tmp_path):
+  from doc_curation.md.content_processor.details import common as details_common
+  from doc_curation.md.file import MdFile
 
+  md = (
+    '<div class="note" data-ref="/not-include/js_include/x.md"><span>plain</span></div>\n\n'
+    '<DIV url="/outer/a.md" class="collapsed js_include" newLevelForH1="3" title="Outer">\n'
+    '<div class="inner-box">helper</div>\n'
+    '<div class="js_include" url="/inner/b.md" newLevelForH1="4">inner body</div>\n'
+    '</DIV>\n'
+  )
 
+  # Plain <div> whose attribute happens to mention "js_include" is NEVER treated as js_include
+  assert details_common.get_js_include_spans(md) == [(md.index("<DIV"), len(md.rstrip("\n")))]
 
+  all_inc = include_helper.parse_js_includes(md, recursive=True)
+  assert [(b.url, b.collapsed, b.depth, b.has_nested_includes) for b in all_inc] == [
+    ("/outer/a.md", True, 0, True),
+    ("/inner/b.md", False, 1, False),
+  ]
+  inner_pos = md.index("inner body")
+  assert include_helper.innermost_js_include(inner_pos, all_inc).url == "/inner/b.md"
 
+  top_inc = include_helper.parse_js_includes(md, recursive=False)
+  assert [b.url for b in top_inc] == ["/outer/a.md"]
+  assert len(include_helper.find_js_include_divs(md)) == 2
+
+  # Recursive replace transforms inner block first and propagates to outer block
+  rewritten = include_helper.replace_js_includes(
+    md,
+    lambda blk: f"[{blk.url}:{blk.body}]",
+    recursive=True,
+  )
+  assert "plain" in rewritten
+  assert rewritten.endswith("[/outer/a.md:<div class=\"inner-box\">helper</div>\n[/inner/b.md:inner body]]\n")
+
+  # Stripping removes nested outer block cleanly while keeping unrelated <div> intact
+  stripped = include_helper.strip_js_includes(md, recursive=False)
+  assert '<div class="note"' in stripped
+  assert "/outer/a.md" not in stripped
+  assert "/inner/b.md" not in stripped
+
+  # Balance checks reject underflowed "</div><div>" (where .count("<div") == .count("</div>"))
+  assert include_helper.has_balanced_divs(md)
+  assert not include_helper.has_balanced_divs("</div><div>")
+  assert include_helper.has_balanced_tags('<div class="js_include" url="/a.md"><details>bad</div>', skip_js_includes=True)
+  assert not include_helper.has_balanced_tags('<div class="js_include" url="/a.md"><details>bad</div>', skip_js_includes=False)
+
+  # Include serializer and balanced transform_include_lines on MdFile
+  stub = include_helper.Include(
+    url="/vedAH/x.md",
+    h1_level=4,
+    title="सर्वाष् टीकाः",
+    include_title=False,
+    collapsed=True,
+    unfilled=True,
+    body="",
+  ).to_html_str()
+  assert stub == '<div class="js_include collapsed" url="/vedAH/x.md" newLevelForH1="4" includeTitle="false" title="सर्वाष् टीकाः" unfilled></div>'
+
+  sample = tmp_path / "inc_line.md"
+  sample.write_text(f"+++\ntitle = \"T\"\n+++\n\n{md}", encoding="utf-8")
+  mdf = MdFile(str(sample))
+  include_helper.transform_include_lines(mdf, lambda b: f"REPL({b.url})")
+  _, after_txt = mdf.read()
+  assert '<div class="note"' in after_txt
+  assert "REPL(/outer/a.md)" in after_txt
+  assert "/inner/b.md" not in after_txt

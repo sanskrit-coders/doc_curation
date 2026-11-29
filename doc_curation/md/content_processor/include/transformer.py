@@ -10,12 +10,21 @@ from doc_curation.md import content_processor, library
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include.maker import make_alt_include
 from doc_curation.md.content_processor.include.seeker import (
+  JsIncludeBlock,
   _ATTR_URL_RE,
   _DIV_TAG_RE,
   _OPEN_DIV_RE,
+  attrs_to_dict,
   check_tag_balance,
   file_path_from_url,
+  format_open_tag,
+  get_tag_attr,
+  has_balanced_tags,
+  is_js_include_open_tag,
+  parse_js_includes,
+  parse_open_tag_attrs,
   resolve_include_file_path,
+  set_tag_attr,
 )
 from doc_curation.md.content_processor.section_helper import fix_headers
 from doc_curation.md.file import MdFile
@@ -23,10 +32,139 @@ from doc_curation.md.library import arrangement
 from doc_curation.scraping.html_scraper import souper
 
 
+def replace_js_includes(
+  content: str,
+  replacer,
+  *,
+  recursive: bool = False,
+  url_pattern: str | None = None,
+  title_pattern: str | None = None,
+  require_url: bool = False,
+  collapse_blank_lines: bool = False,
+) -> str:
+  """Replace or remove balanced ``js_include`` blocks using ``replacer(block) -> str | None``.
+
+  When ``recursive=False`` (default), operates strictly on top-level
+  ``js_include`` blocks without descending into nested prefilled snapshots.
+  When ``recursive=True``, transforms inner ``js_include`` children first so
+  outer blocks see updated bodies.
+  """
+  if not content or "js_include" not in content.lower():
+    return content
+
+  all_blocks = parse_js_includes(content, recursive=recursive, require_url=require_url)
+  if not all_blocks:
+    return content
+
+  url_rx = regex.compile(url_pattern) if isinstance(url_pattern, str) else url_pattern
+  title_rx = regex.compile(title_pattern) if isinstance(title_pattern, str) else title_pattern
+
+  def _matches(blk: JsIncludeBlock) -> bool:
+    if url_rx is not None and not url_rx.search(blk.url):
+      return False
+    if title_rx is not None and not title_rx.search(blk.title or ""):
+      return False
+    return True
+
+  if not recursive:
+    targets = [blk for blk in all_blocks if _matches(blk)]
+    if not targets:
+      return content
+    out = []
+    pos = 0
+    for blk in targets:
+      if blk.start > pos:
+        out.append(content[pos:blk.start])
+      rep = replacer(blk)
+      if rep is not None:
+        out.append(rep)
+      pos = blk.end
+    if pos < len(content):
+      out.append(content[pos:])
+    result = "".join(out)
+    return regex.sub(r"\n{3,}", "\n\n", result) if collapse_blank_lines else result
+
+  def _render_range(range_start: int, range_end: int, cand_indices: list[int]) -> str:
+    out_parts: list[str] = []
+    cursor = range_start
+    n = len(cand_indices)
+    i = 0
+    while i < n:
+      idx = cand_indices[i]
+      blk = all_blocks[idx]
+      child_indices: list[int] = []
+      j = i + 1
+      while j < n and all_blocks[cand_indices[j]].end <= blk.end:
+        child_indices.append(cand_indices[j])
+        j += 1
+
+      if blk.start > cursor:
+        out_parts.append(content[cursor:blk.start])
+
+      if child_indices:
+        new_body_raw = _render_range(blk.open_end, blk.close_start, child_indices)
+        cur_raw = f"{blk.open_tag}{new_body_raw}</div>"
+        cur_blk = JsIncludeBlock(
+          start=blk.start,
+          open_end=blk.open_end,
+          close_start=blk.open_end + len(new_body_raw),
+          end=blk.open_end + len(new_body_raw) + len("</div>"),
+          open_tag=blk.open_tag,
+          raw=cur_raw,
+          body_raw=new_body_raw,
+          url=blk.url,
+          title=blk.title,
+          h1_level=blk.h1_level,
+          collapsed=blk.collapsed,
+          depth=blk.depth,
+          has_nested_includes=blk.has_nested_includes,
+        )
+      else:
+        cur_blk = blk
+
+      if _matches(cur_blk):
+        rep = replacer(cur_blk)
+        if rep is not None:
+          out_parts.append(rep)
+      else:
+        out_parts.append(cur_blk.raw)
+
+      cursor = blk.end
+      i = j
+    if cursor < range_end:
+      out_parts.append(content[cursor:range_end])
+    return "".join(out_parts)
+
+  result = _render_range(0, len(content), list(range(len(all_blocks))))
+  return regex.sub(r"\n{3,}", "\n\n", result) if collapse_blank_lines else result
+
+
+def strip_js_includes(
+  content: str,
+  *,
+  url_pattern: str | None = None,
+  title_pattern: str | None = None,
+  recursive: bool = False,
+  require_url: bool = False,
+  collapse_blank_lines: bool = True,
+) -> str:
+  """Remove balanced ``js_include`` blocks (optionally filtered by URL/title) from ``content``."""
+  return replace_js_includes(
+    content,
+    lambda _blk: "",
+    recursive=recursive,
+    url_pattern=url_pattern,
+    title_pattern=title_pattern,
+    require_url=require_url,
+    collapse_blank_lines=collapse_blank_lines,
+  )
+
+
 def transform_include_lines(md_file, transformer, dry_run=False):
+  """Transform balanced top-level ``js_include`` blocks via ``transformer(JsIncludeBlock) -> str``."""
   [_, content] = md_file.read()
-  content = regex.sub(r"<div.+js_include.+url=['\"](.+?)['\"][\s\S]+?</div>", transformer, content)
-  md_file.replace_content_metadata(new_content=content, dry_run=dry_run)
+  new_content = replace_js_includes(content, transformer, recursive=False)
+  md_file.replace_content_metadata(new_content=new_content, dry_run=dry_run)
 
 def transform_includes_with_soup(content, metadata, transformer, *args, **kwargs):
   # Stray usage of < can fool the soup parser. Hence the below.
@@ -122,23 +260,7 @@ _TAG_ATTR_RE = regex.compile(
   r"""\b([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?"""
 )
 _INNER_HTML_TAG_RE = regex.compile(r"<[^>]+>")
-
-
-def _extract_open_tag_attrs(open_tok: str) -> dict[str, str]:
-  """Parse HTML opening tag attributes into a lowercase-keyed dict."""
-  inner = open_tok.strip()
-  if inner.startswith("<"):
-    m_head = regex.match(r"^<\s*\w+\b", inner)
-    if m_head:
-      inner = inner[m_head.end():]
-  if inner.endswith(">"):
-    inner = inner[:-1].rstrip("/")
-  attrs: dict[str, str] = {}
-  for m in _TAG_ATTR_RE.finditer(inner):
-    key = m.group(1).lower()
-    val = m.group(2) if m.group(2) is not None else (m.group(3) if m.group(3) is not None else (m.group(4) if m.group(4) is not None else ""))
-    attrs[key] = val
-  return attrs
+_extract_open_tag_attrs = attrs_to_dict
 
 
 def _extract_bs_attrs(tag) -> dict[str, str]:
@@ -307,25 +429,20 @@ def _relativize_html_attrs(content: str, from_path: str, to_path: str, parent_h1
 
   def _fix_nested_inc(match):
     tag = match.group(0)
-    if "js_include" not in tag:
+    if not is_js_include_open_tag(tag):
       return tag
-    tag = regex.sub(
-      r"""(\burl=["'])([^"']+)(["'])""",
-      lambda um: f"{um.group(1)}{_relativize(um.group(2))}{um.group(3)}",
-      tag,
-      flags=regex.IGNORECASE,
-    )
+    attrs = parse_open_tag_attrs(tag)
+    orig_url = get_tag_attr(attrs, "url")
+    if orig_url is not None:
+      attrs = set_tag_attr(attrs, "url", _relativize(orig_url))
     if isinstance(parent_h1_level, int) and parent_h1_level > 0:
-      def _shift_nl(nm):
-        val = nm.group(2).strip()
-        if val.isdigit():
-          shifted = min(6, (int(val) - 1) + parent_h1_level)
-          return f"{nm.group(1)}{shifted}{nm.group(3)}"
-        return nm.group(0)
-      tag = regex.sub(r"""(\bnewLevelForH1=["'])([^"']+)(["'])""", _shift_nl, tag, flags=regex.IGNORECASE)
-    return tag
+      raw_nl = get_tag_attr(attrs, "newLevelForH1")
+      if raw_nl is not None and raw_nl.strip().isdigit():
+        shifted = min(6, (int(raw_nl.strip()) - 1) + parent_h1_level)
+        attrs = set_tag_attr(attrs, "newLevelForH1", str(shifted))
+    return format_open_tag(attrs)
 
-  return regex.sub(r"<div\b[^>]*>", _fix_nested_inc, content, flags=regex.IGNORECASE)
+  return _OPEN_DIV_RE.sub(_fix_nested_inc, content)
 
 
 def _prepare_included_content(
@@ -552,18 +669,10 @@ def _match_loading_details_wrapper(text: str):
 
 def find_js_include_divs(content):
   """Return balanced ``(s_open, e_open, body_start, body_end, e_close, open_tag)`` tuples for all ``js_include`` divs."""
-  stack = []
-  results = []
-  for m in _DIV_TAG_RE.finditer(content):
-    tok = m.group(0)
-    if tok.startswith("<div"):
-      is_js = 'class="js_include' in tok or "class='js_include" in tok
-      stack.append((m.start(), m.end(), tok, is_js))
-    elif stack:
-      s_open, e_open, open_tok, is_js = stack.pop()
-      if is_js:
-        results.append((s_open, e_open, e_open, m.start(), m.end(), open_tok))
-  return results
+  return [
+    (blk.start, blk.open_end, blk.body_start, blk.body_end, blk.end, blk.open_tag)
+    for blk in parse_js_includes(content, recursive=True)
+  ]
 
 
 def surgical_prefill_content(
@@ -836,15 +945,7 @@ def surgical_prefill_transitive(
       )
       if n_divs > 0 and updated != orig:
         if require_balanced_tags:
-          orig_ok = (
-            _has_balanced_details(orig)
-            and orig.count("<div") == orig.count("</div>")
-          )
-          upd_ok = (
-            _has_balanced_details(updated)
-            and updated.count("<div") == updated.count("</div>")
-          )
-          if orig_ok and not upd_ok:
+          if has_balanced_tags(orig) and not has_balanced_tags(updated):
             logging.warning(f"Skipping unbalanced transitive prefill in {fp}")
             continue
         if dry_run:
@@ -1220,15 +1321,7 @@ def deinclude(
     if updated == orig:
       continue
     if require_balanced_tags:
-      orig_ok = (
-        _has_balanced_details(orig)
-        and orig.count("<div") == orig.count("</div>")
-      )
-      upd_ok = (
-        _has_balanced_details(updated)
-        and updated.count("<div") == updated.count("</div>")
-      )
-      if orig_ok and not upd_ok:
+      if has_balanced_tags(orig) and not has_balanced_tags(updated):
         logging.warning(f"Skipping unbalanced deinclude in {fp}")
         continue
     in_memory_texts[fp] = updated

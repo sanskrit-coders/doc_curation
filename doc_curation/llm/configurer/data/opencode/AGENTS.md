@@ -15,7 +15,11 @@
 
 ## Compute
 
-- Do NOT run CPU-heavy tasks on the local machine; offload them to Kaggle or Google Colab instead. Avoid grinding the local CPU.
+- Do NOT run CPU-heavy or RAM-heavy tasks (including local LLM inference/weights like `vLLM`, `Ollama`, or `Qwen3-14B`) on the local machine; offload them to Kaggle or Google Colab instead. Avoid grinding the local CPU or pushing the machine into swap.
+- **Memory budget (32 GiB total RAM, max 4 GiB per LLM process):** Keep every single LLM process (`agy`, `opencode`, `kilo`, `copilot`, `muse`, `vibe`, and spawned `*-tui` or workflow workers) under **4 GiB RAM**:
+  - Before spawning concurrent LLM runs (`*-tui`, `run_workflow`, multiple subagents), check headroom with `free -h` and cap concurrency so total memory stays comfortably within 32 GiB alongside the IDE and desktop.
+  - When launching headless LLM CLI processes via shell, enforce a 4 GiB ceiling where practical — e.g. `systemd-run --user --scope -p MemoryMax=4G ...` (with `GOMEMLIMIT=3500MiB` for Go binaries such as `agy`, or `NODE_OPTIONS="--max-old-space-size=3584"` for Node CLIs).
+  - Keep session footprints small (avoid loading multi-megabyte tool outputs, large binaries, or huge raw files into context). If an existing LLM process exceeds ~4 GiB RSS (`ps -eo pid,rss,comm`), do not spawn additional sessions/subagents inside it — finish cleanly and alert the user to restart/recycle that process.
 
 ## Asking the user
 

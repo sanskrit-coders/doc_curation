@@ -25,14 +25,22 @@ with conservative, idempotent, ``js_include``-safe mechanical repairs:
 - :func:`find_mula_accent_on_word` and :func:`repair_broken_splits_and_dropped_accents`:
   mūla-verified broken-split/OCR repairs, internal-sandhi compound rejoins, virāma-trailing GRETIL
   accent restoration, and strong-consensus dropped-accent recovery.
+- :class:`PadapathaRepairStats`, :func:`repair_padapatha_document`, and
+  :func:`repair_padapatha_directories` (plus ``python -m doc_curation.sanskrit.accent.padapatha_fixer``):
+  unified, validator-gated batch runner and CLI mirroring :mod:`doc_curation.sanskrit.accent.backfill`.
 """
 
 from __future__ import annotations
 
+import argparse
 import collections
+import dataclasses
+import difflib
 import functools
+import os
+import random
 import re
-from typing import AbstractSet
+from typing import AbstractSet, Sequence
 
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
@@ -76,13 +84,13 @@ SAFE_UNLIC_VOCATIVES: frozenset[str] = frozenset({
 VEDIC_UNLICENSED_FINITE_VERBS: frozenset[str] = frozenset({
   "अकर्", "अकर्त", "अक्रत", "अक्रन्", "अक्रमुः", "अगन्म", "अगन्महि", "अगान्", "अग्रभम्",
   "अगृभ्णन्", "अगृभ्णाः", "अगृभ्णाम्", "अघ्नत", "अघ्नाताम्", "अक्षत्", "अचार्षम्",
-  "अचुच्यवीतन", "अचुच्यवुः", "अछिद्यत", "अजनत्", "अजनन्", "अजयन्त", "अणुदत",
+  "अचुच्यवीतन", "अचुच्यवुः", "अछिद्यत", "अजनत्", "अजनन्", "अजयन्त", "अणुदत", "अणिहि",
   "अतांसीत्", "अतिरम्", "अतिरतम्", "अदिमहि", "अदुह्र", "अदृश्रन्", "अनमन्त",
   "अनावन्", "अनिहि", "अनैत्", "अभूम्", "अमदन्त", "अयछत्", "अयाट्", "अयुवत", "अरुहन्", "अरुहम्",
   "अर्छेत्", "अवाट्", "अवृत्रन्", "अवृत्सत", "अशयत्", "अशेम", "अश्याम्", "अश्युः",
   "अशीः", "अशीमहि", "अशीय", "अश्रेत्", "अश्नवत्", "अश्नुवन्ति", "अश्नुवन्तु",
   "अश्नोति", "अश्नोतु", "अष्ठात्", "अष्टु", "असश्चत", "असुषोत्", "असृजन्त",
-  "अस्कभायत्", "अस्कुर्वन्", "अस्थिरन्", "अस्वदयत्", "अहिण्वन्",
+  "अस्कभायत्", "अष्कभ्नाः", "अस्कुर्वन्", "अस्थिरन्", "अस्वदयत्", "अहिण्वन्",
   "आजन्त", "आनट्", "आनश", "आनशुः", "आममत्", "आशत",
   "इछ", "इछते", "इच्छन्ति", "इतन", "इधीमहि", "इयक्षसि", "इलयति", "इषन्", "इषुध्यति",
   "इन्धिषताम्", "ईडेथाम्", "ईधे", "ईधिरे", "ईमहे", "ईरया", "ईशत",
@@ -111,14 +119,14 @@ VEDIC_UNLICENSED_FINITE_VERBS: frozenset[str] = frozenset({
   "पच्यस्व", "पनयन्त", "पनस्यते", "पप्तत्", "पविष्ट", "पातम्", "पिन्वस्व",
   "पिपीहि", "पिपृग्धि", "पिबाथः", "पीपाय", "पुनाहि", "पुपूर्याः", "पुषेम", "पुषेयम्",
   "पृच्छ", "पृच्छेत्", "पृणध्वम्", "पृणस्व", "पृणेथाम्", "प्रथन्तु",
-  "बाधिष्ट", "बिभृता", "ब्रव", "ब्रवः", "भरा", "भरामसि", "भवा", "भवाति", "भवासि",
+  "बाधिष्ट", "बिभृता", "ब्रव", "ब्रवः", "ब्रवाम", "भरा", "भरामसि", "भवा", "भवाति", "भवासि",
   "भिषज्यतः", "भिषज्यति", "भिषज्यतु", "भित्थाः", "भुवत्", "भूत्", "भूतन", "भूतु",
   "भूवन्", "भैः", "भ्रशत्",
   "मंस्थाः", "मत्सत्", "मथ्नते", "मनामहे", "मन्यत", "ममत्सि", "मरामहे", "मर्जयन्त",
   "मर्जयेम", "महयामसि", "मिनाति", "मिमाति", "मिमिक्षिरे", "मिमिक्षुः", "मिमीयात्",
   "मिमीहि", "मुञ्चता", "मुमुग्धि", "मुमोक्तु", "मृडय", "मृडयन्तु", "मृडात्", "मृडातः",
   "मृढ्वम्", "मेक्षयति", "मोषीः", "मौक्",
-  "यंसत्", "यंसन्", "यक्षत्", "यक्ष्व", "यछ", "यछति", "यछते", "यछन्ति", "यछन्ते",
+  "यंसत्", "यंसन्", "यक्षत्", "यक्षसे", "यक्ष्व", "यछ", "यछति", "यछते", "यछन्ति", "यछन्ते",
   "यच्छतः", "यच्छतम्", "यच्छते", "यच्छात्", "यजात्", "यजासि", "याचिषामहे", "यामयान्ति",
   "यामयन्ति", "यासत्", "यासिसीष्ठाः", "युच्छसि", "युज्महे", "युयवन्", "युयोतु", "युवसे", "युवस्व",
   "यूयुपाम", "योषत्", "योषति", "योषम्", "यौषम्", "यौष्म",
@@ -685,6 +693,62 @@ def repair_abhinihita_te_svarita(
 _FULL_BULLET_RE = re.compile(r"^(\s*-\s+)([^\s(→]+)(?:\s*→\s*\*\*([^\s*]+)\*\*)?\s*\((.*)\)(\s*)$")
 _MAJOR_RECOVERY_CORPORA: tuple[str, ...] = ("TS", "RV", "TB", "TK", "AV", "SB-M", "SB-K", "VS-M", "VS-K")
 _ALL_RECOVERY_CORPORA: tuple[str, ...] = ("TS", "RV", "TB", "TK", "AV", "SB-M", "SB-K", "VS-M", "VS-K", "KS", "MS")
+_SHAKHA_TO_CORPUS_TAG: dict[str, str] = {
+  "काठकम्": "KS",
+  "मैत्रायणीयम्": "MS",
+  "तैत्तिरीय-ब्राह्मणम्": "TB",
+  "तैत्तिरीय-काठकम्": "TK",
+  "तैत्तिरीयम्": "TS",
+  "तैत्तिरीय-संहिता": "TS",
+  "माध्यन्दिन-ब्राह्मणम्": "SB-M",
+  "काण्व-ब्राह्मणम्": "SB-K",
+  "माध्यन्दिनम्": "VS-M",
+  "काण्वम्": "VS-K",
+  "शौनकम्": "AV",
+  "शाकलम्": "RV",
+  "पैप्पलादम्": "",
+  "एकाग्निकाण्डम्": "",
+  "तैत्तिरीयारण्यकम्": "",
+}
+
+
+def _resolve_block_corpus_tag(header: str, fallback_corpus_tag: str) -> str:
+  """Return the self-corpus tag for a ``पद-पाठः (यान्त्रिकः...)`` header, honoring śākhā qualifiers."""
+  shAkha, _, _ = reconciler.parse_padapatha_header(header)
+  if shAkha is None:
+    return fallback_corpus_tag
+  return _SHAKHA_TO_CORPUS_TAG.get(shAkha, fallback_corpus_tag)
+
+
+def _format_recovery_corpus_counts(
+  counter,
+  per_corpus_entry: dict[str, int],
+  word: str = "",
+  *,
+  exclude_corpus: str = "",
+  rule_hint: str = "",
+) -> str:
+  """Format corpus counts for ``word``, preserving ``M/N`` stem counts when ``counter.count_with_stem`` is available."""
+  if counter is not None and word and hasattr(counter, "count_with_stem"):
+    from doc_curation.sanskrit.accent import provenance
+
+    allow_stem = provenance.is_declinable_nominal(word, rule_hint)
+    parts: list[str] = []
+    for c in _ALL_RECOVERY_CORPORA:
+      if c == exclude_corpus:
+        continue
+      m_c, n_c = counter.count_with_stem(word, c, allow_stem=allow_stem)
+      fmt = provenance.format_corpus_count(c, m_c, n_c)
+      if fmt is not None:
+        parts.append(fmt)
+    if parts:
+      return ", ".join(parts)
+  parts_ex = [
+    f"*{c}*-{per_corpus_entry[c]}"
+    for c in _ALL_RECOVERY_CORPORA
+    if c != exclude_corpus and per_corpus_entry.get(c, 0) > 0
+  ]
+  return ", ".join(parts_ex[:6])
 _UNAMBIGUOUS_GUESS_RULES: tuple[str, ...] = (
   "तव्यत्",
   "अनीयर्",
@@ -781,6 +845,7 @@ def _repair_spurious_visarga_chunk(
     body = pm.body_raw
     if "मूल-पाठः" not in body and "अनाम्नातम्" not in body:
       continue
+    eff_exclude = _resolve_block_corpus_tag(pm.title, exclude_corpus)
     mbody = ""
     for _, me, mb in reversed(mulas):
       if me <= pm.start and pm.start - me < 2500:
@@ -801,14 +866,14 @@ def _repair_spurious_visarga_chunk(
           and ("मूल-पाठः" in prov or "अनाम्नातम्" in prov)
           and _strip_us(tok).replace("-", "") not in mula_plain
         ):
-          orig_hits = sum(counter.count(tok, c) for c in _ALL_RECOVERY_CORPORA if c != exclude_corpus)
+          orig_hits = sum(counter.count(tok, c) for c in _ALL_RECOVERY_CORPORA if c != eff_exclude)
           if orig_hits == 0:
             cand = tok[:-1]
-            major_hits = sum(counter.count(cand, c) for c in _MAJOR_RECOVERY_CORPORA if c != exclude_corpus)
+            major_hits = sum(counter.count(cand, c) for c in _MAJOR_RECOVERY_CORPORA if c != eff_exclude)
             if major_hits >= 2:
               parts = []
               for c in _ALL_RECOVERY_CORPORA:
-                if c == exclude_corpus:
+                if c == eff_exclude:
                   continue
                 cnt = counter.count(cand, c)
                 if cnt > 0:
@@ -853,40 +918,83 @@ def repair_spurious_trailing_visarga(
   return out, total
 
 
-def _ortho_variants_for_recovery(bare_no_hyph: str) -> list[tuple[str, str]]:
-  out: list[tuple[str, str]] = [(bare_no_hyph, "")]
-  seen = {bare_no_hyph}
+_MATRA_TO_VOWEL: dict[str, str] = {
+  "ा": "आ", "ि": "इ", "ी": "ई", "ु": "उ", "ू": "ऊ",
+  "ृ": "ऋ", "ॄ": "ॠ", "े": "ए", "ै": "ऐ", "ो": "ओ", "ौ": "औ",
+}
+_NASAL_REPHA_SANDHI_RE = re.compile(r"([ाीू])[ंँ]र्$")
+_SHORT_NSI_PL_RE = re.compile(r"([िु])ंषि$")
+_II_FEM_KSAIPRA_STEMS: frozenset[str] = frozenset({
+  "कुमारी", "गायत्री", "मण्डूकी", "बृहती", "पृथिवी", "देवी", "नदी", "पत्नी", "मही", "वाजी",
+  "अश्विनी", "सरस्वती", "रोहिणी", "वरुणी", "इन्द्राणी", "अग्नायी", "शची",
+})
 
-  def _add(v: str, note: str) -> None:
+
+def _surface_ortho_variants_for_recovery(bare_hyph: str) -> list[tuple[str, str, bool]]:
+  """Return ``(variant_hyph, ortho_note, replace_surface)`` candidates for corpus/lexicon lookup.
+
+  When ``replace_surface`` is ``True`` (external sandhi leaks like ``-ूंर्`` -> ``-ून्``,
+  ``-न्न्`` -> ``-न्``, ``-स्`` -> ``-ः``, ``-ेभ्यो`` -> ``-ेभ्यः``, or GRETIL spelling typos),
+  the caller updates the displayed token to match the attested form rather than citing corpus
+  counts on a sandhi-leaked/misspelled token.
+  """
+  out: list[tuple[str, str, bool]] = [(bare_hyph, "", False)]
+  seen: set[str] = {bare_hyph}
+  bare_no_hyph = bare_hyph.replace("-", "")
+
+  def _add(v: str, note: str, replace_surface: bool = False) -> None:
     if v and v not in seen:
       seen.add(v)
-      out.append((v, note))
+      out.append((v, note, replace_surface))
 
-  if "क्लृ" in bare_no_hyph:
-    _add(bare_no_hyph.replace("क्लृ", "कॢ"), "")
-  if "कॢ" in bare_no_hyph:
-    _add(bare_no_hyph.replace("कॢ", "क्लृ"), "")
-  if "छ" in bare_no_hyph and "च्छ" not in bare_no_hyph:
-    _add(re.sub(r"(?<!च्)छ", "च्छ", bare_no_hyph), "")
-  if bare_no_hyph.startswith("च्छ"):
-    _add(bare_no_hyph[2:], "")
-  if bare_no_hyph.endswith("स्") and len(bare_no_hyph) >= 4:
-    _add(bare_no_hyph[:-2] + "ः", "")
-  if "क्श" in bare_no_hyph:
-    _add(bare_no_hyph.replace("क्श", "ख्य"), "मैत्रायणीये ख्य→क्श")
-  if "क्श्" in bare_no_hyph:
-    _add(bare_no_hyph.replace("क्श्", "ख्य्"), "मैत्रायणीये ख्य→क्श")
-  if "ृृ" in bare_no_hyph:
-    _add(bare_no_hyph.replace("ृृ", "ृ"), "")
-  if "सं" in bare_no_hyph:
-    _add(bare_no_hyph.replace("सं", "सम्"), "")
-  if "सम्" in bare_no_hyph:
-    _add(bare_no_hyph.replace("सम्", "सं"), "")
-  if "श्श" in bare_no_hyph:
-    _add(bare_no_hyph.replace("श्श", "श"), "")
-  if "स्स" in bare_no_hyph:
-    _add(bare_no_hyph.replace("स्स", "स"), "")
+  if "क्लृ" in bare_hyph:
+    _add(bare_hyph.replace("क्लृ", "कॢ"), "", False)
+  if "कॢ" in bare_hyph:
+    _add(bare_hyph.replace("कॢ", "क्लृ"), "", False)
+  if "छ" in bare_hyph and "च्छ" not in bare_hyph:
+    _add(re.sub(r"(?<!च्)छ", "च्छ", bare_hyph), "", False)
+  if bare_hyph.startswith("च्छ"):
+    _add(bare_hyph[2:], "", False)
+  if _NASAL_REPHA_SANDHI_RE.search(bare_hyph):
+    _add(_NASAL_REPHA_SANDHI_RE.sub(r"\1न्", bare_hyph), "दीर्घादटि समानपादे पा॰ ८.३.९", True)
+  if bare_hyph.endswith("न्न्") and len(bare_no_hyph) >= 5:
+    _add(bare_hyph[:-2], "ङमो ह्रस्वादचि पा॰ ८.३.३२", True)
+  if bare_hyph.endswith("म्म्") and len(bare_no_hyph) >= 5:
+    _add(bare_hyph[:-2], "ङमो ह्रस्वादचि पा॰ ८.३.३२", True)
+  if bare_hyph.endswith("स्") and len(bare_no_hyph) >= 4:
+    _add(bare_hyph[:-2] + "ः", "", True)
+  if bare_hyph.endswith("ेभ्यो") and len(bare_no_hyph) >= 6:
+    v_ebhya = bare_hyph[:-1] + "ः"
+    _add(v_ebhya, "हशि च पा॰ ६.१.११४", True)
+    if "ब्राहमण" in v_ebhya:
+      _add(v_ebhya.replace("ब्राहमण", "ब्राह्मण"), "हशि च पा॰ ६.१.११४", True)
+  if "ब्राहमण" in bare_hyph:
+    _add(bare_hyph.replace("ब्राहमण", "ब्राह्मण"), "", True)
+  if "दक्सिण" in bare_hyph:
+    _add(bare_hyph.replace("दक्सिण", "दक्षिण"), "", True)
+  m_nsi = _SHORT_NSI_PL_RE.search(bare_hyph)
+  if m_nsi:
+    long_m = "ी" if m_nsi.group(1) == "ि" else "ू"
+    _add(_SHORT_NSI_PL_RE.sub(long_m + "ंषि", bare_hyph), "", True)
+  if "क्श" in bare_hyph:
+    _add(bare_hyph.replace("क्श", "ख्य"), "मैत्रायणीये ख्य→क्श", False)
+  if "क्श्" in bare_hyph:
+    _add(bare_hyph.replace("क्श्", "ख्य्"), "मैत्रायणीये ख्य→क्श", False)
+  if "ृृ" in bare_hyph:
+    _add(bare_hyph.replace("ृृ", "ृ"), "", False)
+  if "सं" in bare_hyph:
+    _add(bare_hyph.replace("सं", "सम्"), "", False)
+  if "सम्" in bare_hyph:
+    _add(bare_hyph.replace("सम्", "सं"), "", False)
+  if "श्श" in bare_hyph:
+    _add(bare_hyph.replace("श्श", "श"), "", False)
+  if "स्स" in bare_hyph:
+    _add(bare_hyph.replace("स्स", "स"), "", False)
   return out
+
+
+def _ortho_variants_for_recovery(bare_no_hyph: str) -> list[tuple[str, str]]:
+  return [(v.replace("-", ""), note) for v, note, _ in _surface_ortho_variants_for_recovery(bare_no_hyph)]
 
 
 def _apply_marks_safe(word: str, marks: tuple[str, ...]) -> str | None:
@@ -905,13 +1013,17 @@ def _apply_marks_safe(word: str, marks: tuple[str, ...]) -> str | None:
 _UPASARGA_PREFIXES_HYPH: tuple[str, ...] = (
   "प्र-", "परा-", "अप-", "सम्-", "सं-", "अनु-", "अव-", "निस्-", "निर्-", "निः-",
   "वि-", "आ-", "नि-", "अधि-", "अपि-", "अति-", "उत्-", "उद्-", "अभि-", "प्रति-", "परि-", "उप-",
+  "पुनर्-",
 )
+_UPASARGA_PREFIXES_PLAIN: tuple[str, ...] = tuple(p[:-1] for p in _UPASARGA_PREFIXES_HYPH)
 _KNOWN_LYAP_HYPH_TAILS: tuple[str, ...] = (
   "-इत्य", "-द्रुत्य", "-मृश्य", "-क्रम्य", "-क्राम्य", "-वृत्य", "-आप्य", "-कृत्य", "-हृत्य",
   "-धाय", "-दाय", "-स्थाय", "-नीय", "-भूय", "-गत्य", "-गम्य", "-श्रुत्य", "-च्युत्य",
   "-प्लुत्य", "-अच्य", "-कष्य", "-अकूय", "-उह्य", "-उष्य", "-उद्य", "-इष्य", "-श्रित्य",
   "-रुह्य", "-सिच्य", "-मज्ज्य", "-सृज्य", "-भृश्य", "-भृज्य", "-क्षिप्य", "-लिप्य",
+  "-आदाय", "-अवसाय",
 )
+_KNOWN_LYAP_PLAIN_TAILS: tuple[str, ...] = tuple(t[1:] for t in _KNOWN_LYAP_HYPH_TAILS)
 _NINI_KRT_TAILS: tuple[str, ...] = (
   "यायी", "यायिनम्", "यायिनः", "यायिना", "यायिने", "यायिनी",
   "वादी", "वादिनम्", "वादिनः", "वादिना", "वादिने", "वादिनी",
@@ -942,12 +1054,24 @@ def _derive_specific_suffix_accent(
   if re.search(r"(?:इ|ि)म्न(?:ः|े|ा|ोः)$", bare) and n_syl >= 3:
     return (tuple("U" if i == n_syl - 1 else "" for i in range(n_syl)), "इमनिच् पा॰ ५.१.१२२, विभक्तिस्वरः पा॰ ६.१.१७१")
 
-  # Hyphenated multi-upasarga lyap (e.g. `अनु-अव-इत्य`, `उप-आ-द्रुत्य`, `प्रति-अव-मृश्य`, `अनु-निः-क्रम्य`)
+  # Hyphenated multi-upasarga or exact unhyphenated upasarga+known-tail lyap
+  # (e.g. `अनु-अव-इत्य`, `उप-आ-द्रुत्य`, `संक᳓ष्य`; never match `-धाय`/`-दाय` datives like `विमृधाय`)
   if (
-    "-" in bare_hyph
-    and bare_hyph.startswith(_UPASARGA_PREFIXES_HYPH)
-    and bare_hyph.endswith(_KNOWN_LYAP_HYPH_TAILS)
-    and n_syl >= 3
+    n_syl >= 3
+    and not bare_hyph.startswith(("अ-", "अन्-"))
+    and (
+      ("-" in bare_hyph and bare_hyph.startswith(_UPASARGA_PREFIXES_HYPH) and bare_hyph.endswith(_KNOWN_LYAP_HYPH_TAILS))
+      or (
+        "-" not in bare_hyph
+        and len(bare) >= 5
+        and any(
+          bare == p + t
+          for p in _UPASARGA_PREFIXES_PLAIN
+          for t in _KNOWN_LYAP_PLAIN_TAILS
+          if not t.endswith("ाय")
+        )
+      )
+    )
   ):
     return (tuple("U" if i == n_syl - 2 else "" for i in range(n_syl)), "ल्यप्, लिति पा॰ ६.१.१९३")
 
@@ -996,6 +1120,7 @@ def _is_valid_recovered_bullet(ln: str) -> bool:
     or validator.find_unlicensed_unaccented_padas([s])
     or validator.find_unsplit_upasarga_tinantas([s])
     or validator.find_tinanta_sutra_on_non_tinanta([s])
+    or validator.find_multi_udatta_padas([s])
   )
 
 
@@ -1107,10 +1232,21 @@ def recover_padapatha_provenance(
   totals: collections.Counter[str] = collections.Counter()
   major_acc, major_unacc, per_corpus, sister_acc = _get_recovery_tables(counter)
 
-  def _fmt_counts(k: str, mks: tuple[str, ...]) -> str:
-    cdict = per_corpus.get((k, mks), {})
-    parts = [f"*{c}*-{cdict[c]}" for c in _ALL_RECOVERY_CORPORA if c != corpus_tag and cdict.get(c, 0) > 0]
-    return ", ".join(parts[:6])
+  def _fmt_counts(
+    k: str,
+    mks: tuple[str, ...],
+    *,
+    word: str = "",
+    exclude_corpus: str = corpus_tag,
+    rule_hint: str = "",
+  ) -> str:
+    return _format_recovery_corpus_counts(
+      counter,
+      per_corpus.get((k, mks), {}),
+      word,
+      exclude_corpus=exclude_corpus,
+      rule_hint=rule_hint,
+    )
 
   def _lookup_stem_accents(stem: str) -> tuple[set[tuple[str, ...]], int]:
     """Return ``(attested_mark_tuples, n_syl)`` for a nominal/upasarga stem from corpus + lexicon."""
@@ -1128,41 +1264,96 @@ def recover_padapatha_provenance(
       return {("", "U")}, 2
     if st in _UPASARGA_BARE_SET:
       return {tuple("U" if i == 0 else "" for i in range(ns))}, ns
-    if lexicon is not None:
-      for mks in (lexicon.lookup_stem(st) or {}):
-        if len(mks) == ns and any(mks):
-          out_mks.add(tuple(mks))
-      for mks in (lexicon.lookup_form(st) or {}):
-        if len(mks) == ns and any(mks):
-          out_mks.add(tuple(mks))
-    for suf in ("", "ः", "म्", "ा", "ाः", "ी"):
-      km = provenance.word_to_key_and_marks(st + suf)
-      if not km:
-        continue
-      acc_c = major_acc.get(km[0])
-      if acc_c:
-        for mks, cnt in acc_c.items():
-          if cnt >= 1 and len(mks) == ns and any(mks):
+    st_variants = [st]
+    if st == "चतुष्":
+      st_variants.extend(["चतुर्", "चतुः"])
+    elif st.endswith("ष्") and len(st) >= 4:
+      st_variants.extend([st[:-2] + "ः", st[:-2] + "स्"])
+    for sv in st_variants:
+      if lexicon is not None:
+        for mks in (lexicon.lookup_stem(sv) or {}):
+          if len(mks) == ns and any(mks):
             out_mks.add(tuple(mks))
+        for mks in (lexicon.lookup_form(sv) or {}):
+          if len(mks) == ns and any(mks):
+            out_mks.add(tuple(mks))
+      for suf in ("", "ः", "म्", "ा", "ाः", "ी"):
+        km = provenance.word_to_key_and_marks(sv + suf)
+        if not km:
+          continue
+        acc_c = major_acc.get(km[0])
+        if acc_c:
+          for mks, cnt in acc_c.items():
+            if cnt >= 1 and len(mks) == ns and any(mks):
+              out_mks.add(tuple(mks))
     return out_mks, ns
+
+  _attested_cache: dict[str, bool] = {}
 
   def _is_attested_member(piece: str) -> bool:
     p = piece.replace("-", "")
     if not p:
       return False
+    if p in _attested_cache:
+      return _attested_cache[p]
+    res = False
     if p in ("अ", "अन्", "सु", "स") or p in _UPASARGA_BARE_SET:
+      res = True
+    elif len(p) >= 2:
+      if lexicon is not None and (lexicon.lookup_stem(p) or lexicon.lookup_form(p)):
+        res = True
+      else:
+        for suf in ("", "ः", "म्", "ा", "ी"):
+          km = provenance.word_to_key_and_marks(p + suf)
+          if km and km[0] in major_acc:
+            res = True
+            break
+      if not res and lexicon is not None and len(p) >= 3:
+        m_p = lexicon.analyze_morph(p)
+        if m_p.get("is_subanta") or m_p.get("krt_entries"):
+          res = True
+    _attested_cache[p] = res
+    return res
+
+  def _is_attested_member_or_prefixed(piece: str) -> bool:
+    if _is_attested_member(piece):
       return True
-    if len(p) < 2:
+    p = piece.replace("-", "")
+    if len(p) < 5:
       return False
-    if lexicon is not None and (lexicon.lookup_stem(p) or lexicon.lookup_form(p)):
-      return True
-    for suf in ("", "ः", "म्", "ा", "ी"):
-      km = provenance.word_to_key_and_marks(p + suf)
-      if km and km[0] in major_acc:
+    for up in _UPASARGA_PREFIXES_PLAIN:
+      if p.startswith(up) and len(p) - len(up) >= 3 and _is_attested_member(p[len(up) :]):
         return True
     return False
 
-  def _recover_bullet(ln: str, block_lines: list[str], idx: int, mbody: str) -> str | None:
+  def _split_nan_candidates(b: str) -> list[str]:
+    out_n: list[str] = []
+    if not b.startswith("अ") or len(b) < 4:
+      return out_n
+    if b.startswith("अन") and len(b) >= 4:
+      ch2 = b[2]
+      if ch2 != "्":
+        if ch2 in _MATRA_TO_VOWEL:
+          rest_an = _MATRA_TO_VOWEL[ch2] + b[3:]
+          # Guard against `अनु-X` upasarga compounds when `b[3:]` is itself attested as a standalone member.
+          if ch2 == "ु" and _is_attested_member(b[3:]):
+            rest_an = ""
+        else:
+          rest_an = "अ" + b[2:]
+        if rest_an and len(rest_an) >= 3 and _is_attested_member_or_prefixed(rest_an):
+          out_n.append(f"अन्-{rest_an}")
+    rest_a = b[1:]
+    if len(rest_a) >= 3 and _is_attested_member_or_prefixed(rest_a):
+      out_n.append(f"अ-{rest_a}")
+    return out_n
+
+  def _recover_bullet(
+    ln: str,
+    block_lines: list[str],
+    idx: int,
+    mbody: str,
+    eff_corpus_tag: str = corpus_tag,
+  ) -> str | None:
     m = _FULL_BULLET_RE.match(ln)
     if not m:
       return None
@@ -1188,7 +1379,8 @@ def recover_padapatha_provenance(
     mula_acc = bool(mbody and (US_UDATTA in mbody or US_SVARITA in mbody))
 
     if counter is not None:
-      for v_bare, ortho_note in _ortho_variants_for_recovery(bare):
+      for v_hyph, ortho_note, replace_surface in _surface_ortho_variants_for_recovery(bare_hyph):
+        v_bare = v_hyph.replace("-", "")
         km = provenance.word_to_key_and_marks(v_bare)
         if not km:
           continue
@@ -1205,17 +1397,25 @@ def recover_padapatha_provenance(
             and ua / tot >= 0.60
             and (v_bare in VEDIC_UNLICENSED_FINITE_VERBS or _is_unambiguous_vidyut_tinanta(v_bare))
           ):
-            u_cnt = _fmt_counts(k, tuple("" for _ in range(len(km[1]))))
+            disp_u = v_hyph if replace_surface else bare_hyph
+            u_cnt = _fmt_counts(
+              k,
+              tuple("" for _ in range(len(km[1]))),
+              word=disp_u,
+              exclude_corpus=eff_corpus_tag,
+              rule_hint="तिङन्तम् अनुदात्तम्",
+            )
             tail = f", {u_cnt}" if u_cnt else ""
-            cand = f"{pref}{bare_hyph} (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८{tail}){trail}"
+            cand = f"{pref}{disp_u} (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८{tail}){trail}"
             if _is_valid_recovered_bullet(cand):
               totals["guess_deacc_verb"] += 1
               return cand
           if tot_acc >= 1 and tot > 0 and (ua / tot) < 0.15:
             top_mks, top_n = acc_c.most_common(1)[0]
             if top_n / tot_acc >= 0.90 and len(top_mks) == n_syl:
-              new_tok = _apply_marks_safe(bare_hyph, top_mks)
-              cnt_s = _fmt_counts(k, top_mks)
+              disp_base = v_hyph if replace_surface else bare_hyph
+              new_tok = _apply_marks_safe(disp_base, top_mks)
+              cnt_s = _fmt_counts(k, top_mks, word=new_tok or "", exclude_corpus=eff_corpus_tag) if new_tok else ""
               if new_tok and cnt_s:
                 parts = [p for p in (ortho_note, cnt_s) if p]
                 cand = f"{pref}{new_tok} ({', '.join(parts)}){trail}"
@@ -1223,14 +1423,15 @@ def recover_padapatha_provenance(
                   totals["guess_corpus"] += 1
                   return cand
           # For blind KS guesses absent from major corpora, consult sister KYV MS (accented saṁhitā).
-          if tot == 0 and corpus_tag == "KS":
+          if tot == 0 and eff_corpus_tag == "KS":
             ms_c = sister_acc.get("MS", {}).get(k)
             if ms_c:
               ms_tot = sum(ms_c.values())
               top_mks, top_n = ms_c.most_common(1)[0]
               if ms_tot >= 1 and top_n == ms_tot and len(top_mks) == n_syl:
-                new_tok = _apply_marks_safe(bare_hyph, top_mks)
-                cnt_s = _fmt_counts(k, top_mks)
+                disp_base = v_hyph if replace_surface else bare_hyph
+                new_tok = _apply_marks_safe(disp_base, top_mks)
+                cnt_s = _fmt_counts(k, top_mks, word=new_tok or "", exclude_corpus=eff_corpus_tag) if new_tok else ""
                 if new_tok and cnt_s:
                   parts = [p for p in (ortho_note, cnt_s) if p]
                   cand = f"{pref}{new_tok} ({', '.join(parts)}){trail}"
@@ -1238,11 +1439,17 @@ def recover_padapatha_provenance(
                     totals["guess_sister_ms"] += 1
                     return cand
         else:
-          if len(cur_mks) == len(km[1]):
-            cnt_s = _fmt_counts(k, cur_mks)
-            if cnt_s:
+          eff_cur_mks = cur_mks
+          if len(cur_mks) == len(km[1]) + 1 and "ब्राहमण" in bare and "ब्राह्मण" in v_bare:
+            h_idx = next((si for si, (stxt, svow) in enumerate(s_list) if stxt == "ह" and svow == "a" and cur_mks[si] == ""), -1)
+            if h_idx >= 0:
+              eff_cur_mks = cur_mks[:h_idx] + cur_mks[h_idx + 1 :]
+          if len(eff_cur_mks) == len(km[1]):
+            disp_tok = _apply_marks_safe(v_hyph, eff_cur_mks) if replace_surface else tok
+            cnt_s = _fmt_counts(k, eff_cur_mks, word=disp_tok or "", exclude_corpus=eff_corpus_tag) if disp_tok else ""
+            if disp_tok and cnt_s:
               parts = [p for p in (ortho_note, cnt_s) if p]
-              cand = f"{pref}{tok} ({', '.join(parts)}){trail}"
+              cand = f"{pref}{disp_tok} ({', '.join(parts)}){trail}"
               if _is_valid_recovered_bullet(cand):
                 totals["mula_corpus"] += 1
                 return cand
@@ -1250,7 +1457,7 @@ def recover_padapatha_provenance(
             top_mks, top_n = acc_c.most_common(1)[0]
             if top_mks != cur_mks and top_n / tot_acc >= 0.95 and len(top_mks) == n_syl:
               new_tok = _apply_marks_safe(bare_hyph, top_mks)
-              cnt_s = _fmt_counts(k, top_mks)
+              cnt_s = _fmt_counts(k, top_mks, word=new_tok or "", exclude_corpus=eff_corpus_tag) if new_tok else ""
               if new_tok and cnt_s and mula_acc:
                 cand_arr = f"{pref}{tok} → **{new_tok}** (स्वर-व्यत्ययः, {cnt_s}){trail}"
                 cand_plain = f"{pref}{new_tok} ({cnt_s}){trail}"
@@ -1266,7 +1473,8 @@ def recover_padapatha_provenance(
                     return cand_arr
 
     if lexicon is not None:
-      for v_bare, ortho_note in _ortho_variants_for_recovery(bare):
+      for v_hyph, ortho_note, replace_surface in _surface_ortho_variants_for_recovery(bare_hyph):
+        v_bare = v_hyph.replace("-", "")
         lf = lexicon.lookup_form(v_bare)
         if lf:
           dict_cands = [
@@ -1276,7 +1484,8 @@ def recover_padapatha_provenance(
           ]
           if is_guess and len(dict_cands) == 1:
             mks, ds = dict_cands[0]
-            new_tok = _apply_marks_safe(bare_hyph, mks)
+            disp_base = v_hyph if replace_surface else bare_hyph
+            new_tok = _apply_marks_safe(disp_base, mks)
             if new_tok:
               parts = [p for p in (ortho_note, ds) if p]
               cand = f"{pref}{new_tok} ({', '.join(parts)}){trail}"
@@ -1286,20 +1495,42 @@ def recover_padapatha_provenance(
           elif not is_guess:
             for mks, ds in dict_cands:
               if mks == cur_mks:
-                parts = [p for p in (ortho_note, ds) if p]
-                cand = f"{pref}{tok} ({', '.join(parts)}){trail}"
-                if _is_valid_recovered_bullet(cand):
-                  totals["mula_lex_form"] += 1
-                  return cand
+                disp_tok = _apply_marks_safe(v_hyph, cur_mks) if replace_surface else tok
+                if disp_tok:
+                  parts = [p for p in (ortho_note, ds) if p]
+                  cand = f"{pref}{disp_tok} ({', '.join(parts)}){trail}"
+                  if _is_valid_recovered_bullet(cand):
+                    totals["mula_lex_form"] += 1
+                    return cand
 
     if not allow_paninian_derivation:
       return None
 
-    spec = _derive_specific_suffix_accent(bare, bare_hyph, lexicon)
+    # Normalize trailing external-sandhi leaks on already-accented मूल-पाठः before Pāṇinian/compound checks.
+    work_hyph = bare_hyph
+    sandhi_note = ""
+    if not is_guess:
+      if work_hyph.endswith("न्न्") and len(bare) >= 5:
+        work_hyph = work_hyph[:-2]
+        sandhi_note = "ङमो ह्रस्वादचि पा॰ ८.३.३२"
+      elif work_hyph.endswith("म्म्") and len(bare) >= 5:
+        work_hyph = work_hyph[:-2]
+        sandhi_note = "ङमो ह्रस्वादचि पा॰ ८.३.३२"
+      elif work_hyph.endswith("न्त्") and len(bare) >= 6:
+        work_hyph = work_hyph[:-2]
+      elif work_hyph.endswith("स्") and len(bare) >= 4:
+        work_hyph = work_hyph[:-2] + "ः"
+    work_bare = work_hyph.replace("-", "")
+    work_tok = (_apply_marks_safe(work_hyph, cur_mks) or tok) if work_hyph != bare_hyph else tok
+
+    def _with_sandhi_note(rule_txt: str) -> str:
+      return f"{sandhi_note}, {rule_txt}" if sandhi_note else rule_txt
+
+    spec = _derive_specific_suffix_accent(work_bare, work_hyph, lexicon)
     if spec is not None:
       s_mks, s_rule = spec
       if is_guess:
-        disp_base = (bare_hyph[:-2] + "ः") if bare_hyph.endswith(("तव्यस्", "टव्यस्")) else bare_hyph
+        disp_base = (work_hyph[:-2] + "ः") if work_hyph.endswith(("तव्यस्", "टव्यस्")) else work_hyph
         new_tok = _apply_marks_safe(disp_base, s_mks)
         if new_tok:
           cand = f"{pref}{new_tok} ({s_rule}){trail}"
@@ -1308,28 +1539,65 @@ def recover_padapatha_provenance(
             return cand
       else:
         if s_mks == cur_mks:
-          cand = f"{pref}{tok} ({s_rule}){trail}"
+          cand = f"{pref}{work_tok} ({_with_sandhi_note(s_rule)}){trail}"
           if _is_valid_recovered_bullet(cand):
             totals["mula_specific_panini"] += 1
             return cand
         return None
 
+    # Guarded svarita provenance for already-accented मूल-पाठः (titsvarita पा॰ ६.१.१८५ vs kṣaipra पा॰ ८.२.४)
+    if not is_guess and cur_mks.count("S") == 1 and cur_mks.count("U") == 0:
+      s_idx = cur_mks.index("S")
+      s_syl_text, s_vow = s_list[s_idx]
+      if s_idx == 0 and work_bare.startswith(("व्यृ", "व्यु", "त्र्यु", "स्वप", "व्यन्")):
+        cand = f"{pref}{work_tok} ({_with_sandhi_note('उदात्तस्वरितयोर्यणः स्वरितोऽनुदात्तस्य पा॰ ८.२.४')}){trail}"
+        if _is_valid_recovered_bullet(cand):
+          totals["mula_svarita_824"] += 1
+          return cand
+      elif s_idx >= 1 and len(s_syl_text) >= 2 and s_syl_text.endswith("य") and "्य" in work_bare and not work_bare.endswith("्यक्"):
+        # Check feminine -ई᳓ + vowel kṣaipra (e.g. गायत्र्यौ᳙, कुमार्याः᳙, मण्डूक्यौ᳙) vs titsvarita -य᳙-
+        pre_y = re.sub(r"्य.*$", "", work_bare)
+        fem_ii = pre_y + "ी"
+        is_fem_ii_ksaipra = bool(
+          s_idx == n_syl - 1
+          and (
+            work_bare.endswith("्यौ")
+            or (work_bare.endswith(("्याः", "्याम्", "्यै")) and fem_ii in _II_FEM_KSAIPRA_STEMS)
+          )
+        )
+        if is_fem_ii_ksaipra:
+          cand = f"{pref}{work_tok} ({_with_sandhi_note('उदात्तस्वरितयोर्यणः स्वरितोऽनुदात्तस्य पा॰ ८.२.४')}){trail}"
+          if _is_valid_recovered_bullet(cand):
+            totals["mula_svarita_824"] += 1
+            return cand
+        elif s_vow in ("a", "A") and (
+          s_idx == n_syl - 1
+          or (
+            s_idx == n_syl - 2
+            and work_bare.endswith(("्याय", "्याणि", "्यानि", "्येन", "्यस्य", "्याभिः", "्यायाम्", "्यायाः", "्याभ्यः", "्यानाम्", "्येषु", "्येभ्यः"))
+          )
+        ):
+          cand = f"{pref}{work_tok} ({_with_sandhi_note('तितः स्वरितम् पा॰ ६.१.१८५')}){trail}"
+          if _is_valid_recovered_bullet(cand):
+            totals["mula_svarita_61185"] += 1
+            return cand
+
     # मतुप् (पा॰ ३.१.४ stem-preserving; पा॰ ६.१.१७६ shift only on short इ/उ/ऋ antodātta stems taking -मत्-)
     for m_end in _MATUP_ENDINGS:
-      if bare.endswith(m_end) and len(bare) - len(m_end) >= 2:
-        st_m = bare[: -len(m_end)]
+      if work_bare.endswith(m_end) and len(work_bare) - len(m_end) >= 2:
+        st_m = work_bare[: -len(m_end)]
         st_mks_set, n_st = _lookup_stem_accents(st_m)
         if st_mks_set and n_st < n_syl:
           st_syls, _ = validator.syllables_with_marks(st_m)
           is_ik_short = bool(st_syls and st_syls[-1][1] in ("i", "u", "f")) and m_end.startswith("म")
           if not is_guess:
             if cur_mks[:n_st] in st_mks_set and all(m == "" for m in cur_mks[n_st:]):
-              cand = f"{pref}{tok} (मतुप्, अनुदात्तौ सुप्पितौ पा॰ ३.१.४){trail}"
+              cand = f"{pref}{work_tok} ({_with_sandhi_note('मतुप्, अनुदात्तौ सुप्पितौ पा॰ ३.१.४')}){trail}"
               if _is_valid_recovered_bullet(cand):
                 totals["mula_matup"] += 1
                 return cand
             if is_ik_short and any(sm[-1] == "U" for sm in st_mks_set) and cur_mks[n_st] == "U" and sum(1 for x in cur_mks if x) == 1:
-              cand = f"{pref}{tok} (ह्रस्वनुड्भ्यां मतुप् पा॰ ६.१.१७६){trail}"
+              cand = f"{pref}{work_tok} ({_with_sandhi_note('ह्रस्वनुड्भ्यां मतुप् पा॰ ६.१.१७६')}){trail}"
               if _is_valid_recovered_bullet(cand):
                 totals["mula_matup"] += 1
                 return cand
@@ -1337,7 +1605,7 @@ def recover_padapatha_provenance(
             only_sm = next(iter(st_mks_set))
             if is_ik_short and only_sm[-1] == "U":
               tgt_mks = tuple("U" if i == n_st else "" for i in range(n_syl))
-              new_tok = _apply_marks_safe(bare_hyph, tgt_mks)
+              new_tok = _apply_marks_safe(work_hyph, tgt_mks)
               if new_tok:
                 cand = f"{pref}{new_tok} (ह्रस्वनुड्भ्यां मतुप् पा॰ ६.१.१७६){trail}"
                 if _is_valid_recovered_bullet(cand):
@@ -1345,7 +1613,7 @@ def recover_padapatha_provenance(
                   return cand
             elif st_syls and st_syls[-1][1] == "a" and m_end.startswith("व"):
               tgt_mks = only_sm + tuple("" for _ in range(n_syl - n_st))
-              new_tok = _apply_marks_safe(bare_hyph, tgt_mks)
+              new_tok = _apply_marks_safe(work_hyph, tgt_mks)
               if new_tok:
                 cand = f"{pref}{new_tok} (मतुप्, अनुदात्तौ सुप्पितौ पा॰ ३.१.४){trail}"
                 if _is_valid_recovered_bullet(cand):
@@ -1356,11 +1624,11 @@ def recover_padapatha_provenance(
     # तरप् / तमप् (पा॰ ३.१.४ stem-preserving for attested stems on already-accented मूल-पाठः)
     if not is_guess:
       for t_end, t_name in _TARAP_TAMAP_ENDINGS:
-        if bare.endswith(t_end) and len(bare) - len(t_end) >= 2:
-          st_t = bare[: -len(t_end)]
+        if work_bare.endswith(t_end) and len(work_bare) - len(t_end) >= 2:
+          st_t = work_bare[: -len(t_end)]
           st_mks_set, n_st = _lookup_stem_accents(st_t)
           if st_mks_set and n_st < n_syl and cur_mks[:n_st] in st_mks_set and all(m == "" for m in cur_mks[n_st:]):
-            cand = f"{pref}{tok} ({t_name}, अनुदात्तौ सुप्पितौ पा॰ ३.१.४){trail}"
+            cand = f"{pref}{work_tok} ({_with_sandhi_note(f'{t_name}, अनुदात्तौ सुप्पितौ पा॰ ३.१.४')}){trail}"
             if _is_valid_recovered_bullet(cand):
               totals["mula_tarap_tamap"] += 1
               return cand
@@ -1369,7 +1637,7 @@ def recover_padapatha_provenance(
     if is_guess and counter is not None and hasattr(counter, "count_with_stem") and len(bare) >= 4 and n_syl >= 2:
       morph_g = lexicon.analyze_morph(bare) if lexicon is not None else {"is_tinanta": False, "is_subanta": True}
       if not (morph_g["is_tinanta"] and not morph_g["is_subanta"]):
-        search_c = tuple(c for c in _ALL_RECOVERY_CORPORA if c != corpus_tag)
+        search_c = tuple(c for c in _ALL_RECOVERY_CORPORA if c != eff_corpus_tag)
         cand_scores: dict[tuple[str, ...], tuple[int, int, list[str]]] = {}
         for pos in range(n_syl):
           for mk in ("U", "S") if pos >= n_syl - 2 else ("U",):
@@ -1400,21 +1668,21 @@ def recover_padapatha_provenance(
 
     if lexicon is None:
       return None
-    morph = lexicon.analyze_morph(bare)
+    morph = lexicon.analyze_morph(work_bare)
     if morph["is_tinanta"] and not morph["is_subanta"]:
       return None
 
-    cand_forms = [bare_hyph]
-    if "-" not in bare_hyph and len(bare) >= 5:
-      h_word = hyphenator.hyphenate_word(bare)
-      if h_word and "-" in h_word and " " not in h_word and h_word.replace("-", "") == bare:
+    cand_forms = [work_hyph]
+    if "-" not in work_hyph and len(work_bare) >= 5:
+      h_word = hyphenator.hyphenate_word(work_bare)
+      if h_word and "-" in h_word and " " not in h_word and h_word.replace("-", "") == work_bare:
         parts_h = h_word.split("-")
         if len(parts_h) >= 2 and all(len(p) >= 2 or p == "अ" for p in parts_h) and _is_attested_member(parts_h[0]) and _is_attested_member(parts_h[-1]):
           cand_forms.append(h_word)
-      if not is_guess and cur_mks[0] == "U" and bare.startswith("अ") and len(bare) >= 4:
-        rest_a = bare[1:]
-        if _is_attested_member(rest_a) and f"अ-{rest_a}" not in cand_forms:
-          cand_forms.append(f"अ-{rest_a}")
+    if not is_guess and "-" not in work_hyph and cur_mks[0] == "U" and work_bare.startswith("अ") and len(work_bare) >= 4:
+      for nan_cf in _split_nan_candidates(work_bare):
+        if nan_cf not in cand_forms and len(validator.syllables_with_marks(nan_cf)[0]) == n_syl:
+          cand_forms.append(nan_cf)
 
     for cf in cand_forms:
       derivs = shatapatha_solver._derive_paninian_krdanta_and_compound_accents(cf, lexicon)
@@ -1426,12 +1694,12 @@ def recover_padapatha_provenance(
           for mks, rule in derivs
           if len(mks) == n_syl
           and any(u in rule for u in _UNAMBIGUOUS_GUESS_RULES)
-          and not ("६.१.१७३" in rule and morph["is_tinanta"] and bare.endswith("ते"))
+          and not ("६.१.१७३" in rule and morph["is_tinanta"] and work_bare.endswith("ते"))
         ]
         if len({mks for mks, _ in unamb}) == 1:
           mks, rule = unamb[0]
           if "नञ्तत्पुरुषे" in rule:
-            is_kta = any("kta" in k["krt"] for k in morph["krt_entries"]) or bare.endswith(("तः", "तम्", "ता", "ताः", "तान्", "तेन", "ताय", "तस्य", "ते", "नः", "नम्", "ना", "ष्टः", "ष्टम्"))
+            is_kta = any("kta" in k["krt"] for k in morph["krt_entries"]) or work_bare.endswith(("तः", "तम्", "ता", "ताः", "तान्", "तेन", "ताय", "तस्य", "ते", "नः", "नम्", "ना", "ष्टः", "ष्टम्"))
             if not is_kta:
               continue
           new_tok = _apply_marks_safe(cf, mks)
@@ -1443,8 +1711,8 @@ def recover_padapatha_provenance(
       else:
         for mks, rule in derivs:
           if mks == cur_mks:
-            disp_tok = tok if "-" in tok else (_apply_marks_safe(cf, cur_mks) or tok)
-            cand = f"{pref}{disp_tok} ({rule}){trail}"
+            disp_tok = work_tok if "-" in work_tok else (_apply_marks_safe(cf, cur_mks) or work_tok)
+            cand = f"{pref}{disp_tok} ({_with_sandhi_note(rule)}){trail}"
             if _is_valid_recovered_bullet(cand):
               totals["mula_panini"] += 1
               return cand
@@ -1455,9 +1723,12 @@ def recover_padapatha_provenance(
         if "-" not in cf:
           continue
         parts_c = [p for p in cf.split("-") if p]
-        if len(parts_c) < 2 or not (_is_attested_member(parts_c[0]) and _is_attested_member(parts_c[-1])):
+        if len(parts_c) < 2:
           continue
-        if parts_c[0] in ("असम्", "असं"):
+        last_ok = _is_attested_member_or_prefixed(parts_c[-1]) if parts_c[0] in ("अ", "अन्") else _is_attested_member(parts_c[-1])
+        if not (_is_attested_member(parts_c[0]) and last_ok):
+          continue
+        if parts_c[0] in ("असम्", "असं") or (parts_c[0] == "आ" and parts_c[1].startswith("अ")):
           continue
         p0_mks_set, n_p0 = _lookup_stem_accents(parts_c[0])
         if p0_mks_set and n_p0 < n_syl and cur_mks[:n_p0] in p0_mks_set and all(m == "" for m in cur_mks[n_p0:]):
@@ -1470,8 +1741,8 @@ def recover_padapatha_provenance(
             rule_c = "तादौ च निति कृत्यतौ पा॰ ६.२.५०"
           else:
             rule_c = "बहुव्रीहौ/तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.१–२"
-          disp_tok = tok if "-" in tok else (_apply_marks_safe(cf, cur_mks) or tok)
-          cand = f"{pref}{disp_tok} ({rule_c}){trail}"
+          disp_tok = work_tok if "-" in work_tok else (_apply_marks_safe(cf, cur_mks) or work_tok)
+          cand = f"{pref}{disp_tok} ({_with_sandhi_note(rule_c)}){trail}"
           if _is_valid_recovered_bullet(cand):
             totals["mula_compound_p0"] += 1
             return cand
@@ -1489,14 +1760,14 @@ def recover_padapatha_provenance(
             m_pl = lexicon.analyze_morph(p_last)
             rule_u = "गतिकारकोपपदात् कृत् पा॰ ६.२.१३९" if m_pl.get("krt_entries") else ("समासस्य पा॰ ६.१.२२३" if is_antodatta else "")
             if rule_u:
-              disp_tok = tok if "-" in tok else (_apply_marks_safe(cf, cur_mks) or tok)
-              cand = f"{pref}{disp_tok} ({rule_u}){trail}"
+              disp_tok = work_tok if "-" in work_tok else (_apply_marks_safe(cf, cur_mks) or work_tok)
+              cand = f"{pref}{disp_tok} ({_with_sandhi_note(rule_u)}){trail}"
               if _is_valid_recovered_bullet(cand):
                 totals["mula_compound_uttarapada"] += 1
                 return cand
-          elif is_antodatta:
-            disp_tok = tok if "-" in tok else (_apply_marks_safe(cf, cur_mks) or tok)
-            cand = f"{pref}{disp_tok} (समासस्य पा॰ ६.१.२२३){trail}"
+          elif is_antodatta and not (parts_c[0] in _UPASARGA_BARE_SET and (p_last.endswith("ते") or lexicon.analyze_morph(p_last).get("is_tinanta"))):
+            disp_tok = work_tok if "-" in work_tok else (_apply_marks_safe(cf, cur_mks) or work_tok)
+            cand = f"{pref}{disp_tok} ({_with_sandhi_note('समासस्य पा॰ ६.१.२२३')}){trail}"
             if _is_valid_recovered_bullet(cand):
               totals["mula_compound_61223"] += 1
               return cand
@@ -1515,6 +1786,7 @@ def recover_padapatha_provenance(
       body = pm.body_raw
       if "मूल-पाठः" not in body and "अनाम्नातम्" not in body:
         continue
+      eff_corpus_tag = _resolve_block_corpus_tag(pm.title, corpus_tag)
       mbody = ""
       for _, me, mb in reversed(mulas):
         if me <= pm.start and pm.start - me < 2500:
@@ -1526,7 +1798,7 @@ def recover_padapatha_provenance(
       for idx, ln in enumerate(lines):
         if "मूल-पाठः" not in ln and "अनाम्नातम्" not in ln:
           continue
-        repl = _recover_bullet(ln, new_lines, idx, mbody)
+        repl = _recover_bullet(ln, new_lines, idx, mbody, eff_corpus_tag)
         if repl and repl != ln:
           new_lines[idx] = repl
           blk_changed = True
@@ -1546,6 +1818,7 @@ def recover_padapatha_provenance(
 
   out = reconciler.transform_outside_includes(markdown_text, _process_seg) if skip_js_includes else _process_seg(markdown_text)
   return out, dict(totals)
+
 
 
 def find_mula_accent_on_word(bare: str, mula_body: str) -> str | None:
@@ -1581,6 +1854,7 @@ _BROKEN_SPLIT_SUFFIXES: frozenset[str] = frozenset({
   "सं-मिता", "सम्-मिताम्", "सं-मितः", "सं-मितम्", "सम्-मिता", "सम्-मितम्",
   "अ-रत्निः", "अरत्निः", "म्रदम्", "नष्टान्", "ओक्तिम्", "अवद्भ्यः", "रुद्धयै",
   "सूदनः", "शीर्णा", "वाजा", "जग्धेन", "मिध्यमानः", "ष्टा", "ष्ठा", "ष्ट्यो", "ष्टै", "स्थाम्",
+  "श्रित्य", "व्रतः", "दश-कपालम्",
 })
 _BROKEN_SPLIT_PURVAPADAS: frozenset[str] = frozenset({
   "पृथु", "उक्था", "हव्या", "सौमा", "ऐन्द्र", "आग्नि", "वैष्णव", "वसन्ता", "स्थूणा",
@@ -1628,6 +1902,26 @@ def _internal_sandhi_candidates(bp: str, bt: str) -> list[str]:
       cands.append(bp + "े" + bt[1:])
   elif bp.endswith("ा") and bt.startswith(("अ", "आ")):
     cands.append(bp + bt[1:])
+  # Yaṇ sandhi (`ि/ी + vowel -> य्`, `ु/ू + vowel -> व्`, e.g. `एकविंशति + अरत्निः -> एकविंशत्यरत्निः`)
+  elif bp.endswith(("ि", "ी")):
+    if bt.startswith("अ"):
+      cands.append(bp[:-1] + "्य" + bt[1:])
+    elif bt.startswith("आ"):
+      cands.append(bp[:-1] + "्या" + bt[1:])
+    elif bt.startswith("उ"):
+      cands.append(bp[:-1] + "्यु" + bt[1:])
+    elif bt.startswith("ऊ"):
+      cands.append(bp[:-1] + "्यू" + bt[1:])
+  elif bp.endswith(("ु", "ू")):
+    if bt.startswith("अ"):
+      cands.append(bp[:-1] + "्व" + bt[1:])
+    elif bt.startswith("आ"):
+      cands.append(bp[:-1] + "्वा" + bt[1:])
+  # Visarga internal sandhi (`ः -> र् / ो / स्`, e.g. `चतुर्व्रतः`, `त्रयोदशकपालम्`, `नमस्कृतम्`)
+  elif bp.endswith("ः"):
+    cands.append(bp[:-1] + "र्" + bt)
+    cands.append(bp[:-1] + "ो" + bt)
+    cands.append(bp[:-1] + "स्" + bt)
   if bp.endswith("त्") and bt.startswith("अ"):
     cands.append(bp[:-2] + "त" + bt[1:])
   # Also allow final sandhi anusvāra/visarga-lopa on the second member (`सम्मिताम्` matching `पक्षसंमितां`).
@@ -1661,28 +1955,49 @@ def repair_broken_splits_and_dropped_accents(
   totals: collections.Counter[str] = collections.Counter()
   major_acc, major_unacc, per_corpus, _ = _get_recovery_tables(counter)
 
-  def _fmt_counts_word(word: str) -> str:
+  def _fmt_counts_word(
+    word: str,
+    *,
+    exclude_corpus: str = corpus_tag,
+    rule_hint: str = "",
+  ) -> str:
     if counter is None:
       return ""
     km = provenance.word_to_key_and_marks(word)
-    if not km:
-      return ""
-    cdict = per_corpus.get(km, {})
-    parts = [f"*{c}*-{cdict[c]}" for c in _ALL_RECOVERY_CORPORA if c != corpus_tag and cdict.get(c, 0) > 0]
-    return ", ".join(parts[:6])
+    cdict = per_corpus.get(km, {}) if km else {}
+    return _format_recovery_corpus_counts(
+      counter,
+      cdict,
+      word,
+      exclude_corpus=exclude_corpus,
+      rule_hint=rule_hint,
+    )
 
-  def _mk_bullet(pref: str, tok: str, extra_rule: str, trail: str, *, prov_fallback: str = "") -> str:
-    cnt_s = _fmt_counts_word(tok)
+  def _mk_bullet(
+    pref: str,
+    tok: str,
+    extra_rule: str,
+    trail: str,
+    *,
+    prov_fallback: str = "",
+    exclude_corpus: str = corpus_tag,
+  ) -> str:
+    cnt_s = _fmt_counts_word(tok, exclude_corpus=exclude_corpus, rule_hint=extra_rule)
     parts = [p for p in (extra_rule, cnt_s or prov_fallback) if p]
     return f"{pref}{tok} ({', '.join(parts)}){trail}"
 
   def _clean_tail(prov: str) -> str:
     return _MULA_RUBBER_RE.sub("", prov).strip(" ,")
 
-  def _process_lines(lines: list[str], mula_body: str) -> list[str]:
+  def _process_lines(lines: list[str], mula_body: str, eff_corpus_tag: str = corpus_tag) -> list[str]:
     mula_plain = _strip_us(mula_body)
-    mula_words = [w for w in re.split(r"[\s।॥,;|\\]+", mula_plain) if w]
+    mula_plain_norm = mula_plain.replace("ँ", "ं")
+    mula_joined_norm = re.sub(r"-\s*\n\s*-", "", mula_plain_norm)
+    mula_words = [w.replace("ँ", "ं") for w in re.split(r"[\s।॥,;|\\]+", mula_plain) if w]
     mula_acc = bool(mula_body and (US_UDATTA in mula_body or US_SVARITA in mula_body))
+
+    def _mk(pref: str, tok: str, extra_rule: str, trail: str, *, prov_fallback: str = "") -> str:
+      return _mk_bullet(pref, tok, extra_rule, trail, prov_fallback=prov_fallback, exclude_corpus=eff_corpus_tag)
 
     # Pass 1: Verified multi-token / single-token OCR & broken-split repairs + mūla-verified compound/suffix rejoins
     out: list[str] = []
@@ -1699,16 +2014,33 @@ def repair_broken_splits_and_dropped_accents(
       b1 = _strip_us(tok1)
       m2 = _FULL_BULLET_RE.match(lines[i + 1]) if i + 1 < n else None
       m3 = _FULL_BULLET_RE.match(lines[i + 2]) if i + 2 < n else None
+      m4 = _FULL_BULLET_RE.match(lines[i + 3]) if i + 3 < n else None
+
+      # --- 4-token verified rules ---
+      if m2 and m3 and m4 and not ar1 and not m2.group(3) and not m3.group(3) and not m4.group(3):
+        tok2, tok3, tok4 = m2.group(2), m3.group(2), m4.group(2)
+        b3, b4 = _strip_us(tok3), _strip_us(tok4)
+        # KS/MS: सं᳓भृततमे/संभृततमे + अना᳓ + यक्ष् + असे -> सं᳓भृततमेन + आ᳓ + यक्षसे (in संभृततमेना᳓यक्षसे)
+        if b1 in ("संभृततमे", "सम्भृततमे") and tok2 == f"अना{US_UDATTA}" and b3 == "यक्ष्" and b4 == "असे" and "तमेनायक्षसे" in mula_plain_norm:
+          if reconciler.has_us_accents(tok1):
+            out.append(_mk(pref1, f"{tok1}न", "तमप्, अनुदात्तौ सुप्पितौ पा॰ ३.१.४", trail1))
+          else:
+            out.append(f"{pref1}{b1}न → **सं{US_UDATTA}भृततमेन** (स्वर-लोपः, तमप्, अनुदात्तौ सुप्पितौ पा॰ ३.१.४){trail1}")
+          out.append(_mk(m2.group(1), f"आ{US_UDATTA}", "", m2.group(5)))
+          out.append(_mk(m3.group(1), "यक्षसे", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", m3.group(5)))
+          totals["pair_fix_sambhrtamenayaksase"] += 1
+          i += 4
+          continue
 
       # --- 3-token verified rules ---
       if m2 and m3 and not ar1 and not m2.group(3) and not m3.group(3):
         tok2, tok3 = m2.group(2), m3.group(2)
         b2, b3 = _strip_us(tok2), _strip_us(tok3)
         # MS/KS: (अ᳓ / एवा᳓ / ना᳓म / या᳓ / या᳓न) + नुक्/नु᳓क् + शात्यै/शात्याः -> ... + अ᳓नु-ख्यात्यै/अ᳓नु-ख्यात्याः
-        if b2 == "नुक्" and b3 in ("शात्यै", "शात्याः") and ("नुक्शात्य" in mula_plain or "नुक्शात्या" in mula_plain):
+        if b2 == "नुक्" and b3 in ("शात्यै", "शात्याः") and ("नुक्शात्य" in mula_plain_norm or "नुक्शात्या" in mula_plain_norm):
           new_w = f"अ{US_UDATTA}नु-ख्यात्यै" if b3 == "शात्यै" else f"अ{US_UDATTA}नु-ख्यात्याः"
           if tok1 == f"अ{US_UDATTA}":
-            out.append(_mk_bullet(pref1, new_w, "तत्पुरुषे तुल्यार्थ... पा॰ ६.२.२, मैत्रायणीये ख्य→क्श", trail1, prov_fallback="*TS*-16, *TB*-6"))
+            out.append(_mk(pref1, new_w, "तत्पुरुषे तुल्यार्थ... पा॰ ६.२.२, मैत्रायणीये ख्य→क्श", trail1, prov_fallback="*TS*-16, *TB*-6"))
             totals["pair_fix_anukhyatya"] += 1
             i += 3
             continue
@@ -1721,27 +2053,52 @@ def repair_broken_splits_and_dropped_accents(
               first_w = f"या{US_UDATTA}न्"
             else:
               first_w = tok1
-            out.append(_mk_bullet(pref1, first_w, "", trail1, prov_fallback=_clean_tail(prov1)))
-            out.append(_mk_bullet(m2.group(1), new_w, "तत्पुरुषे तुल्यार्थ... पा॰ ६.२.२, मैत्रायणीये ख्य→क्श", m2.group(5), prov_fallback="*TS*-16, *TB*-6"))
+            out.append(_mk(pref1, first_w, "", trail1, prov_fallback=_clean_tail(prov1)))
+            out.append(_mk(m2.group(1), new_w, "तत्पुरुषे तुल्यार्थ... पा॰ ६.२.२, मैत्रायणीये ख्य→क्श", m2.group(5), prov_fallback="*TS*-16, *TB*-6"))
             totals["pair_fix_anukhyatya"] += 1
             i += 3
             continue
         # MS: अ᳓प + रिषिम् + चन् -> अ᳓-परि-सिञ्चन् (in अ᳓परिषिञ्चन्)
-        if tok1 == f"अ{US_UDATTA}प" and b2 == "रिषिम्" and b3 == "चन्" and "अपरिषिञ्चन्" in mula_plain:
-          out.append(_mk_bullet(pref1, f"अ{US_UDATTA}-परि-सिञ्चन्", "नञ्तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.२", trail1))
+        if tok1 == f"अ{US_UDATTA}प" and b2 == "रिषिम्" and b3 == "चन्" and "अपरिषिञ्चन्" in mula_plain_norm:
+          out.append(_mk(pref1, f"अ{US_UDATTA}-परि-सिञ्चन्", "नञ्तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.२", trail1))
           totals["pair_fix_aparishincan"] += 1
           i += 3
           continue
-        # MS: प्र᳓ + युछ् + असि -> प्र᳓ + युच्छसि
-        if tok1 == f"प्र{US_UDATTA}" and b2 == "युछ्" and b3 == "असि" and ("प्रयुछस्य" in mula_plain or "प्रयुछसि" in mula_plain):
+        # MS: अ᳓ब + लीय + सीन् -> अ᳓-बलीयसीम् (in अ᳓बलीयसीँ)
+        if tok1 == f"अ{US_UDATTA}ब" and b2 == "लीय" and b3 == "सीन्" and "अबलीयसीं" in mula_plain_norm:
+          out.append(_mk(pref1, f"अ{US_UDATTA}-बलीयसीम्", "नञ्तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.२", trail1))
+          totals["pair_fix_abaliyasim"] += 1
+          i += 3
+          continue
+        # MS: सोम + गृह + पतयाः -> सो᳓म-गृहपतयः (in सो᳓मगृहपतया इ᳓न्द्रं)
+        if b1 == "सोम" and b2 == "गृह" and b3 == "पतयाः" and "सोमगृहपतया" in mula_plain_norm:
+          out.append(_mk(pref1, f"सो{US_UDATTA}म-गृहपतयः", "बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१, लोपः शाकल्यस्य पा॰ ८.३.१९", trail1))
+          totals["pair_fix_somagrhapatayah"] += 1
+          i += 3
+          continue
+        # MS: प्र᳓ + ब्रव + अमा -> प्र᳓ + ब्रवाम (in प्र᳓ब्रवामा घृत᳓स्य)
+        if tok1 == f"प्र{US_UDATTA}" and b2 == "ब्रव" and b3 == "अमा" and "प्रब्रवामा" in mula_plain_norm:
           out.append(ln)
-          out.append(_mk_bullet(m2.group(1), "युच्छसि", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", m2.group(5)))
+          out.append(_mk(m2.group(1), "ब्रवाम", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", m2.group(5)))
+          totals["pair_fix_bravama"] += 1
+          i += 3
+          continue
+        # MS: उ + दइ + अणी᳓यः -> उत्-अयनी᳓यः (in उदयणी᳓यस्)
+        if b1 == "उ" and b2 == "दइ" and tok3 == f"अणी{US_UDATTA}यः" and ("उदयणीय" in mula_plain_norm or "उदयनीय" in mula_plain_norm):
+          out.append(_mk(pref1, f"उत्-अयनी{US_UDATTA}यः", "अनीयर्, रिति पा॰ ६.१.२१७", trail1))
+          totals["pair_fix_udayaniyah"] += 1
+          i += 3
+          continue
+        # MS: प्र᳓ + युछ् + असि -> प्र᳓ + युच्छसि
+        if tok1 == f"प्र{US_UDATTA}" and b2 == "युछ्" and b3 == "असि" and ("प्रयुछस्य" in mula_plain_norm or "प्रयुछसि" in mula_plain_norm):
+          out.append(ln)
+          out.append(_mk(m2.group(1), "युच्छसि", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", m2.group(5)))
           totals["pair_fix_yucchasi"] += 1
           i += 3
           continue
         # MS: बल + गह् + आ᳓ -> बलग-हा᳓
-        if b1 == "बल" and b2 == "गह्" and tok3 == f"आ{US_UDATTA}" and "बलगहा" in mula_plain:
-          out.append(_mk_bullet(pref1, f"बलग-हा{US_UDATTA}", "समासस्य पा॰ ६.१.२२३", trail1))
+        if b1 == "बल" and b2 == "गह्" and tok3 == f"आ{US_UDATTA}" and "बलगहा" in mula_plain_norm:
+          out.append(_mk(pref1, f"बलग-हा{US_UDATTA}", "समासस्य पा॰ ६.१.२२३", trail1))
           totals["pair_fix_balagaha"] += 1
           i += 3
           continue
@@ -1750,126 +2107,170 @@ def repair_broken_splits_and_dropped_accents(
       if m2 and not ar1 and not m2.group(3):
         pref2, tok2, _, prov2, trail2 = m2.groups()
         b2 = _strip_us(tok2)
-        # KS/MS: पश् + रु᳓म्/रु᳓षु -> पशु᳓म्/पशु᳓षु (GRETIL पश्रुम्/पश्रुषु)
-        if b1 == "पश्" and tok2 in (f"रु{US_UDATTA}म्", f"रु{US_UDATTA}षु") and ("पश्रु" in mula_plain):
-          nw = f"पशु{US_UDATTA}म्" if b2 == "रुम्" else f"पशु{US_UDATTA}षु"
-          out.append(_mk_bullet(pref1, nw, "", trail1))
-          totals["pair_fix_pashu"] += 1
-          i += 2
-          continue
+        # KS/MS: पश् + रु᳓म्/रु᳓षु/रु᳓भ्यः/रु᳓भिः/रु᳓न्/रुः᳓/रु᳓ष् -> पशु᳓म्/पशु᳓षु/पशु᳓भ्यः/... (GRETIL पश्रु-)
+        if b1 == "पश्" and tok2 in (
+          f"रु{US_UDATTA}म्", f"रु{US_UDATTA}षु", f"रु{US_UDATTA}भ्यः", f"रु{US_UDATTA}भिः",
+          f"रु{US_UDATTA}न्", f"रुः{US_UDATTA}", f"रु{US_UDATTA}ष्",
+        ) and ("पश्रु" in mula_plain_norm):
+          nw = f"पशुः{US_UDATTA}" if tok2 == f"रु{US_UDATTA}ष्" else f"पशु{tok2[2:]}"
+          cand_p = _mk(pref1, nw, "", trail1)
+          if "()" not in cand_p and _is_valid_recovered_bullet(cand_p):
+            out.append(cand_p)
+            totals["pair_fix_pashu"] += 1
+            i += 2
+            continue
         # KS: अंश् + रुः᳓ -> अंशुः᳓ (GRETIL अंश्रु/अँश्रु)
-        if b1 == "अंश्" and tok2 == f"रुः{US_UDATTA}" and ("अंश्रु" in mula_plain or "अँश्रु" in mula_plain):
-          out.append(_mk_bullet(pref1, f"अंशुः{US_UDATTA}", "", trail1))
+        if b1 == "अंश्" and tok2 == f"रुः{US_UDATTA}" and ("अंश्रु" in mula_plain_norm):
+          out.append(_mk(pref1, f"अंशुः{US_UDATTA}", "", trail1))
           totals["pair_fix_amshuh"] += 1
           i += 2
           continue
+        # KS: अ᳓न्ता + दे᳓वान्तम् -> अ᳓न्तात् + एव᳓ + अ᳓न्तम् (in ऽन्तादेवान्तमालभते)
+        if tok1 == f"अ{US_UDATTA}न्ता" and tok2 == f"दे{US_UDATTA}वान्तम्" and "न्तादेवान्त" in mula_plain_norm:
+          out.append(_mk(pref1, f"अ{US_UDATTA}न्तात्", "", trail1))
+          out.append(_mk(pref2, f"एव{US_UDATTA}", "", trail2))
+          out.append(_mk(pref2, f"अ{US_UDATTA}न्तम्", "", trail2))
+          totals["pair_fix_antadevantam"] += 1
+          i += 2
+          continue
+        # MS: कवष् + यः᳓ -> कवष्यः᳙ (in कवष्यो᳙ न᳓)
+        if b1 == "कवष्" and tok2 == f"यः{US_UDATTA}" and "कवष्यो" in mula_plain_norm:
+          out.append(_mk(pref1, f"कवष्यः{US_SVARITA}", "", trail1, prov_fallback="तितः स्वरितम् पा॰ ६.१.१८५"))
+          totals["pair_fix_kavasyah"] += 1
+          i += 2
+          continue
+        # MS/VS: अ᳓व + कान् -> अ᳓वकान् (in अ᳓वकान्)
+        if tok1 == f"अ{US_UDATTA}व" and b2 == "कान्" and "अवकान्" in mula_plain_norm:
+          out.append(_mk(pref1, f"अ{US_UDATTA}वकान्", "", trail1, prov_fallback="*MW* ŚBr., *Lanman*"))
+          totals["pair_fix_avakan"] += 1
+          i += 2
+          continue
+        # MS/VS: बः + स्वै᳙ -> बर्स्वैः᳙ (in बर्स्वै᳙ / बर्स्वैः)
+        if b1 == "बः" and tok2 == f"स्वै{US_SVARITA}" and "बर्स्वै" in mula_plain_norm:
+          out.append(_mk(pref1, f"बर्स्वैः{US_SVARITA}", "", trail1, prov_fallback="*MW*, दयानन्द-पदपाठः बर्स्वैः᳙"))
+          totals["pair_fix_barsvaih"] += 1
+          i += 2
+          continue
+        # KS/MS: प्र᳓ + मेतोः -> प्र᳓-मेतोः (in ईश्वराः᳓ प्र᳓मेतोस्, तोसुन् पा॰ ६.२.५०)
+        if tok1 == f"प्र{US_UDATTA}" and b2 == "मेतोः" and not reconciler.has_us_accents(tok2) and "प्रमेतो" in mula_plain_norm:
+          out.append(_mk(pref1, f"प्र{US_UDATTA}-मेतोः", "तादौ च निति कृत्यतौ पा॰ ६.२.५०", trail1))
+          totals["pair_fix_prametoh"] += 1
+          i += 2
+          continue
+        # MS: न᳓मः + कृतम् -> न᳓मस्-कृतम् (in न᳓मस्कृतं)
+        if tok1 == f"न{US_UDATTA}मः" and b2 == "कृतम्" and not reconciler.has_us_accents(tok2) and "नमस्कृत" in mula_plain_norm:
+          out.append(_mk(pref1, f"न{US_UDATTA}मस्-कृतम्", "गतिरनन्तरः पा॰ ६.२.४९", trail1))
+          totals["pair_fix_namaskrtam"] += 1
+          i += 2
+          continue
         # KS: र᳓ङ्गि + रसाम् -> अ᳓ङ्गिरसाम्
-        if b1 == "रङ्गि" and b2 == "रसाम्" and "रङ्गिरसा" in mula_plain:
-          out.append(_mk_bullet(pref1, f"अ{US_UDATTA}ङ्गिरसाम्", "", trail1))
+        if b1 == "रङ्गि" and b2 == "रसाम्" and "रङ्गिरसा" in mula_plain_norm:
+          out.append(_mk(pref1, f"अ{US_UDATTA}ङ्गिरसाम्", "", trail1))
           totals["pair_fix_angirasam"] += 1
           i += 2
           continue
         # KS: त्र᳓ + स्मात् -> त᳓स्मात् (GRETIL त्रस्मात्)
-        if tok1 == f"त्र{US_UDATTA}" and b2 == "स्मात्" and "त्रस्मा" in mula_plain:
-          out.append(_mk_bullet(pref1, f"त{US_UDATTA}स्मात्", "", trail1))
+        if tok1 == f"त्र{US_UDATTA}" and b2 == "स्मात्" and "त्रस्मा" in mula_plain_norm:
+          out.append(_mk(pref1, f"त{US_UDATTA}स्मात्", "", trail1))
           totals["pair_fix_tasmat"] += 1
           i += 2
           continue
         # KS: नि᳓धू + वे᳓त् -> नि᳓ + धूवेत्
-        if tok1 == f"नि{US_UDATTA}धू" and tok2 == f"वे{US_UDATTA}त्" and ("धूवेत" in mula_plain or "धूवेद" in mula_plain):
-          out.append(_mk_bullet(pref1, f"नि{US_UDATTA}", "", trail1))
-          out.append(_mk_bullet(pref2, "धूवेत्", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail2))
+        if tok1 == f"नि{US_UDATTA}धू" and tok2 == f"वे{US_UDATTA}त्" and ("धूवेत" in mula_plain_norm or "धूवेद" in mula_plain_norm):
+          out.append(_mk(pref1, f"नि{US_UDATTA}", "", trail1))
+          out.append(_mk(pref2, "धूवेत्", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail2))
           totals["pair_fix_dhuvet"] += 1
           i += 2
           continue
         # KS: शमी + ध्वम् -> शमीध्वम्
-        if b1 == "शमी" and b2 == "ध्वम्" and ("शमीध्व" in mula_plain):
-          out.append(_mk_bullet(pref1, "शमीध्वम्", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail1))
+        if b1 == "शमी" and b2 == "ध्वम्" and ("शमीध्व" in mula_plain_norm):
+          out.append(_mk(pref1, "शमीध्वम्", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail1))
           totals["pair_fix_shamidhvam"] += 1
           i += 2
           continue
         # KS/MS: ईडे/जि᳓न्वे + थाम् -> ईडेथाम्/जिन्वेथाम्
-        if b1 in ("ईडे", "जिन्वे") and b2 == "थाम्" and (f"{b1}था" in mula_plain):
-          out.append(_mk_bullet(pref1, f"{b1}थाम्", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail1))
+        if b1 in ("ईडे", "जिन्वे") and b2 == "थाम्" and (f"{b1}था" in mula_plain_norm):
+          out.append(_mk(pref1, f"{b1}थाम्", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail1))
           totals["pair_fix_verb_tham"] += 1
           i += 2
           continue
         # MS: इछन् + ति -> इच्छन्ति
-        if b1 == "इछन्" and b2 == "ति" and ("इछन्ति" in mula_plain or "इच्छन्ति" in mula_plain):
-          out.append(_mk_bullet(pref1, "इच्छन्ति", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail1))
+        if b1 == "इछन्" and b2 == "ति" and ("इछन्ति" in mula_plain_norm or "इच्छन्ति" in mula_plain_norm):
+          out.append(_mk(pref1, "इच्छन्ति", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail1))
           totals["pair_fix_icchanti"] += 1
           i += 2
           continue
         # MS: धव् + इ᳓षाम्/इष्य᳙म् -> हवि᳓षाम्/हविष्य᳙म्
-        if b1 == "धव्" and tok2 in (f"इ{US_UDATTA}षाम्", f"इष्य{US_SVARITA}म्") and ("धविष" in mula_plain or "धविष्य" in mula_plain):
+        if b1 == "धव्" and tok2 in (f"इ{US_UDATTA}षाम्", f"इष्य{US_SVARITA}म्") and ("धविष" in mula_plain_norm or "धविष्य" in mula_plain_norm):
           nw = f"हवि{US_UDATTA}षाम्" if b2 == "इषाम्" else f"हविष्य{US_SVARITA}म्"
-          out.append(_mk_bullet(pref1, nw, "", trail1))
+          out.append(_mk(pref1, nw, "", trail1))
           totals["pair_fix_havis"] += 1
           i += 2
           continue
         # MS: दित् + इवः᳓ -> दिदिवः᳓ (in दिदिवः᳓ पाहि)
-        if b1 == "दित्" and tok2 == f"इवः{US_UDATTA}" and "दिदिवः" in mula_plain:
-          out.append(_mk_bullet(pref1, f"दिदिवः{US_UDATTA}", "", trail1, prov_fallback="*RV*-3"))
+        if b1 == "दित्" and tok2 == f"इवः{US_UDATTA}" and "दिदिवः" in mula_plain_norm:
+          out.append(_mk(pref1, f"दिदिवः{US_UDATTA}", "", trail1, prov_fallback="*RV*-3"))
           totals["pair_fix_didivah"] += 1
           i += 2
           continue
         # MS: दध् + राः -> दध्रे (in दध्रा आ᳓पो, लोपः शाकल्यस्य पा॰ ८.३.१९)
-        if b1 == "दध्" and b2 == "राः" and "दध्रा" in mula_plain:
-          out.append(_mk_bullet(pref1, "दध्रे", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, लोपः शाकल्यस्य पा॰ ८.३.१९", trail1))
+        if b1 == "दध्" and b2 == "राः" and "दध्रा" in mula_plain_norm:
+          out.append(_mk(pref1, "दध्रे", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, लोपः शाकल्यस्य पा॰ ८.३.१९", trail1))
           totals["pair_fix_dadhre"] += 1
           i += 2
           continue
         # MS: स्तिक् + नोति -> स्तिघ्नोति (in प्र᳓स्तिङ्नोति)
-        if b1 == "स्तिक्" and b2 == "नोति" and "स्तिङ्नोति" in mula_plain:
-          out.append(_mk_bullet(pref1, "स्तिघ्नोति", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail1))
+        if b1 == "स्तिक्" and b2 == "नोति" and "स्तिङ्नोति" in mula_plain_norm:
+          out.append(_mk(pref1, "स्तिघ्नोति", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail1))
           totals["pair_fix_stighnoti"] += 1
           i += 2
           continue
         # MS: अ᳓त्य + नैत् -> अ᳓ति + अनैत् (in ना᳓त्यनैत्)
-        if tok1 == f"अ{US_UDATTA}त्य" and b2 == "नैत्" and "त्यनैत्" in mula_plain:
-          out.append(_mk_bullet(pref1, f"अ{US_UDATTA}ति", "", trail1))
-          out.append(_mk_bullet(pref2, "अनैत्", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail2))
+        if tok1 == f"अ{US_UDATTA}त्य" and b2 == "नैत्" and "त्यनैत्" in mula_plain_norm:
+          out.append(_mk(pref1, f"अ{US_UDATTA}ति", "", trail1))
+          out.append(_mk(pref2, "अनैत्", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail2))
           totals["pair_fix_atyanait"] += 1
           i += 2
           continue
         # MS: आ᳓ + सीन् -> आ᳓सीत् (in आ᳓सीञ् श्ये᳓तो)
-        if tok1 == f"आ{US_UDATTA}" and b2 == "सीन्" and ("आसीञ्" in mula_plain or "आसीन्" in mula_plain):
-          out.append(_mk_bullet(pref1, f"आ{US_UDATTA}सीत्", "", trail1))
+        if tok1 == f"आ{US_UDATTA}" and b2 == "सीन्" and ("आसीञ्" in mula_plain_norm or "आसीन्" in mula_plain_norm):
+          out.append(_mk(pref1, f"आ{US_UDATTA}सीत्", "", trail1))
           totals["pair_fix_asit"] += 1
           i += 2
           continue
-        # MS/KS: भुवनः + पते -> भुवन-पते (अपादादौ आमन्त्रितम् पा॰ ८.१.१९)
-        if b1 == "भुवनः" and not reconciler.has_us_accents(tok1) and b2 == "पते" and "भुवनपते" in mula_plain:
-          out.append(_mk_bullet(pref1, "भुवन-पते", "अपादादौ आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९", trail1))
+        # MS/KS: भुवनः + पते -> भुवनस्-पते / भुवन-पते (अपादादौ आमन्त्रितम् पा॰ ८.१.१९)
+        if b1 == "भुवनः" and not reconciler.has_us_accents(tok1) and b2 == "पते" and ("भुवनपते" in mula_plain_norm or "भुवनस्पते" in mula_plain_norm):
+          nw_bp = "भुवनस्-पते" if "भुवनस्पते" in mula_plain_norm else "भुवन-पते"
+          out.append(_mk(pref1, nw_bp, "अपादादौ आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९", trail1))
           totals["pair_fix_bhuvanapate"] += 1
           i += 2
           continue
         # MS: क् + प्त्यै -> कॢ᳓प्त्यै; KS: क्लृ᳓प् + तिः -> कॢ᳓प्तिः
-        if b1 == "क्" and b2 == "प्त्यै" and "प्त्यै" in mula_plain:
-          out.append(_mk_bullet(pref1, f"कॢ{US_UDATTA}प्त्यै", "", trail1))
+        if b1 == "क्" and b2 == "प्त्यै" and "प्त्यै" in mula_plain_norm:
+          out.append(_mk(pref1, f"कॢ{US_UDATTA}प्त्यै", "", trail1))
           totals["pair_fix_klpti"] += 1
           i += 2
           continue
-        if tok1 in (f"क्लृ{US_UDATTA}प्", f"कॢ{US_UDATTA}प्") and b2 == "तिः" and ("क्लृप्ति" in mula_plain or "कॢप्ति" in mula_plain):
-          out.append(_mk_bullet(pref1, f"कॢ{US_UDATTA}प्तिः", "", trail1, prov_fallback="*TS*-1/10"))
+        if tok1 in (f"क्लृ{US_UDATTA}प्", f"कॢ{US_UDATTA}प्") and b2 == "तिः" and ("क्लृप्ति" in mula_plain_norm or "कॢप्ति" in mula_plain_norm):
+          out.append(_mk(pref1, f"कॢ{US_UDATTA}प्तिः", "", trail1, prov_fallback="*TS*-1/10"))
           totals["pair_fix_klpti"] += 1
           i += 2
           continue
         # MS: वषट् / छम्बट् before accented √कृ -> तिङि चोदात्तवति पा॰ ८.१.७१
-        if b1 in ("वषट्", "छम्बट्") and not reconciler.has_us_accents(tok1) and reconciler.has_us_accents(tok2) and b2.startswith(("कर", "कुर्", "कृ", "अक")):
-          out.append(_mk_bullet(pref1, tok1, "तिङि चोदात्तवति पा॰ ८.१.७१", trail1, prov_fallback=_clean_tail(prov1)))
+        if b1 in ("वषट्", "छम्बट्") and not reconciler.has_us_accents(tok1) and "८.१.७१" not in prov1 and reconciler.has_us_accents(tok2) and b2.startswith(("कर", "कुर्", "कृ", "अक")):
+          out.append(_mk(pref1, tok1, "तिङि चोदात्तवति पा॰ ८.१.७१", trail1, prov_fallback=_clean_tail(prov1)))
           totals["gati_vashat_8171"] += 1
           i += 1
           continue
         # MS: विक् + शा᳓य -> वि-ख्या᳓य
-        if b1 == "विक्" and tok2 == f"शा{US_UDATTA}य" and "विक्शाय" in mula_plain:
-          out.append(_mk_bullet(pref1, f"वि-ख्या{US_UDATTA}य", "ल्यप् लिति पा॰ ६.१.१९३, मैत्रायणीये ख्य→क्श", trail1))
+        if b1 == "विक्" and tok2 == f"शा{US_UDATTA}य" and "विक्शाय" in mula_plain_norm:
+          out.append(_mk(pref1, f"वि-ख्या{US_UDATTA}य", "ल्यप् लिति पा॰ ६.१.१९३, मैत्रायणीये ख्य→क्श", trail1))
           totals["pair_fix_vikhyaya"] += 1
           i += 2
           continue
         # MS: अ᳓व + रुद्धयै -> अ᳓व-रुद्ध्यै (in अवरुद्धयै / अवरुद्ध्यै)
-        if tok1 == f"अ{US_UDATTA}व" and b2 == "रुद्धयै" and ("वरुद्धयै" in mula_plain or "वरुद्ध्यै" in mula_plain):
-          out.append(_mk_bullet(pref1, f"अ{US_UDATTA}व-रुद्ध्यै", "", trail1, prov_fallback="तादौ च निति कृत्यतौ पा॰ ६.२.५०"))
+        if tok1 == f"अ{US_UDATTA}व" and b2 == "रुद्धयै" and ("वरुद्धयै" in mula_plain_norm or "वरुद्ध्यै" in mula_plain_norm):
+          out.append(_mk(pref1, f"अ{US_UDATTA}व-रुद्ध्यै", "", trail1, prov_fallback="तादौ च निति कृत्यतौ पा॰ ६.२.५०"))
           totals["pair_fix_avaruddhyai"] += 1
           i += 2
           continue
@@ -1900,17 +2301,23 @@ def repair_broken_splits_and_dropped_accents(
               joined_tok = f"अ{US_UDATTA}नु-दिष्टैः"
             elif b1 == "अवि" and b2 == "नष्टान्":
               joined_tok = f"अ{US_UDATTA}-विनष्टान्"
+            elif b1 == "अपरि" and b2 == "श्रित्य":
+              joined_tok = f"अ{US_UDATTA}-परि-श्रित्य"
             elif b1 == "स्वत्" and b2 == "अवद्भ्यः":
               joined_tok = f"स्व{US_UDATTA}-तवद्भ्यः"
             elif b1 == "नम" and b2 == "ओक्तिम्":
               joined_tok = f"न{US_UDATTA}मो-उक्तिम्"
             elif b2 in ("अ-रत्निः", "अरत्निः"):
               joined_tok = f"{tok1}-अरत्निः"
+            elif b2 == "व्रतः" and bp.endswith("ः"):
+              joined_tok = f"{tok1[:-1]}र्-{tok2}"
+            elif b2 == "दश-कपालम्" and bp == "त्रयः":
+              joined_tok = f"{tok1[:-1]}ो-{tok2}"
             elif b2 in ("तमम्", "तमाम्", "तमः", "तमा", "तरा", "तरम्", "तरः", "तिमम्", "माणेषु", "मानाय", "मानः", "मानाः", "मानम्", "माने", "मानस्य", "वन्तौ", "वन्तः", "वन्तम्", "णाम्", "नाम्", "भ्यः", "भ्याम्", "भिः", "ष्टा", "ष्ठा"):
               joined_tok = tok1 + ("तमम्" if b2 == "तिमम्" else bt)
             else:
               joined_tok = f"{tok1}-{tok2}"
-            joined_cnt = _fmt_counts_word(joined_tok)
+            joined_cnt = _fmt_counts_word(joined_tok, exclude_corpus=eff_corpus_tag)
             if b2 in _BROKEN_SPLIT_SUFFIXES or joined_cnt:
               rule_s = ""
               if not joined_cnt:
@@ -1920,7 +2327,7 @@ def repair_broken_splits_and_dropped_accents(
                   rule_s = "शानच् पा॰ ३.२.१२४"
                 elif b2 in ("वन्तौ", "वन्तः", "वन्तम्"):
                   rule_s = "मतुप् पा॰ ५.२.९४"
-                elif b2 in ("अ-रत्निः", "अरत्निः", "म्रदम्"):
+                elif b2 in ("अ-रत्निः", "अरत्निः", "म्रदम्", "व्रतः", "दश-कपालम्"):
                   rule_s = "बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१"
                 elif joined_tok.startswith((f"अ{US_UDATTA}-", f"अ{US_UDATTA}न्-")):
                   rule_s = "नञ्तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.२"
@@ -1928,7 +2335,7 @@ def repair_broken_splits_and_dropped_accents(
                   rule_s = "गतिरनन्तरः पा॰ ६.२.४९"
                 else:
                   rule_s = "बहुव्रीहौ/तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.१–२"
-              cand_b = _mk_bullet(pref1, joined_tok, rule_s, trail1)
+              cand_b = _mk(pref1, joined_tok, rule_s, trail1)
               if _is_valid_recovered_bullet(cand_b):
                 out.append(cand_b)
                 totals["mula_join_prev_cur"] += 1
@@ -1962,10 +2369,10 @@ def repair_broken_splits_and_dropped_accents(
               joined_tok = "मरु" + tok2
             else:
               joined_tok = f"{tok1}-{tok2}"
-            joined_cnt = _fmt_counts_word(joined_tok)
+            joined_cnt = _fmt_counts_word(joined_tok, exclude_corpus=eff_corpus_tag)
             if b1 in _BROKEN_SPLIT_PURVAPADAS or joined_cnt:
               rule_s = "" if joined_cnt else "समासस्य पा॰ ६.१.२२३"
-              cand_b = _mk_bullet(pref1, joined_tok, rule_s, trail1)
+              cand_b = _mk(pref1, joined_tok, rule_s, trail1)
               if _is_valid_recovered_bullet(cand_b):
                 out.append(cand_b)
                 totals["mula_join_cur_next"] += 1
@@ -1974,38 +2381,44 @@ def repair_broken_splits_and_dropped_accents(
 
       # --- 1-token verified OCR / split fixes ---
       if not ar1:
-        if b1 == "अवरून्द्धे" and ("वरून्द्धे" in mula_plain or "वरुन्द्धे" in mula_plain):
-          out.append(_mk_bullet(pref1, f"अ{US_UDATTA}व", "", trail1))
-          out.append(_mk_bullet(pref1, "रुन्धे", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail1))
+        if tok1 == f"चास्मिं{US_UDATTA}ल्" and ("चास्मिंल्" in mula_joined_norm or "अस्मिंल्" in mula_joined_norm):
+          out.append(_mk(pref1, "च", "अनुदात्तम्, पा॰ ८.१.१८", trail1))
+          out.append(_mk(pref1, f"अस्मि{US_UDATTA}न्", "तोरलि पा॰ ८.४.६०, फिषोऽन्त उदात्तः फि॰ १.१", trail1))
+          totals["tok_fix_chasmin"] += 1
+          i += 1
+          continue
+        if b1 == "अवरून्द्धे" and ("वरून्द्धे" in mula_plain_norm or "वरुन्द्धे" in mula_plain_norm):
+          out.append(_mk(pref1, f"अ{US_UDATTA}व", "", trail1))
+          out.append(_mk(pref1, "रुन्धे", "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८", trail1))
           totals["tok_fix_avarundhe"] += 1
           i += 1
           continue
-        if b1 == "इत्युक्तम्" and "इत्युक्तम्" in mula_plain:
-          out.append(_mk_bullet(pref1, f"इ{US_UDATTA}ति", "", trail1))
-          out.append(_mk_bullet(pref1, f"उक्त{US_UDATTA}म्", "", trail1))
+        if b1 == "इत्युक्तम्" and "इत्युक्तम्" in mula_plain_norm:
+          out.append(_mk(pref1, f"इ{US_UDATTA}ति", "", trail1))
+          out.append(_mk(pref1, f"उक्त{US_UDATTA}म्", "", trail1))
           totals["tok_fix_ityuktam"] += 1
           i += 1
           continue
-        if b1 == "नोदकेन" and "नोदकेन" in mula_plain:
-          out.append(_mk_bullet(pref1, f"न{US_UDATTA}", "", trail1))
-          out.append(_mk_bullet(pref1, f"उदके{US_UDATTA}न", "", trail1))
+        if b1 == "नोदकेन" and "नोदकेन" in mula_plain_norm:
+          out.append(_mk(pref1, f"न{US_UDATTA}", "", trail1))
+          out.append(_mk(pref1, f"उदके{US_UDATTA}न", "", trail1))
           totals["tok_fix_nodakena"] += 1
           i += 1
           continue
-        if b1 == "देवाञ्जनम्" and "देवाञ्जनम्" in mula_plain:
-          out.append(_mk_bullet(pref1, f"देवा{US_UDATTA}न्", "", trail1))
-          out.append(_mk_bullet(pref1, f"ज{US_UDATTA}नम्", "", trail1))
+        if b1 == "देवाञ्जनम्" and "देवाञ्जनम" in mula_plain_norm:
+          out.append(_mk(pref1, f"देवा{US_UDATTA}न्", "", trail1))
+          out.append(_mk(pref1, f"ज{US_UDATTA}नम्", "", trail1))
           totals["tok_fix_devanjanam"] += 1
           i += 1
           continue
-        if b1 in ("अमावस्या", "अमावस्याम्") and ("अमावस्य" in mula_plain or "अनाम्नातम्" in prov1):
+        if b1 in ("अमावस्या", "अमावस्याम्") and ("अमावस्य" in mula_plain_norm or "अनाम्नातम्" in prov1):
           nw = f"अमावास्या{US_SVARITA}" if b1 == "अमावस्या" else f"अमावास्या{US_SVARITA}म्"
-          out.append(_mk_bullet(pref1, nw, "", trail1))
+          out.append(_mk(pref1, nw, "", trail1))
           totals["tok_fix_amavasya"] += 1
           i += 1
           continue
-        if b1 == "मित्रा-वरुणै" and not reconciler.has_us_accents(tok1) and "मित्रावरुणा" in mula_plain:
-          out.append(_mk_bullet(pref1, "मित्रा-वरुणौ", "अपादादौ आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९", trail1))
+        if b1 == "मित्रा-वरुणै" and not reconciler.has_us_accents(tok1) and "मित्रावरुणा" in mula_plain_norm:
+          out.append(_mk(pref1, "मित्रा-वरुणौ", "अपादादौ आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९", trail1))
           totals["tok_fix_mitravaruna"] += 1
           i += 1
           continue
@@ -2013,7 +2426,7 @@ def repair_broken_splits_and_dropped_accents(
       out.append(ln)
       i += 1
 
-    # Pass 2: Mūla-present accents (incl. virāma-trailing GRETIL accents) & strong-consensus dropped-accent restore
+    # Pass 2: Mūla-present accents (incl. virāma-trailing GRETIL accents), vocative chains & dropped-accent restore
     out2: list[str] = []
     prev_prov = ""
     for idx, ln in enumerate(out):
@@ -2025,13 +2438,22 @@ def repair_broken_splits_and_dropped_accents(
       pref, tok, ar, prov, trail = m.groups()
       bare = _strip_us(tok).replace("-", "")
       if not ar and not reconciler.has_us_accents(tok) and validator.find_unlicensed_unaccented_padas([ln.strip()]):
+        # (a0) Non-initial vocative adjective chain immediately following an 8.1.19 vocative (e.g. देवीः बृहतीः)
+        if "८.१.१९" in prev_prov and (tok in ("बृहतीः", "देवीः", "विश्व-शम्भुवः", "मातरः") or bare in ("बृहतीः", "देवीः", "विश्वशम्भुवः", "मातरः")):
+          clean_tail = _clean_tail(prov)
+          tail_s = f", {clean_tail}" if clean_tail else ""
+          new_prov = f"अपादादिः आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९{tail_s}"
+          out2.append(f"{pref}{tok} ({new_prov}){trail}")
+          totals["vocative_chain_8119"] += 1
+          prev_prov = new_prov
+          continue
         # (a) Mūla-present accent restoration
         m_acc = find_mula_accent_on_word(bare, mula_body) if mula_acc else None
         if m_acc and reconciler.has_us_accents(m_acc):
           km_m = provenance.word_to_key_and_marks(m_acc)
           if km_m:
             acc_tok = _apply_marks_safe(tok, km_m[1]) or m_acc
-            cnt_s = _fmt_counts_word(acc_tok)
+            cnt_s = _fmt_counts_word(acc_tok, exclude_corpus=eff_corpus_tag)
             if cnt_s:
               out2.append(f"{pref}{acc_tok} ({cnt_s}){trail}")
               totals["mula_present_accent_restored"] += 1
@@ -2060,7 +2482,7 @@ def repair_broken_splits_and_dropped_accents(
               if top_n / tot_acc >= 0.92:
                 new_tok = _apply_marks_safe(tok, top_mks)
                 if new_tok and reconciler.has_us_accents(new_tok):
-                  cnt_s = _fmt_counts_word(new_tok)
+                  cnt_s = _fmt_counts_word(new_tok, exclude_corpus=eff_corpus_tag)
                   if cnt_s:
                     if mula_acc:
                       cand_arrow = f"{pref}{tok} → **{new_tok}** (स्वर-लोपः, {cnt_s}){trail}"
@@ -2102,8 +2524,9 @@ def repair_broken_splits_and_dropped_accents(
         if me <= pm.start and pm.start - me < 2500:
           mbody = mb
           break
+      eff_corpus_tag = _resolve_block_corpus_tag(pm.title, corpus_tag)
       lines = pm.body_raw.splitlines(keepends=True)
-      new_lines = _process_lines(lines, mbody)
+      new_lines = _process_lines(lines, mbody, eff_corpus_tag)
       new_body = "".join(new_lines)
       if new_body != pm.body_raw:
         edits.append((pm.body_start, pm.close_start, new_body))
@@ -2121,3 +2544,403 @@ def repair_broken_splits_and_dropped_accents(
 
   out = reconciler.transform_outside_includes(markdown_text, _process_seg) if skip_js_includes else _process_seg(markdown_text)
   return out, dict(totals)
+
+
+_SOFT_VALIDATION_KINDS: frozenset[str] = frozenset({
+  "invalid_or_rubberstamp_provenance",
+  "unlicensed_anudatta",
+})
+
+
+@dataclasses.dataclass
+class PadapathaRepairStats:
+  """Summary metrics for a batch mechanical padapāṭha repair run."""
+
+  scanned: int = 0
+  modified: int = 0
+  rejected: int = 0
+  unbalanced_hits: int = 0
+  before_hard: int = 0
+  after_hard: int = 0
+  before_soft: int = 0
+  after_soft: int = 0
+  op_counts: dict[str, int] = dataclasses.field(default_factory=dict)
+  modified_files: list[str] = dataclasses.field(default_factory=list)
+  rejected_files: list[str] = dataclasses.field(default_factory=list)
+  refreshed_containers: list[str] = dataclasses.field(default_factory=list)
+  warnings: list[str] = dataclasses.field(default_factory=list)
+  diff_samples: list[str] = dataclasses.field(default_factory=list)
+
+
+def _count_padapatha_issues(markdown_text: str) -> tuple[int, int]:
+  """Return ``(hard_count, soft_count)`` from :func:`validator.validate_accented_markdown`."""
+  issues = validator.validate_accented_markdown(markdown_text)
+  hard = 0
+  soft = 0
+  for iss in issues:
+    if iss.kind in _SOFT_VALIDATION_KINDS:
+      soft += 1
+    else:
+      hard += 1
+  return hard, soft
+
+
+def repair_padapatha_document(
+  markdown_text: str,
+  *,
+  counter=None,
+  lexicon=None,
+  corpus_tag: str = "",
+  path: str = "",
+  strip_colophons: bool = True,
+  fix_broken_splits: bool = True,
+  restore_dropped_consensus: bool = True,
+  recover_provenance: bool = True,
+  allow_vyatyasta_consensus: bool = True,
+  allow_paninian_derivation: bool = True,
+  fix_non_initial_vocatives: bool = False,
+  fix_sandhi_leaks: bool = True,
+  use_vidyut: bool = True,
+  sync_headers: bool = True,
+  skip_js_includes: bool = True,
+) -> tuple[str, dict[str, int]]:
+  """Run the full idempotent mechanical padapāṭha repair pipeline on one Markdown document.
+
+  Applies in order (strictly outside ``js_include`` spans when ``skip_js_includes=True``):
+  1. :func:`strip_scribal_colophons` (when ``strip_colophons=True``)
+  2. :func:`repair_broken_splits_and_dropped_accents` (when ``fix_broken_splits=True``)
+  3. :func:`repair_amredita_bullets`
+  4. :func:`repair_spurious_trailing_visarga` (when ``counter`` is provided)
+  5. :func:`repair_abhinihita_te_svarita`
+  6. :func:`repair_padapatha_markdown` (dual-accent hyphenation, sandhi leaks, ``पा॰ २.४.३२``,
+     unlicensed anudātta tagging, optional vocative de-accenting)
+  7. :func:`recover_padapatha_provenance` (when ``recover_provenance=True``)
+  8. Single final :func:`reconciler.sync_padapatha_and_vp_summary_counts` (when ``sync_headers=True``)
+  """
+  if "पद-पाठः (यान्त्रिकः" not in markdown_text:
+    return markdown_text, {}
+
+  totals: collections.Counter[str] = collections.Counter()
+  txt = markdown_text
+
+  if strip_colophons:
+    txt, st = strip_scribal_colophons(txt, skip_js_includes=skip_js_includes)
+    totals.update(st)
+
+  if fix_broken_splits:
+    txt, st = repair_broken_splits_and_dropped_accents(
+      txt,
+      counter=counter,
+      corpus_tag=corpus_tag,
+      restore_dropped_consensus=restore_dropped_consensus,
+      sync_headers=False,
+      skip_js_includes=skip_js_includes,
+    )
+    totals.update(st)
+
+  txt, n_am = repair_amredita_bullets(txt, skip_js_includes=skip_js_includes)
+  if n_am:
+    totals["amredita_813"] += n_am
+
+  if counter is not None:
+    txt, n_sv = repair_spurious_trailing_visarga(
+      txt,
+      counter,
+      exclude_corpus=corpus_tag,
+      skip_js_includes=skip_js_includes,
+    )
+    if n_sv:
+      totals["spurious_visarga"] += n_sv
+
+  txt, n_ab = repair_abhinihita_te_svarita(txt, use_vidyut=use_vidyut, skip_js_includes=skip_js_includes)
+  if n_ab:
+    totals["abhinihita_te"] += n_ab
+
+  txt, st = repair_padapatha_markdown(
+    txt,
+    path=path,
+    use_vidyut=use_vidyut,
+    fix_non_initial_vocatives=fix_non_initial_vocatives,
+    fix_sandhi_leaks=fix_sandhi_leaks,
+    sync_headers=False,
+    skip_js_includes=skip_js_includes,
+  )
+  totals.update(st)
+
+  if recover_provenance:
+    txt, st = recover_padapatha_provenance(
+      txt,
+      counter=counter,
+      lexicon=lexicon,
+      corpus_tag=corpus_tag,
+      allow_vyatyasta_consensus=allow_vyatyasta_consensus,
+      allow_paninian_derivation=allow_paninian_derivation,
+      sync_headers=False,
+      skip_js_includes=skip_js_includes,
+    )
+    totals.update(st)
+
+  if sync_headers and txt != markdown_text:
+    txt, hdr_logs = reconciler.sync_padapatha_and_vp_summary_counts(txt, skip_js_includes=skip_js_includes)
+    if hdr_logs:
+      totals["headers_synced"] += len(hdr_logs)
+
+  return txt, dict(totals)
+
+
+def _extract_unified_diff_hunks(old_text: str, new_text: str, label: str) -> list[str]:
+  diff_lines = list(
+    difflib.unified_diff(
+      old_text.splitlines(),
+      new_text.splitlines(),
+      fromfile=f"a/{label}",
+      tofile=f"b/{label}",
+      n=0,
+      lineterm="",
+    )
+  )
+  hunks: list[str] = []
+  cur: list[str] = []
+  for ln in diff_lines:
+    if ln.startswith(("--- ", "+++ ")):
+      continue
+    if ln.startswith("@@ "):
+      if cur:
+        hunks.append("\n".join(cur))
+      cur = [f"[{label}] {ln}"]
+    elif cur:
+      cur.append(ln)
+  if cur:
+    hunks.append("\n".join(cur))
+  return hunks
+
+
+def repair_padapatha_directories(
+  root_dirs: Sequence[str],
+  *,
+  corpus_tag: str = "",
+  counter=None,
+  lexicon=None,
+  prefill_roots: Sequence[str] = (),
+  hugo_base_dir: str = "/home/vvasuki/gitland/vishvAsa",
+  skip_js_includes: bool = True,
+  validate_gate: bool = True,
+  validate_modified_only: bool = False,
+  dry_run: bool = False,
+  max_diff_samples: int = 0,
+  strip_colophons: bool = True,
+  fix_broken_splits: bool = True,
+  restore_dropped_consensus: bool = True,
+  recover_provenance: bool = True,
+  allow_vyatyasta_consensus: bool = True,
+  allow_paninian_derivation: bool = True,
+  fix_non_initial_vocatives: bool = False,
+  fix_sandhi_leaks: bool = True,
+  use_vidyut: bool = True,
+) -> PadapathaRepairStats:
+  """Run :func:`repair_padapatha_document` across Markdown trees with strict per-file validator gating.
+
+  Mirrors :func:`doc_curation.sanskrit.accent.backfill.backfill_corpora_in_directories`:
+  - skips files lacking ``पद-पाठः (यान्त्रिकः``,
+  - enforces balanced ``<details>`` tags and non-regression of both hard and soft validator
+    issue counts (``after_hard <= before_hard`` and ``after_soft <= before_soft``) per file
+    when ``validate_gate=True`` (when ``validate_modified_only=True``, skips running the
+    validator on files where ``updated == txt`` and only computes before/after counts when
+    ``updated != txt``),
+  - optionally collects deterministic reservoir-sampled unified diff hunks (``max_diff_samples``),
+  - optionally refreshes prefilled transitive ``js_include`` containers via
+    ``surgical_prefill_transitive`` when ``prefill_roots`` is non-empty and ``dry_run=False``.
+  """
+  from doc_curation.md.content_processor.include import transformer as include_transformer
+  from doc_curation.sanskrit.accent import backfill, provenance, shatapatha_solver
+
+  vc = counter if counter is not None else provenance.VedicCorpusCounter.load_or_build()
+  lex = lexicon
+  if lex is None and recover_provenance:
+    lex = shatapatha_solver.UnifiedVedicLexicon.load_or_build()
+
+  stats = PadapathaRepairStats()
+  op_totals: collections.Counter[str] = collections.Counter()
+  rng = random.Random(42)
+  hunks_seen = 0
+  abs_roots = [os.path.abspath(r) for r in root_dirs]
+
+  def _rel_label(fp: str) -> str:
+    for r in abs_roots:
+      if os.path.isdir(r) and fp.startswith(r + os.sep):
+        return os.path.relpath(fp, r)
+    return os.path.basename(fp)
+
+  for fp in backfill._iter_markdown_files(root_dirs):
+    with open(fp, encoding="utf-8") as fh:
+      txt = fh.read()
+    if "पद-पाठः (यान्त्रिकः" not in txt:
+      continue
+    stats.scanned += 1
+    b_hard, b_soft = _count_padapatha_issues(txt) if (validate_gate and not validate_modified_only) else (0, 0)
+    stats.before_hard += b_hard
+    stats.before_soft += b_soft
+
+    updated, st = repair_padapatha_document(
+      txt,
+      counter=vc,
+      lexicon=lex,
+      corpus_tag=corpus_tag,
+      path=fp,
+      strip_colophons=strip_colophons,
+      fix_broken_splits=fix_broken_splits,
+      restore_dropped_consensus=restore_dropped_consensus,
+      recover_provenance=recover_provenance,
+      allow_vyatyasta_consensus=allow_vyatyasta_consensus,
+      allow_paninian_derivation=allow_paninian_derivation,
+      fix_non_initial_vocatives=fix_non_initial_vocatives,
+      fix_sandhi_leaks=fix_sandhi_leaks,
+      use_vidyut=use_vidyut,
+      sync_headers=True,
+      skip_js_includes=skip_js_includes,
+    )
+    if updated == txt:
+      stats.after_hard += b_hard
+      stats.after_soft += b_soft
+      continue
+
+    if validate_gate and validate_modified_only:
+      b_hard, b_soft = _count_padapatha_issues(txt)
+      stats.before_hard += b_hard
+      stats.before_soft += b_soft
+
+    expected_drop = st.get("colophons_stripped", 0)
+    b_open, b_close = details_common.count_details_tags(txt)
+    a_open, a_close = details_common.count_details_tags(updated)
+    if (
+      not details_common.has_balanced_details(updated)
+      or a_open != a_close
+      or a_open != b_open - expected_drop
+    ):
+      stats.unbalanced_hits += 1
+      stats.rejected += 1
+      stats.rejected_files.append(fp)
+      stats.after_hard += b_hard
+      stats.after_soft += b_soft
+      stats.warnings.append(f"UNBALANCED {fp} ({b_open}/{b_close} -> {a_open}/{a_close})")
+      continue
+
+    if validate_gate:
+      a_hard, a_soft = _count_padapatha_issues(updated)
+      if a_hard > b_hard or a_soft > b_soft:
+        stats.rejected += 1
+        stats.rejected_files.append(fp)
+        stats.after_hard += b_hard
+        stats.after_soft += b_soft
+        stats.warnings.append(
+          f"REGRESSION {fp}: hard {b_hard}->{a_hard}, soft {b_soft}->{a_soft}"
+        )
+        continue
+      stats.after_hard += a_hard
+      stats.after_soft += a_soft
+
+    stats.modified += 1
+    stats.modified_files.append(fp)
+    op_totals.update(st)
+
+    if max_diff_samples > 0:
+      for hunk in _extract_unified_diff_hunks(txt, updated, _rel_label(fp)):
+        hunks_seen += 1
+        if len(stats.diff_samples) < max_diff_samples:
+          stats.diff_samples.append(hunk)
+        else:
+          j = rng.randint(0, hunks_seen - 1)
+          if j < max_diff_samples:
+            stats.diff_samples[j] = hunk
+
+    if not dry_run:
+      with open(fp, "w", encoding="utf-8") as fh:
+        fh.write(updated)
+
+  stats.op_counts = dict(op_totals)
+
+  if prefill_roots and stats.modified_files and not dry_run:
+    refreshed = include_transformer.surgical_prefill_transitive(
+      list(prefill_roots),
+      stats.modified_files,
+      hugo_base_dir=hugo_base_dir,
+      only_if_prefilled=True,
+      require_balanced_tags=True,
+    )
+    stats.refreshed_containers = sorted(refreshed)
+
+  return stats
+
+
+def _build_arg_parser() -> argparse.ArgumentParser:
+  p = argparse.ArgumentParser(
+    description="Run validator-gated mechanical पद-पाठः repairs and provenance recovery across Markdown trees."
+  )
+  p.add_argument("--dir", dest="dirs", action="append", required=True, help="Directory (or .md file) to repair (repeatable).")
+  p.add_argument("--corpus-tag", default="", help="Self-corpus tag to exclude from citations (e.g. KS, MS, TS).")
+  p.add_argument("--prefill-root", dest="prefill_roots", action="append", default=[], help="Container root(s) for surgical_prefill_transitive (repeatable).")
+  p.add_argument("--hugo-base-dir", default="/home/vvasuki/gitland/vishvAsa", help="Hugo base directory for resolving root-relative js_include URLs.")
+  p.add_argument("--include-js-includes", action="store_true", help="Also edit blocks inside js_include wrappers (default skips them).")
+  p.add_argument("--no-validate-gate", action="store_true", help="Disable per-file validator non-regression gate.")
+  p.add_argument(
+    "--validate-modified-only",
+    action="store_true",
+    help="When validation gating is enabled, skip validating unchanged files and compute before/after counts only for modified files.",
+  )
+  p.add_argument("--no-strip-colophons", action="store_true", help="Skip scribal colophon stripping.")
+  p.add_argument("--no-broken-splits", action="store_true", help="Skip broken-split and dropped-accent repairs.")
+  p.add_argument("--no-dropped-consensus", action="store_true", help="Skip strong-consensus dropped-accent restoration.")
+  p.add_argument("--no-recover-provenance", action="store_true", help="Skip provenance and अनाम्नातम् recovery.")
+  p.add_argument("--no-vyatyasta-consensus", action="store_true", help="Disable >=95%% vyatyasta consensus arrows.")
+  p.add_argument("--no-paninian", action="store_true", help="Disable Pāṇinian kṛdanta/compound provenance derivation.")
+  p.add_argument("--fix-non-initial-vocatives", action="store_true", help="Also de-accent non-initial vocatives flagged by auditor.")
+  p.add_argument("--no-sandhi-leaks", action="store_true", help="Skip external sandhi-leak repairs.")
+  p.add_argument("--no-vidyut", action="store_true", help="Disable vidyut.kosha Tiṅanta lookup.")
+  p.add_argument("--sample-diffs", type=int, default=0, help="Print up to N deterministic reservoir-sampled unified diff hunks.")
+  p.add_argument("--dry-run", action="store_true", help="Compute changes without writing files.")
+  return p
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+  args = _build_arg_parser().parse_args(argv)
+  stats = repair_padapatha_directories(
+    args.dirs,
+    corpus_tag=args.corpus_tag,
+    prefill_roots=args.prefill_roots,
+    hugo_base_dir=args.hugo_base_dir,
+    skip_js_includes=not args.include_js_includes,
+    validate_gate=not args.no_validate_gate,
+    validate_modified_only=args.validate_modified_only,
+    dry_run=args.dry_run,
+    max_diff_samples=args.sample_diffs,
+    strip_colophons=not args.no_strip_colophons,
+    fix_broken_splits=not args.no_broken_splits,
+    restore_dropped_consensus=not args.no_dropped_consensus,
+    recover_provenance=not args.no_recover_provenance,
+    allow_vyatyasta_consensus=not args.no_vyatyasta_consensus,
+    allow_paninian_derivation=not args.no_paninian,
+    fix_non_initial_vocatives=args.fix_non_initial_vocatives,
+    fix_sandhi_leaks=not args.no_sandhi_leaks,
+    use_vidyut=not args.no_vidyut,
+  )
+  mode = "DRY-RUN" if args.dry_run else "APPLIED"
+  print(
+    f"[{mode}] scanned={stats.scanned} modified={stats.modified} rejected={stats.rejected} "
+    f"unbal={stats.unbalanced_hits} hard={stats.before_hard}->{stats.after_hard} "
+    f"soft={stats.before_soft}->{stats.after_soft} refreshed={len(stats.refreshed_containers)}"
+  )
+  if stats.op_counts:
+    top_ops = ", ".join(f"{k}={v}" for k, v in sorted(stats.op_counts.items(), key=lambda kv: (-kv[1], kv[0])))
+    print(f"ops: {top_ops}")
+  for w in stats.warnings[:20]:
+    print("WARN:", w)
+  if stats.diff_samples:
+    print(f"\n--- Sampled diff hunks ({len(stats.diff_samples)}) ---")
+    for hunk in stats.diff_samples:
+      print(hunk)
+      print()
+  return 0 if stats.unbalanced_hits == 0 else 1
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())

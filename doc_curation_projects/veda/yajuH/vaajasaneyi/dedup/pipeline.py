@@ -6,8 +6,7 @@ import re
 from typing import Sequence
 
 from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import transformer
-from doc_curation.sanskrit.accent.reconciler import find_js_include_spans
+from doc_curation.md.content_processor.include import seeker as include_seeker, transformer
 
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.norm import (
   VSK_SARVA_DIR,
@@ -135,22 +134,18 @@ def validate_dedup_integrity(
         continue
       checked_files += 1
       txt = fp.read_text(encoding="utf-8")
-      if not details_common.has_balanced_details(txt, skip_js_includes=False):
-        issues.append(f"{fp}: unbalanced <details>")
-      if len(re.findall(r"<div\b", txt)) != len(re.findall(r"</div>", txt)):
-        issues.append(f"{fp}: unbalanced <div>")
-      for s_pos, e_pos in find_js_include_spans(txt):
+      if not include_seeker.has_balanced_tags(txt):
+        issues.append(f"{fp}: unbalanced <details> or <div>")
+      for inc_blk in include_seeker.parse_js_includes(txt, recursive=False):
         checked_includes += 1
-        m_url = re.search(r"""url=["']([^"']+)["']""", txt[s_pos:e_pos])
-        if not m_url:
+        if not inc_blk.url:
           issues.append(f"{fp}: js_include missing url")
           continue
-        url = m_url.group(1)
-        rel_parts = url.lstrip("/").split("/", 1)
-        if len(rel_parts) == 2:
-          tgt = hugo_base_dir / rel_parts[0] / "static" / rel_parts[1]
-          if not tgt.is_file():
-            issues.append(f"{fp}: broken include target {url}")
+        tgt = include_seeker.resolve_include_file_path(
+          url=inc_blk.url, hugo_base_dir=str(hugo_base_dir), current_file_path=str(fp)
+        )
+        if not tgt or not pathlib.Path(tgt).is_file():
+          issues.append(f"{fp}: broken include target {inc_blk.url}")
 
       # Check no dependent accents remain in static Rk/vishvAsa-prastutiH or yajuH VP blocks
       if vsm_rk_dir / "vishvAsa-prastutiH" in fp.parents and fp.name != "_index.md":

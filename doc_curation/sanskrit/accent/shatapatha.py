@@ -33,6 +33,7 @@ from typing import Mapping, Sequence
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.details.common import DetailBlock
 from doc_curation.sanskrit.accent.reconciler import (
@@ -876,15 +877,13 @@ def apply_sb_kandika_updates(
       wrote=False,
     )
 
-  parts = re.split(r"(?m)(?=^##\s+)", orig_txt)
+  parts = section_helper.split_raw_sections(orig_txt, level=2)
   # Count leading numeral prefixes across sections so titled headers like `## ०१ अर्कस्यार्कत्वम्`
   # can also be addressed by `"०१"` when unambiguous.
   lead_counts: dict[str, int] = {}
-  for part in parts:
-    m_hdr = re.match(r"^##\s+([^\n]+)", part)
-    if m_hdr:
-      norm_hdr = re.sub(r"\s+", " ", m_hdr.group(1).strip())
-      lead = norm_hdr.split()[0]
+  for sec_obj in parts:
+    if sec_obj.level > 0 and sec_obj.normalized_title:
+      lead = sec_obj.normalized_title.split()[0]
       lead_counts[lead] = lead_counts.get(lead, 0) + 1
 
   matched_map_keys: set[str | tuple[str, int]] = set()
@@ -894,14 +893,14 @@ def apply_sb_kandika_updates(
   out_parts: list[str] = []
   check_parts: list[str] = []
 
-  for part in parts:
-    m_hdr = re.match(r"^##\s+([^\n]+)", part)
-    if not m_hdr:
+  for sec_obj in parts:
+    part = sec_obj.raw
+    if sec_obj.level == 0 or not sec_obj.normalized_title:
       out_parts.append(part)
       check_parts.append(part)
       continue
 
-    norm_hdr = re.sub(r"\s+", " ", m_hdr.group(1).strip())
+    norm_hdr = sec_obj.normalized_title
     lead = norm_hdr.split()[0]
     lead_unique = lead != norm_hdr and lead_counts.get(lead, 0) == 1
     clusters = _extract_vp_clusters(part)

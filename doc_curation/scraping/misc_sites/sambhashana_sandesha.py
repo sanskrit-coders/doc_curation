@@ -7,6 +7,7 @@ from indic_transliteration import sanscript
 
 from curation_utils.file_helper import get_storage_name
 from doc_curation.ebook import pandoc_helper
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.file import MdFile
 
 from curation_utils import scraping, file_helper
@@ -45,7 +46,7 @@ def dump_month(url, dest_path_month):
       continue
     md_file = MdFile(file_path=dest_path)
     content = pandoc_helper.get_md_with_pandoc(content_in=str(div), source_format="html")
-    content = content.replace(":", "ः").replace("\n# ", "\n## ")
+    content = section_helper.fix_headers(content.replace(":", "ः"), 2)
     md_file.dump_to_file(metadata={"title": title}, content=content, dry_run=False)
 
 def dump_year(year, dest_path):

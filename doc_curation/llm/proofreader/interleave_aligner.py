@@ -20,6 +20,8 @@ from pathlib import Path
 import tomllib
 import regex
 
+from doc_curation.md.content_processor import section_helper
+
 _RULES_PATH = Path(__file__).resolve().parent / "data" / "interleave_rules.toml"
 with _RULES_PATH.open("rb") as _f:
   _RULES = tomllib.load(_f)
@@ -174,7 +176,10 @@ def _iti_candidates_from_match(text: str, m: regex.Match, max_words: int = 3) ->
 def extract_segment_cues(segment: str) -> dict:
   """Extract explicit pratīkas, opening headwords, and structural flags from one segment."""
   raw = (segment or "").strip()
-  is_heading_only = bool(regex.match(r"^(?:#{1,6}\s+\S|\*\*[^*\n]+॥\*\*\s*$)", raw))
+  is_heading_only = bool(
+    (raw and "\n" not in raw and section_helper.find_headings(raw, skip_frontmatter=False))
+    or regex.match(r"^\*\*[^*\n]+॥\*\*\s*$", raw)
+  )
   explicit: list[str] = []
   bold_count = 0
   if not is_heading_only:

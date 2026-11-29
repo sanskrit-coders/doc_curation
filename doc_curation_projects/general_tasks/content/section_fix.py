@@ -6,7 +6,7 @@ from doc_curation.md.file import MdFile
 
 
 def migrate_and_include_sections():
-  text_processor = lambda x: regex.sub("## .+?\n", "", x)
+  text_processor = lambda x: section_helper.strip_headings(x, min_level=2, max_level=2, skip_frontmatter=False)
 
   library.apply_function(fn=include_helper.migrate_and_replace_texts, dir_path="/home/vvasuki/gitland/vishvAsa/vedAH/content/yajuH/taittirIyam/sUtram/ApastambaH/gRhyam/sUtra-pAThaH/", text_patterns = ["## सूत्रम्\s*?\n[\\s\\S]+?(?=\n#|$)"], destination_path_maker=lambda title, original_path: include_helper.static_include_path_maker(title, original_path, path_replacements={"content": "static", "sUtra-pAThaH": "sUtra-pAThaH/vishvAsa-prastutiH"}), migrated_text_processor=text_processor, replacement_maker=lambda x: include_helper.vishvAsa_include_maker(x, h1_level=4, classes=["collapsed"], title="विश्वास-प्रस्तुतिः"),
                          title_maker=lambda text, index, file_title: file_title, dry_run=False)

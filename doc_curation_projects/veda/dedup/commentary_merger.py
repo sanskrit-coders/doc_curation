@@ -8,9 +8,10 @@ import os
 import re
 from typing import Callable, Mapping, Sequence
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.md.content_processor.include.seeker import resolve_include_file_path
-from doc_curation.sanskrit.accent.reconciler import find_js_include_spans
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
 from doc_curation_projects.veda.dedup.targets import VedaCorpusSpec
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.norm import normalize_phonetic
@@ -19,9 +20,6 @@ from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.tika_merger import (
   format_details_block,
   merge_author_bodies,
 )
-
-URL_ATTR_RE = re.compile(r"""url=["']([^"']+)["']""")
-
 
 def _rewrite_inline_sarva_wrappers(seg: str, chunk_fn: Callable[[str], str]) -> str:
   """Rewrite inline ``सर्वाष् टीकाः`` wrapper blocks in a non-include Markdown segment."""
@@ -61,25 +59,22 @@ def inline_nested_tika_includes(
   """Inline any nested static `js_include` (such as `bhaTTa-bhAskara-TIkA`) inside commentary text."""
   if "js_include" not in body:
     return body.strip()
-  spans = find_js_include_spans(body)
-  if not spans:
+  inc_blocks = include_seeker.parse_js_includes(body, recursive=False)
+  if not inc_blocks:
     return body.strip()
 
   out = body
-  for a, b in reversed(spans):
-    chunk = out[a:b]
-    m_url = URL_ATTR_RE.search(chunk)
-    replacement = chunk
-    if m_url:
-      fp = resolve_include_file_path(url=m_url.group(1), hugo_base_dir=hugo_base_dir, current_file_path=container_path)
+  for blk in reversed(inc_blocks):
+    replacement = None
+    if blk.url:
+      fp = resolve_include_file_path(url=blk.url, hugo_base_dir=hugo_base_dir, current_file_path=container_path)
       if fp and os.path.isfile(fp):
         _, inc_body = split_frontmatter_verbatim(open(fp, encoding="utf-8").read())
         replacement = inc_body.strip()
-    if replacement == chunk:
+    if replacement is None:
       # Fallback to stripped prefilled inner body if external file missing.
-      inner = re.sub(r"^<div\b[^>]*>|</div>\s*$", "", chunk, flags=re.S).strip()
-      replacement = inner
-    out = out[:a] + "\n\n" + replacement.strip() + "\n\n" + out[b:]
+      replacement = blk.body
+    out = out[: blk.start] + "\n\n" + replacement.strip() + "\n\n" + out[blk.end :]
   return re.sub(r"\n{3,}", "\n\n", out).strip()
 
 
@@ -566,8 +561,6 @@ def build_reverse_canonical_ref_index(
     ("VS-K", os.path.join(hugo_base_dir, "vedAH_yajuH/content/vAjasaneyam/kANvam/saMhitA/sarva-prastutiH")),
   )
   raw_map: dict[tuple[str, str], set[str]] = collections.defaultdict(set)
-  inc_open_re = re.compile(r'<div\b[^>]*class="[^"]*js_include[^"]*"[^>]*>')
-  heading_re = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.M)
 
   for corpus_abbr, croot in corpus_roots:
     if not os.path.isdir(croot):
@@ -580,6 +573,7 @@ def build_reverse_canonical_ref_index(
         txt = open(cfp, encoding="utf-8", errors="ignore").read()
         if "js_include" not in txt:
           continue
+        all_incs = include_seeker.parse_js_includes(txt, recursive=True, require_url=True)
         if corpus_abbr == "TS":
           rel_c = os.path.relpath(cfp, croot).replace(os.sep, "/")
           segs = rel_c.split("/")
@@ -592,30 +586,21 @@ def build_reverse_canonical_ref_index(
             anuv = _parse_leading_int(segs[3] if "ashvamedha" in segs[2] else segs[2])
           if k is not None and pr is not None and anuv is not None:
             ts_ref = f"TS-{k}.{pr}.{anuv}"
-            for im in inc_open_re.finditer(txt):
-              um = URL_ATTR_RE.search(im.group(0))
-              if um:
-                url = um.group(1)
-                if "/sarvASh_TIkAH/" in url or "/sarva-prastutiH/" in url:
-                  raw_map[(url, "TS")].add(ts_ref)
+            for inc in all_incs:
+              if "/sarvASh_TIkAH/" in inc.url or "/sarva-prastutiH/" in inc.url:
+                raw_map[(inc.url, "TS")].add(ts_ref)
           continue
 
-        js_spans = find_js_include_spans(txt)
-        # Keep only outer (non-nested) js_include spans so prefilled nested headings don't pollute VS-M/VS-K kaṇḍikā tracking.
-        outer_spans: list[tuple[int, int]] = []
-        for a, b in sorted(js_spans):
-          if not outer_spans or a >= outer_spans[-1][1]:
-            outer_spans.append((a, b))
-
-        headings: list[tuple[int, str]] = []
-        for hm in heading_re.finditer(txt):
-          pos = hm.start()
-          if not any(a <= pos < b for a, b in outer_spans):
-            headings.append((pos, hm.group(2).strip()))
+        outer_incs = [inc for inc in all_incs if inc.depth == 0]
+        headings = [
+          (h.start, h.title)
+          for h in section_helper.find_headings(txt, skip_js_includes=True, skip_frontmatter=False)
+        ]
 
         h_ptr = 0
         cur_h = ""
-        for a, b in outer_spans:
+        for outer_inc in outer_incs:
+          a, b = outer_inc.start, outer_inc.end
           while h_ptr < len(headings) and headings[h_ptr][0] < a:
             cur_h = headings[h_ptr][1]
             h_ptr += 1
@@ -624,12 +609,9 @@ def build_reverse_canonical_ref_index(
           if adh is None or kand is None:
             continue
           vs_ref = f"{corpus_abbr}-{adh}.{kand}"
-          for im in inc_open_re.finditer(txt, a, b):
-            um = URL_ATTR_RE.search(im.group(0))
-            if um:
-              url = um.group(1)
-              if "/sarvASh_TIkAH/" in url or "/sarva-prastutiH/" in url:
-                raw_map[(url, corpus_abbr)].add(vs_ref)
+          for inc in all_incs:
+            if a <= inc.start < inc.end <= b and ("/sarvASh_TIkAH/" in inc.url or "/sarva-prastutiH/" in inc.url):
+              raw_map[(inc.url, corpus_abbr)].add(vs_ref)
 
   return {k: tuple(sorted(v, key=_canonical_ref_sort_key)) for k, v in raw_map.items()}
 

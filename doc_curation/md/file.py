@@ -447,9 +447,11 @@ class MdFile(object):
       remainder_file_path = os.path.join(out_dir, "_index.md")
     content = "\n".join(lines_till_section)
     if len(section_md_urls) > 0:
+      from doc_curation.md.content_processor.include.model import Include
       section_md_includes = [
-        """<div class="js_include" url="%s"  newLevelForH1="2" includeTitle="false"> </div>""" % url for url in
-        section_md_urls]
+        Include(url=url, h1_level=2, include_title=False).to_html_str()
+        for url in section_md_urls
+      ]
       content = content + "\n" + "\n".join(section_md_includes)
     logging.debug(metadata)
     if "title" not in metadata:
@@ -502,13 +504,14 @@ class MdFile(object):
       self.dump_to_file(metadata=metadata, content=content, dry_run=dry_run)
 
   def append_content_from_mds(self, source_mds, title_format="## %s\n", dry_run=False):
+    from doc_curation.md.content_processor import section_helper
     dest_content = ""
     if os.path.exists(self.file_path):
       (_, dest_content) = self.read()
     new_content = dest_content
     for source_md in source_mds:
       (metadata, source_content) = source_md.read()
-      source_content = regex.sub("(?<=^|\n)#", "##", source_content)
+      source_content = section_helper.fix_headers(source_content, 2)
       title = title_format % metadata["title"]
       new_content += f"\n\n{title}{source_content}"
     if new_content != dest_content:

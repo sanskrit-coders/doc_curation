@@ -931,12 +931,9 @@ def run_paippalada_padapatha_and_accent(
     static_yantra_urls: set[str] = set()
     for cf in avp_all_files:
       txt_c = cf.read_text(encoding="utf-8", errors="ignore")
-      for m_tag in re.finditer(r'<div\b[^>]*\bclass=["\'][^"\']*\bjs_include\b[^>]*>', txt_c):
-        tg = m_tag.group(0)
-        if "यन्त्र-स्वरः" in tg:
-          m_u = re.search(r'\burl=(["\'])([^"\']+)\1', tg)
-          if m_u:
-            static_yantra_urls.add(m_u.group(2))
+      for blk in include_seeker.parse_js_includes(txt_c, recursive=True, require_url=True):
+        if "यन्त्र-स्वरः" in blk.open_tag:
+          static_yantra_urls.add(blk.url)
 
     for tree_kind, vp_dir, sarva_dir, vp_pref, sarva_pref in cascade._iter_two_part_trees(avp_spec):
       u_kind = "rk" if tree_kind == "rk_2part" else "yajuh"

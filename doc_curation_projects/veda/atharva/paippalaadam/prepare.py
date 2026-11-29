@@ -6,8 +6,9 @@ import pathlib
 import re
 from collections.abc import Sequence
 
-from doc_curation.md.content_processor import include as include_helper
+from doc_curation.md.content_processor import include as include_helper, section_helper
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.include import seeker as include_seeker
 from indic_transliteration import sanscript
 
 from doc_curation_projects.veda.dedup import mulam_merger, static_fixer
@@ -35,10 +36,7 @@ _FRONTMATTER_RE = re.compile(r"\A((?:\+\+\+.*?\+\+\+|---.*?---)\s*)(.*)\Z", re.D
 _UNCLOSED_BRACKET_RE = re.compile(r"\s*\[(?:भत्त्|सेए)[^\n]*")
 _PRAPATHAKA_TRAIL_RE = re.compile(r"\s*॥\s*प्र[\u1cd3\u1cd9]?पाठक\s*॥\s*$")
 _EDITORIAL_PAREN_RE = re.compile(r"\((?:⟨\s*)?([अ-ौक-ह\u0900-\u097f\u1cd0-\u1cff][^()…·]*?)\)")
-_SUKTA_INDEX_INC_RE = re.compile(
-  r'<div\s+class="js_include"[^>]*\burl="/vedAH/atharva/paippalAdam/saMhitA/sarvASh_TIkAH/[^"]*/_index\.md"[^>]*>.*?</div>\s*',
-  re.DOTALL,
-)
+_SUKTA_INDEX_URL_PAT = r'^/vedAH/atharva/paippalAdam/saMhitA/sarvASh_TIkAH/[^"]*/_index\.md$'
 
 
 # Simple phonetic normalizer for prefix overlap matching during refrain expansion.
@@ -671,12 +669,12 @@ def cleanup_avp_content_residual_ellipses_and_gretil(
     k, s = int(rel[:2]), int(rel[3:6])
     txt = fp.read_text(encoding="utf-8")
     file_texts[fp] = txt
-    for m in re.finditer(r"## ([^\n]+)\n(.*?)(?=\n## |\Z)", txt, re.DOTALL):
-      v_raw = m.group(1).split()[0].translate(str.maketrans("०१२३४५६७८९", "0123456789"))
+    for sec_obj in section_helper.split_preamble_and_raw_sections(txt, level=2)[1]:
+      v_raw = sec_obj.title.split()[0].translate(str.maketrans("०१२३४५६७८९", "0123456789"))
       if not v_raw.isdigit():
         continue
       v = int(v_raw)
-      blk = m.group(2)
+      blk = sec_obj.body
       blk_details = details_common.parse_details(
         blk, skip_js_includes=False, recursive=True, require_summary=True
       )
@@ -834,15 +832,16 @@ def cleanup_avp_content_residual_ellipses_and_gretil(
   for fp, orig in file_texts.items():
     rel = str(fp.relative_to(sarva_dir))
     k, s = int(rel[:2]), int(rel[3:6])
-    parts = re.split(r"(^## [^\n]+\n)", orig, flags=re.MULTILINE)
-    if len(parts) < 3:
+    preamble, secs = section_helper.split_preamble_and_raw_sections(orig, level=2)
+    if not secs:
       continue
-    out_parts = [parts[0]]
+    out_parts = [preamble]
     changed_file = False
-    for idx in range(1, len(parts), 2):
-      hdr = parts[idx]
-      blk = parts[idx + 1]
-      v_raw = hdr[3:].split()[0].translate(str.maketrans("०१२३४५६७८९", "0123456789"))
+    for sec_obj in secs:
+      nl = sec_obj.raw.find("\n")
+      hdr = sec_obj.raw if nl == -1 else sec_obj.raw[: nl + 1]
+      blk = "" if nl == -1 else sec_obj.raw[nl + 1 :]
+      v_raw = sec_obj.title.split()[0].translate(str.maketrans("०१२३४५६७८९", "0123456789"))
       v = int(v_raw) if v_raw.isdigit() else 0
 
       def _tx_details(det: details_common.DetailBlock) -> str:
@@ -1081,9 +1080,10 @@ def prepare_paippalada_corpus(
     if c_fp.name in ("_index.md", "file_list.md"):
       continue
     c_txt = c_fp.read_text(encoding="utf-8")
-    new_c, n_sub = _SUKTA_INDEX_INC_RE.subn("", c_txt)
-    if n_sub:
-      stats["empty_index_includes_removed"] += n_sub
+    matched_idx = include_seeker.parse_js_includes(c_txt, recursive=False, url_pattern=_SUKTA_INDEX_URL_PAT)
+    if matched_idx:
+      new_c = include_helper.strip_js_includes(c_txt, url_pattern=_SUKTA_INDEX_URL_PAT, recursive=False)
+      stats["empty_index_includes_removed"] += len(matched_idx)
       if not dry_run:
         c_fp.write_text(new_c, encoding="utf-8")
 

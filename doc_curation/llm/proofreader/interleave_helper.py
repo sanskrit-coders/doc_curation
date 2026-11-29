@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import regex
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
 from .interleave_aligner import align_commentary_segments, refine_interleave_plan
 from .prompts import INTERLEAVER_SYSTEM_PROMPT
@@ -457,7 +458,7 @@ def parse_markdown_clusters(md_text: str) -> tuple[str, list[dict[str, str]], st
     split_at = nxt_mi
     for j in range(mi + 1, nxt_mi):
       between_txt = md_text[matches[j - 1].end:matches[j].start]
-      if regex.search(r"(?m)^#{1,6}\s+\S", between_txt) or _is_upper_layer(matches[j].title):
+      if section_helper.find_headings(between_txt, skip_frontmatter=False) or _is_upper_layer(matches[j].title):
         split_at = j
         break
     group_starts.append(split_at)

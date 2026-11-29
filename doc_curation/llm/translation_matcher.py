@@ -53,6 +53,7 @@ import string
 
 import regex
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.details.maker import (
   translation_details)
@@ -646,7 +647,8 @@ def _has_bare_devanagari(rest):
   bare = details_common.remove_details(rest, skip_js_includes=False, clean_newlines=False)
   # Skip markdown headings and `--` attribution lines: like
   # generic_sanskrit_vipra_mUla, those are never sentences to wrap.
-  bare = regex.sub(r"(?m)^\s*(#{1,6}\s.*|--.*)$", "", bare)
+  bare = section_helper.strip_headings(bare, allow_leading_whitespace=True, skip_frontmatter=False)
+  bare = regex.sub(r"(?m)^\s*--.*$", "", bare)
   return bool(regex.search(r"[\u0900-\u097F]{2,}", bare))
 
 

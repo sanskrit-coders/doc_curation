@@ -20,12 +20,14 @@ from indic_transliteration import sanscript
 from indic_transliteration.sanscript import transliterate
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details.common import (
   get_top_level_detail_spans,
   has_balanced_details,
   parse_details,
   parse_top_level_details,
 )
+from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent.reconciler import US_SVARITA, US_UDATTA
 from doc_curation.sanskrit.fixer import normalize_mAdhyandina
 
@@ -1682,7 +1684,7 @@ def validate_samhita_section(
 ) -> list[SamhitaSplitIssue]:
   """Validate structure, seam integrity, interior preservation, and parity of one saṁhitā section."""
   issues: list[SamhitaSplitIssue] = []
-  if not has_balanced_details(section_text) or section_text.count("<div") != section_text.count("</div>"):
+  if not include_seeker.has_balanced_tags(section_text):
     issues.append(SamhitaSplitIssue("tag_unbalanced", "Mismatched <details> or <div> tags", section_id))
     return issues
 
@@ -1808,27 +1810,34 @@ def validate_samhita_markdown(
 ) -> list[SamhitaSplitIssue]:
   """Validate a complete chapter/file of split saṁhitā sections."""
   issues: list[SamhitaSplitIssue] = []
-  if not has_balanced_details(md_text) or md_text.count("<div") != md_text.count("</div>"):
+  if not include_seeker.has_balanced_tags(md_text):
     issues.append(SamhitaSplitIssue("file_tag_unbalanced", "File-level mismatched <details> or <div>", doc_id))
 
-  cur_parts = re.split(r"(?m)^(?=## )", md_text)
-  orig_parts = re.split(r"(?m)^(?=## )", original_md_text) if original_md_text is not None else None
-  if orig_parts is not None:
-    if len(cur_parts) != len(orig_parts):
+  cur_preamble, cur_secs = section_helper.split_preamble_and_raw_sections(md_text, level=2)
+  orig_pair = (
+    section_helper.split_preamble_and_raw_sections(original_md_text, level=2)
+    if original_md_text is not None
+    else None
+  )
+  if orig_pair is not None:
+    orig_preamble, orig_secs = orig_pair
+    if len(cur_secs) != len(orig_secs):
       issues.append(
-        SamhitaSplitIssue("section_count_mismatch", f"Sections {len(cur_parts) - 1} != {len(orig_parts) - 1}", doc_id)
+        SamhitaSplitIssue("section_count_mismatch", f"Sections {len(cur_secs)} != {len(orig_secs)}", doc_id)
       )
       return issues
-    if cur_parts[0] != orig_parts[0]:
+    if cur_preamble != orig_preamble:
       issues.append(SamhitaSplitIssue("frontmatter_changed", "Frontmatter differs from original", doc_id))
+  else:
+    orig_secs = None
 
-  for mno in range(1, len(cur_parts)):
+  for mno, cur_sec in enumerate(cur_secs, 1):
     sec_id = f"{doc_id}.{mno:02d}" if doc_id else f"sec_{mno:02d}"
     issues.extend(
       validate_samhita_section(
-        cur_parts[mno],
+        cur_sec.raw,
         sec_id,
-        original_section=orig_parts[mno] if orig_parts is not None else None,
+        original_section=orig_secs[mno - 1].raw if orig_secs is not None else None,
         original_mula_fixed=(mula_fixes_by_section or {}).get(mno),
         original_pada_fixed=(pada_fixes_by_section or {}).get(mno),
         check_griffith=check_griffith,
@@ -2323,12 +2332,13 @@ def normalize_mAdhyandina_markdown(
     prevocalic anusvāras while preserving traditional hiatus/compound ``ऽ`` markers.
   - Preserves ``js_include`` sections, ``Griffith``, commentary blocks, and headings verbatim.
   """
-  parts = re.split(r"(?m)^(?=## )", md_text)
-  if len(parts) <= 1:
+  preamble, secs = section_helper.split_preamble_and_raw_sections(md_text, level=2)
+  if not secs:
     return md_text
 
-  out_parts: list[str] = [parts[0]]
-  for sec in parts[1:]:
+  out_parts: list[str] = [preamble]
+  for sec_obj in secs:
+    sec = sec_obj.raw
     if skip_js_include and "js_include" in sec:
       out_parts.append(sec)
       continue

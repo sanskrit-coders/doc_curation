@@ -21,6 +21,7 @@ from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent.reconciler import US_SVARITA, US_UDATTA, has_us_accents
 
 INDEX_VERSION = 5
@@ -217,10 +218,11 @@ def _ingest_ts_dir(ts_dir: str) -> list[MantraRefUnit]:
     txt = open(fp, encoding="utf-8", errors="ignore").read()
     # Extract sequential VP blocks and any adjacent मूलम् blocks.
     # For js_include divs, capture the URL so `/Rk/` marks is_rk=True!
-    rk_spans: list[tuple[int, int]] = []
-    for m_inc in re.finditer(r'<div class="js_include"[^>]*url="([^"]+)"[^>]*>.*?</div>', txt, re.S):
-      if "/Rk/" in m_inc.group(1):
-        rk_spans.append((m_inc.start(), m_inc.end()))
+    rk_spans: list[tuple[int, int]] = [
+      (inc_blk.start, inc_blk.end)
+      for inc_blk in include_seeker.parse_js_includes(txt, recursive=True, require_url=True)
+      if "/Rk/" in inc_blk.url
+    ]
 
     # Walk all leaf details with positions using balanced details parser
     leaves: list[tuple[int, str, str]] = [

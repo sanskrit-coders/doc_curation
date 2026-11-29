@@ -15,6 +15,7 @@ import regex
 
 from doc_curation import book_data
 from doc_curation.md import library
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.file import MdFile
 from doc_curation.md.library.arrangement import fix_index_files
 from doc_curation.scraping.misc_sites import titus
@@ -38,7 +39,7 @@ def dump_text(base_dir, do_transliteration=False):
       titus.navigate_to_part(base_page_url=titus_url, level_3_id=kaanda_index, level_3_frame="etaindex", level_4_id=prapaaThaka)
       sentences = titus.get_text()
       content = "  \n".join(sentences)
-      content = regex.sub("\n### .+", "", content)
+      content = section_helper.strip_headings(content, min_level=3, max_level=3, skip_frontmatter=False)
       content = sanscript.transliterate(content, _from="titus", _to=sanscript.DEVANAGARI)
       content = regex.sub(r"[\\॥।]॥", "॥", content)
       md_file = MdFile(file_path=outfile_path)

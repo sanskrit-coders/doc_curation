@@ -23,6 +23,8 @@ Text-only QLoRA adapter on **`Qwen/Qwen3-14B`** (also compatible with **`Qwen/Qw
 - **Training Kernel:** `vishvasvasuki/qwen3-14b-sanskrit-proofreader` (`2× NvidiaTeslaT4`)
 - **Trained LoRA Adapter Dataset:** `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`
 - **Batch Inference Kernel:** `vishvasvasuki/qwen3-14b-sanskrit-proofreader-infer`
+- **VLM Footnote-Audit Dataset:** `vishvasvasuki/kane-vlm-footnote-audit-batch`
+- **VLM Footnote-Audit Kernel:** `vishvasvasuki/kane-vlm-footnote-audit` (`2× NvidiaTeslaT4`)
 
 ---
 
@@ -82,4 +84,33 @@ PYTHONPATH=/home/vvasuki/gitland/sanskrit-coders/doc_curation \
   --out-dir /tmp/sft_data
 ~/.local/bin/kaggle datasets version -p /tmp/sft_data -m "Update SFT data"
 ~/.local/bin/kaggle kernels push -p doc_curation/llm/proofreader/kaggle_jobs/kernel_train
+```
+
+### C. VLM Scan-Verified Footnote Audit (`2×T4` Multimodal `Qwen3-VL`)
+
+- **Staged Batch Dataset:** `vishvasvasuki/kane-vlm-footnote-audit-batch`
+- **VLM Audit Kernel:** `vishvasvasuki/kane-vlm-footnote-audit` (`vlm-footnote-kernel-metadata.json` / `infer_vlm_footnotes.py`, `2× NvidiaTeslaT4`)
+
+```bash
+# 1. Stage remaining .md files + 400/800 dpi bottom crops and push dataset
+PYTHONPATH=/home/vvasuki/gitland/sanskrit-coders/doc_curation \
+  ~/gitland/python_venv/bin/python -m doc_curation.llm.proofreader.kaggle_jobs.vlm_footnote_auditor stage \
+  --history-dir /home/vvasuki/gitland/vishvAsa/kalpAntaram/content/dharmaH/nibandhaH/en/kANe/history \
+  --staging-dir /path/to/stage \
+  --v4-crops-dir /path/to/fn_400dpi/v4 \
+  --v3-crops-dir /path/to/fn_400dpi/v3 \
+  --push
+
+# 2. Push & run Kaggle VLM kernel, then pull /kaggle/working/footnote_diffs.jsonl
+PYTHONPATH=/home/vvasuki/gitland/sanskrit-coders/doc_curation \
+  ~/gitland/python_venv/bin/python -m doc_curation.llm.proofreader.kaggle_jobs.vlm_footnote_auditor push-kernel \
+  --kernel-dir /path/to/kernel_stage
+~/.local/bin/kaggle kernels output vishvasvasuki/kane-vlm-footnote-audit -p /path/to/out
+
+# 3. Apply verified footnote-only JSON diffs locally (preserving prose outside [^...]:)
+PYTHONPATH=/home/vvasuki/gitland/sanskrit-coders/doc_curation \
+  ~/gitland/python_venv/bin/python -m doc_curation.llm.proofreader.kaggle_jobs.vlm_footnote_auditor apply \
+  --history-dir /home/vvasuki/gitland/vishvAsa/kalpAntaram/content/dharmaH/nibandhaH/en/kANe/history \
+  --diffs-jsonl /path/to/out/footnote_diffs.jsonl \
+  --report-json /path/to/out/apply_report.json
 ```

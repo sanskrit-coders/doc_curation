@@ -3,6 +3,7 @@ import unicodedata
 from pathlib import Path
 
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.md.file import MdFile
 
 SRC_DIR = "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA"
@@ -85,9 +86,11 @@ def _find_next_marker(text, start):
         require_summary=True,
     )
     end_pos = start + marker_blocks[0].start if marker_blocks else len(text)
-    inc_pos = text.find('<div class="js_include"', start)
-    if inc_pos != -1 and inc_pos < end_pos:
-        return inc_pos
+    inc_blocks = include_seeker.parse_js_includes(text[start:], recursive=False)
+    if inc_blocks:
+        inc_pos = start + inc_blocks[0].start
+        if inc_pos < end_pos:
+            return inc_pos
     return end_pos
 
 

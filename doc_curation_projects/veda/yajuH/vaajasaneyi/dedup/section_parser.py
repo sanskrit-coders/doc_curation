@@ -6,7 +6,7 @@ import re
 from typing import Sequence
 
 from doc_curation.md.content_processor.details.common import parse_top_level_details
-from doc_curation.sanskrit.accent.reconciler import find_js_include_spans
+from doc_curation.md.content_processor.include import seeker as include_seeker
 
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.tika_merger import (
   format_details_block,
@@ -32,17 +32,14 @@ def _parse_details_children(inner: str) -> list[tuple[str, str]]:
 
 def _split_top_level_chunks(body: str) -> list[tuple[str, object]]:
   """Split section body cleanly into ordered ('details', title, inner) and ('include', url, raw) chunks."""
-  inc_spans = find_js_include_spans(body)
   chunks: list[tuple[str, object]] = []
   cursor = 0
-  for s_pos, e_pos in inc_spans:
-    if s_pos > cursor:
-      for _, _, ttl, inner in parse_top_level_details(body[cursor:s_pos]):
+  for blk in include_seeker.parse_js_includes(body, recursive=False):
+    if blk.start > cursor:
+      for _, _, ttl, inner in parse_top_level_details(body[cursor:blk.start]):
         chunks.append(("details", (ttl.strip(), inner.strip())))
-    raw_inc = body[s_pos:e_pos]
-    m_url = re.search(r"""url=["']([^"']+)["']""", raw_inc)
-    chunks.append(("include", (m_url.group(1) if m_url else "", raw_inc)))
-    cursor = e_pos
+    chunks.append(("include", (blk.url, blk.raw)))
+    cursor = blk.end
   if cursor < len(body):
     for _, _, ttl, inner in parse_top_level_details(body[cursor:]):
       chunks.append(("details", (ttl.strip(), inner.strip())))

@@ -17,6 +17,7 @@ from pathlib import Path
 import regex
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
 from .block_splitter import _ANNO_RE, _is_metrical_pair, _verse_chain_length, split_into_danda_segments
 from .guards import canonical_sandhi_skeleton
@@ -105,9 +106,9 @@ def clean_mahidhara_raw(body: str) -> str:
 def parse_madhyandina_mahidhara_file(md_text: str) -> list[dict]:
   """Parse a Mādhyandina ``sarva-prastutiH`` chapter file into mantra records."""
   entries: list[dict] = []
-  for sec in regex.split(r"(?m)^## ", md_text or "")[1:]:
-    hdr = sec.splitlines()[0].strip()
-    blocks = details_common.parse_details(sec, leaves_only=True)
+  for sec_obj in section_helper.split_preamble_and_raw_sections(md_text or "", level=2)[1]:
+    hdr = sec_obj.title
+    blocks = details_common.parse_details(sec_obj.body, leaves_only=True)
     m_mu = next(
       (b for b in blocks if regex.sub(r"</?h3>", "", b.title).strip().startswith("मूलम्")),
       None,

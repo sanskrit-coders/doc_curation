@@ -2,7 +2,7 @@ from indic_transliteration import sanscript
 
 from curation_utils import scraping
 from doc_curation.ebook import pandoc_helper
-from doc_curation.md.content_processor import space_helper
+from doc_curation.md.content_processor import section_helper, space_helper
 from curation_utils.file_helper import get_storage_name
 from doc_curation import sanskrit as sanskrit_helper
 
@@ -30,7 +30,7 @@ def fix_text(text, source_script):
   text = sanskrit_helper.fix_bad_visargas(text)
   text = sanskrit_helper.fix_bad_vyanjanaantas(text)
 
-  text = regex.sub(r"(?<=^|\n)\*\*\((.+?)\)\*\*(?=$|\n)", r"## \1", text)
+  text = section_helper.bold_to_headings(text, level=2, strip_parens=True)
   text = space_helper.fix_markup(text)
   text = regex.sub("\n\n\n+", "\n\n", text)
   return text

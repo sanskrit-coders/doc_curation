@@ -10,6 +10,7 @@ import re
 from typing import AbstractSet, Callable, Sequence
 
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.include import seeker as include_seeker
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
@@ -1471,27 +1472,7 @@ def fill_vp_accents_from_padapatha(
 
 def find_js_include_spans(markdown_text: str) -> list[tuple[int, int]]:
   """Return balanced ``(start, end)`` spans of top-level ``<div class="js_include">...</div>`` elements."""
-  spans: list[tuple[int, int]] = []
-  tag_re = re.compile(r"<div\b[^>]*>|</div>", re.I)
-  js_depth = 0
-  inner_depth = 0
-  start_pos = 0
-  for m in tag_re.finditer(markdown_text):
-    tok = m.group(0)
-    if tok.lower().startswith("<div"):
-      if js_depth == 0:
-        if "js_include" in tok:
-          js_depth = 1
-          start_pos = m.start()
-      else:
-        inner_depth += 1
-    elif js_depth > 0:
-      if inner_depth > 0:
-        inner_depth -= 1
-      else:
-        spans.append((start_pos, m.end()))
-        js_depth = 0
-  return spans
+  return details_common.get_js_include_spans(markdown_text)
 
 
 def _is_direct_fill_vp_block(ps_stripped: str, vp_body: str, *, is_sb_cluster: bool) -> bool:
@@ -2074,11 +2055,6 @@ _YANTRA_VOC_SANDHI_RULES: tuple[tuple[str, str, frozenset[str]], ...] = (
   (r"^अ[᳓᳙]दित$", "अदिते", frozenset()),
 )
 
-_YANTRA_JS_INCLUDE_URL_RE = re.compile(
-  r'<div\b[^>]*\bclass="[^"]*\bjs_include\b[^"]*"[^>]*url="([^"]+)"[^>]*>', re.I
-)
-
-
 def _yantra_gati_vp_regex(gati_bare: str) -> str:
   """Accented-only ``गति`` surface regex (never matches unaccented *yaṇ*-sandhi ``व्य्``/``न्य्``)."""
   mapping = {
@@ -2365,8 +2341,8 @@ def sync_yantra_vp_markdown(
         pp_body = pm.body_raw
         break
     if pp_body is None:
-      for im in _YANTRA_JS_INCLUDE_URL_RE.finditer(markdown_text, w_start, w_end):
-        resolved = _resolve_include_url_local(im.group(1), hugo_base_dir)
+      for inc_blk in include_seeker.parse_js_includes(markdown_text[w_start:w_end], recursive=True, require_url=True):
+        resolved = _resolve_include_url_local(inc_blk.url, hugo_base_dir)
         if resolved and os.path.isfile(resolved):
           stxt = cache.get(resolved)
           if stxt is None:

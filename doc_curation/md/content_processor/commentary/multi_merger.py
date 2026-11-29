@@ -10,6 +10,7 @@ from collections import defaultdict
 import regex
 from tqdm import tqdm
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.file import MdFile
 from doc_curation.md.library import get_md_files_from_path
@@ -19,7 +20,6 @@ from indic_transliteration import sanscript
 VARIANT_SEPARATOR = "_________________"
 KANNADA_TRANS_TITLE = "अनुवाद (कन्नड)"
 
-_HEADING_PATTERN = regex.compile(r"(?m)^#{1,6}\s+(?P<heading>.*)$")
 _DANDA_NUM_PATTERN = regex.compile(r"॥([^॥]*?)॥")
 _DIGIT_SEQ_PATTERN = regex.compile(r"[0-9०-९೦-೯]+")
 _LEADING_NUM_PATTERN = regex.compile(r"^(\d+)")
@@ -756,7 +756,7 @@ def _parse_details(content):
   samApti (closing) details always get an empty set: colophon numbers
   (e.g. sarga "॥2॥") are not verse ids.
   """
-  headings = [(m.start(), m.group("heading") or "") for m in _HEADING_PATTERN.finditer(content or "")]
+  headings = [(h.start, h.title) for h in section_helper.find_headings(content or "", skip_frontmatter=False)]
   details = []
   for b in details_common.parse_details(content or "", leaves_only=True, require_summary=True):
     start = b.start

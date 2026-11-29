@@ -10,7 +10,8 @@ import subprocess
 import tomllib
 from typing import Sequence
 
-from doc_curation.md.content_processor.include import transformer
+from doc_curation.md.content_processor import section_helper
+from doc_curation.md.content_processor.include import seeker as include_seeker, transformer
 from doc_curation.md.content_processor.include.seeker import resolve_include_file_path
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.details.common import parse_top_level_details
@@ -36,7 +37,6 @@ _VEDA_UNIT_SUBTREE_RE = re.compile(
 _UNIT_DIR_TO_KIND = {"Rk": "rk", "yajuH": "yajuh", "brAhmaNam": "brahmana"}
 _MD_LINK_RE = re.compile(r"\]\(([^)\s]+)\)")
 _SUG_IN_TEXT_RE = re.compile(r"\[\[[^|\]]+\|[^\]]+\]\]")
-_URL_ATTR_RE = re.compile(r"""url=(["'])([^"']+)\1""")
 _NUM_STEM_RE = re.compile(r"^(\d+)_(.+)\.md$")
 _ASCII_LETTER_RE = re.compile(r"[A-Za-z]")
 _DEVA_CHAR_RE = re.compile(r"[\u0900-\u097f]")
@@ -408,13 +408,10 @@ def _scan_static_references(
       continue
     txt = fp.read_text(encoding="utf-8", errors="ignore")
     if "js_include" in txt:
-      for _, _, _, _, _, open_tag in transformer.find_js_include_divs(txt):
-        m_u = _URL_ATTR_RE.search(open_tag)
-        if not m_u:
-          continue
-        tgt = _resolve_ref_target(m_u.group(2), fp, hugo_base_dir, url_to_target)
+      for blk in include_seeker.parse_js_includes(txt, recursive=True, require_url=True):
+        tgt = _resolve_ref_target(blk.url, fp, hugo_base_dir, url_to_target)
         if tgt is not None and tgt in target_set:
-          include_refs.setdefault(tgt, []).append((fp.resolve(), m_u.group(2), open_tag))
+          include_refs.setdefault(tgt, []).append((fp.resolve(), blk.url, blk.open_tag))
     if "](" in txt:
       for m_l in _MD_LINK_RE.finditer(txt):
         tgt = _resolve_ref_target(m_l.group(1), fp, hugo_base_dir, url_to_target)
@@ -429,11 +426,9 @@ def _extract_forwarding_include_url(file_text: str) -> str | None:
   stripped = body.strip()
   if not stripped or "js_include" not in stripped:
     return None
-  divs = transformer.find_js_include_divs(stripped)
-  if len(divs) == 1 and divs[0][0] == 0 and divs[0][4] == len(stripped):
-    m_u = _URL_ATTR_RE.search(divs[0][5])
-    if m_u:
-      return m_u.group(2)
+  blocks = include_seeker.parse_js_includes(stripped, recursive=True, require_url=True)
+  if len(blocks) == 1 and blocks[0].start == 0 and blocks[0].end == len(stripped):
+    return blocks[0].url
   return None
 
 
@@ -448,13 +443,12 @@ def _find_companion_vyat_counts(
   tail = caller_text[after_pos:]
   # Bound search to the current mantra cluster (before next ## heading or next विश्वास-प्रस्तुतिः / VP include).
   bound = len(tail)
-  for rx in (
-    r"(?m)^##+\s",
-    r'/vishvAsa-prastutiH/',
-  ):
-    m_b = re.search(rx, tail)
-    if m_b and m_b.start() < bound:
-      bound = m_b.start()
+  nxt_headings = section_helper.find_headings(tail, min_level=2, skip_frontmatter=False)
+  if nxt_headings and nxt_headings[0].start < bound:
+    bound = nxt_headings[0].start
+  nxt_vp_incs = include_seeker.parse_js_includes(tail, recursive=False, url_pattern=r"/vishvAsa-prastutiH/")
+  if nxt_vp_incs and nxt_vp_incs[0].start < bound:
+    bound = nxt_vp_incs[0].start
   vp_blocks = details_common.parse_details(
     tail,
     title_pattern=r"विश्वास-प्रस्तुतिः.*",
@@ -469,12 +463,10 @@ def _find_companion_vyat_counts(
   for _, _, ttl, body in parse_top_level_details(cluster_tail):
     if ttl.strip() == "सर्वाष् टीकाः":
       candidate_texts.append(body)
-  for _, _, _, _, _, otok in transformer.find_js_include_divs(cluster_tail):
-    m_u = _URL_ATTR_RE.search(otok)
-    if m_u and "/sarvASh_TIkAH/" in m_u.group(2):
-      sarva_p = _resolve_ref_target(m_u.group(2), caller_fp, hugo_base_dir)
-      if sarva_p is not None and sarva_p.is_file():
-        candidate_texts.append(sarva_p.read_text(encoding="utf-8", errors="ignore"))
+  for blk in include_seeker.parse_js_includes(cluster_tail, recursive=True, url_pattern=r"/sarvASh_TIkAH/", require_url=True):
+    sarva_p = _resolve_ref_target(blk.url, caller_fp, hugo_base_dir)
+    if sarva_p is not None and sarva_p.is_file():
+      candidate_texts.append(sarva_p.read_text(encoding="utf-8", errors="ignore"))
 
   sib_sarva = pathlib.Path(str(vp_static_fp).replace("/vishvAsa-prastutiH/", "/sarvASh_TIkAH/"))
   if sib_sarva != vp_static_fp and sib_sarva.is_file():
@@ -733,13 +725,11 @@ def inline_single_caller_veda_static(
       _, _, unit_kind, subtree = targets[fp]
       if len(refs) == 0:
         if prune_zero_caller:
-          nested_divs = transformer.find_js_include_divs(fp.read_text(encoding="utf-8", errors="ignore")) if fp.is_file() else []
-          for _, _, _, _, _, otok in nested_divs:
-            m_u = _URL_ATTR_RE.search(otok)
-            if m_u:
-              ntgt = _resolve_ref_target(m_u.group(2), fp, hugo_base_str, url_to_target)
-              if ntgt in include_refs:
-                include_refs[ntgt] = [r for r in include_refs[ntgt] if r[0] != fp]
+          nested_incs = include_seeker.parse_js_includes(fp.read_text(encoding="utf-8", errors="ignore"), recursive=True, require_url=True) if fp.is_file() else []
+          for blk in nested_incs:
+            ntgt = _resolve_ref_target(blk.url, fp, hugo_base_str, url_to_target)
+            if ntgt in include_refs:
+              include_refs[ntgt] = [r for r in include_refs[ntgt] if r[0] != fp]
           if not dry_run and fp.is_file():
             _unlink_and_prune_empty_dirs(fp, targets[fp][0])
           targets.pop(fp, None)
@@ -756,12 +746,12 @@ def inline_single_caller_veda_static(
       if not caller_fp.is_file():
         continue
       caller_text = caller_fp.read_text(encoding="utf-8")
-      divs_all = transformer.find_js_include_divs(caller_text)
       seen_urls: dict[str, list[tuple[int, int, int, int, int, str]]] = {}
-      for d in divs_all:
-        m_u = _URL_ATTR_RE.search(d[5])
-        if m_u and m_u.group(2) in url_map:
-          seen_urls.setdefault(m_u.group(2), []).append(d)
+      for blk in include_seeker.parse_js_includes(caller_text, recursive=True, require_url=True):
+        if blk.url in url_map:
+          seen_urls.setdefault(blk.url, []).append(
+            (blk.start, blk.open_end, blk.body_start, blk.body_end, blk.end, blk.open_tag)
+          )
 
       edits: list[tuple[int, int, str, pathlib.Path, str, str]] = []
       for raw_url, d_list in seen_urls.items():
@@ -793,15 +783,13 @@ def inline_single_caller_veda_static(
         caller_fp.write_text(new_parts, encoding="utf-8")
 
       for _, _, _, fp, subtree, unit_kind in edits:
-        nested_divs = transformer.find_js_include_divs(fp.read_text(encoding="utf-8", errors="ignore")) if fp.is_file() else []
-        for _, _, _, _, _, otok in nested_divs:
-          m_u = _URL_ATTR_RE.search(otok)
-          if m_u:
-            ntgt = _resolve_ref_target(m_u.group(2), fp, hugo_base_str, url_to_target)
-            if ntgt in include_refs:
-              include_refs[ntgt] = [
-                (caller_fp, m_u.group(2), otok) if r[0] == fp else r for r in include_refs[ntgt]
-              ]
+        nested_incs = include_seeker.parse_js_includes(fp.read_text(encoding="utf-8", errors="ignore"), recursive=True, require_url=True) if fp.is_file() else []
+        for blk in nested_incs:
+          ntgt = _resolve_ref_target(blk.url, fp, hugo_base_str, url_to_target)
+          if ntgt in include_refs:
+            include_refs[ntgt] = [
+              (caller_fp, blk.url, blk.open_tag) if r[0] == fp else r for r in include_refs[ntgt]
+            ]
         if not dry_run and fp.is_file():
           _unlink_and_prune_empty_dirs(fp, targets[fp][0])
         include_refs.pop(fp, None)

@@ -40,6 +40,7 @@ from typing import Iterable, Sequence
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.reconciler import (
   PadapathaItem,
@@ -1449,8 +1450,8 @@ class UnifiedVedicLexicon:
         continue
       txt = open(fp, encoding="utf-8", errors="ignore").read()
       # Deduplicate per section (`## ...`): scan AT MOST ONE accented layer (`मूलम्` preferred over `विश्वास-प्रस्तुतिः`)!
-      sections = re.split(r"(?=\n##[ \t]+)", txt)
-      for sec in sections:
+      for sec_obj in section_helper.split_raw_sections(txt, level=2):
+        sec = sec_obj.raw
         # VS sarva-prastutiH wraps summaries in `<h3>... ...{Loading}...</h3>`.
         blocks = [
           (clean_vs_summary(b.title), b.body_raw)
@@ -1533,8 +1534,8 @@ class UnifiedVedicLexicon:
         continue
       txt = open(fp, encoding="utf-8", errors="ignore").read()
       # Deduplicate per section (`## ...`): pick AT MOST ONE layer (`पद-पाठः` > `पद-पाठः (यान्त्रिकः...)` > `विश्वास-प्रस्तुतिः`), always `freq=1`!
-      sections = re.split(r"(?=\n##[ \t]+)", txt)
-      for sec in sections:
+      for sec_obj in section_helper.split_raw_sections(txt, level=2):
+        sec = sec_obj.raw
         inc_spans = find_js_include_spans(sec)
         blocks = [
           (b.title, b.body_raw)
@@ -2207,12 +2208,11 @@ def parse_sb_markdown_clusters(
   - Expanding ``js_include`` wrappers when shared static files are resolved.
   """
   clusters: list[KandikaCluster] = []
-  parts = re.split(r"(?=\n##[ \t]+)", markdown_text)
-  for part in parts[1:]:
-    m_hdr = re.match(r"\n##[ \t]+([^\n]+)", part)
-    if not m_hdr:
+  for sec_obj in section_helper.split_preamble_and_raw_sections(markdown_text, level=2)[1]:
+    if not sec_obj.normalized_title:
       continue
-    heading = re.sub(r"\s+", " ", m_hdr.group(1)).strip()
+    part = sec_obj.raw
+    heading = sec_obj.normalized_title
     blocks = _collect_sb_part_blocks(part, hugo_base_dir=hugo_base_dir)
     # Partition blocks into sub-clusters starting at each `विश्वास-प्रस्तुतिः` block,
     # OR from a single `<summary>मूलम्</summary>` witness in un-bootstrapped Kāṇva files.

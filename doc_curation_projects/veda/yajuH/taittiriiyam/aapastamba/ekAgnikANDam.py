@@ -18,9 +18,10 @@ from typing import Callable, Iterable, Optional
 import regex
 
 from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.md.content_processor.include.seeker import file_path_from_url
 from doc_curation.md.content_processor.include.transformer import (
-  find_js_include_divs,
+  strip_js_includes,
   surgical_prefill_content,
   surgical_prefill_transitive,
 )
@@ -28,8 +29,6 @@ from doc_curation.md.file import MdFile
 
 DEFAULT_HUGO_BASE_DIR = "/home/vvasuki/gitland/vishvAsa"
 EK_REL_BASE = Path("vedAH_yajuH/static/taittirIyam/sUtram/ApastambaH/gRhyam/ekAgnikANDam")
-
-_URL_ATTR_RE = regex.compile(r"""url=(["'])([^"']+)\1""")
 
 _TARGET_ANCHOR_PRIORITY = (
   "भट्टभास्कर-टीका",
@@ -233,19 +232,17 @@ def _build_include_skeleton(target_st_url: str, target_title: str) -> str:
 
 
 def _replace_url_in_open_tag(open_tag: str, new_url: str) -> str:
-  m_url = _URL_ATTR_RE.search(open_tag)
-  if not m_url:
+  attrs = include_seeker.parse_open_tag_attrs(open_tag)
+  if include_seeker.get_tag_attr(attrs, "url") is None:
     return open_tag
-  quote = m_url.group(1)
-  return open_tag[:m_url.start()] + f"url={quote}{new_url}{quote}" + open_tag[m_url.end():]
+  return include_seeker.format_open_tag(include_seeker.set_tag_attr(attrs, "url", new_url))
 
 
 def _rewrite_include_url(content: str, old_url: str, new_url: str) -> tuple[str, bool]:
   """Replace an existing ``js_include`` ``url`` attribute matching ``old_url``."""
-  for s_open, e_open, _, _, _, open_tag in find_js_include_divs(content):
-    m_url = _URL_ATTR_RE.search(open_tag)
-    if m_url and m_url.group(2) == old_url:
-      return content[:s_open] + _replace_url_in_open_tag(open_tag, new_url) + content[e_open:], True
+  for blk in include_seeker.parse_js_includes(content, recursive=True, require_url=True):
+    if blk.url == old_url:
+      return content[: blk.start] + _replace_url_in_open_tag(blk.open_tag, new_url) + content[blk.open_end :], True
   return content, False
 
 
@@ -253,11 +250,11 @@ def _fix_loading_title(content: str, target_st_url: str, old_titles: tuple[str, 
   """Update a ``js_include`` loading header when its summary used a stem or old vp title."""
   if not target_title or target_title in old_titles:
     return content
-  for s_open, e_open, b_start, b_end, _, open_tag in find_js_include_divs(content):
-    m_url = _URL_ATTR_RE.search(open_tag)
-    if not (m_url and m_url.group(2) == target_st_url):
+  for blk in include_seeker.parse_js_includes(content, recursive=True, require_url=True):
+    if blk.url != target_st_url:
       continue
-    body = content[b_start:b_end]
+    b_start, b_end = blk.body_start, blk.body_end
+    body = blk.body_raw
     for old_title in old_titles:
       if not old_title or old_title == target_title:
         continue
@@ -306,7 +303,7 @@ def _static_path_to_url(file_path: Path, hugo_base_dir: Path) -> str:
 def _update_vp_file_if_typo(vp_file: Path, *, dry_run: bool) -> tuple[list[str], bool]:
   vp_md = MdFile(str(vp_file))
   meta, content = vp_md.read()
-  urls = [m.group(2) for m in _URL_ATTR_RE.finditer(content)]
+  urls = [b.url for b in include_seeker.parse_js_includes(content, recursive=True, require_url=True)]
   fixed_content = content
   for raw_url in urls:
     fixed_url = normalize_vp_url(raw_url)
@@ -400,12 +397,7 @@ def merge_ekAgnikANDam_includes(
         if not dry_run:
           target_md.replace_content_metadata(new_content=new_target_content, new_metadata=dict(target_meta), dry_run=False)
 
-      existing_urls = [
-        m.group(2)
-        for _, _, _, _, _, tok in find_js_include_divs(updated_ek_content)
-        for m in [_URL_ATTR_RE.search(tok)]
-        if m
-      ]
+      existing_urls = [b.url for b in include_seeker.parse_js_includes(updated_ek_content, recursive=True, require_url=True)]
       if target_st_url in existing_urls:
         updated_ek_content = _fix_loading_title(updated_ek_content, target_st_url, (target_fp.stem,), target_title)
       elif ext_vp_url in existing_urls:
@@ -515,15 +507,7 @@ def _is_prunable_ek_st_block(summary: str, body: str, *, allow_unmerged: bool = 
 
 
 def _strip_js_includes_and_body(vp_content: str) -> str:
-  divs = find_js_include_divs(vp_content)
-  spans = sorted((d[0], d[4]) for d in divs)
-  stripped = vp_content
-  prev_start = len(stripped)
-  for s, e in reversed(spans):
-    if e <= prev_start:
-      stripped = stripped[:s] + stripped[e:]
-      prev_start = s
-  return stripped.strip()
+  return strip_js_includes(vp_content, recursive=False, collapse_blank_lines=False).strip()
 
 
 def _collect_external_ek_wrapper_specs(
@@ -553,9 +537,9 @@ def _collect_external_ek_wrapper_specs(
 
     _, vp_content = MdFile(str(vp_file)).read()
     ext_urls = [
-      normalize_vp_url(m.group(2))
-      for m in _URL_ATTR_RE.finditer(vp_content)
-      if is_external_vp_url(normalize_vp_url(m.group(2)))
+      normalize_vp_url(b.url)
+      for b in include_seeker.parse_js_includes(vp_content, recursive=True, require_url=True)
+      if is_external_vp_url(normalize_vp_url(b.url))
     ]
     if not ext_urls:
       continue
@@ -598,22 +582,14 @@ def _rewrite_top_level_ek_includes(
   url_map: dict[str, tuple[str, str]],
 ) -> tuple[str, set[str]]:
   """Rewrite top-level ``js_include`` divs pointing into ``url_map`` and inline any tail text."""
-  sorted_divs = sorted(find_js_include_divs(content), key=lambda d: (d[0], -d[4]))
-  covered: list[tuple[int, int]] = []
   top_matches: list[tuple[int, int, int, str, str, str]] = []
-  for s_open, e_open, _, _, e_close, open_tok in sorted_divs:
-    if any(a <= s_open and e_close <= b for a, b in covered):
-      continue
-    covered.append((s_open, e_close))
-    m_url = _URL_ATTR_RE.search(open_tok)
-    if not m_url:
-      continue
-    raw_url = m_url.group(2)
+  for blk in include_seeker.parse_js_includes(content, recursive=False, require_url=True):
+    raw_url = blk.url
     norm_url = normalize_vp_url(raw_url)
     hit = url_map.get(raw_url) or url_map.get(norm_url)
     if hit is not None:
       new_url, extra_tail = hit
-      top_matches.append((s_open, e_open, e_close, open_tok, new_url, extra_tail))
+      top_matches.append((blk.start, blk.open_end, blk.end, blk.open_tag, new_url, extra_tail))
 
   if not top_matches:
     return content, set()
