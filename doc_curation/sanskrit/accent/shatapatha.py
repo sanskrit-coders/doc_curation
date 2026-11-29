@@ -33,10 +33,10 @@ from typing import Mapping, Sequence
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.details.common import DetailBlock
 from doc_curation.sanskrit.accent.reconciler import (
-  DETAILS_RE,
   DEVANAGARI_VOWELS,
-  LEAF_DETAILS_RE,
   PadapathaItem,
   US_SVARITA,
   US_UDATTA,
@@ -695,12 +695,12 @@ class SbFileUpdateReport:
 @dataclasses.dataclass(frozen=True)
 class _VpCluster:
   subidx: int
-  vp_match: re.Match[str] | None
+  vp_match: DetailBlock | None
   weber_text: str
   shri_text: str
   insert_pos: int
-  existing_pp_match: re.Match[str] | None
-  mula_match: re.Match[str] | None = None
+  existing_pp_match: DetailBlock | None
+  mula_match: DetailBlock | None = None
   mula_header: str = "मूलम् - श्रीधरादि"
 
 
@@ -718,31 +718,30 @@ _SB_TRANSLATION_SUMMARIES = frozenset({
 
 
 def _extract_vp_clusters(part: str) -> list[_VpCluster]:
-  js_divs = find_js_include_spans(part)
-  dmatches = [m for m in LEAF_DETAILS_RE.finditer(part) if not any(a <= m.start() < b for a, b in js_divs)]
+  dmatches = details_common.parse_details(part, skip_js_includes=True, leaves_only=True)
   clusters: list[_VpCluster] = []
   subidx = 0
   for i, m in enumerate(dmatches):
-    if not m.group(1).strip().startswith("विश्वास-प्रस्तुतिः"):
+    if not m.title.startswith("विश्वास-प्रस्तुतिः"):
       continue
     weber_text = ""
     shri_text = ""
     mula_hdr = "मूलम् - श्रीधरादि"
-    insert_pos = m.end()
+    insert_pos = m.end
     k = i + 1
     while k < len(dmatches) and (
-      dmatches[k].group(1).strip().startswith("विश्वास-टिप्पनी")
-      or dmatches[k].group(1).strip() in _SB_TRANSLATION_SUMMARIES
+      dmatches[k].title.startswith("विश्वास-टिप्पनी")
+      or dmatches[k].title in _SB_TRANSLATION_SUMMARIES
     ):
-      insert_pos = dmatches[k].end()
+      insert_pos = dmatches[k].end
       k += 1
     while k < len(dmatches):
-      sum_k = dmatches[k].group(1).strip()
+      sum_k = dmatches[k].title
       if sum_k.startswith("मूलम्") and "Makoto" not in sum_k:
         if "Weber" in sum_k and not weber_text:
-          weber_text = dmatches[k].group(2).strip()
+          weber_text = dmatches[k].body
         elif "श्रीधरादि" in sum_k and not shri_text:
-          shri_text = dmatches[k].group(2).strip()
+          shri_text = dmatches[k].body
           mula_hdr = sum_k
         elif sum_k in (
           "मूलम्",
@@ -751,14 +750,14 @@ def _extract_vp_clusters(part: str) -> list[_VpCluster]:
           "मूलम् - माध्यन्दिनम्",
           "मूलम् - माध्यन्दिन-ब्राह्मणम्",
         ) and not shri_text:
-          shri_text = dmatches[k].group(2).strip()
+          shri_text = dmatches[k].body
           mula_hdr = sum_k
-        insert_pos = dmatches[k].end()
+        insert_pos = dmatches[k].end
         k += 1
       else:
         break
     existing_pp = None
-    if k < len(dmatches) and dmatches[k].group(1).strip().startswith("पद-पाठः (यान्त्रिकः"):
+    if k < len(dmatches) and dmatches[k].title.startswith("पद-पाठः (यान्त्रिकः"):
       existing_pp = dmatches[k]
     clusters.append(
       _VpCluster(
@@ -776,18 +775,18 @@ def _extract_vp_clusters(part: str) -> list[_VpCluster]:
 
   if not clusters:
     for i, m in enumerate(dmatches):
-      m_sum = m.group(1).strip()
+      m_sum = m.title
       if m_sum in ("मूलम्", "मूलम् - काण्वम्", "मूलम् - काण्व-ब्राह्मणम्"):
         existing_pp = None
-        if i + 1 < len(dmatches) and dmatches[i + 1].group(1).strip().startswith("पद-पाठः (यान्त्रिकः"):
+        if i + 1 < len(dmatches) and dmatches[i + 1].title.startswith("पद-पाठः (यान्त्रिकः"):
           existing_pp = dmatches[i + 1]
         clusters.append(
           _VpCluster(
             subidx=0,
             vp_match=None,
             weber_text="",
-            shri_text=m.group(2).strip(),
-            insert_pos=m.end(),
+            shri_text=m.body,
+            insert_pos=m.end,
             existing_pp_match=existing_pp,
             mula_match=m,
             mula_header=m_sum,
@@ -812,13 +811,13 @@ def _coerce_padapatha_items(
 
 def _extract_non_managed_blocks(text: str) -> list[tuple[str, str]]:
   out: list[tuple[str, str]] = []
-  for m in LEAF_DETAILS_RE.finditer(text):
-    hdr = m.group(1).strip()
+  for m in details_common.parse_details(text, skip_js_includes=False, leaves_only=True):
+    hdr = m.title
     if hdr.startswith(("विश्वास-प्रस्तुतिः", "पद-पाठः (यान्त्रिकः", "सर्वाष् टीकाः", "सर्वा अवतारिकाः")):
       continue
-    raw = m.group(0)
-    if hdr == "मूलम्" and raw.startswith("<details open>"):
-      raw = "<details>" + raw[len("<details open>"):]
+    raw = m.raw
+    if hdr == "मूलम्" and "open" in m.attrs.lower().split():
+      raw = f"<details><summary>{m.title_raw}</summary>{m.body_raw}</details>"
     out.append((hdr, raw))
   return out
 
@@ -927,11 +926,11 @@ def apply_sb_kandika_updates(
         map_key = lead
 
       if map_key is None:
-        if cl.existing_pp_match is not None and cl.vp_match is not None and has_us_accents(cl.vp_match.group(2)):
+        if cl.existing_pp_match is not None and cl.vp_match is not None and has_us_accents(cl.vp_match.body_raw):
           vp_m = cl.vp_match
-          open_attr = " open" if "<details open>" in vp_m.group(0)[:20] else ""
-          masked_vp = f"<details{open_attr}><summary>विश्वास-प्रस्तुतिः (स्वराः पूर्याः)</summary>{vp_m.group(2)}</details>"
-          check_edits.append((vp_m.start(), vp_m.end(), masked_vp))
+          open_attr = " open" if "open" in vp_m.attrs.lower().split() else ""
+          masked_vp = f"<details{open_attr}><summary>विश्वास-प्रस्तुतिः (स्वराः पूर्याः)</summary>{vp_m.body_raw}</details>"
+          check_edits.append((vp_m.start, vp_m.end, masked_vp))
         continue
 
       matched_map_keys.add(map_key)
@@ -943,18 +942,18 @@ def apply_sb_kandika_updates(
       pp_block = format_padapatha_block(items)
 
       vp_m = cl.vp_match
-      existing_vp_has_us = (vp_m is not None) and has_us_accents(vp_m.group(2))
+      existing_vp_has_us = (vp_m is not None) and has_us_accents(vp_m.body_raw)
       if vp_m is not None and (preserve_existing_us or vp_clean is None) and existing_vp_has_us:
         preserved_us_keys.append(key_label)
-        preserved_vp_literals.append(vp_m.group(0))
+        preserved_vp_literals.append(vp_m.raw)
         # In the reconciliation-check copy, mark preserved hand-edited VP so non-preserved blocks are still strictly checked.
-        open_attr = " open" if "<details open>" in vp_m.group(0)[:20] else ""
-        masked_vp = f"<details{open_attr}><summary>विश्वास-प्रस्तुतिः (स्वराः पूर्याः)</summary>{vp_m.group(2)}</details>"
-        check_edits.append((vp_m.start(), vp_m.end(), masked_vp))
+        open_attr = " open" if "open" in vp_m.attrs.lower().split() else ""
+        masked_vp = f"<details{open_attr}><summary>विश्वास-प्रस्तुतिः (स्वराः पूर्याः)</summary>{vp_m.body_raw}</details>"
+        check_edits.append((vp_m.start, vp_m.end, masked_vp))
       else:
         if vp_clean is None:
           raise ValueError(f"vp_clean_hyphenated is required for non-US section {key_label!r} in {path}")
-        orig_summary = vp_m.group(1).strip() if vp_m is not None else "विश्वास-प्रस्तुतिः"
+        orig_summary = vp_m.title if vp_m is not None else "विश्वास-प्रस्तुतिः"
         vp_sum, vp_acc, unmapped = build_sb_vp_from_padapatha(
           vp_clean,
           items,
@@ -973,21 +972,21 @@ def apply_sb_kandika_updates(
         if not mula_has_accents:
           vp_sum = format_filled_vp_summary(orig_summary, 0, len(items), mula_has_accents=False)
         if vp_m is not None:
-          open_attr = " open" if "<details open>" in vp_m.group(0)[:20] else ""
+          open_attr = " open" if "open" in vp_m.attrs.lower().split() else ""
           new_vp_block = f"<details{open_attr}><summary>{vp_sum}</summary>\n\n{vp_acc}\n</details>"
-          edits.append((vp_m.start(), vp_m.end(), new_vp_block))
-          check_edits.append((vp_m.start(), vp_m.end(), new_vp_block))
+          edits.append((vp_m.start, vp_m.end, new_vp_block))
+          check_edits.append((vp_m.start, vp_m.end, new_vp_block))
         else:
           assert cl.mula_match is not None
           mula_m = cl.mula_match
           new_vp_prefix = f"<details open><summary>{vp_sum}</summary>\n\n{vp_acc}\n</details>\n\n"
-          collapsed_mula = f"<details><summary>{mula_m.group(1).strip()}</summary>{mula_m.group(2)}</details>"
+          collapsed_mula = f"<details><summary>{mula_m.title}</summary>{mula_m.body_raw}</details>"
           rep_span = new_vp_prefix + collapsed_mula
-          edits.append((mula_m.start(), mula_m.end(), rep_span))
-          check_edits.append((mula_m.start(), mula_m.end(), rep_span))
+          edits.append((mula_m.start, mula_m.end, rep_span))
+          check_edits.append((mula_m.start, mula_m.end, rep_span))
 
       if cl.existing_pp_match is not None:
-        pp_edit = (cl.existing_pp_match.start(), cl.existing_pp_match.end(), pp_block)
+        pp_edit = (cl.existing_pp_match.start, cl.existing_pp_match.end, pp_block)
       else:
         pp_edit = (cl.insert_pos, cl.insert_pos, "\n\n" + pp_block)
       edits.append(pp_edit)

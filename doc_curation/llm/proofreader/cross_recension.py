@@ -17,6 +17,7 @@ from pathlib import Path
 import regex
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor.details import common as details_common
 from .block_splitter import _ANNO_RE, _is_metrical_pair, _verse_chain_length, split_into_danda_segments
 from .guards import canonical_sandhi_skeleton
 from .interleave_aligner import (
@@ -106,12 +107,16 @@ def parse_madhyandina_mahidhara_file(md_text: str) -> list[dict]:
   entries: list[dict] = []
   for sec in regex.split(r"(?m)^## ", md_text or "")[1:]:
     hdr = sec.splitlines()[0].strip()
-    m_mu = regex.search(r"<summary>\s*(?:<h3>)?मूलम्[^<]*(?:</h3>)?\s*</summary>\s*(.*?)\s*</details>", sec, regex.DOTALL)
-    m_mh = regex.search(r"<details><summary>महीधरः</summary>\s*(.*?)\s*</details>", sec, regex.DOTALL)
+    blocks = details_common.parse_details(sec, leaves_only=True)
+    m_mu = next(
+      (b for b in blocks if regex.sub(r"</?h3>", "", b.title).strip().startswith("मूलम्")),
+      None,
+    )
+    m_mh = next((b for b in blocks if b.title == "महीधरः"), None)
     if not (m_mu and m_mh):
       continue
-    mula_raw = m_mu.group(1).strip()
-    mah_clean = clean_mahidhara_raw(m_mh.group(1))
+    mula_raw = m_mu.body
+    mah_clean = clean_mahidhara_raw(m_mh.body_raw)
     entries.append({
       "heading": hdr,
       "mula": mula_raw,
@@ -488,8 +493,10 @@ def apply_mahidhara_to_kanva_markdown(
     anchor_i = best_i if best_i >= 0 else min(m_cursor, len(cand_entries) - 1)
     split_offs = _detect_split_offsets_for_block(mu, cand_entries, anchor_i, min_similarity=min_similarity)
     chunks = _canonical_split_chunks(mu, split_offs) if split_offs else [mu]
-    m_vp = regex.search(r"<summary>\s*विश्वास-प्रस्तुतिः[^<]*</summary>\s*(.*?)\s*</details>", cl["vp"], regex.DOTALL)
-    orig_vp = m_vp.group(1).strip() if m_vp else ""
+    vp_blocks = details_common.parse_details(
+      cl["vp"], title_pattern=r"विश्वास-प्रस्तुतिः.*", recursive=False
+    )
+    orig_vp = vp_blocks[0].body if vp_blocks else ""
     if len(chunks) > 1:
       splits_added += len(chunks) - 1
       for ci, ch in enumerate(chunks):

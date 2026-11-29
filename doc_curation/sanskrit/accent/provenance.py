@@ -18,11 +18,11 @@ from typing import AbstractSet, Sequence
 
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.reconciler import (
-  DETAILS_RE,
-  LEAF_DETAILS_RE,
   US_SVARITA,
   US_UDATTA,
+  clean_vs_summary,
   find_js_include_spans,
   has_us_accents,
   is_solid_provenance,
@@ -32,7 +32,6 @@ from doc_curation.sanskrit.accent.reconciler import (
 from doc_curation.sanskrit.accent.shatapatha_solver import (
   DEFAULT_DICT_ROOT,
   _DEVANAGARI_RE,
-  _VS_DETAILS_RE,
   _fast_scan_deva_syllables,
   _is_dual_accent_word,
   _join_virama_vowels,
@@ -95,10 +94,10 @@ def _collect_include_leaf_blocks(url: str, *, hugo_base_dir: str = "/home/vvasuk
   body = _strip_frontmatter_for_include(raw)
   inc_spans = find_js_include_spans(body)
   out: list[tuple[str, str, str]] = []
-  leafs = [m for m in LEAF_DETAILS_RE.finditer(body) if not any(a <= m.start() < b for a, b in inc_spans)]
+  leafs = details_common.parse_details(body, skip_js_includes=True, leaves_only=True)
   if leafs:
     for m in leafs:
-      out.append((m.group(1).strip(), m.group(2), url))
+      out.append((m.title, m.body_raw, url))
   elif not inc_spans and "/vishvAsa-prastutiH/" in url:
     clean = re.sub(r"</?(?:div|details|summary)[^>]*>", "", body).strip()
     if clean:
@@ -642,12 +641,9 @@ class VedicCorpusCounter:
       txt = open(fp, encoding="utf-8", errors="ignore").read()
       if US_UDATTA not in txt and US_SVARITA not in txt:
         continue
-      inc = find_js_include_spans(txt)
-      if inc:
-        txt = _strip_spans(txt, inc)
-      for m in LEAF_DETAILS_RE.finditer(txt):
-        if m.group(1).strip().startswith("विश्वास-प्रस्तुतिः") and has_us_accents(m.group(2)):
-          clean = re.sub(r"\+\+\+.*?\+\+\+|\[\^[^\]]+\]", " ", m.group(2), flags=re.S)
+      for m in details_common.parse_details(txt, skip_js_includes=True, leaves_only=True):
+        if m.title.startswith("विश्वास-प्रस्तुतिः") and has_us_accents(m.body_raw):
+          clean = re.sub(r"\+\+\+.*?\+\+\+|\[\^[^\]]+\]", " ", m.body_raw, flags=re.S)
           clean = re.sub(r"\[\[([^|\]]+)\|([^\]]+)\]\]", r"\2", clean)
           self._ingest_us_samhita_tokens(clean, corpus, target_dict=local)
     ex = self.exact_counts.setdefault(corpus, {})
@@ -663,13 +659,10 @@ class VedicCorpusCounter:
       txt = open(fp, encoding="utf-8", errors="ignore").read()
       if "पद-पाठः</summary>" not in txt:
         continue
-      inc = find_js_include_spans(txt)
-      for m in LEAF_DETAILS_RE.finditer(txt):
-        if any(a <= m.start() < b for a, b in inc):
+      for m in details_common.parse_details(txt, skip_js_includes=True, leaves_only=True):
+        if m.title != "पद-पाठः":
           continue
-        if m.group(1).strip() != "पद-पाठः":
-          continue
-        body = m.group(2)
+        body = m.body_raw
         if "\u0951" not in body and "\u0952" not in body:
           continue
         for piece in re.split(r"[।॥\s]+", body):
@@ -686,7 +679,10 @@ class VedicCorpusCounter:
       txt = open(fp, encoding="utf-8", errors="ignore").read()
       sections = re.split(r"(?=\n##[ \t]+)", txt)
       for sec in sections:
-        blocks = [(m.group(1).strip(), m.group(2)) for m in _VS_DETAILS_RE.finditer(sec)]
+        blocks = [
+          (clean_vs_summary(b.title), b.body_raw)
+          for b in details_common.parse_details(sec, skip_js_includes=False, leaves_only=True)
+        ]
         pp_bodies = [b for h, b in blocks if "पदपाठः" in h or "पद-पाठः" in h]
         if pp_bodies:
           for piece in re.split(r"[।॥\s]+", pp_bodies[0]):
@@ -734,14 +730,16 @@ class VedicCorpusCounter:
         inc = find_js_include_spans(txt)
         if inc:
           txt = _strip_spans(txt, inc)
-      details_rx = _VS_DETAILS_RE if corpus == "VS-K" else LEAF_DETAILS_RE
       sections = re.split(r"(?=\n##[ \t]+)", txt)
       for sec in sections:
         inc_sec = find_js_include_spans(sec) if corpus in ("ŚB", "SB-M", "SB-K") else []
         blocks = [
-          (m.group(1).strip(), m.group(2))
-          for m in details_rx.finditer(sec)
-          if not any(a <= m.start() < b for a, b in inc_sec)
+          (clean_vs_summary(b.title) if corpus == "VS-K" else b.title, b.body_raw)
+          for b in details_common.parse_details(
+            sec,
+            skip_js_includes=(corpus in ("ŚB", "SB-M", "SB-K")),
+            leaves_only=True,
+          )
         ]
         if corpus in ("ŚB", "SB-M", "SB-K"):
           for a, b in inc_sec:
@@ -811,10 +809,7 @@ class VedicCorpusCounter:
       if os.path.basename(fp) in ("_index.md", "file_list.md"):
         continue
       txt = open(fp, encoding="utf-8", errors="ignore").read()
-      inc = find_js_include_spans(txt)
-      if inc:
-        txt = _strip_spans(txt, inc)
-      blocks = [(m.group(1).strip(), m.group(2)) for m in LEAF_DETAILS_RE.finditer(txt)]
+      blocks = [(b.title, b.body_raw) for b in details_common.parse_details(txt, skip_js_includes=True, leaves_only=True)]
       if blocks:
         chosen = [b for h, b in blocks if h.startswith("विश्वास-प्रस्तुतिः") and has_us_accents(b)]
         if not chosen:
@@ -2323,20 +2318,15 @@ def annotate_padapatha_markdown_counts(
   inc_spans = find_js_include_spans(markdown_text) if skip_js_includes else []
   all_unresolved: list[tuple[str, str, str]] = []
 
-  def _sub_block(m: re.Match) -> str:
-    if inc_spans and any(a <= m.start() < b for a, b in inc_spans):
-      return m.group(0)
-    full = m.group(0)
-    hdr = m.group(1).strip()
+  def _sub_block(blk) -> str:
+    hdr = blk.title
     if not hdr.startswith("पद-पाठः (यान्त्रिकः"):
-      if hdr.startswith("विश्वास-प्रस्तुतिः") and "पा\u0966" in full:
-        return full.replace("पा\u0966", "पा॰")
-      return full
-    open_end = full.find("</summary>") + len("</summary>")
-    close_start = full.rfind("</details>")
-    prefix = full[:open_end]
-    body = full[open_end:close_start]
-    suffix = full[close_start:]
+      if hdr.startswith("विश्वास-प्रस्तुतिः") and "पा\u0966" in blk.raw:
+        return blk.raw.replace("पा\u0966", "पा॰")
+      return blk.raw
+    prefix = blk.raw[: blk.body_start - blk.start]
+    body = blk.body_raw
+    suffix = blk.raw[blk.close_start - blk.start :]
 
     out_lines: list[str] = []
     for ln in body.splitlines(keepends=True):
@@ -2360,7 +2350,12 @@ def annotate_padapatha_markdown_counts(
         out_lines.append(ln)
     return prefix + "".join(out_lines) + suffix
 
-  updated = LEAF_DETAILS_RE.sub(_sub_block, markdown_text)
+  updated = details_common.replace_detail_blocks(
+    markdown_text,
+    _sub_block,
+    skip_js_includes=skip_js_includes,
+    recursive=True,
+  )
   return updated, all_unresolved
 
 
@@ -2656,20 +2651,13 @@ def backfill_corpora_in_padapatha_markdown(
   skip_js_includes: bool = True,
 ) -> str:
   """Insert or update ONLY ``corpora`` counts across all ``पद-पाठः (यान्त्रिकः...)`` blocks without touching other tags."""
-  inc_spans = find_js_include_spans(markdown_text) if skip_js_includes else []
-
-  def _sub_block(m: re.Match) -> str:
-    if inc_spans and any(a <= m.start() < b for a, b in inc_spans):
-      return m.group(0)
-    full = m.group(0)
-    hdr = m.group(1).strip()
+  def _sub_block(blk) -> str:
+    hdr = blk.title
     if not hdr.startswith("पद-पाठः (यान्त्रिकः"):
-      return full
-    open_end = full.find("</summary>") + len("</summary>")
-    close_start = full.rfind("</details>")
-    prefix = full[:open_end]
-    body = full[open_end:close_start]
-    suffix = full[close_start:]
+      return blk.raw
+    prefix = blk.raw[: blk.body_start - blk.start]
+    body = blk.body_raw
+    suffix = blk.raw[blk.close_start - blk.start :]
     out_lines: list[str] = []
     for ln in body.splitlines(keepends=True):
       nl = "\n" if ln.endswith("\n") else ""
@@ -2680,4 +2668,9 @@ def backfill_corpora_in_padapatha_markdown(
         out_lines.append(ln)
     return prefix + "".join(out_lines) + suffix
 
-  return LEAF_DETAILS_RE.sub(_sub_block, markdown_text)
+  return details_common.replace_detail_blocks(
+    markdown_text,
+    _sub_block,
+    skip_js_includes=skip_js_includes,
+    recursive=True,
+  )

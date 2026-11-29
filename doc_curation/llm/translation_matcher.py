@@ -53,6 +53,7 @@ import string
 
 import regex
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.details.maker import (
   translation_details)
 
@@ -597,11 +598,10 @@ def _parse_continue_marker(text):
 def _todo_tokens(cur_todo):
   """[(kind, text)] with kind in details/sep/bare, details never chopped."""
   out = []
-  for seg in regex.split(r"(<details\b.*?</details>)", cur_todo,
-                         flags=regex.DOTALL):
+  for blk, seg in details_common.split_details_and_gaps(cur_todo, skip_js_includes=False):
     if not seg:
       continue
-    if seg.strip().startswith("<details"):
+    if blk is not None:
       out.append(("details", seg))
       continue
     for tok in regex.split(r"(\n\s*\n)", seg):
@@ -630,10 +630,11 @@ def _split_header_rest(text):
 
 def _bare_paras(rest):
   """[(seg_index, para_text)] bare paragraphs outside <details> blocks."""
-  segments = regex.split(r"(<details\b.*?</details>)", rest, flags=regex.DOTALL)
+  raw_segs = details_common.split_details_and_gaps(rest, skip_js_includes=False)
+  segments = [seg for _, seg in raw_segs]
   paras = []
-  for si, seg in enumerate(segments):
-    if seg.startswith("<details"):
+  for si, (blk, seg) in enumerate(raw_segs):
+    if blk is not None:
       continue
     for para in regex.split(r"\n\s*\n", seg):
       if para.strip():
@@ -642,7 +643,7 @@ def _bare_paras(rest):
 
 
 def _has_bare_devanagari(rest):
-  bare = regex.sub(r"<details\b.*?</details>", "", rest, flags=regex.DOTALL)
+  bare = details_common.remove_details(rest, skip_js_includes=False, clean_newlines=False)
   # Skip markdown headings and `--` attribution lines: like
   # generic_sanskrit_vipra_mUla, those are never sentences to wrap.
   bare = regex.sub(r"(?m)^\s*(#{1,6}\s.*|--.*)$", "", bare)
@@ -662,15 +663,12 @@ def _split_leading_mapped(text, valid_titles=("Translation", "Translation - Note
     run += 1
   if run == 0:
     return "", text
-  seen = 0
-  for m in regex.finditer(r"<details\b.*?</details>", text,
-                          flags=regex.DOTALL):
-    title = regex.search(r"<summary>(.*?)</summary>", m.group(0),
-                         flags=regex.DOTALL)
-    if title and title.group(1).strip() == "मूलम्":
-      seen += 1
-      if seen == run:
-        return text[:m.end()], text[m.end():]
+  mula_blocks = details_common.parse_details(
+    text, title_pattern="मूलम्", skip_js_includes=False, recursive=False
+  )
+  if run <= len(mula_blocks):
+    cut = mula_blocks[run - 1].end
+    return text[:cut], text[cut:]
   return text, ""  # unreachable when entries are consistent
 
 
@@ -713,15 +711,20 @@ def _update_pos_tags(files_data, used_paths, next_en):
   return changed
 
 
+def _count_translation_blocks(text, translation_title, notes_title):
+  """Return ``(notes_count, empty_translation_count)`` using balanced ``details`` parsing."""
+  blocks = details_common.parse_details(text, skip_js_includes=False, recursive=True)
+  notes = sum(1 for b in blocks if b.title == notes_title)
+  empty = sum(1 for b in blocks if b.title == translation_title and not b.body)
+  return notes, empty
+
+
 def _appendix_text(total_core, total_paras, used_files, done_text, tagged,
                    scope=None, unmatched=0, translation_title="Translation",
                    notes_title="Translation - Notes"):
   """Appendix block; counts Notes/skipped blocks in done_text."""
-  notes = len(regex.findall(rf"<summary>{regex.escape(notes_title)}</summary>",
-                            done_text))
+  notes, empty = _count_translation_blocks(done_text, translation_title, notes_title)
   skipped = done_text.count(TRANSLATION_SKIPPED_TAG)
-  empty = len(regex.findall(
-    rf"<summary>{regex.escape(translation_title)}</summary>\n\n\s*</details>", done_text))
   paras = total_paras if total_paras is not None else "?"
   text = (
     "<details><summary>Appendix</summary>\n\n"
@@ -764,29 +767,23 @@ TRANSLATION_SKIPPED_TAG = "<!-- TRANSLATION-SKIPPED -->"
 
 def _mula_entries(text, valid_titles=("Translation", "Translation - Notes")):
   """[(block_text, sentence, mapped)] for each मूलम् block, in order."""
-  all_blocks = list(regex.finditer(r"<details\b.*?</details>", text,
-                                   flags=regex.DOTALL))
+  all_blocks = details_common.parse_details(
+    text, skip_js_includes=False, recursive=False, require_summary=True
+  )
   out = []
-  for i, m in enumerate(all_blocks):
-    tag = m.group(0)
-    title = regex.search(r"<summary>(.*?)</summary>", tag, flags=regex.DOTALL)
-    if not (title and title.group(1).strip() == "मूलम्"):
+  for i, blk in enumerate(all_blocks):
+    if blk.title != "मूलम्":
       continue
-    body = regex.sub(r"^.*?</summary>", "", tag, flags=regex.DOTALL)
-    body = regex.sub(r"</details>\s*$", "", body, flags=regex.DOTALL)
     prev = all_blocks[i - 1] if i > 0 else None
-    pre = text[prev.end() if prev is not None else 0:m.start()]
+    pre = text[prev.end if prev is not None else 0:blk.start]
     skipped_here = TRANSLATION_SKIPPED_TAG in pre
     pre_wo = pre.replace(TRANSLATION_SKIPPED_TAG, "")
     mapped = False
     if regex.fullmatch(r"\s*", pre_wo or ""):
       if prev is not None:
-        ptitle = regex.search(r"<summary>(.*?)</summary>", prev.group(0),
-                              flags=regex.DOTALL)
-        mapped = (ptitle is not None
-                  and ptitle.group(1).strip() in valid_titles)
+        mapped = prev.title in valid_titles
       mapped = mapped or skipped_here
-    out.append((tag, body.strip(), mapped))
+    out.append((blk.raw, blk.body, mapped))
   return out
 
 
@@ -803,15 +800,13 @@ def _finalize_appendix(md_path, total_core, total_paras, used_files,
     flags=regex.DOTALL)
   if _has_unmapped_mula(cur_rest_nomarker, valid_titles=valid_titles):
     raise RuntimeError(f"{md_path}: unmapped मूलम् remains at finalize.")
-  body_nodetails = regex.sub(r"<details\b.*?</details>", "",
-                             cur_rest_nomarker, flags=regex.DOTALL)
+  body_nodetails = details_common.remove_details(
+    cur_rest_nomarker, skip_js_includes=False, clean_newlines=False
+  )
   if regex.search(r"[\u0900-\u097F]{2,}", body_nodetails):
     raise RuntimeError(f"{md_path}: bare Sanskrit remains at finalize.")
-  notes = len(regex.findall(rf"<summary>{regex.escape(notes_title)}</summary>",
-                            cur_rest_nomarker))
+  notes, empty = _count_translation_blocks(cur_rest_nomarker, translation_title, notes_title)
   skipped = cur_rest_nomarker.count(TRANSLATION_SKIPPED_TAG)
-  empty = len(regex.findall(
-    rf"<summary>{regex.escape(translation_title)}</summary>\n\n\s*</details>", cur_rest_nomarker))
   paras_txt = total_paras if total_paras is not None else "?"
   appendix = (
     "<details><summary>Appendix</summary>\n\n"
@@ -1117,12 +1112,9 @@ def insert_translation_details(md_path, translation_dir_path, start_file=None,
           tagged.append(b)
       done_core, next_en = new_done_core, next_en_new
       finalized = True
-      final_notes = len(regex.findall(
-        rf"<summary>{regex.escape(notes_title)}</summary>",
-        done_combined + todo_tail))
-      final_empty = len(regex.findall(
-        rf"<summary>{regex.escape(translation_title)}</summary>\n\n\s*</details>",
-        done_combined + todo_tail))
+      final_notes, final_empty = _count_translation_blocks(
+        done_combined + todo_tail, translation_title, notes_title
+      )
       final_skipped = (done_combined + todo_tail).count(
         TRANSLATION_SKIPPED_TAG)
       break

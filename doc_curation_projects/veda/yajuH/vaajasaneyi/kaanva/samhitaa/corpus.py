@@ -6,6 +6,7 @@ import re
 from collections import defaultdict
 from typing import Mapping, Sequence
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent import samhita_splitter
 from doc_curation_projects.veda.yajuH.vaajasaneyi.kaanva.samhitaa.config import (
   _VP_STRIP_RE,
@@ -286,7 +287,7 @@ def validate_vsk_corpus(sarva_dir: pathlib.Path = VSK_SARVA_PRASTUTI_DIR) -> dic
   for p in sorted(sarva_dir.glob("[0-9][0-9].md")):
     ch_count += 1
     txt = p.read_text(encoding="utf-8")
-    if len(re.findall(r"<details(?:\s+open)?>", txt)) != len(re.findall(r"</details>", txt)):
+    if not details_common.has_balanced_details(txt, skip_js_includes=False):
       issues.append(f"{p.name}: unbalanced <details> tags")
     for e in samhita_splitter.validate_samhita_markdown(txt, doc_id=p.stem, check_griffith=False, allow_empty_pada=True):
       issues.append(f"{p.name}: [{e.kind}] {e.location}: {e.message}")

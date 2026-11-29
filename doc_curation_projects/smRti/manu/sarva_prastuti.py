@@ -50,11 +50,33 @@ DANDA_PATH = Path(
 STATIC_REPO = Path("/home/vvasuki/gitland/vishvAsa/kalpAntaram/static")
 HUGO_BASE_DIR = "/home/vvasuki/gitland/vishvAsa"
 
-_JS_INCLUDE_BLOCK_RE = regex.compile(
-  r'<details open><summary>विश्वास-प्रस्तुतिः(?:\s*-\s*[^<]*)?</summary>(.*?)</details>\s*'
+_MANU_SARVA_DIV_RE = regex.compile(
   r'<div class="js_include[^>]*url="/kalpAntaram/smRtiH/manuH/sarvASh_TIkAH/([^"]+)"',
-  flags=regex.DOTALL,
 )
+
+
+def _iter_vp_with_sarva_includes(text: str) -> list[tuple[int, int, str, str]]:
+  """Return ``(cluster_start, div_tag_end, vp_body, rel_url)`` for each open VP + ``sarvASh_TIkAH`` include pair."""
+  results: list[tuple[int, int, str, str]] = []
+  prev_pos = 0
+  for m_div in _MANU_SARVA_DIV_RE.finditer(text):
+    slice_text = text[prev_pos : m_div.start()]
+    vp_blks = details_common.parse_details(
+      slice_text,
+      skip_js_includes=True,
+      recursive=False,
+      require_summary=True,
+    )
+    if vp_blks:
+      last = vp_blks[-1]
+      if (
+        "open" in last.attrs.lower().split()
+        and regex.fullmatch(r"विश्वास-प्रस्तुतिः(?:\s*-\s*[^<]*)?", last.title)
+        and not slice_text[last.end :].strip()
+      ):
+        results.append((prev_pos + last.start, m_div.end(), last.body, m_div.group(1)))
+    prev_pos = m_div.end()
+  return results
 
 # Author ordering when adding new layers into static/sarvASh_TIkAH/
 _PREFERRED_AFTER = (
@@ -104,8 +126,7 @@ def load_manu_chapter_verses() -> dict[str, list[ManuVerseRef]]:
     if p.name == "_index.md":
       continue
     txt = p.read_text()
-    for m in _JS_INCLUDE_BLOCK_RE.finditer(txt):
-      vp_text, rel_url = m.group(1).strip(), m.group(2)
+    for _, _, vp_text, rel_url in _iter_vp_with_sarva_includes(txt):
       ch = rel_url.split("/")[0][:2]
       v_m = regex.search(r"(\d+(?:-\d+)?)_", rel_url.split("/")[1])
       vid = f"{int(ch)}.{v_m.group(1)}" if v_m else rel_url
@@ -156,25 +177,46 @@ def _upsert_leaf_block(static_text: str, summary: str, body: str) -> str:
 
 def _replace_leaf_block_body(static_text: str, summary: str, new_body: str) -> str:
   """Replace or remove a specific leaf ``<details><summary>{summary}</summary>`` block."""
-  pat = regex.compile(
-    rf"<details>\s*<summary>{regex.escape(summary)}</summary>(?:(?!</?details\b).)*?</details>",
-    flags=regex.DOTALL,
-  )
   clean = new_body.strip()
   if not clean:
-    updated = pat.sub("", static_text)
-    return regex.sub(r"\n{3,}", "\n\n", updated).strip() + "\n"
-  repl = f"<details><summary>{summary}</summary>\n\n{clean}\n</details>"
-  return pat.sub(lambda _: repl, static_text, count=1)
+    updated = details_common.remove_details(
+      static_text,
+      title_pattern=regex.escape(summary),
+      skip_js_includes=False,
+      recursive=True,
+      clean_newlines=True,
+    )
+    return updated.strip() + "\n"
+  replaced = False
+  def _repl(blk: details_common.DetailBlock) -> str:
+    nonlocal replaced
+    if replaced or blk.has_children or blk.attrs.strip():
+      return blk.raw
+    replaced = True
+    return f"<details><summary>{summary}</summary>\n\n{clean}\n</details>"
+  return details_common.replace_detail_blocks(
+    static_text,
+    _repl,
+    title_pattern=regex.escape(summary),
+    skip_js_includes=False,
+    recursive=True,
+    require_summary=True,
+  )
 
 
 def _get_leaf_block_body(static_text: str, summary: str) -> str | None:
-  m = regex.search(
-    rf"<details>\s*<summary>{regex.escape(summary)}</summary>((?:(?!</?details\b).)*?)</details>",
-    static_text,
-    flags=regex.DOTALL,
-  )
-  return m.group(1).strip() if m else None
+  blocks = [
+    blk
+    for blk in details_common.parse_details(
+      static_text,
+      title_pattern=regex.escape(summary),
+      skip_js_includes=False,
+      leaves_only=True,
+      require_summary=True,
+    )
+    if not blk.attrs.strip()
+  ]
+  return blocks[0].body if blocks else None
 
 
 # ---------------------------------------------------------------------------
@@ -431,10 +473,16 @@ def interleave_govindaraja(
   # Ch 1 mangala from govindarAjaH/_index.md -> अवतारिका at 1.1
   idx_path = gov_dir / "_index.md"
   if idx_path.exists():
-    m0 = regex.search(r"<details><summary>गोविन्दराजः - ०</summary>(.*?)</details>", idx_path.read_text(), regex.DOTALL)
+    m0 = details_common.parse_details(
+      idx_path.read_text(),
+      title_pattern="गोविन्दराजः - ०",
+      skip_js_includes=False,
+      recursive=True,
+      require_summary=True,
+    )
     if m0:
       ch1_ref = by_ch["01"][0]
-      avatarikas[ch1_ref.rel_url]["गोविन्दराजः - अवतारिका"].append(m0.group(1).strip())
+      avatarikas[ch1_ref.rel_url]["गोविन्दराजः - अवतारिका"].append(m0[0].body)
 
   for p in sorted(gov_dir.glob("[0-9]*.md")):
     ch = p.stem
@@ -772,15 +820,9 @@ def write_avatarika_blocks_to_sarva_prastuti(
     rebuilt_parts: list[str] = []
     pos = 0
     file_changed = False
-    for m in regex.finditer(
-      r'<details open><summary>विश्वास-प्रस्तुतिः(?:\s*-\s*[^<]*)?</summary>.*?</details>\s*'
-      r'<div class="js_include[^>]*url="/kalpAntaram/smRtiH/manuH/sarvASh_TIkAH/([^"]+)"',
-      orig,
-      flags=regex.DOTALL,
-    ):
-      rel_url = m.group(1)
+    for c_start, c_end, _, rel_url in _iter_vp_with_sarva_includes(orig):
       av_map = avatarikas.get(rel_url)
-      prefix_slice = orig[pos : m.start()]
+      prefix_slice = orig[pos : c_start]
       if av_map:
         merged: dict[str, list[str]] = defaultdict(list)
         if "<summary>सर्वा अवतारिकाः</summary>" in prefix_slice:
@@ -801,8 +843,8 @@ def write_avatarika_blocks_to_sarva_prastuti(
         file_changed = True
       else:
         rebuilt_parts.append(prefix_slice)
-      rebuilt_parts.append(orig[m.start() : m.end()])
-      pos = m.end()
+      rebuilt_parts.append(orig[c_start : c_end])
+      pos = c_end
     rebuilt_parts.append(orig[pos:])
     updated = "".join(rebuilt_parts)
     if updated != orig and file_changed:
@@ -892,9 +934,15 @@ def preserve_and_cleanup_manu(*, dry_run: bool = False) -> dict[str, int]:
 
     gov_idx = MANU_CONTENT_DIR / "govindarAjaH/_index.md"
     if gov_idx.exists():
-      gm = regex.search(r"<details><summary>विस्तारः \(द्रष्टुं नोद्यम्\)</summary>(.*?)</details>", gov_idx.read_text(), regex.DOTALL)
+      gm = details_common.parse_details(
+        gov_idx.read_text(),
+        title_pattern=r"विस्तारः \(द्रष्टुं नोद्यम्\)",
+        skip_js_includes=False,
+        recursive=True,
+        require_summary=True,
+      )
       if gm:
-        blocks.append(f"## गोविन्दराजः — Edition & Credits (Patrick Olivelle)\n\n{gm.group(1).strip()}")
+        blocks.append(f"## गोविन्दराजः — Edition & Credits (Patrick Olivelle)\n\n{gm[0].body}")
 
     kull_idx = MANU_CONTENT_DIR / "kullUkaH/_index.md"
     if kull_idx.exists():

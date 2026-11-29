@@ -86,9 +86,14 @@ def _index_vp_by_basename() -> dict[str, str]:
 
 
 def _extract_inline_block_for_verse(sp_body: str, index: int, tag_title: str) -> str:
-  pat = regex.compile(rf"<details[^>]*><summary>{regex.escape(tag_title)}(?:\s*-\s*[^<]*)?</summary>\s*([\s\S]*?)\s*</details>")
-  matches = pat.findall(sp_body)
-  return matches[index].strip() if index < len(matches) else ""
+  matches = details_common.parse_details(
+    sp_body,
+    title_pattern=rf"{regex.escape(tag_title)}(?:\s*-\s*[^<]*)?",
+    skip_js_includes=False,
+    recursive=True,
+    require_summary=True,
+  )
+  return matches[index].body if index < len(matches) else ""
 
 
 def _resolve_mula_source(rel_v: str, tik_path: str) -> tuple[str, str]:
@@ -99,9 +104,15 @@ def _resolve_mula_source(rel_v: str, tik_path: str) -> tuple[str, str]:
     return str(m_meta.get("title", "")).strip(), m_body.strip()
   if os.path.isfile(tik_path):
     t_meta, t_body = MdFile(file_path=tik_path).read()
-    m = regex.search(r"<details><summary>मूलम्</summary>\s*([\s\S]*?)\s*</details>", t_body)
-    if m:
-      return str(t_meta.get("title", "")).strip(), m.group(1).strip()
+    m_blks = details_common.parse_details(
+      t_body,
+      title_pattern="मूलम्",
+      skip_js_includes=False,
+      recursive=True,
+      require_summary=True,
+    )
+    if m_blks:
+      return str(t_meta.get("title", "")).strip(), m_blks[0].body
   raise FileNotFoundError(f"Could not resolve root verse {rel_v} in mUlam/ or sarvASh_TIkAH/")
 
 

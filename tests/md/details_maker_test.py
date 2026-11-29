@@ -353,3 +353,61 @@ def test_common_parse_split_replace_and_remove_nested_details():
   assert parsed_nosum[0].title == ""
   assert common.check_details_balanced(src) is True
   assert common.check_details_balanced("<details><summary>x</summary>\ny\n") is False
+  assert common.normalize_details_spacing("a\n<details><summary>t</summary>x</details>\nb") == (
+    "a\n\n<details><summary>t</summary>x\n</details>\n\nb"
+  )
+
+
+def test_interleave_and_move_detail_by_title_id(tmp_path):
+  dest_file = tmp_path / "dest" / "01.md"
+  dest_file.parent.mkdir(parents=True)
+  dest_file.write_text(
+    "+++\ntitle = \"01\"\n+++\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः - १</summary>\n\nv1\n</details>\n"
+    "</details>\n",
+    encoding="utf-8",
+  )
+  src_file = tmp_path / "src.md"
+  src_file.write_text(
+    "+++\ntitle = \"src\"\n+++\n"
+    "<details><summary>टीका - १</summary>\n\nt1\n</details>\n",
+    encoding="utf-8",
+  )
+  maker.interleave_from_file(
+    md_files=[MdFile(file_path=str(dest_file))],
+    source_file=str(src_file),
+    dest_title_id_pattern=r"विश्वास-प्रस्तुतिः *- *(\S+)",
+    source_title_id_pattern=r".*?- *(\S+)",
+    detail_title=None,
+    dry_run=False,
+  )
+  _, dest_body = MdFile(file_path=str(dest_file)).read()
+  assert "<details><summary>टीका - १</summary>" in dest_body
+  assert dest_body.count("<details") == dest_body.count("</details>")
+  assert common.has_balanced_details(dest_body)
+
+  # Verify move_detail_to_matching_file with source_title_id_pattern & dest_title_pattern.
+  from doc_curation.md.content_processor.commentary import helper as commentary_helper
+  m_dest_dir = tmp_path / "move_dest"
+  m_dest_dir.mkdir()
+  (m_dest_dir / "02.md").write_text(
+    "+++\ntitle = \"02\"\n+++\n<details><summary>मूलम्</summary>\n\nm2\n</details>\n",
+    encoding="utf-8",
+  )
+  m_src = tmp_path / "move_src.md"
+  m_src.write_text(
+    "+++\ntitle = \"ms\"\n+++\n<details><summary>भाष्यम् - २</summary>\n\nb2\n</details>\n",
+    encoding="utf-8",
+  )
+  commentary_helper.move_detail_to_matching_file(
+    dest_dir=str(m_dest_dir),
+    source_file=str(m_src),
+    dest_title_pattern=".*",
+    dest_body_pattern=None,
+    source_title_id_pattern=r"[^<]+? *- *([०-९]+)",
+    dry_run=False,
+  )
+  _, moved_body = MdFile(file_path=str(m_dest_dir / "02.md")).read()
+  assert "<details><summary>भाष्यम् - २</summary>" in moved_body
+  assert MdFile(file_path=str(m_src)).read()[1].strip() == ""

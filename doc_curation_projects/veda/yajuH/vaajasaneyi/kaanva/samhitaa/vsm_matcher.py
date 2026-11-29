@@ -6,6 +6,7 @@ import pathlib
 import re
 from collections import defaultdict
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation_projects.veda.yajuH.vaajasaneyi.kaanva.samhitaa.config import (
   VSM_SARVA_PRASTUTI_DIR,
 )
@@ -28,18 +29,30 @@ def build_vsm_index(vsm_sarva_dir: pathlib.Path = VSM_SARVA_PRASTUTI_DIR) -> dic
   for ch in range(1, 41):
     txt = (vsm_sarva_dir / f"{ch:02d}.md").read_text()
     for v_idx, sec in enumerate((s for s in re.split(r"(?m)^(?=## )", txt) if s.startswith("## ")), 1):
-      sub_chunks = re.split(r"(?=<summary>(?:<h3>)?विश्वास-प्रस्तुतिः)", sec)
+      clusters: list[dict[str, str]] = []
+      cur: dict[str, str] | None = None
+      for blk in details_common.parse_details(
+        sec, skip_js_includes=False, leaves_only=True, require_summary=True
+      ):
+        ttl = re.sub(r"</?h\d+>", "", blk.title).strip()
+        if ttl.startswith("विश्वास-प्रस्तुतिः"):
+          cur = {}
+          clusters.append(cur)
+        elif cur is not None:
+          if ttl == "मूलम्" and "mula" not in cur:
+            cur["mula"] = blk.body
+          elif ttl == "Griffith" and "griffith" not in cur:
+            cur["griffith"] = blk.body
+          elif ttl.startswith("पदपाठः") and "pada" not in cur:
+            cur["pada"] = blk.body
       subs = []
-      for ch_blk in sub_chunks[1:]:
-        m_m = re.search(r"<summary>मूलम्</summary>\s*(.*?)\s*</details>", ch_blk, flags=re.S)
-        if not m_m:
+      for cur in clusters:
+        ms = cur.get("mula", "")
+        if not ms:
           continue
-        ms = m_m.group(1).strip()
         sk = _norm_skel(ms)
-        m_g = re.search(r"<summary>Griffith</summary>\s*(.*?)\s*</details>", ch_blk, flags=re.S)
-        m_p = re.search(r"<summary>पदपाठः[^<]*</summary>\s*(.*?)\s*</details>", ch_blk, flags=re.S)
-        g = m_g.group(1).strip() if m_g else ""
-        p = m_p.group(1).strip() if m_p else ""
+        g = cur.get("griffith", "")
+        p = cur.get("pada", "")
         subs.append({"sk": sk, "mula": ms, "griffith": g, "pada": p})
         if sk:
           prev = clause_exact.get(sk)

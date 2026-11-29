@@ -66,7 +66,8 @@ def check_mantra_match(soup, dest_path, strip_svaras=False):
     metadata_helper.add_init_words_to_title(md_file=md_file, num_words=2)
     return (False, mantra_svara, mantra, 0.0)
   [metadata, content] = md_file.read()
-  content = regex.sub( patterns.DETAILS, "", content)
+  from doc_curation.md.content_processor.details.common import remove_details
+  content = remove_details(content, skip_js_includes=False, clean_newlines=False)
   (has_match, distance) = text_utils.edit_distance_match(a=content, b=mantra_svara, strip_svaras=strip_svaras, cutoff=.2)
   if not has_match:
     logging.warning(f"No match: {mantra_svara} vs {content}")

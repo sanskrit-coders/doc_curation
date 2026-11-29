@@ -13,13 +13,14 @@ from pathlib import Path
 import subprocess
 import regex
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.validator import (
   AccentValidationIssue,
   find_vp_integrity_issues,
   validate_accented_markdown,
 )
 from .guards import canonical_sandhi_skeleton
-from .interleave_helper import _DETAIL_SPAN_RE, parse_markdown_clusters
+from .interleave_helper import parse_markdown_clusters
 
 _SVARA_RE = regex.compile(r"[\u0951-\u0954\u1cd0-\u1cff]")
 _NON_LETTER_RE = regex.compile(r"[^अ-हऀ-ॿa-zA-Z]")
@@ -62,8 +63,10 @@ def extract_vipra_mula_pairs(md_text: str) -> list[tuple[str, str]]:
   pairs: list[tuple[str, str]] = []
   for cl, mu in zip(clusters, mula_bodies):
     vp_raw = cl.get("vp", "")
-    m = regex.search(r"<summary>\s*विश्वास-प्रस्तुतिः[^<]*</summary>\s*(.*?)\s*</details>", vp_raw, regex.DOTALL)
-    vp_body = m.group(1).strip() if m else ""
+    vp_blocks = details_common.parse_details(
+      vp_raw, title_pattern=r"विश्वास-प्रस्तुतिः.*", recursive=False
+    )
+    vp_body = vp_blocks[0].body if vp_blocks else ""
     pairs.append((vp_body, mu.strip()))
   return pairs
 
@@ -77,14 +80,11 @@ def check_source_roundtrip(
 ) -> tuple[int, int] | None:
   """Verify ``rendered_md`` preserves ``source_md`` characters across bare headings & ``मूलम्``."""
   parts: list[str] = []
-  cursor = 0
-  for m in _DETAIL_SPAN_RE.finditer(rendered_md or ""):
-    parts.append(rendered_md[cursor:m.start()])
-    title = m.group("title").strip()
-    if title == "मूलम्" or title.startswith("मूलम् "):
-      parts.append(m.group("body").strip())
-    cursor = m.end()
-  parts.append(rendered_md[cursor:])
+  for blk, seg in details_common.split_details_and_gaps(rendered_md or "", skip_js_includes=False):
+    if blk is None:
+      parts.append(seg)
+    elif blk.title == "मूलम्" or blk.title.startswith("मूलम् "):
+      parts.append(blk.body)
   reconstructed = heading_prefix_re.sub("", "".join(parts))
   cmp_src = regex.sub(r"\+\+\+\([^)]*\)\+\+\+", "", source_md) if strip_source_glosses else source_md
   a = regex.sub(r"\s+", "", cmp_src)
@@ -103,7 +103,7 @@ def audit_vipra_mula_blocks(
   """Audit a Markdown document produced by ``text_to_vipra_mula_blocks``."""
   rep = VipraMulaAuditReport()
   rep.tag_unbalanced = (
-    rendered_md.count("<details") != rendered_md.count("</details>")
+    not details_common.has_balanced_details(rendered_md)
     or rendered_md.count("<summary>") != rendered_md.count("</summary>")
   )
   rep.validator_issues = validate_accented_markdown(rendered_md)

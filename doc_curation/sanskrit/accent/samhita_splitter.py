@@ -22,6 +22,8 @@ from indic_transliteration.sanscript.schemes.brahmic import accent
 
 from doc_curation.md.content_processor.details.common import (
   get_top_level_detail_spans,
+  has_balanced_details,
+  parse_details,
   parse_top_level_details,
 )
 from doc_curation.sanskrit.accent.reconciler import US_SVARITA, US_UDATTA
@@ -1680,7 +1682,7 @@ def validate_samhita_section(
 ) -> list[SamhitaSplitIssue]:
   """Validate structure, seam integrity, interior preservation, and parity of one saṁhitā section."""
   issues: list[SamhitaSplitIssue] = []
-  if section_text.count("<details") != section_text.count("</details>") or section_text.count("<div") != section_text.count("</div>"):
+  if not has_balanced_details(section_text) or section_text.count("<div") != section_text.count("</div>"):
     issues.append(SamhitaSplitIssue("tag_unbalanced", "Mismatched <details> or <div> tags", section_id))
     return issues
 
@@ -1806,7 +1808,7 @@ def validate_samhita_markdown(
 ) -> list[SamhitaSplitIssue]:
   """Validate a complete chapter/file of split saṁhitā sections."""
   issues: list[SamhitaSplitIssue] = []
-  if md_text.count("<details") != md_text.count("</details>") or md_text.count("<div") != md_text.count("</div>"):
+  if not has_balanced_details(md_text) or md_text.count("<div") != md_text.count("</div>"):
     issues.append(SamhitaSplitIssue("file_tag_unbalanced", "File-level mismatched <details> or <div>", doc_id))
 
   cur_parts = re.split(r"(?m)^(?=## )", md_text)
@@ -2337,56 +2339,33 @@ def normalize_mAdhyandina_markdown(
     heading = sec[:nl_pos + 1]
     body = sec[nl_pos + 1:]
 
-    top_spans = get_top_level_detail_spans(body)
-    top_parsed = parse_top_level_details(body)
-    if len(top_spans) != len(top_parsed):
+    top_parsed = parse_details(body, recursive=False, require_summary=True)
+    if not top_parsed:
       out_parts.append(sec)
       continue
+
+    def _normalize_sarva_blk(sarva_blk):
+      paired_pada = ""
+      repls: list[tuple[int, int, str]] = []
+      for child in parse_details(sarva_blk.body_raw, recursive=False, require_summary=True):
+        if child.title in (mula_title, pada_title):
+          c_new = normalize_mAdhyandina(child.body_raw, normalize_pre_vowel_avagrahas=False)
+          if child.title == pada_title:
+            paired_pada = c_new.strip()
+          if c_new != child.body_raw:
+            repls.append((sarva_blk.body_start + child.body_start, sarva_blk.body_start + child.close_start, c_new))
+      return repls, paired_pada
 
     top_repls: list[tuple[int, int, str]] = []
     idx = 0
     while idx < len(top_parsed):
-      _, _, t_title, t_inner = top_parsed[idx]
-      b_s, b_e = top_spans[idx]
-      block_txt = body[b_s:b_e]
-      close_idx = block_txt.rfind("</details>")
-      summ_end = block_txt.find("</summary>")
-      if summ_end == -1 or close_idx == -1:
-        idx += 1
-        continue
-      inner_s = summ_end + len("</summary>")
+      t_blk = top_parsed[idx]
 
-      if t_title == vp_title and idx + 1 < len(top_parsed) and top_parsed[idx + 1][2] == sarva_title:
-        paired_pada_norm = ""
-        s_s, s_e = top_spans[idx + 1]
-        sarva_txt = body[s_s:s_e]
-        s_summ_end = sarva_txt.find("</summary>")
-        s_close = sarva_txt.rfind("</details>")
-        if s_summ_end != -1 and s_close != -1:
-          s_inner_start = s_summ_end + len("</summary>")
-          s_inner = sarva_txt[s_inner_start:s_close]
-          c_spans = get_top_level_detail_spans(s_inner)
-          c_parsed = parse_top_level_details(s_inner)
-          c_repls: list[tuple[int, int, str]] = []
-          for (cs, ce), (_, _, c_title, _) in zip(c_spans, c_parsed):
-            c_block = s_inner[cs:ce]
-            csum = c_block.find("</summary>")
-            ccls = c_block.rfind("</details>")
-            if csum == -1 or ccls == -1:
-              continue
-            c_in_s = csum + len("</summary>")
-            c_body = c_block[c_in_s:ccls]
-            if c_title in (mula_title, pada_title):
-              c_new = normalize_mAdhyandina(c_body, normalize_pre_vowel_avagrahas=False)
-              if c_title == pada_title:
-                paired_pada_norm = c_new.strip()
-              if c_new != c_body:
-                c_repls.append((c_in_s + cs, ccls + cs, c_new))
-          if c_repls:
-            new_s_inner = _rewrite_details_body(s_inner, c_repls)
-            top_repls.append((s_s + s_inner_start, s_s + s_close, new_s_inner))
+      if t_blk.title == vp_title and idx + 1 < len(top_parsed) and top_parsed[idx + 1].title == sarva_title:
+        sarva_repls, paired_pada_norm = _normalize_sarva_blk(top_parsed[idx + 1])
+        top_repls.extend(sarva_repls)
 
-        vp_orig_inner = block_txt[inner_s:close_idx]
+        vp_orig_inner = t_blk.body_raw
         lead_ws = vp_orig_inner[:len(vp_orig_inner) - len(vp_orig_inner.lstrip())]
         trail_ws = vp_orig_inner[len(vp_orig_inner.rstrip()):]
         vp_core = vp_orig_inner.strip()
@@ -2395,29 +2374,13 @@ def normalize_mAdhyandina_markdown(
           vp_new = hyphenate_samhita_with_padapatha(vp_new, paired_pada_norm)
         new_vp_inner = f"{lead_ws}{vp_new}{trail_ws}"
         if new_vp_inner != vp_orig_inner:
-          top_repls.append((b_s + inner_s, b_s + close_idx, new_vp_inner))
+          top_repls.append((t_blk.body_start, t_blk.close_start, new_vp_inner))
         idx += 2
         continue
 
-      if t_title == sarva_title:
-        s_inner = block_txt[inner_s:close_idx]
-        c_spans = get_top_level_detail_spans(s_inner)
-        c_parsed = parse_top_level_details(s_inner)
-        c_repls = []
-        for (cs, ce), (_, _, c_title, _) in zip(c_spans, c_parsed):
-          c_block = s_inner[cs:ce]
-          csum = c_block.find("</summary>")
-          ccls = c_block.rfind("</details>")
-          if csum == -1 or ccls == -1:
-            continue
-          c_in_s = csum + len("</summary>")
-          c_body = c_block[c_in_s:ccls]
-          if c_title in (mula_title, pada_title):
-            c_new = normalize_mAdhyandina(c_body, normalize_pre_vowel_avagrahas=False)
-            if c_new != c_body:
-              c_repls.append((c_in_s + cs, ccls + cs, c_new))
-        if c_repls:
-          top_repls.append((b_s + inner_s, b_s + close_idx, _rewrite_details_body(s_inner, c_repls)))
+      if t_blk.title == sarva_title:
+        sarva_repls, _ = _normalize_sarva_blk(t_blk)
+        top_repls.extend(sarva_repls)
       idx += 1
 
     out_parts.append(heading + _rewrite_details_body(body, top_repls) if top_repls else sec)

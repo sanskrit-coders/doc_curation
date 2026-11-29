@@ -10,6 +10,7 @@ from collections import defaultdict
 import regex
 from tqdm import tqdm
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.file import MdFile
 from doc_curation.md.library import get_md_files_from_path
 from doc_curation.sanskrit import fix_lazy_anusvaara
@@ -18,9 +19,6 @@ from indic_transliteration import sanscript
 VARIANT_SEPARATOR = "_________________"
 KANNADA_TRANS_TITLE = "अनुवाद (कन्नड)"
 
-_DETAIL_PATTERN = regex.compile(
-  r"<details(?P<attrs>[^>]*)><summary>(?P<title>.*?)</summary>(?P<body>.*?)</details>",
-  flags=regex.DOTALL)
 _HEADING_PATTERN = regex.compile(r"(?m)^#{1,6}\s+(?P<heading>.*)$")
 _DANDA_NUM_PATTERN = regex.compile(r"॥([^॥]*?)॥")
 _DIGIT_SEQ_PATTERN = regex.compile(r"[0-9०-९೦-೯]+")
@@ -760,16 +758,16 @@ def _parse_details(content):
   """
   headings = [(m.start(), m.group("heading") or "") for m in _HEADING_PATTERN.finditer(content or "")]
   details = []
-  for m in _DETAIL_PATTERN.finditer(content or ""):
-    start = m.start()
+  for b in details_common.parse_details(content or "", leaves_only=True, require_summary=True):
+    start = b.start
     preceding = ""
     for h_start, h_text in headings:
       if h_start < start:
         preceding = h_text
       else:
         break
-    title = (m.group("title") or "").strip()
-    body = m.group("body") or ""
+    title = b.title
+    body = b.body_raw
     if _is_samapti_title(title):
       own = set()
     else:
@@ -780,10 +778,10 @@ def _parse_details(content):
         own = _extract_ints(preceding)
     details.append({
       "kind": "detail",
-      "full": m.group(),
-      "start": m.start(),
-      "end": m.end(),
-      "attrs": m.group("attrs") or "",
+      "full": b.raw,
+      "start": b.start,
+      "end": b.end,
+      "attrs": f" {b.attrs}" if b.attrs else "",
       "title": title,
       "body": body,
       "heading": preceding,

@@ -10,8 +10,8 @@ from typing import AbstractSet, Sequence
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.reconciler import (
-  LEAF_DETAILS_RE,
   PP_HEADER_RE,
   bare_devanagari,
   find_js_include_spans,
@@ -2147,14 +2147,12 @@ def validate_accented_markdown(
   """Validate all ``पद-पाठः (यान्त्रिकः)`` and ``विश्वास-प्रस्तुतिः`` blocks in one Markdown document."""
   issues: list[AccentValidationIssue] = []
   if check_html_balance:
-    if text.count("<details") != text.count("</details>") or text.count("<div") != text.count("</div>"):
+    if not details_common.has_balanced_details(text) or text.count("<div") != text.count("</div>"):
       issues.append(AccentValidationIssue("tag_unbalanced", "Mismatched <details> or <div> closing tags"))
 
-  js_divs = find_js_include_spans(text)
   blocks = [
-    (m.start(), m.end(), m.group(1).strip(), m.group(2))
-    for m in LEAF_DETAILS_RE.finditer(text)
-    if not any(a <= m.start() < b for a, b in js_divs)
+    (blk.start, blk.end, blk.title, blk.body_raw)
+    for blk in details_common.parse_details(text, skip_js_includes=True, leaves_only=True)
   ]
   doc_commentators: set[str] = set()
   for _, _, bh, _ in blocks:
@@ -2262,7 +2260,7 @@ def validate_paired_vp_and_tk(
   """Validate a split ``vishvAsa-prastutiH`` (``vp``) + ``sarvASh_TIkAH`` (``tk`` = ``टीका``/``मूलम्``/``पद-पाठः``) file pair."""
   js_tk = find_js_include_spans(tk_text)
   tk_outer = _strip_spans(tk_text, js_tk)
-  if check_html_balance and (tk_text.count("<details") != tk_text.count("</details>") or tk_text.count("<div") != tk_text.count("</div>")):
+  if check_html_balance and (not details_common.has_balanced_details(tk_text) or tk_text.count("<div") != tk_text.count("</div>")):
     issues = [AccentValidationIssue("tag_unbalanced", "Mismatched <details> or <div> closing tags")]
   else:
     issues = []

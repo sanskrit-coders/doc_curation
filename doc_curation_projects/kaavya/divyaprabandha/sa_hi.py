@@ -38,6 +38,7 @@ import re
 import sys
 from pathlib import Path
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.translation.classifier import (
   _HINDI_RE, _SANSKRIT_GLUED_RE, _SANSKRIT_RE, classify_paragraph,
   score_paragraph)
@@ -734,14 +735,24 @@ def _wrap_bare_intro_markers(lines):
   details blocks are untouched.
   """
   out = []
-  i, depth, n = 0, 0, len(lines)
+  text = "\n".join(lines)
+  detail_line_spans = [
+    (text[: blk.start].count("\n"), text[: max(blk.start, blk.end - 1)].count("\n"))
+    for blk in details_common.parse_details(
+      text, skip_js_includes=False, recursive=False, require_summary=False
+    )
+  ]
+  sp_i = 0
+  i, n = 0, len(lines)
   while i < n:
+    while sp_i < len(detail_line_spans) and detail_line_spans[sp_i][1] < i:
+      sp_i += 1
+    in_details = sp_i < len(detail_line_spans) and detail_line_spans[sp_i][0] <= i <= detail_line_spans[sp_i][1]
     line = lines[i]
     s = line.strip()
-    kind, rest = _intro_marker_kind(s) if depth <= 0 else (None, "")
+    kind, rest = _intro_marker_kind(s) if not in_details else (None, "")
     if kind is None:
       out.append(line)
-      depth += line.count("<details") - line.count("</details>")
       i += 1
       continue
     j = i + 1
@@ -750,9 +761,12 @@ def _wrap_bare_intro_markers(lines):
         j += 1
     k = j
     while k < n:
+      while sp_i < len(detail_line_spans) and detail_line_spans[sp_i][1] < k:
+        sp_i += 1
       t = lines[k].strip()
-      if t.startswith("###") or t.startswith("## ") or t.startswith("<details") \
-          or t.startswith("<div") or t.startswith("</div"):
+      if t.startswith("###") or t.startswith("## ") or t.startswith("<div") or t.startswith("</div"):
+        break
+      if sp_i < len(detail_line_spans) and detail_line_spans[sp_i][0] <= k <= detail_line_spans[sp_i][1]:
         break
       if _intro_marker_kind(t)[0] is not None:
         break
@@ -765,12 +779,9 @@ def _wrap_bare_intro_markers(lines):
     if not body:
       logging.warning("Empty intro marker at line %d, leaving it", i + 1)
       out.append(line)
-      depth += line.count("<details") - line.count("</details>")
       i += 1
       continue
     out += ["<details><summary>%s</summary>" % kind, ""] + body + ["", "</details>", ""]
-    for consumed in lines[i:k]:
-      depth += consumed.count("<details") - consumed.count("</details>")
     i = k
   return out
 
@@ -803,14 +814,13 @@ def split_mixed_avataarikas_content(content):
   """
   content = "\n".join(_wrap_bare_intro_markers(content.split("\n")))
   lines = content.split("\n")
-  pat = re.compile(
-    r"<details(?P<attrs>[^>]*)><summary>(?P<title>.*?)</summary>(?P<body>.*?)</details>",
-    re.S)
-  matches = list(pat.finditer(content))
+  matches = details_common.parse_details(
+    content, skip_js_includes=False, recursive=False, require_summary=True
+  )
   # target blocks: avataarika titles or bare हिन्दी
   targets = []
   for m in matches:
-    title = m.group("title")
+    title = m.title
     base, hindi = None, False
     mm = re.fullmatch(r"(दशकावतारिका|शतकावतारिका)( हिन्दी)?( - \S+)?", title)
     if mm:
@@ -819,7 +829,7 @@ def split_mixed_avataarikas_content(content):
       base, hindi = None, True
     else:
       continue
-    if "<details" in m.group("body"):
+    if m.has_children:
       logging.warning("Skipping nested block: %r", title)
       continue
     targets.append({"match": m, "base": base, "hindi": hindi})
@@ -828,7 +838,7 @@ def split_mixed_avataarikas_content(content):
   prev_end = None
   for t in targets:
     if cur:
-      gap = content[prev_end:t["match"].start()]
+      gap = content[prev_end:t["match"].start]
       gap_lines = gap.split("\n")
       if any(ln.strip() and not ln.strip().startswith("##") and not ln.strip().startswith("###")
              and not ln.strip().startswith("<") for ln in gap_lines):
@@ -838,12 +848,12 @@ def split_mixed_avataarikas_content(content):
         seqs.append(cur)
         cur = []
     cur.append(t)
-    prev_end = t["match"].end()
+    prev_end = t["match"].end
   if cur:
     seqs.append(cur)
   out, pos = [], 0
   for seq in seqs:
-    start_line = content.count("\n", 0, seq[0]["match"].start())
+    start_line = content.count("\n", 0, seq[0]["match"].start)
     base = next((t["base"] for t in seq if t["base"] is not None), None)
     if base is None:
       logging.warning("Orphan हिन्दी block(s), leaving unnamed")
@@ -854,7 +864,8 @@ def split_mixed_avataarikas_content(content):
       continue
     for t in seq:
       m = t["match"]
-      attrs, body = m.group("attrs"), m.group("body")
+      attrs = f" {m.attrs}" if m.attrs else ""
+      body = m.body_raw
       spans = _split_body_sentences(body)
       labels, prev = [], "hi" if t["hindi"] else "sa"
       for s, e in spans:
@@ -878,10 +889,10 @@ def split_mixed_avataarikas_content(content):
     if all(c <= 1 for c in counts.values()):
       for t in seq:
         m = t["match"]
-        out.append(content[pos:m.start()])
+        out.append(content[pos:m.start])
         attrs, body, runs = t["attrs"], t["body"], t["runs"]
-        if len(runs) <= 1 and m.group("title") in (sa_title, hi_title):
-          out.append(m.group(0))
+        if len(runs) <= 1 and m.title in (sa_title, hi_title):
+          out.append(m.raw)
         else:
           parts = []
           for run in runs:
@@ -890,11 +901,11 @@ def split_mixed_avataarikas_content(content):
             parts.append("<details%s><summary>%s</summary>\n\n%s\n</details>" % (
               attrs, run_title, text))
           out.append("\n\n".join(parts))
-        pos = m.end()
+        pos = m.end
     else:
       # Same language runs recur across blocks: merge each language
       # into a single block, first-appearance order.
-      out.append(content[pos:seq[0]["match"].start()])
+      out.append(content[pos:seq[0]["match"].start])
       groups, lab_attrs = {}, {}
       for t in seq:
         for run in t["runs"]:
@@ -908,7 +919,7 @@ def split_mixed_avataarikas_content(content):
         blocks.append("<details%s><summary>%s</summary>\n\n%s\n</details>" % (
           lab_attrs[lab], title, _join_run_texts(texts)))
       out.append("\n\n".join(blocks))
-      pos = seq[-1]["match"].end()
+      pos = seq[-1]["match"].end
   out.append(content[pos:])
   return "".join(out)
 
@@ -1773,11 +1784,11 @@ def structure_file(in_path, out_path):
       "\n".join(body).strip()) if body else preamble
     # Repair: hand-done verse 9 nests <details open>मूलम् inside an
     # unclosed अवतारिका block (4 opens, 3 closes). Close it first.
+    open_c, close_c = details_common.count_details_tags(preamble, skip_js_includes=False)
     preamble = preamble.replace(
       "\n\n<details open><summary>मूलम् - ९</summary>",
       "\n\n</details>\n\n<details open><summary>मूलम् - ९</summary>",
-      1) if preamble.count("<details") > preamble.count("</details>") \
-      else preamble
+      1) if open_c > close_c else preamble
     parts.append(preamble.rstrip())
     preamble_kept = True
     set_counter = 1

@@ -10,10 +10,7 @@ import threading
 import time
 from typing import Callable, Sequence
 
-from doc_curation.md.content_processor.details.common import (
-  _SUMMARY_RE,
-  parse_top_level_details,
-)
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit import hyphenator
 from doc_curation.sanskrit.accent.provenance import normalize_panini_abbreviations
 from doc_curation_projects.veda.yajuH.vaajasaneyi.kaanva.samhitaa.config import (
@@ -23,10 +20,6 @@ from doc_curation_projects.veda.yajuH.vaajasaneyi.maadhyandina.samhitaa import b
 
 CANONICAL_KANVA_SAYANA_SUMMARY = "सायण-टीका (काण्वी)"
 
-_COMM_BLK_RE = re.compile(
-  r"(<details><summary>(?:सायण|आनन्दबोध|अनन्ताचार्य)[^<]*</summary>\s*)(.*?)(\s*</details>\n?)",
-  flags=re.S,
-)
 _ORDINALS_DASH_RE = re.compile(
   r"(?:प्रथमा|द्वितीया|तृतीया|चतुर्थी|पञ्चमी|षष्ठी|सप्तमी|अष्टमी|नवमी|दशमी|एकादशी|द्वादशी)-[ \t]*\n"
 )
@@ -124,21 +117,24 @@ def clean_raw_bhashya_text(text: str, *, hyphenate: bool = True) -> str:
   return normalize_panini_abbreviations(t)
 
 
-def _clean_commentary_block(m: re.Match, counters: dict[str, int]) -> str:
-  head, body, tail = m.group(1), m.group(2), m.group(3)
-  cleaned = strip_pune_margin_numbers(body).strip()
+def _clean_commentary_block(blk: details_common.DetailBlock, counters: dict[str, int]) -> str:
+  head = blk.raw[: blk.body_start - blk.start]
+  raw_body = blk.body_raw
+  lead_ws = raw_body[: len(raw_body) - len(raw_body.lstrip())] or "\n\n"
+  trail_ws = raw_body[len(raw_body.rstrip()) :] or "\n"
+  cleaned = strip_pune_margin_numbers(raw_body).strip()
   cleaned = re.sub(r"[ \t]{2,}(?=\S)", " ", cleaned)
   if not cleaned:
     counters["blocks_changed"] += 1
     return ""
-  if cleaned != body.strip():
+  if cleaned != raw_body.strip():
     counters["blocks_changed"] += 1
-    if re.search(r"-[ \t\n]+(?:५|१०|१५|२०|२५|३०)[ \t\n]+", body):
+    if re.search(r"-[ \t\n]+(?:५|१०|१५|२०|२५|३०)[ \t\n]+", raw_body):
       cleaned = "\n".join(
         hyphenator.hyphene(ln, clause_newlines=False) if ln.strip() else ln
         for ln in cleaned.splitlines()
       )
-  return f"{head}{cleaned}{tail}"
+  return f"{head}{lead_ws}{cleaned}{trail_ws}</details>"
 
 
 def clean_vsk_commentary_blocks_in_dir(sarva_dir: pathlib.Path = VSK_SARVA_PRASTUTI_DIR) -> dict[str, int]:
@@ -146,8 +142,23 @@ def clean_vsk_commentary_blocks_in_dir(sarva_dir: pathlib.Path = VSK_SARVA_PRAST
   counters = {"files_changed": 0, "blocks_changed": 0}
   for p in sorted(sarva_dir.glob("[0-9][0-9].md")):
     txt = p.read_text(encoding="utf-8")
-    new_txt = _COMM_BLK_RE.sub(lambda m: _clean_commentary_block(m, counters), txt)
-    new_txt = re.sub(r"<details><summary>सर्वा अवतारिकाः</summary>\s*</details>\n?", "", new_txt)
+    new_txt = details_common.replace_detail_blocks(
+      txt,
+      lambda blk: _clean_commentary_block(blk, counters),
+      title_pattern=r"(?:सायण|आनन्दबोध|अनन्ताचार्य).*",
+      skip_js_includes=False,
+      recursive=True,
+      require_summary=True,
+    )
+    new_txt = details_common.replace_detail_blocks(
+      new_txt,
+      lambda blk: "" if not blk.body else blk.raw,
+      title_pattern="सर्वा अवतारिकाः",
+      skip_js_includes=False,
+      recursive=True,
+      require_summary=True,
+    )
+    new_txt = re.sub(r"\n{3,}", "\n\n", new_txt)
     if new_txt != txt:
       p.write_text(new_txt, encoding="utf-8")
       counters["files_changed"] += 1
@@ -252,20 +263,20 @@ def extract_reference_mantra(content: str, *, max_chars: int = 800) -> str:
   kanva_parts: list[str] = []
   other_parts: list[str] = []
 
-  def _walk(segment: str) -> None:
-    for _, _, title, body in parse_top_level_details(segment, skip_js_includes=True):
-      if "काण्व" in title and (title.startswith("मूलम्") or title.startswith("पदपाठः")):
-        plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)).strip()
-        if plain:
-          kanva_parts.append(plain)
-      elif title.startswith("विश्वास-प्रस्तुतिः") or title.startswith("मूलम्"):
-        plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)).strip()
-        if plain:
-          other_parts.append(plain)
-      elif "<details" in body:
-        _walk(body)
+  for blk in details_common.parse_details(
+    content, skip_js_includes=True, leaves_only=True, require_summary=True
+  ):
+    title = blk.title
+    body = blk.body
+    if "काण्व" in title and (title.startswith("मूलम्") or title.startswith("पदपाठः")):
+      plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)).strip()
+      if plain:
+        kanva_parts.append(plain)
+    elif title.startswith("विश्वास-प्रस्तुतिः") or title.startswith("मूलम्"):
+      plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)).strip()
+      if plain:
+        other_parts.append(plain)
 
-  _walk(content)
   preferred = kanva_parts if kanva_parts else other_parts
   joined = "\n".join(dict.fromkeys(preferred))
   return joined[:max_chars].strip()
@@ -283,51 +294,51 @@ def transform_canonical_kanva_sayana_in_text(
 
   def _walk(segment: str, active_ref: str) -> str:
     nonlocal changed
-    spans = parse_top_level_details(segment, skip_js_includes=True)
-    if not spans:
+    blocks = details_common.parse_details(
+      segment, skip_js_includes=True, recursive=False, require_summary=True
+    )
+    if not blocks:
       return segment
     pieces: list[str] = []
     cursor = 0
     prev_mantra_blk = ""
-    for idx, (start, end, title, body) in enumerate(spans):
-      pieces.append(segment[cursor:start])
-      blk = segment[start:end]
-      m_sum = _SUMMARY_RE.search(blk)
-      close_idx = blk.rfind("</details>")
-      if m_sum is None or close_idx == -1:
-        pieces.append(blk)
-      elif title == summary_title:
+    for idx, det in enumerate(blocks):
+      pieces.append(segment[cursor:det.start])
+      blk = det.raw
+      head = blk[: det.body_start - det.start]
+      title = det.title
+      body = det.body
+      if title == summary_title:
         new_body = transform_fn(body, active_ref).strip()
         if new_body != body.strip():
           changed += 1
-        head = blk[: m_sum.end()]
         pieces.append(f"{head}\n\n{new_body}\n</details>")
       elif summary_title in body:
         # Prefixed `सर्वा अवतारिकाः` blocks precede their mantra; commentary `सर्वाष् टीकाः` follow it.
         next_mantra_blk = ""
         if title == "सर्वा अवतारिकाः" or title.endswith(("विनियोगः", "अवतारिका")):
-          for nxt_s, nxt_e, nxt_title, _ in spans[idx + 1 :]:
-            if nxt_title.startswith("विश्वास-प्रस्तुतिः") or nxt_title.startswith("मूलम्"):
-              next_mantra_blk = segment[nxt_s:nxt_e]
+          for nxt in blocks[idx + 1 :]:
+            if nxt.title.startswith("विश्वास-प्रस्तुतिः") or nxt.title.startswith("मूलम्"):
+              next_mantra_blk = nxt.raw
               break
         anchor_blk = next_mantra_blk or prev_mantra_blk
         local_ctx = f"{anchor_blk}\n{blk}" if anchor_blk else blk
         local_ref = extract_reference_mantra(local_ctx) or active_ref
-        inner_raw = blk[m_sum.end() : close_idx]
+        inner_raw = det.body_raw
         lead_ws = inner_raw[: len(inner_raw) - len(inner_raw.lstrip())]
         trail_ws = inner_raw[len(inner_raw.rstrip()) :]
         updated_sub = _walk(body, local_ref)
-        pieces.append(f"{blk[: m_sum.end()]}{lead_ws}{updated_sub}{trail_ws}</details>")
+        pieces.append(f"{head}{lead_ws}{updated_sub}{trail_ws}</details>")
       else:
         pieces.append(blk)
       if title.startswith("विश्वास-प्रस्तुतिः") or title.startswith("मूलम्"):
         prev_mantra_blk = blk
-      cursor = end
+      cursor = det.end
     pieces.append(segment[cursor:])
     return "".join(pieces)
 
   updated = _walk(content, file_ref_mantra)
-  assert updated.count("<details") == updated.count("</details>"), "Unbalanced <details> tags after update"
+  assert details_common.has_balanced_details(updated, skip_js_includes=False), "Unbalanced <details> tags after update"
   return updated, changed
 
 
@@ -389,38 +400,38 @@ def normalize_abbreviations_in_canonical_blocks(
 
   def _walk(segment: str) -> str:
     nonlocal blocks_changed
-    spans = parse_top_level_details(segment, skip_js_includes=True)
-    if not spans:
+    blocks = details_common.parse_details(
+      segment, skip_js_includes=True, recursive=False, require_summary=True
+    )
+    if not blocks:
       return segment
     pieces: list[str] = []
     cursor = 0
-    for start, end, title, body in spans:
-      pieces.append(segment[cursor:start])
-      blk = segment[start:end]
-      m_sum = _SUMMARY_RE.search(blk)
-      close_idx = blk.rfind("</details>")
-      if m_sum is None or close_idx == -1:
-        pieces.append(blk)
-      elif title in target_set:
-        inner_raw = blk[m_sum.end() : close_idx]
+    for det in blocks:
+      pieces.append(segment[cursor:det.start])
+      blk = det.raw
+      head = blk[: det.body_start - det.start]
+      title = det.title
+      body = det.body
+      inner_raw = det.body_raw
+      if title in target_set:
         new_inner = normalize_panini_abbreviations(inner_raw)
         if new_inner != inner_raw:
           blocks_changed += 1
-        pieces.append(f"{blk[: m_sum.end()]}{new_inner}</details>")
+        pieces.append(f"{head}{new_inner}</details>")
       elif any(t in body for t in target_set):
-        inner_raw = blk[m_sum.end() : close_idx]
         lead_ws = inner_raw[: len(inner_raw) - len(inner_raw.lstrip())]
         trail_ws = inner_raw[len(inner_raw.rstrip()) :]
         updated_sub = _walk(body)
-        pieces.append(f"{blk[: m_sum.end()]}{lead_ws}{updated_sub}{trail_ws}</details>")
+        pieces.append(f"{head}{lead_ws}{updated_sub}{trail_ws}</details>")
       else:
         pieces.append(blk)
-      cursor = end
+      cursor = det.end
     pieces.append(segment[cursor:])
     return "".join(pieces)
 
   updated = _walk(content)
-  assert updated.count("<details") == updated.count("</details>"), "Unbalanced <details> tags after update"
+  assert details_common.has_balanced_details(updated, skip_js_includes=False), "Unbalanced <details> tags after update"
   return updated, blocks_changed
 
 

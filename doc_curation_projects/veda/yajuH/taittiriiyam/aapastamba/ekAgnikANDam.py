@@ -17,6 +17,7 @@ from typing import Callable, Iterable, Optional
 
 import regex
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include.seeker import file_path_from_url
 from doc_curation.md.content_processor.include.transformer import (
   find_js_include_divs,
@@ -28,8 +29,6 @@ from doc_curation.md.file import MdFile
 DEFAULT_HUGO_BASE_DIR = "/home/vvasuki/gitland/vishvAsa"
 EK_REL_BASE = Path("vedAH_yajuH/static/taittirIyam/sUtram/ApastambaH/gRhyam/ekAgnikANDam")
 
-_DETAILS_TAG_RE = regex.compile(r"<details\b[^>]*>|</details>", regex.S)
-_SUMMARY_OPEN_RE = regex.compile(r"^<details\b[^>]*>\s*<summary>(.*?)</summary>", regex.S)
 _URL_ATTR_RE = regex.compile(r"""url=(["'])([^"']+)\1""")
 
 _TARGET_ANCHOR_PRIORITY = (
@@ -107,25 +106,15 @@ def find_top_level_details(
   exclude_js_includes: bool = True,
 ) -> list[tuple[int, int, str, str]]:
   """Return ``(start, end, summary, body)`` for top-level ``<details>`` blocks."""
-  excluded = _strip_js_include_ranges(content) if exclude_js_includes else []
-  stack: list[int] = []
-  results: list[tuple[int, int, str, str]] = []
-  for m in _DETAILS_TAG_RE.finditer(content):
-    if excluded and _in_ranges(m.start(), excluded) and not stack:
-      continue
-    tok = m.group(0)
-    if tok.startswith("<details"):
-      stack.append(m.start())
-    elif stack:
-      start = stack.pop()
-      if not stack:
-        block = content[start:m.end()]
-        m_sum = _SUMMARY_OPEN_RE.match(block)
-        if m_sum:
-          summary = m_sum.group(1).strip()
-          body = block[m_sum.end(): -len("</details>")].strip()
-          results.append((start, m.end(), summary, body))
-  return results
+  return [
+    (blk.start, blk.end, blk.title, blk.body)
+    for blk in details_common.parse_details(
+      content,
+      skip_js_includes=exclude_js_includes,
+      recursive=False,
+      require_summary=True,
+    )
+  ]
 
 
 def _find_insert_pos(
@@ -272,11 +261,35 @@ def _fix_loading_title(content: str, target_st_url: str, old_titles: tuple[str, 
     for old_title in old_titles:
       if not old_title or old_title == target_title:
         continue
-      pat = regex.compile(
-        rf"(<details\b[^>]*><summary>(?:<h\d+>)?){regex.escape(old_title)}(\s*(?:\.\.\.|…)\{{Loading\}}(?:\.\.\.|…)(?:</h\d+>)?\s*</summary>)"
+      title_pat = regex.compile(
+        rf"^((?:<h\d+>\s*)?){regex.escape(old_title)}(\s*(?:\.\.\.|…)\{{Loading\}}(?:\.\.\.|…)(?:\s*</h\d+>)?)$"
       )
-      new_body, count = pat.subn(rf"\g<1>{target_title}\g<2>", body, count=1)
-      if count:
+      replaced = False
+
+      def _retitle(blk: details_common.DetailBlock) -> str:
+        nonlocal replaced
+        if replaced:
+          return blk.raw
+        header = blk.raw[: blk.body_start - blk.start]
+        s_idx = header.find("<summary>")
+        e_idx = header.rfind("</summary>")
+        if s_idx == -1 or e_idx == -1:
+          return blk.raw
+        sum_inner = header[s_idx + len("<summary>") : e_idx]
+        new_sum_inner, count = title_pat.subn(rf"\g<1>{target_title}\g<2>", sum_inner, count=1)
+        if not count:
+          return blk.raw
+        replaced = True
+        return header[: s_idx + len("<summary>")] + new_sum_inner + blk.raw[e_idx:]
+
+      new_body = details_common.replace_detail_blocks(
+        body,
+        _retitle,
+        skip_js_includes=False,
+        recursive=False,
+        require_summary=True,
+      )
+      if replaced:
         return content[:b_start] + new_body + content[b_end:]
   return content
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from doc_curation.sanskrit.accent.reconciler import LEAF_DETAILS_RE, parse_padapatha_items, reconcile_markdown_blocks
+from doc_curation.sanskrit.accent.reconciler import parse_padapatha_items, reconcile_markdown_blocks
 from doc_curation.sanskrit.accent.sandhi_check import verify_mantra_sandhi
 from doc_curation.sanskrit.accent.shatapatha import _extract_vp_clusters, audit_padapatha_against_sb
 from doc_curation.sanskrit.accent.shatapatha_batch import audit_full_sb_corpus

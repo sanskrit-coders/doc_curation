@@ -5,8 +5,8 @@ import dataclasses
 import re
 from typing import Sequence
 
+from doc_curation.md.content_processor.details.common import parse_top_level_details
 from doc_curation.sanskrit.accent.reconciler import find_js_include_spans
-from doc_curation.sanskrit.accent.samhita_splitter import parse_top_level_details
 
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.tika_merger import (
   format_details_block,

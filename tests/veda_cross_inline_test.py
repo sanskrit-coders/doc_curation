@@ -81,7 +81,7 @@ English gloss.
   clusters = _extract_vp_clusters(section)
   assert len(clusters) == 1
   assert clusters[0].existing_pp_match is not None
-  assert "माध्यन्दिन-ब्राह्मणम्" in clusters[0].existing_pp_match.group(1)
+  assert "माध्यन्दिन-ब्राह्मणम्" in clusters[0].existing_pp_match.title
   assert clusters[0].weber_text == "अग्नि᳘म् ईळे॥"
   assert clusters[0].shri_text == "अग्नि᳘म् ईळे॥"
 
@@ -243,4 +243,4 @@ title = "01/08/1"
     clusters = _extract_vp_clusters(f"{sec_hd}\n{part}")
     assert len(clusters) == 1
     assert clusters[0].existing_pp_match is not None
-    assert "माध्यन्दिन-ब्राह्मणम्" in clusters[0].existing_pp_match.group(1)
+    assert "माध्यन्दिन-ब्राह्मणम्" in clusters[0].existing_pp_match.title

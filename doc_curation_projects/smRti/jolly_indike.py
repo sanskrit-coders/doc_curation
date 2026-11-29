@@ -19,6 +19,7 @@ from pathlib import Path
 import regex
 
 from doc_curation.md.content_processor.commentary import sutra_aligner
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.footnote import helper as footnote_helper
 from doc_curation.scraping.misc_sites import indike
 
@@ -84,13 +85,17 @@ NARADA_FILE_SECTIONS: list[tuple[str, int, bool]] = [
 def _upsert_attribution_in_index(index_path: Path, attr_block: str, *, dry_run: bool) -> None:
   """Insert or replace `<details><summary>Jolly - विस्तारः (द्रष्टुं नोद्यम्)</summary>` in `_index.md`."""
   orig = index_path.read_text() if index_path.exists() else ""
-  pat = regex.compile(
-    r"<details[^>]*>\s*<summary>Jolly\s*-\s*विस्तारः[^<]*</summary>.*?</details>",
-    flags=regex.DOTALL,
+  matched = details_common.parse_details(
+    orig,
+    title_pattern=r"Jolly\s*-\s*विस्तारः[^<]*",
+    skip_js_includes=False,
+    recursive=False,
+    require_summary=True,
   )
   block = attr_block.strip()
-  if pat.search(orig):
-    updated = pat.sub(block, orig, count=1)
+  if matched:
+    first = matched[0]
+    updated = f"{orig[:first.start]}{block}{orig[first.end:]}"
   else:
     updated = orig.rstrip() + "\n\n" + block + "\n"
   if not dry_run and updated != orig:

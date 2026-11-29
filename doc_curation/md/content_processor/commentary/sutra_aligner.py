@@ -1209,13 +1209,12 @@ def load_buhler_chapter_units(buhler_ch_dir: str | Path, chapter_num: int) -> li
 def parse_vasistha_chapters(raw_text: str) -> tuple[str, list[dict]]:
   """Parse bare Vasiṣṭha Dharmasūtra Markdown into credits + 30 structured chapters."""
   _, body = strip_frontmatter(raw_text)
-  m_credits = regex.search(
-    r"^\s*<details[^>]*>\s*<summary>विस्तारः[^<]*</summary>.*?</details>",
-    body,
-    flags=regex.DOTALL,
+  vistara_blocks = details_common.parse_details(
+    body, title_pattern=r"विस्तारः.*", recursive=False
   )
-  credits_block = m_credits.group(0).strip() if m_credits else ""
-  rest = body[m_credits.end() :] if m_credits else body
+  m_credits = vistara_blocks[0] if (vistara_blocks and not body[: vistara_blocks[0].start].strip()) else None
+  credits_block = m_credits.raw.strip() if m_credits else ""
+  rest = body[m_credits.end :] if m_credits else body
 
   colophons = list(regex.finditer(r"(?m)^.*इति वासिष्ठधर्मशास्त्र[^\n]*$", rest))
   if len(colophons) != 30:
@@ -1458,14 +1457,15 @@ def repair_gautama_chapter(md_text: str, *, chapter_num: int) -> str:
   """Repair unwrapped Haradatta prose, embedded sūtras, and chapter lead-ins in Gautama ``sarva-prastutiH``."""
   fm, body = strip_frontmatter(md_text)
   body = _unwrap_all_details_if_wrapped(body)
-  spans = details_common.parse_top_level_details(body)
+  spans = details_common.parse_details(body, recursive=False)
   if not spans:
     return md_text
 
   # Parse into structured list of nodes we can inspect and splice cleanly
   nodes: list[dict] = []
   pos = 0
-  for b_idx, (s, e, title, blk_body) in enumerate(spans):
+  for b_idx, blk in enumerate(spans):
+    s, e, title, blk_body = blk.start, blk.end, blk.title, blk.body
     gap = body[pos:s]
     gap_lines = [l.strip() for l in gap.splitlines() if l.strip()]
     structural_only = "\n\n".join(l for l in gap_lines if _is_gautama_structural_line(l))
@@ -1520,7 +1520,7 @@ def repair_gautama_chapter(md_text: str, *, chapter_num: int) -> str:
     elif st == "मस्करी":
       cleaned_body = _reattach_orphan_footnote_defs(cleaned_body)
 
-    is_open = bool(regex.match(r"^<details\s+open\b", body[s:e]))
+    is_open = "open" in blk.attrs.split()
     nodes.append({"kind": "DETAIL", "title": st, "body": cleaned_body, "open": is_open})
     pos = e
 
@@ -1582,19 +1582,16 @@ def rescue_missing_maskari(
 
   Returns ``(updated_chapters, attribution_details_html, stats_dict)``.
   """
-  m_attr = regex.search(
-    r"<details[^>]*><summary>विस्तारः[^<]*</summary>.*?</details>",
-    maskari_md_text,
-    flags=regex.DOTALL,
+  vistara_blocks = details_common.parse_details(
+    maskari_md_text, title_pattern=r"विस्तारः.*", recursive=False
   )
+  m_attr = vistara_blocks[0] if vistara_blocks else None
   attr_html = ""
-  if m_attr:
-    attr_inner = regex.search(r"</summary>(.*?)</details>", m_attr.group(0), flags=regex.DOTALL)
-    inner = attr_inner.group(1).strip() if attr_inner else ""
-    attr_html = f"<details><summary>मस्करी - विस्तारः (द्रष्टुं नोद्यम्)</summary>\n\n{inner}\n</details>"
+  if m_attr is not None:
+    attr_html = f"<details><summary>मस्करी - विस्तारः (द्रष्टुं नोद्यम्)</summary>\n\n{m_attr.body}\n</details>"
 
   # Extract global Maskari footnote definitions keyed by raw id (e.g. `१`..`७८`)
-  mask_body = maskari_md_text[m_attr.end() :] if m_attr else maskari_md_text
+  mask_body = maskari_md_text[m_attr.end :] if m_attr else maskari_md_text
   all_mask_defs: dict[str, str] = {}
   for m in regex.finditer(footnote_helper.DEFINITION_PATTERN, mask_body):
     all_mask_defs[m.group("id").strip()] = m.group(0).strip()

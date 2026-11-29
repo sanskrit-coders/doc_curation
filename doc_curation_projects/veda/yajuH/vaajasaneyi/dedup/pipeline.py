@@ -5,6 +5,7 @@ import pathlib
 import re
 from typing import Sequence
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include import transformer
 from doc_curation.sanskrit.accent.reconciler import find_js_include_spans
 
@@ -134,7 +135,7 @@ def validate_dedup_integrity(
         continue
       checked_files += 1
       txt = fp.read_text(encoding="utf-8")
-      if len(re.findall(r"<details(?:\s+open)?>", txt)) != len(re.findall(r"</details>", txt)):
+      if not details_common.has_balanced_details(txt, skip_js_includes=False):
         issues.append(f"{fp}: unbalanced <details>")
       if len(re.findall(r"<div\b", txt)) != len(re.findall(r"</div>", txt)):
         issues.append(f"{fp}: unbalanced <div>")
@@ -156,8 +157,17 @@ def validate_dedup_integrity(
         if re.search(r"[\u0951\u0952]", txt):
           issues.append(f"{fp}: dependent accents remain in Rk vishvAsa-prastutiH")
       if vsm_yajuh_dir in fp.parents and fp.name != "_index.md":
-        m_vp = re.search(r"<details open><summary>विश्वास-प्रस्तुतिः[^<]*</summary>(.*?)</details>", txt, flags=re.S)
-        if not m_vp or re.search(r"[\u0951\u0952]", m_vp.group(1)):
+        vp_blocks = [
+          blk
+          for blk in details_common.parse_details(
+            txt,
+            title_pattern=r"विश्वास-प्रस्तुतिः.*",
+            skip_js_includes=False,
+            recursive=False,
+          )
+          if "open" in blk.attrs.lower().split()
+        ]
+        if not vp_blocks or re.search(r"[\u0951\u0952]", vp_blocks[0].body_raw):
           issues.append(f"{fp}: missing or non-US विश्वास-प्रस्तुतिः in yajuH")
 
   return {"checked_files": checked_files, "checked_includes": checked_includes, "issue_count": len(issues), "issues": issues[:50]}

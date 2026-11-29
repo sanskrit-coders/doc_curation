@@ -33,7 +33,7 @@ from functools import lru_cache
 import regex
 from bs4 import BeautifulSoup, NavigableString
 from doc_curation.md import library
-
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.file import MdFile
 
 try:
@@ -995,10 +995,8 @@ def process_single_file(md_path, pada_tokens, dry_run=False, max_span=45,
   if inserted and not dry_run:
     from doc_curation.md import content_processor
     new_content = content_processor._make_content_from_soup(soup=soup)
-    new_content = regex.sub(r"([^\n])[ \t]*(</details>)", r"\1\n\2", new_content)
     new_content = regex.sub(r"([^\n])\n(<div\b)", r"\1\n\n\2", new_content)
-    new_content = regex.sub(r"([^\n])\n(<details\b)", r"\1\n\n\2", new_content)
-    new_content = regex.sub(r"(</details>)\n([^\n])", r"\1\n\n\2", new_content)
+    new_content = details_common.normalize_details_spacing(new_content)
     new_content = regex.sub(r"\n{3,}", "\n\n", new_content)
     MdFile(file_path=str(md_path)).replace_content_metadata(
       new_metadata=metadata, new_content=new_content)

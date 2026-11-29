@@ -10,6 +10,7 @@ import regex
 from indic_transliteration import sanscript
 
 from doc_curation.llm.proofreader import block_splitter
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit import fixer
 from doc_curation.sanskrit.accent import us_converter
 from doc_curation_projects.veda.yajuH.vaajasaneyi.kaanva.samhitaa.config import (
@@ -111,8 +112,18 @@ def _dedup_and_repair_raw_chapter(ch: int, md_text: str, ind_k: list[dict]) -> l
     )
     md_text = "\n".join(lines[:dup_idx])
 
-  vps = [v.strip() for v in re.findall(r"<summary>विश्वास-प्रस्तुतिः</summary>\s*(.*?)\s*</details>", md_text, flags=re.S)]
-  mulas = [m.strip() for m in re.findall(r"<summary>मूलम्</summary>\s*(.*?)\s*</details>", md_text, flags=re.S)]
+  vps = [
+    blk.body
+    for blk in details_common.parse_details(
+      md_text, title_pattern="विश्वास-प्रस्तुतिः", skip_js_includes=False, recursive=True
+    )
+  ]
+  mulas = [
+    blk.body
+    for blk in details_common.parse_details(
+      md_text, title_pattern="मूलम्", skip_js_includes=False, recursive=True
+    )
+  ]
   assert len(vps) == len(mulas), f"Ch {ch}: VP count {len(vps)} != Mula count {len(mulas)}"
 
   pairs = [

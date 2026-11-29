@@ -17,6 +17,7 @@ from typing import Sequence
 
 from indic_transliteration import sanscript
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.library import arrangement
 from doc_curation.sanskrit.accent.provenance import VedicCorpusCounter
 from doc_curation.sanskrit.accent.shatapatha_solver import UnifiedVedicLexicon
@@ -73,17 +74,9 @@ def validate_rendered_markdown(md_text: str) -> list[str]:
   issues: list[str] = []
 
   # 1. Exact `<details>` / `</details>` nesting balance
-  depth = 0
-  for m in re.finditer(r"<details(?:\s+open)?>|</details>", md_text):
-    if m.group(0).startswith("</"):
-      depth -= 1
-      if depth < 0:
-        issues.append(f"unbalanced </details> at offset {m.start()}")
-        break
-    else:
-      depth += 1
-  if depth != 0:
-    issues.append(f"unclosed <details> tags (final depth={depth})")
+  if not details_common.has_balanced_details(md_text, skip_js_includes=False):
+    n_open, n_close = details_common.count_details_tags(md_text, skip_js_includes=False)
+    issues.append(f"unbalanced <details> tags (open={n_open}, close={n_close})")
 
   # 2. Check padapāṭha bullet lines for forbidden patterns
   for ln_i, ln in enumerate(md_text.splitlines(), 1):
@@ -105,14 +98,16 @@ def validate_rendered_markdown(md_text: str) -> list[str]:
   # 3. Verify no `<details><summary>मूलम्</summary>` or `<details open><summary>विश्वास-प्रस्तुतिः` starts with
   #    a matra/virāma/accent (catches any cut-index drift!)
   _BAD_START = frozenset("ािीुूृॄॢॣेैोौ्ंःँ᳓᳙॒॑")
-  for m_blk in re.finditer(
-    r"<details(?:\s+open)?><summary>(मूलम्|विश्वास-प्रस्तुतिः[^<]*)</summary>\s*(.*?)\s*</details>",
+  for blk in details_common.parse_details(
     md_text,
-    re.S,
+    title_pattern=r"(?:मूलम्|विश्वास-प्रस्तुतिः.*)",
+    skip_js_includes=False,
+    recursive=True,
+    require_summary=True,
   ):
-    b_txt = m_blk.group(2).strip()
+    b_txt = blk.body
     if b_txt and b_txt[0] in _BAD_START:
-      issues.append(f"bad block start in {m_blk.group(1)}: {b_txt[:40]!r}")
+      issues.append(f"bad block start in {blk.title}: {b_txt[:40]!r}")
 
   return issues
 

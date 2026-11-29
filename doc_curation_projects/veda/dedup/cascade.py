@@ -11,7 +11,9 @@ from typing import Sequence
 from doc_curation.md.content_processor.include import transformer
 from doc_curation.md.content_processor.include.seeker import resolve_include_file_path
 from doc_curation.sanskrit.accent import us_converter
-from doc_curation.sanskrit.accent.samhita_splitter import CLASSICAL_VEDIC_ACCENTS, parse_top_level_details
+from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.details.common import parse_top_level_details
+from doc_curation.sanskrit.accent.samhita_splitter import CLASSICAL_VEDIC_ACCENTS
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
 from doc_curation_projects.veda.dedup.block_parser import (
   HostToken,
@@ -46,7 +48,10 @@ from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.tika_merger import forma
 
 
 def _balanced_tags(text: str) -> bool:
-  return len(re.findall(r"<details\b", text)) == text.count("</details>") and len(re.findall(r"<div\b", text)) == text.count("</div>")
+  return (
+    details_common.has_balanced_details(text, skip_js_includes=False)
+    and len(re.findall(r"<div\b", text)) == text.count("</div>")
+  )
 
 
 def _iter_md_files(dir_path: pathlib.Path | None) -> list[pathlib.Path]:

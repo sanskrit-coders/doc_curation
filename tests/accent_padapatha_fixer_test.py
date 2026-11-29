@@ -4,10 +4,12 @@ from __future__ import annotations
 from doc_curation.sanskrit.accent import (
   SAFE_UNLIC_VOCATIVES,
   auditor,
+  find_mula_accent_on_word,
   recover_padapatha_provenance,
   repair_abhinihita_te_svarita,
   repair_amredita_bullets,
   repair_asya_tinanta_misapplied,
+  repair_broken_splits_and_dropped_accents,
   repair_non_initial_accented_vocatives,
   repair_padapatha_markdown,
   repair_spurious_trailing_visarga,
@@ -312,5 +314,113 @@ def test_recover_padapatha_provenance_overwrites_ks_guesses_and_guards_kshiyate(
   # Idempotent
   out2, stats2 = recover_padapatha_provenance(out, counter=_StubCounter(), lexicon=None, corpus_tag="KS")
   assert out2 == out and stats2 == {}
+
+
+def test_repair_broken_splits_and_upgraded_provenance_recovery():
+  assert find_mula_accent_on_word("अग्निम्", "सः᳓ अ᳙ग्निम्᳓ ईळे") == "अग्नि᳓म्"
+  assert find_mula_accent_on_word("भागम्", "भागं᳓ देवाः᳓") == "भाग᳓म्"
+
+  class _StubCounter:
+    exact_counts = {
+      "TS": {
+        ("अग्निम्", ("", "U")): 90,
+        ("इति", ("U", "")): 1796,
+        ("उक्तम्", ("", "U")): 4,
+        ("अव", ("U", "")): 497,
+        ("अवरुद्ध्यै", ("U", "", "", "")): 43,
+        ("पक्षसम्मिताम्", ("", "U", "", "", "")): 1,
+        ("नाम", ("U", "")): 83,
+        ("आसीत्", ("U", "")): 120,
+        ("गृहः", ("", "U")): 14,
+        ("पशुः", ("", "U")): 44,
+        ("द्रविणम्", ("U", "", "")): 8,
+      },
+      "RV": {
+        ("अग्निम्", ("", "U")): 200,
+      },
+      "MS": {
+        ("गोमूत्रस्य", ("", "U", "", "")): 2,
+      },
+    }
+
+  md_splits = (
+    "<details><summary>मूलम्</summary>\n\n"
+    "दशारत्निः पक्षसंमितां अ᳓विनष्टान् अ᳓परिषिञ्चन् अवरुद्धयै ना᳓मानुक्शात्याः ऽवरून्द्धे इत्युक्तम् आ᳓सीञ् दध्रा आ᳓पो अ᳙ग्निम्᳓\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n"
+    "- द᳓श (*TS*-35)\n"
+    "- अ-रत्निः (मूल-पाठः)\n"
+    "- पक्ष᳓ (*TS*-1/3)\n"
+    "- सम्-मिताम् (मूल-पाठः)\n"
+    "- अ᳓वि (*TS*-1/19)\n"
+    "- नष्टान् (मूल-पाठः)\n"
+    "- अ᳓प (*TS*-136)\n"
+    "- रिषिम् (मूल-पाठः)\n"
+    "- चन् (मूल-पाठः)\n"
+    "- अ᳓व (*TS*-497)\n"
+    "- रुद्धयै (मूल-पाठः)\n"
+    "- ना᳓म (*TS*-83)\n"
+    "- नु᳓क् (अनाम्नातम् (अनुमानम्))\n"
+    "- शात्याः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "- अ᳓वरून्द्धे (अनाम्नातम् (अनुमानम्))\n"
+    "- इ᳓त्युक्तम् (अनाम्नातम् (अनुमानम्))\n"
+    "- आ᳓ (*TS*-1105)\n"
+    "- सीन् (*RV*-52)\n"
+    "- दध् (मूल-पाठः)\n"
+    "- राः (मूल-पाठः)\n"
+    "- अग्निम् (मूल-पाठः)\n"
+    "</details>\n"
+  )
+  out_s, st_s = repair_broken_splits_and_dropped_accents(md_splits, counter=_StubCounter(), corpus_tag="MS")
+  assert "- द᳓श-अरत्निः (बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१)" in out_s
+  assert "- पक्ष᳓-सम्-मिताम् (*TS*-1)" in out_s
+  assert "- अ᳓-विनष्टान् (नञ्तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.२)" in out_s
+  assert "- अ᳓-परि-सिञ्चन् (नञ्तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.२)" in out_s
+  assert "- अ᳓व-रुद्ध्यै (*TS*-43)" in out_s
+  assert "- अ᳓नु-ख्यात्याः (तत्पुरुषे तुल्यार्थ... पा॰ ६.२.२, मैत्रायणीये ख्य→क्श, *TS*-16, *TB*-6)" in out_s
+  assert "- अ᳓व (*TS*-497)\n- रुन्धे (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)" in out_s
+  assert "- इ᳓ति (*TS*-1796)\n- उक्त᳓म् (*TS*-4)" in out_s
+  assert "- आ᳓सीत् (*TS*-120)" in out_s
+  assert "- दध्रे (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, लोपः शाकल्यस्य पा॰ ८.३.१९)" in out_s
+  assert "- अग्नि᳓म् (*TS*-90, *RV*-200)" in out_s
+  assert validator.validate_accented_markdown(out_s) == []
+  assert st_s["mula_present_accent_restored"] == 1
+  # Idempotent
+  out_s2, st_s2 = repair_broken_splits_and_dropped_accents(out_s, counter=_StubCounter(), corpus_tag="MS")
+  assert out_s2 == out_s and st_s2 == {}
+
+  # Upgraded recover_padapatha_provenance: टव्य, multi-upasarga ल्यप्, णिनिः, मतुप्, sister MS, आभ्याम्/निः-ऋते/भैः
+  md_rec = (
+    "<details><summary>मूलम्</summary>\n\n"
+    "व्रष्टव्यस् अन्ववेत्य अभिप्रयायी गृहवान् पशुमान् द्र᳓विणवन्तम् गोमूत्रस्य । आभ्याम् निः-ऋते भैः\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n"
+    "- व्र᳓ष्टव्यस् (अनाम्नातम् (अनुमानम्))\n"
+    "- अ᳓नु-अव-इत्य (अनाम्नातम् (अनुमानम्))\n"
+    "- अ᳓भिप्रयायी (अनाम्नातम् (अनुमानम्))\n"
+    "- गृ᳓हवान् (अनाम्नातम् (अनुमानम्))\n"
+    "- प᳓शुमान् (अनाम्नातम् (अनुमानम्))\n"
+    "- द्र᳓विणवन्तम् (मूल-पाठः)\n"
+    "- गो᳓मूत्रस्य (अनाम्नातम् (अनुमानम्))\n"
+    "- आभ्याम् (मूल-पाठः)\n"
+    "- निः-ऋते (मूल-पाठः)\n"
+    "- भैः (मूल-पाठः)\n"
+    "</details>\n"
+  )
+  out_r, st_r = recover_padapatha_provenance(md_rec, counter=_StubCounter(), lexicon=None, corpus_tag="KS")
+  out_r, _ = repair_padapatha_markdown(out_r, use_vidyut=False)
+  assert "- व्रष्टव्यः᳙ (तव्यत्, तितः स्वरितम् पा॰ ६.१.१८५)" in out_r
+  assert "- अनु-अव-इ᳓त्य (ल्यप्, लिति पा॰ ६.१.१९३)" in out_r
+  assert "- अभिप्रयायी᳓ (णिनिः पा॰ ३.१.३, गतिकारकोपपदात् कृत् पा॰ ६.२.१३९)" in out_r
+  assert "- गृह᳓वान् (मतुप्, अनुदात्तौ सुप्पितौ पा॰ ३.१.४)" in out_r
+  assert "- पशुमा᳓न् (ह्रस्वनुड्भ्यां मतुप् पा॰ ६.१.१७६)" in out_r
+  assert "- द्र᳓विणवन्तम् (मतुप्, अनुदात्तौ सुप्पितौ पा॰ ३.१.४)" in out_r
+  assert "- गोमू᳓त्रस्य (*MS*-2)" in out_r
+  assert "- आभ्याम् (अन्वादेशे अनुदात्तम्, पा॰ २.४.३२)" in out_r
+  assert "- निः-ऋते (अपादादौ आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)" in out_r
+  assert "- भैः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)" in out_r
+  assert validator.validate_accented_markdown(out_r) == []
+  assert st_r["guess_sister_ms"] == 1
+
 
 

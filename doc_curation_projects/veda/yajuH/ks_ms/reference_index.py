@@ -20,7 +20,7 @@ from typing import Iterable, Sequence
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
-from doc_curation.md.content_processor.details.common import parse_top_level_details
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.reconciler import US_SVARITA, US_UDATTA, has_us_accents
 
 INDEX_VERSION = 5
@@ -182,17 +182,12 @@ class ViniyogaEntry:
 
 def _collect_leaf_details(text: str) -> list[tuple[str, str]]:
   """Recursively collect leaf ``(summary, body)`` details blocks, descending through wrappers."""
-  out: list[tuple[str, str]] = []
-  for blk in parse_top_level_details(text):
-    summary = blk.summary.strip()
-    body = blk.body
-    if "<details" in body:
-      inner = _collect_leaf_details(body)
-      if inner:
-        out.extend(inner)
-        continue
-    out.append((summary, body))
-  return out
+  return [
+    (blk.title, blk.body)
+    for blk in details_common.parse_details(
+      text, skip_js_includes=False, leaves_only=True, require_summary=True
+    )
+  ]
 
 
 def _clean_vp_to_us(vp_body: str, mula_body: str = "") -> str:
@@ -227,14 +222,16 @@ def _ingest_ts_dir(ts_dir: str) -> list[MantraRefUnit]:
       if "/Rk/" in m_inc.group(1):
         rk_spans.append((m_inc.start(), m_inc.end()))
 
-    # Walk all leaf details with positions by scanning non-wrapper details tags
-    # Match innermost <details> blocks cleanly via iterative regex on leaf tags
-    leaf_re = re.compile(
-      r"<details(?:\s+open)?><summary>(?:<h4>)?([^<]*?)(?:</h4>)?</summary>((?:(?!</?details).)*?)</details>",
-      re.S,
-    )
+    # Walk all leaf details with positions using balanced details parser
     leaves: list[tuple[int, str, str]] = [
-      (m.start(), m.group(1).strip(), m.group(2)) for m in leaf_re.finditer(txt)
+      (
+        blk.start,
+        re.sub(r"</?h\d+>", "", blk.title).strip(),
+        blk.body_raw,
+      )
+      for blk in details_common.parse_details(
+        txt, skip_js_includes=False, leaves_only=True, require_summary=True
+      )
     ]
     idx_u = 0
     for li, (pos, hdr, body) in enumerate(leaves):
@@ -276,10 +273,6 @@ def _ingest_vs_dir(vs_dir: str, source: str) -> list[MantraRefUnit]:
   units: list[MantraRefUnit] = []
   if not os.path.isdir(vs_dir):
     return units
-  leaf_re = re.compile(
-    r"<details(?:\s+open)?><summary>(?:<h4>)?([^<]*?)(?:</h4>)?</summary>((?:(?!</?details).)*?)</details>",
-    re.S,
-  )
   for fp in sorted(glob.glob(os.path.join(vs_dir, "**", "*.md"), recursive=True)):
     base = os.path.basename(fp)
     if base in ("_index.md", "file_list.md"):
@@ -289,7 +282,12 @@ def _ingest_vs_dir(vs_dir: str, source: str) -> list[MantraRefUnit]:
       pass
     rel = os.path.relpath(fp, vs_dir).replace("\\", "/")
     txt = open(fp, encoding="utf-8", errors="ignore").read()
-    leaves = [(m.group(1).strip(), m.group(2)) for m in leaf_re.finditer(txt)]
+    leaves = [
+      (re.sub(r"</?h\d+>", "", blk.title).strip(), blk.body_raw)
+      for blk in details_common.parse_details(
+        txt, skip_js_includes=False, leaves_only=True, require_summary=True
+      )
+    ]
     idx_u = 0
     for li, (hdr, body) in enumerate(leaves):
       if not hdr.startswith("विश्वास-प्रस्तुतिः"):
@@ -329,23 +327,25 @@ def _ingest_rv_dir(rv_dir: str) -> list[MantraRefUnit]:
   units: list[MantraRefUnit] = []
   if not os.path.isdir(rv_dir):
     return units
-  ts_re = re.compile(r"<details><summary>Thomson & Solcum</summary>(.*?)</details>", re.S)
-  mula_re = re.compile(r"<details><summary>मूलम् - शाकलम्</summary>(.*?)</details>", re.S)
   for fp in sorted(glob.glob(os.path.join(rv_dir, "**", "*.md"), recursive=True)):
     base = os.path.basename(fp)
     if base in ("_index.md", "file_list.md"):
       continue
     rel = os.path.relpath(fp, rv_dir).replace("\\", "/")
     txt = open(fp, encoding="utf-8", errors="ignore").read()
-    m_ts = ts_re.search(txt)
+    m_ts = details_common.parse_details(
+      txt, title_pattern=re.escape("Thomson & Solcum"), skip_js_includes=False, recursive=True
+    )
     if m_ts:
-      raw_body = m_ts.group(1)
+      raw_body = m_ts[0].body_raw
       vp_us = clean_vedic_text(raw_body, keep_us_accents=True)
     else:
-      m_mu = mula_re.search(txt)
+      m_mu = details_common.parse_details(
+        txt, title_pattern="मूलम् - शाकलम्", skip_js_includes=False, recursive=True
+      )
       if not m_mu:
         continue
-      raw_body = m_mu.group(1)
+      raw_body = m_mu[0].body_raw
       vp_us = _clean_vp_to_us("", raw_body)
     words = norm_words(vp_us)
     if len(words) < 3:
@@ -372,7 +372,6 @@ def _ingest_av_dir(av_vp_dir: str = DEFAULT_AV_VP_DIR) -> list[MantraRefUnit]:
   if not os.path.isdir(av_vp_dir):
     return units
   sarva_root = os.path.join(os.path.dirname(av_vp_dir.rstrip("/")), "sarvASh_TIkAH")
-  mula_re = re.compile(r"<details><summary>मूलम्(?:\s*-\s*शौनकम्)?</summary>(.*?)</details>", re.S)
   for fp in sorted(glob.glob(os.path.join(av_vp_dir, "**", "*.md"), recursive=True)):
     base = os.path.basename(fp)
     if base in ("_index.md", "file_list.md"):
@@ -389,9 +388,14 @@ def _ingest_av_dir(av_vp_dir: str = DEFAULT_AV_VP_DIR) -> list[MantraRefUnit]:
       sv_fp = os.path.join(sarva_root, rel)
       if os.path.isfile(sv_fp):
         sv_txt = open(sv_fp, encoding="utf-8", errors="ignore").read()
-        m_mu = mula_re.search(sv_txt)
+        m_mu = details_common.parse_details(
+          sv_txt,
+          title_pattern=r"मूलम्(?:\s*-\s*शौनकम्)?",
+          skip_js_includes=False,
+          recursive=True,
+        )
         if m_mu:
-          vp_us = _clean_vp_to_us("", m_mu.group(1))
+          vp_us = _clean_vp_to_us("", m_mu[0].body_raw)
     if not has_us_accents(vp_us):
       continue
     words = norm_words(vp_us)

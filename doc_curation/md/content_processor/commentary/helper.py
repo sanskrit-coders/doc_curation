@@ -9,8 +9,9 @@ from indic_transliteration import sanscript
 
 from doc_curation.md import content_processor
 from doc_curation.md.content_processor.details.common import (
+  get_detail_int_map,
   get_js_include_spans,
-  get_top_level_detail_spans,
+  parse_details,
   parse_top_level_details,
 )
 from doc_curation.md.content_processor.details.model import Detail
@@ -35,9 +36,8 @@ DEFAULT_LEADING_COMPATIBLE_PATTERNS = (
 )
 
 _MULA_OR_PADA_RE = regex.compile(r"^(?:मूलम्(?:\s*$|\s*-\s*(?!संयुक्तम्))|पद-?पाठः)")
-_OPEN_DETAILS_RE = regex.compile(r"^<details\b[^>]*\bopen\b", flags=regex.IGNORECASE)
 _FRONTMATTER_RE = regex.compile(r"\A(?:\+\+\+.*?^\+\+\+|---.*?^---)\s*", flags=regex.DOTALL | regex.MULTILINE)
-_NESTED_VP_BLOCK_RE = regex.compile(r"<summary>[^<]*विश्वास-प्रस्तुति|title=[\"'][^\"']*विश्वास-प्रस्तुति")
+_INCLUDE_TITLE_VP_RE = regex.compile(r"title=[\"'][^\"']*विश्वास-प्रस्तुति")
 
 
 def separate_parts(content, exclusion_pattern, inclusion_pattern=f"[{patterns.DEVANAGARI}]", replacement=r"\1\n\n<details><summary>मूलम्</summary>\n\n\2\n</details>\n\n"):
@@ -200,12 +200,14 @@ def wrap_commentaries_in_details(
   avatarika_res = _compile_patterns(avatarika_patterns) if avatarika_block_name else []
   leading_res = _compile_patterns(leading_compatible_patterns) if avatarika_block_name else []
   vp_re = vp_pattern if hasattr(vp_pattern, "search") else regex.compile(str(vp_pattern))
-  summary_re = regex.compile(r"<summary>(.*?)</summary>", flags=regex.DOTALL)
 
   inc_spans = get_js_include_spans(content) if skip_js_includes else []
-  det_spans = get_top_level_detail_spans(content, skip_js_includes=skip_js_includes)
-  if not det_spans:
+  det_blocks = parse_details(
+    content, skip_js_includes=skip_js_includes, recursive=False, require_summary=False
+  )
+  if not det_blocks:
     return content
+  det_spans = [(b.start, b.end) for b in det_blocks]
 
   fm_match = _FRONTMATTER_RE.match(content)
   body_start = fm_match.end() if fm_match else 0
@@ -234,12 +236,16 @@ def wrap_commentaries_in_details(
     )
     items.append((s, e, "INC_VP" if is_vp_inc else "INC_OTHER", ""))
 
-  for s, e in det_spans:
-    span_text = content[s:e]
-    m = summary_re.search(span_text)
-    title = (m.group(1) or "").strip() if m else ""
-    is_open = bool(_OPEN_DETAILS_RE.match(span_text))
-    contains_vp = bool(avatarika_block_name and _NESTED_VP_BLOCK_RE.search(span_text))
+  for blk in det_blocks:
+    title = blk.title
+    is_open = "open" in blk.attrs.lower().split()
+    contains_vp = bool(
+      avatarika_block_name
+      and (
+        any("विश्वास-प्रस्तुति" in child.title for child in parse_details(blk.body_raw, recursive=True, skip_js_includes=False))
+        or _INCLUDE_TITLE_VP_RE.search(blk.body_raw)
+      )
+    )
     is_excluded = (
       title in wrapper_names
       or any(p.search(title) for p in exclude_res)
@@ -250,7 +256,7 @@ def wrap_commentaries_in_details(
       kind = "VP" if (vp_re.search(title) or contains_vp) else "EXCL"
     else:
       kind = "DET"
-    items.append((s, e, kind, title))
+    items.append((blk.start, blk.end, kind, title))
 
   items.sort(key=lambda x: x[0])
 
@@ -460,7 +466,6 @@ def add_verse_ids_to_prastuti(
   if not content or base_title not in content:
     return content
 
-  summary_tag_re = regex.compile(r"(<summary\b[^>]*>)(.*?)(</summary>)", flags=regex.DOTALL)
   verse_num_re = regex.compile(r"॥\s*([०-९][०-९\.:।]*[०-९:?]*)\s*(?:॥|$)")
   preserve_re = (
     preserve_paren_pattern
@@ -476,23 +481,24 @@ def add_verse_ids_to_prastuti(
   else:
     existing_re = regex.compile(rf"^{escaped_base}$")
 
-  spans = parse_top_level_details(content, skip_js_includes=True)
+  spans = parse_details(content, skip_js_includes=True)
   if not spans:
     return content
 
   matching_indices = [
-    idx for idx, (_, _, t, _) in enumerate(spans)
-    if any_vp_re.fullmatch(t.strip())
+    idx for idx, blk in enumerate(spans)
+    if any_vp_re.fullmatch(blk.title)
   ]
   seq_pos_by_span = {span_idx: ord_idx for ord_idx, span_idx in enumerate(matching_indices)}
   width = 3 if len(matching_indices) >= 100 else 2
 
   parts = []
   pos = 0
-  for span_idx, (start, end, title, body) in enumerate(spans):
+  for span_idx, blk in enumerate(spans):
+    start, end, title, body = blk.start, blk.end, blk.title, blk.body
     parts.append(content[pos:start])
-    block = content[start:end]
-    stripped_title = title.strip()
+    block = blk.raw
+    stripped_title = title
     if existing_re.fullmatch(stripped_title):
       vid = None
       if sequential_ids:
@@ -519,11 +525,15 @@ def add_verse_ids_to_prastuti(
           if extra:
             suffix = f"{suffix} {extra}"
         new_summary = f"{base_title} - {suffix}"
-        block = summary_tag_re.sub(
-          lambda m: f"{m.group(1)}{new_summary}{m.group(3)}",
-          block,
-          count=1,
+        sum_hdr = content[blk.open_end:blk.body_start]
+        gt = sum_hdr.find(">")
+        lt = sum_hdr.rfind("</")
+        new_hdr = (
+          f"{sum_hdr[:gt + 1]}{new_summary}{sum_hdr[lt:]}"
+          if (gt != -1 and lt != -1)
+          else f"<summary>{new_summary}</summary>"
         )
+        block = f"{content[blk.start:blk.open_end]}{new_hdr}{blk.body_raw}{content[blk.close_start:blk.end]}"
     parts.append(block)
     pos = end
   parts.append(content[pos:])
@@ -656,10 +666,13 @@ def split_vp_span_by_ext_includes(
   return segments
 
 
-def move_detail_to_matching_file(dest_dir, source_file, dest_id_maker=None, dest_pattern="<details.+?summary>मूलम्</summary>[\s\S]+?॥ *([०-९]+) *॥\s*</details>\n*", source_pattern="(?<=\n|^)([\d०-९೦-೯]+).+\n", overwrite_pattern=None, overwrite_mode=None, dry_run=False):
+def move_detail_to_matching_file(dest_dir, source_file, dest_id_maker=None, dest_pattern=None, dest_title_pattern="मूलम्", source_pattern=r"(?<=\n|^)([\d०-९೦-೯]+).+\n", overwrite_pattern=None, overwrite_mode=None, dry_run=False, source_title_id_pattern=None, dest_body_pattern=r"॥ *[०-९]+ *॥"):
   source_md = MdFile(file_path=source_file)
   (_, source_content) = source_md.read()
-  source_match_map = content_processor.get_quasi_section_int_map(source_content, source_pattern)
+  if source_title_id_pattern is not None:
+    source_match_map = get_detail_int_map(source_content, source_title_id_pattern)
+  else:
+    source_match_map = content_processor.get_quasi_section_int_map(source_content, source_pattern)
 
   dest_md_files = doc_curation.md.library.get_md_files_from_path(dir_path=dest_dir)  
   if dest_id_maker is None:
@@ -687,6 +700,16 @@ def move_detail_to_matching_file(dest_dir, source_file, dest_id_maker=None, dest
           dest_content = dest_content.replace(overwrite_match.group(), inserted_html)
         elif overwrite_mode == "append":
           dest_content = dest_content.replace(overwrite_match.group(), "%s\n\n%s" % (overwrite_match.group(), inserted_html))
+    elif dest_pattern is None:
+      anchor_blocks = [
+        b for b in parse_details(dest_content, title_pattern=dest_title_pattern, leaves_only=True)
+        if dest_body_pattern is None or regex.search(dest_body_pattern, b.body)
+      ]
+      if not anchor_blocks:
+        logging.warning(f"Could not get insertion point for: {index} in file {md_file.file_path}")
+        continue
+      anchor = anchor_blocks[-1]
+      dest_content = f"{dest_content[:anchor.end]}\n\n{inserted_html}{dest_content[anchor.end:]}"
     else:
       dest_matches = list(regex.finditer(dest_pattern, dest_content))
       if len(dest_matches) == 0:

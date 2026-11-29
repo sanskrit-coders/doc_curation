@@ -12,6 +12,7 @@ import regex
 from indic_transliteration import sanscript
 
 from doc_curation.llm.proofreader import cross_recension, interleave_aligner, interleave_helper
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.provenance import normalize_panini_abbreviations
 
 STATIC_SAMHITA_DIR = pathlib.Path(
@@ -684,22 +685,29 @@ def extract_old_mahidhara_pool(
     txt = path.read_text()
     secs = [s for s in regex.split(r"(?m)^(?=## )", txt) if s.startswith("## ")]
     for idx, sec in enumerate(secs, 1):
-      blocks = regex.findall(
-        r"<details[^>]*>\s*<summary>महीधरः</summary>\s*(.*?)\s*</details>", sec, flags=regex.S
-      )
-      body = "\n\n".join(b.strip() for b in blocks if b.strip())
+      blocks = [
+        b.body
+        for b in details_common.parse_details(
+          sec, title_pattern="महीधरः", skip_js_includes=False, recursive=True
+        )
+      ]
+      body = "\n\n".join(b for b in blocks if b)
       if not body:
         # Check static sarvASh_TIkAH file for this section if included
         m_inc = regex.search(r'url="[^"]*/sarvASh_TIkAH/\d{2}/([^"]+)"', sec)
         if m_inc:
           s_path = static_tikah_dir / f"{ch:02d}" / m_inc.group(1)
           if s_path.exists():
-            s_blocks = regex.findall(
-              r"<details[^>]*>\s*<summary>महीधरः</summary>\s*(.*?)\s*</details>",
-              s_path.read_text(),
-              flags=regex.S,
-            )
-            body = "\n\n".join(b.strip() for b in s_blocks if b.strip())
+            s_blocks = [
+              b.body
+              for b in details_common.parse_details(
+                s_path.read_text(),
+                title_pattern="महीधरः",
+                skip_js_includes=False,
+                recursive=True,
+              )
+            ]
+            body = "\n\n".join(b for b in s_blocks if b)
       if body:
         cleaned = clean_commentary_boilerplate(body)
         no_verse = clean_commentary_boilerplate(body, keep_vedadipa_colophon=False)
@@ -799,10 +807,13 @@ def build_reconciled_corpus(
     secs = [s for s in regex.split(r"(?m)^(?=## )", txt) if s.startswith("## ")]
     sec_counts[ch] = len(secs)
     for v, sec in enumerate(secs, 1):
-      cores = regex.findall(
-        r"<details[^>]*>\s*<summary>मूलम्</summary>\s*(.*?)\s*</details>", sec, flags=regex.S
-      )
-      clean_cores = [regex.sub(r"\s+", " ", c).strip() for c in cores if c.strip()]
+      cores = [
+        b.body
+        for b in details_common.parse_details(
+          sec, title_pattern="मूलम्", skip_js_includes=False, recursive=True
+        )
+      ]
+      clean_cores = [regex.sub(r"\s+", " ", c).strip() for c in cores if c]
       sub_mulas_by_key[(ch, v)] = clean_cores
       mula_by_key[(ch, v)] = " ".join(clean_cores)
 
@@ -1182,29 +1193,23 @@ def _format_sarva_avatarikah(
 def _strip_existing_managed_blocks(md_text: str) -> str:
   """Remove previously inserted Uvaṭa / Mahīdhara `<details>` blocks (depth-safe & idempotent)."""
   titles_pat = "|".join(regex.escape(t) for t in sorted(MANAGED_SUMMARIES, key=len, reverse=True))
-  open_pat = regex.compile(
-    rf"(?:\n|^)<details(?:\s+open)?><summary>(?:{titles_pat})</summary>",
+  matched = details_common.parse_details(
+    md_text,
+    title_pattern=f"(?:{titles_pat})",
+    skip_js_includes=False,
+    recursive=True,
+    require_summary=True,
   )
-  tag_pat = regex.compile(r"<details\b[^>]*>|</details>")
+  # Filter out descendants contained inside another matched MANAGED_SUMMARIES block.
+  top_spans: list[tuple[int, int]] = []
+  for blk in sorted(matched, key=lambda b: (b.start, -b.end)):
+    if top_spans and blk.end <= top_spans[-1][1]:
+      continue
+    top_spans.append((blk.start, blk.end))
   out = md_text
-  while True:
-    m = open_pat.search(out)
-    if not m:
-      break
-    tag_start = out.find("<details", m.start())
-    depth = 0
-    end_pos = None
-    for tm in tag_pat.finditer(out, pos=tag_start):
-      if tm.group(0).startswith("</details>"):
-        depth -= 1
-        if depth == 0:
-          end_pos = tm.end()
-          break
-      else:
-        depth += 1
-    if end_pos is None:
-      break
-    out = out[: m.start()] + out[end_pos:]
+  for s, e in reversed(top_spans):
+    cut_s = s - 1 if s > 0 and out[s - 1] == "\n" else s
+    out = out[:cut_s] + out[e:]
   return regex.sub(r"\n{3,}", "\n\n", out)
 
 
@@ -1223,18 +1228,26 @@ def render_static_sarvash_tikah(
   if not tika_blocks:
     return cleaned
   insertion = "\n".join(tika_blocks)
-  padapatha_end_re = regex.compile(
-    r"(<details(?:\s+open)?><summary>पदपाठः[^<]*</summary>.*?</details>)",
-    flags=regex.S,
+  padapatha_blocks = details_common.parse_details(
+    cleaned,
+    title_pattern=r"पदपाठः[^<]*",
+    skip_js_includes=False,
+    recursive=False,
+    require_summary=True,
   )
-  if padapatha_end_re.search(cleaned):
-    return padapatha_end_re.sub(rf"\1\n{insertion}", cleaned, count=1)
-  adhimantram_re = regex.compile(
-    r"(<details(?:\s+open)?><summary>(?:अधिमन्त्रम्|दयानन्द)[^<]*</summary>)",
-    flags=regex.S,
+  if padapatha_blocks:
+    end = padapatha_blocks[0].end
+    return f"{cleaned[:end]}\n{insertion}{cleaned[end:]}"
+  adhimantram_blocks = details_common.parse_details(
+    cleaned,
+    title_pattern=r"(?:अधिमन्त्रम्|दयानन्द)[^<]*",
+    skip_js_includes=False,
+    recursive=False,
+    require_summary=True,
   )
-  if adhimantram_re.search(cleaned):
-    return adhimantram_re.sub(rf"{insertion}\n\1", cleaned, count=1)
+  if adhimantram_blocks:
+    start = adhimantram_blocks[0].start
+    return f"{cleaned[:start]}{insertion}\n{cleaned[start:]}"
   return cleaned.rstrip() + "\n" + insertion + "\n"
 
 
@@ -1269,25 +1282,35 @@ def render_host_section(
     r'(<div\s+class="js_include"[^>]*url="[^"]*/vishvAsa-prastutiH/[^"]*"[^>]*>)',
     flags=regex.S,
   )
-  st_open_re = regex.compile(
-    r'<div\s+class="js_include[^"]*"[^>]*url="([^"]*/sarvASh_TIkAH/([^"]+))"[^>]*>\s*<details[^>]*><summary><h3>सर्वाष् टीकाः \.\.\.\{Loading\}\.\.\.</h3></summary>\s*',
+  st_div_re = regex.compile(
+    r'<div\s+class="js_include[^"]*"[^>]*url="([^"]*/sarvASh_TIkAH/([^"]+))"[^>]*>\s*',
     flags=regex.S,
   )
   m_vp_inc = vp_inc_re.search(body)
-  m_st_open = st_open_re.search(body)
-  if m_vp_inc and m_st_open:
-    div_end = _find_matching_div_end(body, m_st_open.start())
+  m_st_div = st_div_re.search(body)
+  if m_vp_inc and m_st_div:
+    div_end = _find_matching_div_end(body, m_st_div.start())
     if div_end is not None:
-      closing_tail_re = regex.compile(r"\s*</details>\s*</div>\s*$")
-      outer_slice = body[m_st_open.end() : div_end]
-      m_close = closing_tail_re.search(outer_slice)
-      if m_close:
-        inner_start = m_st_open.end()
-        inner_end = m_st_open.end() + m_close.start()
+      div_inner_start = m_st_div.end()
+      div_inner_end = body.rfind("</div>", div_inner_start, div_end)
+      div_inner = body[div_inner_start:div_inner_end] if div_inner_end != -1 else ""
+      det_blocks = details_common.parse_details(
+        div_inner,
+        skip_js_includes=False,
+        recursive=False,
+        require_summary=True,
+      )
+      if len(det_blocks) == 1 and "सर्वाष् टीकाः" in det_blocks[0].title:
+        det = det_blocks[0]
+        raw_inner = div_inner[det.body_start : det.close_start]
+        lead_len = len(raw_inner) - len(raw_inner.lstrip())
+        trail_len = len(raw_inner) - len(raw_inner.rstrip())
+        inner_start = div_inner_start + det.body_start + lead_len
+        inner_end = div_inner_start + det.close_start - trail_len
         c = plan[0]
         upper_str = _format_sarva_avatarikah(c)
 
-        rel_static = m_st_open.group(2)
+        rel_static = m_st_div.group(2)
         u_tika = c["uvata"].get("tika", "")
         m_tika = c["mahidhara"].get("tika", "")
 
@@ -1306,17 +1329,28 @@ def render_host_section(
         return hdr + body.lstrip("\n"), static_update
 
   # Case B: inline / split-mantra section
-  vp_open_pat = regex.compile(r"<details\s+open><summary>विश्वास-प्रस्तुतिः</summary>")
-  vp_matches = list(vp_open_pat.finditer(body))
+  vp_matches = [
+    blk
+    for blk in details_common.parse_details(
+      body,
+      title_pattern="विश्वास-प्रस्तुतिः",
+      skip_js_includes=False,
+      recursive=False,
+      require_summary=True,
+    )
+    if "open" in blk.attrs.lower().split()
+  ]
   if not vp_matches:
     return sec_text, None
 
   # Match each sub-cluster's पदपाठः end inside `body` (1-to-1 with vp_matches)
-  pada_pat = regex.compile(
-    r"(<details(?:\s+open)?><summary>पदपाठः[^<]*</summary>.*?</details>)",
-    flags=regex.S,
+  pada_matches = details_common.parse_details(
+    body,
+    title_pattern=r"पदपाठः[^<]*",
+    skip_js_includes=False,
+    recursive=True,
+    require_summary=True,
   )
-  pada_matches = list(pada_pat.finditer(body))
 
   # Rebuild body cleanly inserting upper group before each vp_matches[k] and tikas after pada_matches[k]
   edits: list[tuple[int, int, str]] = []
@@ -1324,7 +1358,7 @@ def render_host_section(
     c = plan[k] if k < len(plan) else {"uvata": {}, "mahidhara": {}}
     upper_str = _format_sarva_avatarikah(c)
     if upper_str:
-      edits.append((m_vp.start(), m_vp.start(), upper_str))
+      edits.append((m_vp.start, m_vp.start, upper_str))
 
     tika_blocks = []
     if c["uvata"].get("tika"):
@@ -1333,7 +1367,7 @@ def render_host_section(
       tika_blocks.append(_format_details_block(MAHIDHARA_TIKA_SUMMARY, c["mahidhara"]["tika"]))
     if tika_blocks and k < len(pada_matches):
       m_p = pada_matches[k]
-      edits.append((m_p.end(), m_p.end(), "\n" + "\n".join(tika_blocks)))
+      edits.append((m_p.end, m_p.end, "\n" + "\n".join(tika_blocks)))
 
   # Apply edits in reverse offset order
   out_body = body
@@ -1389,17 +1423,31 @@ def apply_all_bhashyas(
       cores = corpus["sub_mulas_by_key"][k]
       plan = plan_kandika_alignment(r["uvata"], r["mahidhara"], cores, kandika_key=k)
       new_sec, st_upd = render_host_section(sec, plan, static_tikah_dir=static_tikah_dir)
-      if "<summary>महीधरः</summary>" in new_sec:
+      if any(
+        b.title == "महीधरः"
+        for b in details_common.parse_details(
+          new_sec, title_pattern="महीधरः", skip_js_includes=False, recursive=True
+        )
+      ):
         stats["leftover_raw_m"].append(k)
-      if new_sec.count("<details") != new_sec.count("</details>"):
+      if not details_common.has_balanced_details(new_sec, skip_js_includes=False):
         stats["broken_balance"].append(("host", k))
       new_secs.append(new_sec)
 
       if st_upd:
         s_path, s_txt = st_upd
-        if s_txt.count("<details") != s_txt.count("</details>"):
+        if not details_common.has_balanced_details(s_txt, skip_js_includes=False):
           stats["broken_balance"].append(("static", k))
-        if "विनियोगः" in s_txt or "अवतारिका" in s_txt or "<summary>महीधरः</summary>" in s_txt:
+        if (
+          "विनियोगः" in s_txt
+          or "अवतारिका" in s_txt
+          or any(
+            b.title == "महीधरः"
+            for b in details_common.parse_details(
+              s_txt, title_pattern="महीधरः", skip_js_includes=False, recursive=True
+            )
+          )
+        ):
           stats["static_leaks"].append(k)
         if not dry_run and s_txt != s_path.read_text():
           s_path.write_text(s_txt)

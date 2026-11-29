@@ -9,6 +9,7 @@ import re
 
 from curation_utils import file_helper
 from doc_curation.md.content_processor.commentary import helper as commentary_helper
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include import seeker
 from doc_curation.sanskrit.accent.samhita_splitter import strip_vedic_accents
 from indic_transliteration import sanscript
@@ -223,18 +224,6 @@ def _infer_include_level(text: str, pos: int, *, default: str = "4") -> str:
   return lvls_all[-1] if lvls_all else default
 
 
-def _find_matching_details_end(text: str, body_start: int) -> int:
-  depth = 1
-  for m in re.finditer(r"<details\b[^>]*>|</details>", text[body_start:]):
-    if m.group(0).startswith("</"):
-      depth -= 1
-      if depth == 0:
-        return body_start + m.end()
-    else:
-      depth += 1
-  return -1
-
-
 def extract_rk_vps_to_static(
   canon_file_path: str | pathlib.Path,
   rk_inline_indices: set[int] | list[int] | tuple[int, ...],
@@ -302,13 +291,18 @@ def extract_rk_vps_to_static(
     st_lvl = None
 
     if orig_text.startswith("<details", j):
-      sm = re.match(r"<details(?:\s+open)?><summary>([^<]*)</summary>", orig_text[j:])
-      if sm and "सर्वाष् टीकाः" in sm.group(1):
-        st_kind = "INLINE_ST"
-        st_end = _find_matching_details_end(orig_text, j + sm.end())
-        if st_end == -1:
+      inline_blocks = details_common.parse_details(
+        orig_text[j:], skip_js_includes=False, recursive=False, require_summary=True
+      )
+      if inline_blocks and inline_blocks[0].start == 0:
+        if "सर्वाष् टीकाः" in inline_blocks[0].title:
+          st_kind = "INLINE_ST"
+          st_end = j + inline_blocks[0].end
+          st_body = inline_blocks[0].body
+      else:
+        sum_end = orig_text.find("</summary>", j, j + 200)
+        if sum_end != -1 and "सर्वाष् टीकाः" in orig_text[j:sum_end]:
           raise ValueError(f"Unclosed ST details at {canon_p}:{orig_idx}")
-        st_body = orig_text[j + sm.end() : st_end - len("</details>")].strip()
     elif orig_text.startswith("<div", j):
       jm = re.match(r"<div\s+([^>]*)>", orig_text[j:])
       if jm and "सर्वाष् टीकाः" in jm.group(1) and "js_include" in jm.group(1):

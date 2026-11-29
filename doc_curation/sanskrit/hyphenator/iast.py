@@ -16,10 +16,10 @@ from doc_curation.llm.proofreader.guards import (
   forward_fuse_candidates,
   rejoin_merger_violations,
 )
+from doc_curation.md.content_processor.details.common import replace_detail_blocks
 
 _PROTECTED_RE = regex.compile(
-  r"<details(?:\s+open)?\s*>\s*<summary>\s*(?:मूलम्|LLM proofreading state)[^<]*</summary>.*?</details>"
-  r"|\[\[[^\]]+\]\]"
+  r"\[\[[^\]]+\]\]"
   r"|\[\^[^\]\n]+\]"
   r"|https?://\S+"
   r"|<[^>]+>",
@@ -116,15 +116,22 @@ def mask_iast_protected_spans(
   sentinel_prefix: str = "§§P",
   sentinel_suffix: str = "§§",
 ) -> tuple[str, dict[str, str]]:
-  """Replace brackets, footnote markers, URLs, and tags with sentinels."""
+  """Replace protected ``<details>`` blocks, brackets, footnote markers, URLs, and tags with sentinels."""
   masks: dict[str, str] = {}
 
-  def _repl(m: regex.Match) -> str:
+  def _next_sentinel(raw: str) -> str:
     key = f"{sentinel_prefix}{len(masks):04d}{sentinel_suffix}"
-    masks[key] = m.group(0)
+    masks[key] = raw
     return key
 
-  return _PROTECTED_RE.sub(_repl, text), masks
+  step1 = replace_detail_blocks(
+    text,
+    lambda blk: _next_sentinel(blk.raw),
+    title_pattern=r"(?s)(?:मूलम्|LLM proofreading state).*",
+    skip_js_includes=False,
+    recursive=False,
+  )
+  return _PROTECTED_RE.sub(lambda m: _next_sentinel(m.group(0)), step1), masks
 
 
 def restore_iast_protected_spans(text: str, masks: Mapping[str, str]) -> str:

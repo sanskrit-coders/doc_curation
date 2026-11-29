@@ -655,7 +655,7 @@ def surgical_prefill_content(
     if quote_level > 0:
       quoted = _quote_markdown(new_body.strip("\n"), quote_level)
       new_body = "\n\n" + quoted + "\n\n" if quoted else "\n"
-    elif stripped_levels > 0 and (m_wrap or m_hash):
+    elif stripped_levels > 0 and (loading_match or m_hash):
       new_body = "\n" + new_body.strip("\n") + "\n"
 
     if new_body != cur_body:
@@ -837,11 +837,11 @@ def surgical_prefill_transitive(
       if n_divs > 0 and updated != orig:
         if require_balanced_tags:
           orig_ok = (
-            orig.count("<details") == orig.count("</details>")
+            _has_balanced_details(orig)
             and orig.count("<div") == orig.count("</div>")
           )
           upd_ok = (
-            updated.count("<details") == updated.count("</details>")
+            _has_balanced_details(updated)
             and updated.count("<div") == updated.count("</div>")
           )
           if orig_ok and not upd_ok:
@@ -1221,11 +1221,11 @@ def deinclude(
       continue
     if require_balanced_tags:
       orig_ok = (
-        orig.count("<details") == orig.count("</details>")
+        _has_balanced_details(orig)
         and orig.count("<div") == orig.count("</div>")
       )
       upd_ok = (
-        updated.count("<details") == updated.count("</details>")
+        _has_balanced_details(updated)
         and updated.count("<div") == updated.count("</div>")
       )
       if orig_ok and not upd_ok:

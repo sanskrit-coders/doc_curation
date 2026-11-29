@@ -24,9 +24,6 @@ PATTERN_BOLDED_QUOTED_SHLOKA = r"(?<=\n\n|^)\> \*\*([\s\S]+?[०-९ ]+॥.*)(?=
 PATTERN_BOLD_LINES = r"(?<=\n\n|^)\*\*([^*]+?)()\*\*(?= *\n\n)"
 
 FOOTNOTE_DEFINITION = r"\n(\[\^.+?\]):[\s\S]+?(?=[\n\[])"
-SUMMARY = r"<summary>.+?</summary>"
-DETAILS_SUMMARY = r"<summary>.+?</summary>"
-DETAILS = r"<details>.+?</details>"
 
 JS_COMMENTS = r"\+\+\+\([\s\S]+?\)\+\+\+"
 

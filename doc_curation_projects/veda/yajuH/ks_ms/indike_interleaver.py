@@ -24,10 +24,7 @@ from indic_transliteration.sanscript.schemes.brahmic import accent
 
 from doc_curation.llm.proofreader.translation_aligner import align_cores_to_translation_dp
 from doc_curation.md.content_processor.commentary.helper import upsert_detail_before_anchor
-from doc_curation.md.content_processor.details.common import (
-  get_top_level_detail_spans,
-  parse_top_level_details,
-)
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.reconciler import bare_devanagari
 from doc_curation.scraping.misc_sites import indike
 from doc_curation_projects.veda.yajuH.ks_ms.reference_index import skeleton_key
@@ -684,9 +681,8 @@ def interleave_indike_corpus(
 
     new_md = insert_gemini_into_sarva_markdown(orig_md, en_list, summary_title=summary_title)
     # Verify tag balance + zero stray `None` + non-empty coverage!
-    n_open = len(re.findall(r"<details\b", new_md))
-    n_close = new_md.count("</details>")
-    if n_open != n_close:
+    if not details_common.has_balanced_details(new_md, skip_js_includes=False):
+      n_open, n_close = details_common.count_details_tags(new_md, skip_js_includes=False)
       verify_errors.append((rel, f"unbalanced details {n_open} vs {n_close}"))
       continue
     if ">None<" in new_md or "\nNone\n" in new_md:
@@ -723,28 +719,21 @@ def insert_gemini_into_sarva_markdown(
   summary_title: str = TRANSLATION_SUMMARY,
 ) -> str:
   """Insert (or idempotently update) ``<details><summary>Gemini 3.8 Flash</summary>`` inside each ``सर्वाष् टीकाः`` right above ``मूलम्``."""
-  # Locate each `<details><summary>सर्वाष् टीकाः</summary> ... </details>` top-level block in order!
-  # Every VP cluster in our MS/KS `sarva-prastutiH` has 1:1 `विश्वास-प्रस्तुतिः` -> `सर्वाष् टीकाः` containing `<details><summary>मूलम्</summary>`.
-  spans = get_top_level_detail_spans(md_text, skip_js_includes=True)
-  tika_spans: list[tuple[int, int]] = []
-  for a, b in spans:
-    seg = md_text[a:b]
-    m_sum = re.match(r"<details[^>]*>\s*<summary>([^<]*)</summary>", seg)
-    if m_sum and m_sum.group(1).strip() == "सर्वाष् टीकाः":
-      tika_spans.append((a, b))
+  tika_blocks = details_common.parse_details(
+    md_text,
+    title_pattern="सर्वाष् टीकाः",
+    skip_js_includes=True,
+    recursive=False,
+    require_summary=True,
+  )
 
-  if len(tika_spans) != len(en_per_block):
-    raise ValueError(f"Mismatch between सर्वाष् टीकाः blocks ({len(tika_spans)}) and en_per_block ({len(en_per_block)})")
+  if len(tika_blocks) != len(en_per_block):
+    raise ValueError(f"Mismatch between सर्वाष् टीकाः blocks ({len(tika_blocks)}) and en_per_block ({len(en_per_block)})")
 
   out = md_text
   # Edit right-to-left so earlier offsets stay valid
-  for (a, b), en_txt in reversed(list(zip(tika_spans, en_per_block))):
-    seg = out[a:b]
-    m_hdr = re.match(r"(<details[^>]*>\s*<summary>[^<]*</summary>\s*)", seg)
-    m_close = seg.rfind("</details>")
-    if not m_hdr or m_close <= m_hdr.end():
-      continue
-    inner = seg[m_hdr.end():m_close]
+  for blk, en_txt in reversed(list(zip(tika_blocks, en_per_block))):
+    inner = blk.body_raw
     new_inner = upsert_detail_before_anchor(
       inner,
       summary_title,
@@ -752,16 +741,21 @@ def insert_gemini_into_sarva_markdown(
       anchor_title="मूलम्",
       fallback_position="start",
     ).strip()
-    hdr_s = m_hdr.group(1).rstrip()
+    hdr_s = blk.raw[: blk.body_start - blk.start].rstrip()
     seg_new = f"{hdr_s}\n\n{new_inner}\n</details>" if new_inner else f"{hdr_s}\n</details>"
-    out = out[:a] + seg_new + out[b:]
+    out = out[:blk.start] + seg_new + out[blk.end:]
   return out
 
 
 def extract_vp_blocks_from_sarva_md(md_text: str) -> list[str]:
   """Extract ordered ``विश्वास-प्रस्तुतिः`` bodies from a ``sarva-prastutiH`` file."""
-  vps: list[str] = []
-  for _start, _end, title, body in parse_top_level_details(md_text, skip_js_includes=True):
-    if title.startswith("विश्वास-प्रस्तुतिः"):
-      vps.append(body.strip())
-  return vps
+  return [
+    blk.body
+    for blk in details_common.parse_details(
+      md_text,
+      title_pattern=r"विश्वास-प्रस्तुतिः.*",
+      skip_js_includes=True,
+      recursive=False,
+      require_summary=True,
+    )
+  ]

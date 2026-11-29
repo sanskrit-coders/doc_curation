@@ -32,11 +32,9 @@ from doc_curation.llm.proofreader.interleave_aligner import (
 )
 from doc_curation.llm.proofreader.translation_aligner import find_core_anchor_hits
 from doc_curation.md.content_processor.commentary.helper import wrap_vedic_details
-from doc_curation.md.content_processor.details.common import get_top_level_detail_spans
+from doc_curation.md.content_processor.details.common import parse_details
 from doc_curation.sanskrit.accent.reconciler import (
-  DETAILS_RE,
   DEVANAGARI_VOWELS,
-  LEAF_DETAILS_RE,
   PadapathaItem,
   US_SVARITA,
   US_UDATTA,
@@ -72,10 +70,6 @@ from doc_curation.sanskrit.accent.validator import validate_accented_markdown
 # Constants & grammatical sets
 # ---------------------------------------------------------------------------
 
-_DETAILS_BLOCK_RE = re.compile(
-  r"<details(?:\s+(open))?><summary>([^<]+)</summary>((?:[^<]+|<(?!/?details\b))*)</details>",
-  re.S | re.I,
-)
 _H2_SPLIT_RE = re.compile(r"(?m)(?=^##\s+)")
 _FN_DEF_BLOCK_RE = re.compile(r"(?m)^\[\^([^\]]+)\]:[^\n]*(?:\n(?:[ \t]+[^\n]+|\s*(?=\n[ \t]+\S)))*")
 _FN_REF_RE = re.compile(r"\[\^([^\]]+)\](?!:)")
@@ -320,11 +314,7 @@ def _render_details(summary: str, body: str, *, is_open: bool = False) -> str:
 
 def parse_section_clusters(part: str) -> list[ClusterRecord]:
   """Parse a ``## <heading>`` section into ordered ``ClusterRecord`` objects owning their layers."""
-  inc_spans = find_js_include_spans(part)
-  dmatches = [
-    m for m in _DETAILS_BLOCK_RE.finditer(part)
-    if not any(s <= m.start() < e for s, e in inc_spans)
-  ]
+  dmatches = parse_details(part, skip_js_includes=True, leaves_only=True)
   if not dmatches:
     return []
 
@@ -337,8 +327,16 @@ def parse_section_clusters(part: str) -> list[ClusterRecord]:
   vp_to_dm_idx: list[int] = []
   for cl in vp_clusters:
     target = cl.vp_match or cl.mula_match
-    idx = next(i for i, dm in enumerate(dmatches) if dm.start() == target.start())
+    idx = next(i for i, dm in enumerate(dmatches) if dm.start == target.start)
     vp_to_dm_idx.append(idx)
+
+  def _is_open(dm) -> bool:
+    return "open" in dm.attrs.lower().split()
+
+  top_wrappers = [
+    w for w in parse_details(part, skip_js_includes=True, recursive=False)
+    if w.title in ("सर्वाष् टीकाः", "सर्वा अवतारिकाः")
+  ]
 
   records: list[ClusterRecord] = []
   for ci, cl in enumerate(vp_clusters):
@@ -348,61 +346,62 @@ def parse_section_clusters(part: str) -> list[ClusterRecord]:
     if ci == 0:
       for j in range(0, start_dm):
         dm = dmatches[j]
-        pre_extras.append((dm.group(2).strip(), dm.group(3).strip(), bool(dm.group(1))))
+        pre_extras.append((dm.title, dm.body, _is_open(dm)))
 
-    vp_sum = cl.vp_match.group(1).strip() if cl.vp_match is not None else "विश्वास-प्रस्तुतिः"
-    vp_body = cl.vp_match.group(2).strip() if cl.vp_match is not None else ""
-    vp_open = True if cl.vp_match is None else bool(cl.vp_match.group(0).startswith("<details open"))
+    vp_sum = cl.vp_match.title if cl.vp_match is not None else "विश्वास-प्रस्तुतिः"
+    vp_body = cl.vp_match.body if cl.vp_match is not None else ""
+    vp_open = True if cl.vp_match is None else _is_open(cl.vp_match)
 
     k = start_dm + 1
     tippanis: list[tuple[str, str, bool]] = []
     early_trs: list[tuple[str, str, bool]] = []
     while k < next_start_dm:
-      sk = dmatches[k].group(2).strip()
+      sk = dmatches[k].title
       if sk.startswith("विश्वास-टिप्पनी"):
-        tippanis.append((sk, dmatches[k].group(3).strip(), bool(dmatches[k].group(1))))
+        tippanis.append((sk, dmatches[k].body, _is_open(dmatches[k])))
         k += 1
       elif sk in _PURE_TRANSLATION_SUMMARIES:
-        early_trs.append((sk, dmatches[k].group(3).strip(), bool(dmatches[k].group(1))))
+        early_trs.append((sk, dmatches[k].body, _is_open(dmatches[k])))
         k += 1
       else:
         break
 
     mulams: list[tuple[str, str, bool]] = []
     while k < next_start_dm:
-      s = dmatches[k].group(2).strip()
+      s = dmatches[k].title
       if s.startswith("मूलम्") and "Makoto" not in s:
-        mulams.append((s, dmatches[k].group(3).strip(), bool(dmatches[k].group(1))))
+        mulams.append((s, dmatches[k].body, _is_open(dmatches[k])))
         k += 1
       else:
         break
 
     pp_sum = "पद-पाठः (यान्त्रिकः)"
     pp_body = ""
-    if k < next_start_dm and dmatches[k].group(2).strip().startswith("पद-पाठः (यान्त्रिकः"):
-      pp_sum = dmatches[k].group(2).strip()
-      pp_body = dmatches[k].group(3).strip()
+    if k < next_start_dm and dmatches[k].title.startswith("पद-पाठः (यान्त्रिकः"):
+      pp_sum = dmatches[k].title
+      pp_body = dmatches[k].body
       k += 1
 
     stale_plain_pp: tuple[str, str, bool] | None = None
-    if k < next_start_dm and dmatches[k].group(2).strip() == "पद-पाठः":
-      stale_plain_pp = (dmatches[k].group(2).strip(), dmatches[k].group(3).strip(), bool(dmatches[k].group(1)))
+    if k < next_start_dm and dmatches[k].title == "पद-पाठः":
+      stale_plain_pp = (dmatches[k].title, dmatches[k].body, _is_open(dmatches[k]))
       k += 1
 
     trailing: list[tuple[str, str, bool]] = list(early_trs)
     while k < next_start_dm:
       dm = dmatches[k]
-      trailing.append((dm.group(2).strip(), dm.group(3).strip(), bool(dm.group(1))))
+      trailing.append((dm.title, dm.body, _is_open(dm)))
       k += 1
 
     pp_items = parse_padapatha_items(pp_body)
     pp_lines = [ln for ln in pp_body.splitlines() if ln.startswith("- ")]
 
-    raw_s = dmatches[0].start() if ci == 0 else dmatches[start_dm].start()
-    raw_e = dmatches[next_start_dm - 1].end()
-    m_close = re.match(r"\s*</details>", part[raw_e:])
-    if m_close and ("<summary>सर्वाष् टीकाः</summary>" in part[dmatches[start_dm].end() : raw_e] or "<summary>सर्वा अवतारिकाः</summary>" in part[dmatches[start_dm].end() : raw_e]):
-      raw_e += m_close.end()
+    raw_s = dmatches[0].start if ci == 0 else dmatches[start_dm].start
+    raw_e = dmatches[next_start_dm - 1].end
+    for w in top_wrappers:
+      if w.start <= raw_e < w.end and not part[raw_e:w.close_start].strip():
+        raw_e = w.end
+        break
     records.append(
       ClusterRecord(
         raw_start=raw_s,
@@ -2373,7 +2372,7 @@ def build_sbm_parallel_hints(sbm_sarva_root: str | os.PathLike[str]) -> list[tup
     for part in _H2_SPLIT_RE.split(txt):
       if not part.startswith("## "):
         continue
-      blocks = {m.group(2).strip(): m.group(3).strip() for m in _DETAILS_BLOCK_RE.finditer(part)}
+      blocks = {b.title: b.body for b in parse_details(part, skip_js_includes=False, leaves_only=True)}
       vis = blocks.get("मूलम् - विस्वरम्", "")
       egg = blocks.get("Eggeling", "")
       if vis:
@@ -2424,22 +2423,18 @@ def reorder_sb_translations_below_vp(text: str) -> str:
   out_parts: list[str] = []
   for part in parts:
     if "<summary>सर्वाष् टीकाः</summary>" in part:
-      spans = get_top_level_detail_spans(part, skip_js_includes=True)
       edits: list[tuple[int, int, str]] = []
       prev_is_vp = False
-      for s, e in spans:
-        blk = part[s:e]
-        m_sum = re.match(r"^<details(?:\s+open)?><summary>([^<]*)</summary>", blk)
-        hdr = m_sum.group(1).strip() if m_sum else ""
-        if hdr == "सर्वाष् टीकाः" and prev_is_vp:
+      for w in parse_details(part, skip_js_includes=True, recursive=False):
+        if w.title == "सर्वाष् टीकाः" and prev_is_vp:
           inner = [
-            (m.start(), m.end(), m.group(2).strip(), m.group(0))
-            for m in _DETAILS_BLOCK_RE.finditer(blk)
+            (m.start, m.end, m.title, m.raw)
+            for m in parse_details(w.body_raw, skip_js_includes=False, leaves_only=True)
           ]
           rep_inner = _reorder_inner_slice(inner)
           if rep_inner is not None and inner:
-            edits.append((s + inner[0][0], s + inner[-1][1], rep_inner))
-        prev_is_vp = hdr.startswith("विश्वास-प्रस्तुतिः")
+            edits.append((w.body_start + inner[0][0], w.body_start + inner[-1][1], rep_inner))
+        prev_is_vp = w.title.startswith("विश्वास-प्रस्तुतिः")
       if edits:
         buf = part
         for rs, re_pos, rtxt in sorted(edits, key=lambda x: x[0], reverse=True):
@@ -2450,8 +2445,8 @@ def reorder_sb_translations_below_vp(text: str) -> str:
       continue
 
     blocks = [
-      (m.start(), m.end(), m.group(2).strip(), m.group(0))
-      for m in _DETAILS_BLOCK_RE.finditer(part)
+      (m.start, m.end, m.title, m.raw)
+      for m in parse_details(part, skip_js_includes=False, leaves_only=True)
     ]
     vp_idxs = [i for i, (_, _, s, _) in enumerate(blocks) if s.startswith("विश्वास-प्रस्तुतिः")]
     if not vp_idxs:

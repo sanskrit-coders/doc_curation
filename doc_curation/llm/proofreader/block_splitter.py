@@ -20,6 +20,7 @@ import regex
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit import split_to_sentences
 from doc_curation.sanskrit.hyphenator import hyphene
 from .backend import ProofreaderBackend, proofread_text
@@ -594,9 +595,20 @@ def text_to_vipra_mula_blocks(
 
   def _append_orphan_ref_to_last_block(ref_txt: str) -> bool:
     for idx in range(len(out_paras) - 1, -1, -1):
-      if "<summary>मूलम्</summary>" in out_paras[idx]:
-        out_paras[idx] = regex.sub(r"(\n</details>)", rf" {ref_txt}\1", out_paras[idx])
-        return True
+      if "मूलम्" in out_paras[idx]:
+        updated_para = details_common.replace_detail_blocks(
+          out_paras[idx],
+          lambda b: (
+            f"{b.raw[: b.close_start - b.start].rstrip()} {ref_txt}\n</details>"
+          ),
+          title_pattern="मूलम्",
+          skip_js_includes=False,
+          recursive=True,
+          require_summary=True,
+        )
+        if updated_para != out_paras[idx]:
+          out_paras[idx] = updated_para
+          return True
     return False
 
   out_paras: list[str] = []

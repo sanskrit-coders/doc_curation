@@ -9,6 +9,8 @@ from doc_curation.md.content_processor.details.common import (
   _normalize_spaces,
   _remap_source_matches,
   count_details_tags,
+  find_detail_captures_by_title_id,
+  get_detail_int_map,
   get_top_level_detail_spans,
   parse_top_level_details,
   transform_outside_spans,
@@ -20,16 +22,17 @@ from doc_curation.utils import patterns
 from indic_transliteration import sanscript
 
 
-def interleave_from_file(md_files, source_file, dest_pattern=r"[^\d०-९೦-೯]([\d०-९೦-೯]+) *॥.*(?=\n|$)", source_pattern=r"(?<=\n|^)([\d०-९೦-೯]+).+\n", detail_title="English", use_dest_number=False, overwrite=False, dry_run=False):
+def interleave_from_file(md_files, source_file, dest_pattern=r"[^\d०-९೦-೯]([\d०-९೦-೯]+) *॥.*(?=\n|$)", source_pattern=r"(?<=\n|^)([\d०-९೦-೯]+).+\n", detail_title="English", use_dest_number=False, overwrite=False, dry_run=False, dest_title_id_pattern=None, source_title_id_pattern=None):
   r"""
   
   :param md_file: 
   :param source_file: Can be a function returning a string or a string.
-  :param dest_pattern: Common patterns: 
+  :param dest_pattern: Common non-``<details>`` patterns:
         [^\d०-९೦-೯]([\d०-९೦-೯]+) *॥.*(?=\n|$)
-        <details.+?summary>मूलम् *- *(\S+)</summary>[\s\S]+?</details>\n
+  :param dest_title_id_pattern: Regex matching destination leaf ``<summary>`` title and capturing the section ID in group 1 (preferred over ``dest_pattern`` for ``<details>`` anchors).
   :param source_pattern: Pattern to find in the source. Common patterns:
       (?<=\n|^)([\d०-९೦-೯]+).+\n
+  :param source_title_id_pattern: Regex matching source leaf ``<summary>`` title and capturing the section ID in group 1 (preferred over ``source_pattern`` for ``<details>`` sources).
   :param detail_title: If None, no new detail is inserted.
   :param dry_run: Boolean
   :return: 
@@ -45,7 +48,12 @@ def interleave_from_file(md_files, source_file, dest_pattern=r"[^\d०-९೦-�
     logging.info("Sourcing content from %s", source_file)
     source_md = MdFile(file_path=source_file)
     (_, source_content) = source_md.read()
-    source_match_map = get_quasi_section_int_map(source_content, source_pattern, use_ordinal=use_dest_number)
+    if source_title_id_pattern is not None:
+      source_match_map = get_detail_int_map(
+        source_content, source_title_id_pattern, use_ordinal=use_dest_number
+      )
+    else:
+      source_match_map = get_quasi_section_int_map(source_content, source_pattern, use_ordinal=use_dest_number)
     logging.info(f"Got {len(source_match_map)} source matches ")
     return (source_md, source_content, source_match_map)
 
@@ -62,7 +70,10 @@ def interleave_from_file(md_files, source_file, dest_pattern=r"[^\d०-९೦-�
       if source_match_map is None:
         continue
     (_, dest_content) = md_file.read()
-    dest_matches = list(regex.finditer(dest_pattern, dest_content))
+    if dest_title_id_pattern is not None:
+      dest_matches = find_detail_captures_by_title_id(dest_content, dest_title_id_pattern)
+    else:
+      dest_matches = list(regex.finditer(dest_pattern, dest_content))
     if use_dest_number: 
       source_match_map = _remap_source_matches(source_map=source_match_map, dest_matches=dest_matches)
   

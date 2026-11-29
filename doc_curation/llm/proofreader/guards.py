@@ -18,10 +18,8 @@ import difflib
 import regex
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
-_MULAM_DETAILS_RE = regex.compile(
-  r"<details(?:\s+open)?\s*>\s*<summary>\s*(?:मूलम्|LLM proofreading state)[^<]*</summary>.*?</details>",
-  flags=regex.DOTALL,
-)
+from doc_curation.md.content_processor.details.common import replace_detail_blocks
+
 _SUG_OR_TAG_RE = regex.compile(
   r"\[\[[^\]]+\]\]|<<MULAM_\d{4}>>|<!--.*?-->|<[^>]+>"
 )
@@ -68,12 +66,19 @@ def strip_llm_wrappers(text: str) -> str:
 def mask_protected_blocks(text: str) -> tuple[str, dict[str, str]]:
   masks: dict[str, str] = {}
 
-  def _repl(m: regex.Match) -> str:
+  def _repl(block) -> str:
     key = f"<<MULAM_{len(masks):04d}>>"
-    masks[key] = m.group(0)
+    masks[key] = block.raw
     return key
 
-  return _MULAM_DETAILS_RE.sub(_repl, text), masks
+  masked = replace_detail_blocks(
+    text,
+    _repl,
+    title_pattern=r"(?s)(?:मूलम्|LLM proofreading state).*",
+    skip_js_includes=False,
+    recursive=False,
+  )
+  return masked, masks
 
 
 def restore_protected_blocks(text: str, masks: dict[str, str]) -> str:

@@ -40,9 +40,8 @@ from typing import Iterable, Sequence
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.reconciler import (
-  DETAILS_RE,
-  LEAF_DETAILS_RE,
   PadapathaItem,
   US_SVARITA,
   US_UDATTA,
@@ -58,6 +57,7 @@ from doc_curation.sanskrit.accent.reconciler import (
   _skip_elided_avagraha_lead,
   apply_marks_to_token,
   bare_devanagari,
+  clean_vs_summary,
   has_us_accents,
   is_solid_provenance,
   reconcile_markdown_blocks,
@@ -101,11 +101,6 @@ from doc_curation.sanskrit.accent.validator import (
 
 # Increment cache version so v12 rebuilds cleanly with distinct VS-M / VS-K corpora.
 LEXICON_CACHE_VERSION = 12
-
-_VS_DETAILS_RE = re.compile(
-  r"<details(?:\s+open)?>\s*<summary>\s*(?:<h\d>)?([^<]*?)(?:\s*\.\.\.\{Loading\}\.\.\.)?\s*(?:</h\d>)?\s*</summary>(.*?)</details>",
-  re.S,
-)
 
 DEFAULT_CACHE_PATH = os.path.join(
   os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
@@ -1456,8 +1451,11 @@ class UnifiedVedicLexicon:
       # Deduplicate per section (`## ...`): scan AT MOST ONE accented layer (`मूलम्` preferred over `विश्वास-प्रस्तुतिः`)!
       sections = re.split(r"(?=\n##[ \t]+)", txt)
       for sec in sections:
-        # VS sarva-prastutiH wraps summaries in `<h3>... ...{Loading}...</h3>` (which `DETAILS_RE` misses).
-        blocks = [(m.group(1).strip(), m.group(2)) for m in _VS_DETAILS_RE.finditer(sec)]
+        # VS sarva-prastutiH wraps summaries in `<h3>... ...{Loading}...</h3>`.
+        blocks = [
+          (clean_vs_summary(b.title), b.body_raw)
+          for b in details_common.parse_details(sec, skip_js_includes=False, leaves_only=True)
+        ]
         chosen_body = ""
         for hdr, body in blocks:
           if "मूलम्" in hdr and ("\u0951" in body or "\u0952" in body):
@@ -1493,7 +1491,7 @@ class UnifiedVedicLexicon:
       if os.path.basename(fp) in ("_index.md", "file_list.md"):
         continue
       txt = open(fp, encoding="utf-8", errors="ignore").read()
-      blocks = [(m.group(1).strip(), m.group(2)) for m in LEAF_DETAILS_RE.finditer(txt)]
+      blocks = [(b.title, b.body_raw) for b in details_common.parse_details(txt, skip_js_includes=False, leaves_only=True)]
       vp_us = [b for h, b in blocks if h.startswith("विश्वास-प्रस्तुतिः") and has_us_accents(b)]
       us_bodies: list[str] = []
       if vp_us:
@@ -1539,9 +1537,8 @@ class UnifiedVedicLexicon:
       for sec in sections:
         inc_spans = find_js_include_spans(sec)
         blocks = [
-          (m.group(1).strip(), m.group(2))
-          for m in LEAF_DETAILS_RE.finditer(sec)
-          if not any(a <= m.start() < b for a, b in inc_spans)
+          (b.title, b.body_raw)
+          for b in details_common.parse_details(sec, skip_js_includes=True, leaves_only=True)
         ]
         if tag in ("SB-M", "TB", "TS"):
           for a, b in inc_spans:
@@ -2161,9 +2158,8 @@ def _collect_sb_part_blocks(part: str, *, hugo_base_dir: str = "/home/vvasuki/gi
 
   inc_spans = find_js_include_spans(part)
   pieces: list[tuple[int, list[tuple[str, str]]]] = [
-    (m.start(), [(m.group(1).strip(), m.group(2).strip())])
-    for m in LEAF_DETAILS_RE.finditer(part)
-    if not any(a <= m.start() < b for a, b in inc_spans)
+    (b.start, [(b.title, b.body)])
+    for b in details_common.parse_details(part, skip_js_includes=True, leaves_only=True)
   ]
   for a, b in inc_spans:
     u = extract_js_include_url(part[a : part.find(">", a) + 1])
@@ -2175,15 +2171,21 @@ def _collect_sb_part_blocks(part: str, *, hugo_base_dir: str = "/home/vvasuki/gi
     if not inc_blks:
       # Fallback for prefilled HTML fixtures lacking backing static files on disk.
       sub = part[a:b]
-      m_vp = re.search(
-        r"<details(?:\s+open)?>\s*<summary>(?:<h\d[^>]*>)?(विश्वास-प्रस्तुतिः[^<]*)(?:</h\d>)?</summary>(.*?)</details>",
-        sub,
-        re.S,
+      vp_outer = next(
+        (
+          blk
+          for blk in details_common.parse_details(sub, skip_js_includes=False, recursive=True)
+          if clean_vs_summary(blk.title).startswith("विश्वास-प्रस्तुतिः")
+        ),
+        None,
       )
-      if m_vp:
-        hdr = m_vp.group(1).replace("...{Loading}...", "").strip()
-        inc_blks.append((hdr, m_vp.group(2).strip()))
-      inc_blks.extend((m.group(1).strip(), m.group(2).strip()) for m in LEAF_DETAILS_RE.finditer(sub))
+      if vp_outer is not None:
+        inc_blks.append((clean_vs_summary(vp_outer.title), vp_outer.body))
+      inc_blks.extend(
+        (blk.title, blk.body)
+        for blk in details_common.parse_details(sub, skip_js_includes=False, leaves_only=True)
+        if vp_outer is None or blk.start != vp_outer.start
+      )
     if inc_blks:
       pieces.append((a, inc_blks))
   pieces.sort(key=lambda x: x[0])

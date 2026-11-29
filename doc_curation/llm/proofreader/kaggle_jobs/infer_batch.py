@@ -23,24 +23,92 @@ import time
 from pathlib import Path
 
 
-# Inline lightweight copies of guards & prompts so this script runs standalone on
-# Kaggle without needing the full local doc_curation tree installed.
-_MULAM_RE = re.compile(
-  r"<details(?:\s+open)?\s*>\s*<summary>\s*मूलम्[^<]*</summary>.*?</details>",
-  flags=re.DOTALL,
-)
+from html.parser import HTMLParser
+
+
+class _MulamSpanFinder(HTMLParser):
+  """Stdlib HTMLParser fallback when running standalone on Kaggle without doc_curation."""
+
+  def __init__(self, text: str):
+    super().__init__(convert_charrefs=False)
+    self.text = text
+    self.line_starts = [0]
+    for line in text.splitlines(keepends=True):
+      self.line_starts.append(self.line_starts[-1] + len(line))
+    self.depth = 0
+    self.start_idx = None
+    self.in_summary = False
+    self.summary_buf: list[str] = []
+    self.summary_text = None
+    self.spans: list[tuple[int, int]] = []
+
+  def _pos(self) -> int:
+    ln, col = self.getpos()
+    return self.line_starts[ln - 1] + col
+
+  def handle_starttag(self, tag, attrs):
+    t = tag.lower()
+    if t == "details":
+      if self.depth == 0:
+        self.start_idx = self._pos()
+        self.summary_text = None
+      self.depth += 1
+    elif t == "summary" and self.depth == 1 and self.summary_text is None:
+      self.in_summary = True
+      self.summary_buf = []
+
+  def handle_data(self, data):
+    if self.in_summary:
+      self.summary_buf.append(data)
+
+  def handle_endtag(self, tag):
+    t = tag.lower()
+    if t == "summary" and self.in_summary:
+      self.in_summary = False
+      self.summary_text = "".join(self.summary_buf).strip()
+    elif t == "details" and self.depth > 0:
+      self.depth -= 1
+      if self.depth == 0 and self.start_idx is not None:
+        end_pos = self.text.find(">", self._pos())
+        if end_pos != -1 and (self.summary_text or "").startswith("मूलम्"):
+          self.spans.append((self.start_idx, end_pos + 1))
+        self.start_idx = None
+
+
 _FRONTMATTER_RE = re.compile(r"^(\+\+\+\n.*?\n\+\+\+\n+|---\n.*?\n---\n+)", flags=re.DOTALL)
 
 
 def mask_mulam(text: str) -> tuple[str, dict[str, str]]:
-  masks: dict[str, str] = {}
+  try:
+    from doc_curation.md.content_processor.details.common import replace_detail_blocks
+    masks: dict[str, str] = {}
 
-  def _r(m):
-    k = f"<<MULAM_{len(masks):04d}>>"
-    masks[k] = m.group(0)
-    return k
+    def _r(block):
+      k = f"<<MULAM_{len(masks):04d}>>"
+      masks[k] = block.raw
+      return k
 
-  return _MULAM_RE.sub(_r, text), masks
+    return replace_detail_blocks(
+      text,
+      _r,
+      title_pattern=r"(?s)मूलम्.*",
+      skip_js_includes=False,
+      recursive=False,
+    ), masks
+  except ImportError:
+    finder = _MulamSpanFinder(text)
+    finder.feed(text)
+    finder.close()
+    masks = {}
+    out, pos = [], 0
+    for s, e in finder.spans:
+      out.append(text[pos:s])
+      k = f"<<MULAM_{len(masks):04d}>>"
+      masks[k] = text[s:e]
+      out.append(k)
+      pos = e
+    out.append(text[pos:])
+    return "".join(out), masks
 
 
 def restore_mulam(text: str, masks: dict[str, str]) -> str:

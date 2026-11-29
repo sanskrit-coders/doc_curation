@@ -63,10 +63,9 @@ from typing import Sequence
 
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent import reconciler, validator
 from doc_curation.sanskrit.accent.provenance import (
-  DETAILS_RE,
-  LEAF_DETAILS_RE,
   VedicCorpusCounter,
   _TAG_TOKEN_RE,
   find_js_include_spans,
@@ -470,7 +469,7 @@ def extract_canonical_padapatha_blocks(
 ) -> list[CanonicalPadapathaBlock]:
   """Extract canonical (non-``js_include``) ``पद-पाठः (यान्त्रिकः)`` blocks with surrounding ``मूलम्``, ``विश्वास-प्रस्तुतिः``, and commentaries."""
   own_txt = _strip_js_includes(markdown_text)
-  blocks = list(LEAF_DETAILS_RE.finditer(own_txt))
+  blocks = details_common.parse_details(own_txt, skip_js_includes=False, leaves_only=True)
   vp_paired_clean: str | None = None
   if paired_vp_text is not None:
     vp_body = re.sub(r"^\+\+\+.*?\+\+\+\s*", "", paired_vp_text, flags=re.S)
@@ -478,25 +477,25 @@ def extract_canonical_padapatha_blocks(
 
   results: list[CanonicalPadapathaBlock] = []
   for idx, m in enumerate(blocks):
-    summ = m.group(1).strip()
+    summ = m.title
     if not PP_SUMMARY_RE.match(summ):
       continue
     if summary_include_substring and summary_include_substring not in summ:
       continue
-    pp_body = m.group(2)
+    pp_body = m.body_raw
     mula = ""
     mula_fallback = ""
     vp = vp_paired_clean
     for j in range(idx - 1, max(-1, idx - 6), -1):
-      ps = blocks[j].group(1).strip()
+      ps = blocks[j].title
       if ps.startswith("मूलम्"):
         if "विस्वर" in ps:
           if not mula_fallback:
-            mula_fallback = blocks[j].group(2).strip()
+            mula_fallback = blocks[j].body
         elif not mula:
-          mula = blocks[j].group(2).strip()
+          mula = blocks[j].body
       elif "विश्वास-प्रस्तुतिः" in ps and vp is None:
-        vp = blocks[j].group(2).strip()
+        vp = blocks[j].body
       elif PP_SUMMARY_RE.match(ps):
         break
     if not mula:
@@ -504,10 +503,10 @@ def extract_canonical_padapatha_blocks(
 
     comms: dict[str, str] = {}
     for j in range(idx + 1, min(len(blocks), idx + 12)):
-      ns = blocks[j].group(1).strip()
+      ns = blocks[j].title
       if ns.startswith("मूलम्") or "विश्वास-प्रस्तुतिः" in ns or PP_SUMMARY_RE.match(ns):
         break
-      body = blocks[j].group(2).strip()
+      body = blocks[j].body
       for ckey in _commentator_keys_from_title(ns):
         comms[ckey] = (comms.get(ckey, "") + "\n" + body).strip()
 
@@ -1002,7 +1001,17 @@ def audit_padapatha_markdown(
         )
       )
   for blk in blocks:
-    has_inherited_note = reconciler.get_inherited_padapatha_source(blk.pp_body) is not None
+    inh_src = reconciler.get_inherited_padapatha_source(blk.pp_body)
+    has_inherited_note = inh_src is not None
+    if inh_src is not None and not re.search(r"\d", inh_src):
+      findings.append(
+        AuditFinding(
+          "bare_inherited_padapatha_ref",
+          path,
+          f"(Non-differing pada-s from the almost identical {inh_src})",
+          "Inherited padapāṭha reference must include finer location (e.g. TS-5.6.1, VS-M-12.56, AV-1.7.7), not a bare corpus name",
+        )
+      )
     pp_lines = [ln.strip() for ln in blk.pp_body.splitlines() if ln.strip().startswith("- ")]
     parsed = [(ln, parse_padapatha_items(ln)) for ln in pp_lines]
     flat = [(ln, its[0]) for ln, its in parsed if its]

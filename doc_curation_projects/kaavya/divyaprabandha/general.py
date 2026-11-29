@@ -100,21 +100,21 @@ def from_garani(dir_path):
 
 
 def insert_garani(dir_path):
-  # library.apply_function(fn=details_helper.interleave_from_file, dir_path=dir_path, source_file=lambda x: x.replace("_index", "garaNi"), detail_title=None, dest_pattern= "<details.+?summary>विश्वास-प्रस्तुतिः *- *(\S+)</summary>[\s\S]+?</details>\n", source_pattern= "<details.+?summary>मूलम् *- *(\S+)</summary>[\s\S]+?</details>\n", dry_run=False)
-  # library.apply_function(fn=details_helper.interleave_from_file, dir_path=dir_path, source_file=lambda x: x.replace("_index", "garaNi"), detail_title=None, dest_pattern= "<details.+?summary>मूलम् *- *(\S+)</summary>[\s\S]+?</details>\n", source_pattern= "<details.+?summary>गरणि-विस्तारः *- *(\S+)</summary>[\s\S]+?</details>\n", dry_run=False)
-  # library.apply_function(fn=details_helper.interleave_from_file, dir_path=dir_path, source_file=lambda x: x.replace("_index", "garaNi"), detail_title=None, dest_pattern= "<details.+?summary>मूलम् *- *(\S+)</summary>[\s\S]+?</details>\n", source_pattern= "<details.+?summary>गरणि-प्रतिपदार्थः *- *(\S+)</summary>[\s\S]+?</details>\n", dry_run=False)
-  library.apply_function(fn=details_helper.interleave_from_file, md_files=dir_path, source_file=lambda x: x.replace("_index", "garaNi"), detail_title=None, dest_pattern= r"<details.+?summary>गरणि-प्रतिपदार्थः *- *(\S+)</summary>[\s\S]+?</details>\n", source_pattern= r"<details.+?summary>गरणि-गद्यानुवादः *- *(\S+)</summary>[\s\S]+?</details>\n", dry_run=False)
+  # library.apply_function(fn=details_helper.interleave_from_file, dir_path=dir_path, source_file=lambda x: x.replace("_index", "garaNi"), detail_title=None, dest_title_id_pattern=r"विश्वास-प्रस्तुतिः *- *(\S+)", source_title_id_pattern=r"मूलम् *- *(\S+)", dry_run=False)
+  # library.apply_function(fn=details_helper.interleave_from_file, dir_path=dir_path, source_file=lambda x: x.replace("_index", "garaNi"), detail_title=None, dest_title_id_pattern=r"मूलम् *- *(\S+)", source_title_id_pattern=r"गरणि-विस्तारः *- *(\S+)", dry_run=False)
+  # library.apply_function(fn=details_helper.interleave_from_file, dir_path=dir_path, source_file=lambda x: x.replace("_index", "garaNi"), detail_title=None, dest_title_id_pattern=r"मूलम् *- *(\S+)", source_title_id_pattern=r"गरणि-प्रतिपदार्थः *- *(\S+)", dry_run=False)
+  library.apply_function(fn=details_helper.interleave_from_file, md_files=dir_path, source_file=lambda x: x.replace("_index", "garaNi"), detail_title=None, dest_title_id_pattern=r"गरणि-प्रतिपदार्थः *- *(\S+)", source_title_id_pattern=r"गरणि-गद्यानुवादः *- *(\S+)", dry_run=False)
   
 
 def insert_uv(dest_dir):
-  # library.apply_function(fn=details_helper.interleave_from_file, dir_path=dest_dir, source_file="/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/mUlam_UV.md", detail_title=None, dest_pattern= "<details.+?summary>विश्वास-प्रस्तुतिः *- *DP_([०-९]+).*?</summary>[\s\S]+?</details>\n", source_pattern= "<details.+?summary>मूलम् \(विभक्तम्\) *- *(\S+)</summary>[\s\S]+?</details>\n", dry_run=False)
+  # library.apply_function(fn=details_helper.interleave_from_file, dir_path=dest_dir, source_file="/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/mUlam_UV.md", detail_title=None, dest_title_id_pattern=r"विश्वास-प्रस्तुतिः *- *DP_([०-९]+).*", source_title_id_pattern=r"मूलम् \(विभक्तम्\) *- *(\S+)", dry_run=False)
 
-  # details_helper.interleave_from_file(md_files=dest_dir, source_file="/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/mUlam_UV.md", detail_title=None, dest_pattern= "<details.+?summary>मूलम् *- *DP_([०-९]+).*?</summary>[\s\S]+?</details>\n", source_pattern= "<details.+?summary>अर्थः \(UV\) *- *(\S+)</summary>[\s\S]+?</details>\n", dry_run=False)
+  # details_helper.interleave_from_file(md_files=dest_dir, source_file="/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/mUlam_UV.md", detail_title=None, dest_title_id_pattern=r"मूलम् *- *DP_([०-९]+).*", source_title_id_pattern=r"अर्थः \(UV\) *- *(\S+)", dry_run=False)
 
-  # details_helper.interleave_from_file(md_files=dest_dir, source_file="/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/mUlam_UV.md", detail_title=None, dest_pattern= "<details.+?summary>मूलम् *- *DP_([०-९]+).*?</summary>[\s\S]+?</details>\n", source_pattern= "<details.+?summary>Info *- *(\S+)</summary>[\s\S]+?</details>\n", dry_run=False)
+  # details_helper.interleave_from_file(md_files=dest_dir, source_file="/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/mUlam_UV.md", detail_title=None, dest_title_id_pattern=r"मूलम् *- *DP_([०-९]+).*", source_title_id_pattern=r"Info *- *(\S+)", dry_run=False)
 
 
-  details_helper.interleave_from_file(md_files=MdFile("/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/mUlam_UV.md"), source_file="/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/synonyms_ta.md", detail_title=None, dest_pattern= r"<details.+?summary>मूलम् \(UV\) *- *([०-९]+).*?</summary>[\s\S]+?</details>\n", source_pattern= r"<details.+?summary>प्रतिपदार्थः \(UV\) *- *(\S+)</summary>[\s\S]+?</details>\n", dry_run=False)
+  details_helper.interleave_from_file(md_files=MdFile("/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/mUlam_UV.md"), source_file="/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/synonyms_ta.md", detail_title=None, dest_title_id_pattern=r"मूलम् \(UV\) *- *([०-९]+).*", source_title_id_pattern=r"प्रतिपदार्थः \(UV\) *- *(\S+)", dry_run=False)
 
 
 def set_id(dir_path):

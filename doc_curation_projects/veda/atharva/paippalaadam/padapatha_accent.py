@@ -24,6 +24,7 @@ from collections.abc import Sequence
 logger = logging.getLogger(__name__)
 
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include import seeker as include_seeker
 from doc_curation.md.content_processor.include import transformer
 from doc_curation.sanskrit.accent import reconciler as accent_reconciler
@@ -670,17 +671,12 @@ def _extract_us_mantra_from_sarva_file(sarva_fp: pathlib.Path, vp_dir_hint: path
     return ""
   txt = sarva_fp.read_text(encoding="utf-8", errors="ignore")
   _, body = split_frontmatter_verbatim(txt)
-  leaves: list[tuple[str, str]] = []
-  def _walk(s: str) -> None:
-    for ck, d in cascade._split_top_level_chunks(s):
-      if ck != "details":
-        continue
-      hdr_s, blk_body = d[0], d[1]  # type: ignore[index]
-      if "<details" in blk_body:
-        _walk(blk_body)
-      else:
-        leaves.append((hdr_s.strip(), blk_body))
-  _walk(body)
+  leaves: list[tuple[str, str]] = [
+    (blk.title, blk.body)
+    for blk in details_common.parse_details(
+      body, skip_js_includes=False, leaves_only=True, require_summary=True
+    )
+  ]
   # Priority order: VP -> Thomson & Solcum -> मूलम् (classical/US)
   for prefix in ("विश्वास-प्रस्तुतिः", "Thomson & Solcum", "मूलम्"):
     for hdr, b in leaves:
@@ -1022,15 +1018,17 @@ def run_paippalada_padapatha_and_accent(
               existing_entry[1].append((vp_fp, res.pp_markdown))
 
   # 3. Merge collected Paippalāda padapāṭhas into shared upstream sarvASh_TIkAH/ files.
-  avp_pp_old_re = re.compile(
-    r"\n*<details>\s*<summary>पद-पाठः \(यान्त्रिकः - पैप्पलादम्\)</summary>.*?</details>\s*",
-    re.DOTALL,
-  )
   for up_sv_fp, (tgt_spec, entries) in sorted(upstream_additions.items()):
     if not up_sv_fp.is_file():
       continue
     old_t = up_sv_fp.read_text(encoding="utf-8")
-    old_cleaned = avp_pp_old_re.sub("\n\n", old_t)
+    old_cleaned = details_common.remove_details(
+      old_t,
+      title_pattern=r"पद-पाठः \(यान्त्रिकः - पैप्पलादम्\)",
+      skip_js_includes=False,
+      recursive=True,
+      clean_newlines=True,
+    )
     additions = [
       (avp_spec, False, [("पद-पाठः (यान्त्रिकः - पैप्पलादम्)", pp_md)], str(src_fp))
       for src_fp, pp_md in entries[:1]  # one Paippalāda padapāṭha per shared target slot

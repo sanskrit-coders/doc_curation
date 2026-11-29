@@ -509,3 +509,77 @@ def transform_top_level_details(
 
   out.append(content[pos:])
   return "".join(out)
+
+
+def normalize_details_spacing(content: str) -> str:
+  """Ensure line/blank-line spacing around ``<details>`` and ``</details>`` tags."""
+  content = regex.sub(r"([^\n])[ \t]*(</details>)", r"\1\n\2", content)
+  content = regex.sub(r"([^\n])\n(<details\b)", r"\1\n\n\2", content)
+  content = regex.sub(r"(</details>)\n([^\n])", r"\1\n\n\2", content)
+  return content
+
+
+@dataclasses.dataclass(frozen=True)
+class DetailTitleCapture:
+  """Captured leaf ``DetailBlock`` and ``group(1)`` title key for uniform interleaving."""
+
+  block: DetailBlock
+  key: str
+
+  @property
+  def start(self) -> int:
+    return self.block.start
+
+  @property
+  def end(self) -> int:
+    return self.block.end
+
+  def group(self, idx: int = 0) -> str:
+    if idx == 1:
+      return self.key
+    return self.block.raw
+
+
+def find_detail_captures_by_title_id(
+  content: str,
+  title_id_pattern: str,
+  *,
+  skip_js_includes: bool = False,
+) -> list[DetailTitleCapture]:
+  """Find leaf ``<details>`` blocks whose ``<summary>`` matches ``title_id_pattern`` with one capture group."""
+  pat = regex.compile(title_id_pattern)
+  captures: list[DetailTitleCapture] = []
+  for blk in parse_details(
+    content,
+    skip_js_includes=skip_js_includes,
+    leaves_only=True,
+    require_summary=True,
+  ):
+    m = pat.fullmatch(blk.title)
+    if m is not None:
+      captures.append(DetailTitleCapture(block=blk, key=m.group(1)))
+  return captures
+
+
+def get_detail_int_map(
+  content: str,
+  title_id_pattern: str,
+  *,
+  use_ordinal: bool = False,
+  skip_js_includes: bool = False,
+) -> dict[int, DetailTitleCapture]:
+  """Map integer ID (or 1-based ordinal) extracted from detail titles to ``DetailTitleCapture``."""
+  matches = find_detail_captures_by_title_id(
+    content, title_id_pattern, skip_js_includes=skip_js_includes
+  )
+  int_map: dict[int, DetailTitleCapture] = {}
+  for ordinal, match in enumerate(matches, 1):
+    if use_ordinal:
+      int_map[ordinal] = match
+    else:
+      id_str = sanscript.transliterate(match.key, _to=sanscript.IAST)
+      if not id_str.isnumeric():
+        logging.warning("Skipping non-numeric detail ID: %s", match.block.title)
+        continue
+      int_map[int(id_str)] = match
+  return int_map

@@ -20,8 +20,8 @@ from typing import Iterable, Sequence
 
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.reconciler import (
-  DETAILS_RE,
   US_SVARITA,
   US_UDATTA,
   _map_pp_to_vp_syllables,
@@ -601,12 +601,7 @@ def add_padapathas_to_markdown(
   overwrite_existing_mechanical: bool = True,
 ) -> tuple[str, list[BlockPadapathaResult]]:
   """Insert/update ``पद-पाठः (यान्त्रिकः)`` directly below every non-``js_include`` ``मूलम्`` block."""
-  inc_spans = find_js_include_spans(markdown_text)
-  matches = [
-    m
-    for m in DETAILS_RE.finditer(markdown_text)
-    if not any(a <= m.start() < b for a, b in inc_spans)
-  ]
+  matches = details_common.parse_details(markdown_text, skip_js_includes=True, leaves_only=True)
   if not matches:
     return markdown_text, []
 
@@ -616,25 +611,25 @@ def add_padapathas_to_markdown(
   handled_vp_indices: set[int] = set()
 
   for idx, m in enumerate(matches):
-    hdr = m.group(1).strip()
+    hdr = m.title
     if hdr != "मूलम्":
       continue
 
     # Find immediately preceding विश्वास-प्रस्तुतिः (if any within last 3 blocks before another मूलम्)
     vp_raw: str | None = None
     for j in range(idx - 1, max(-1, idx - 4), -1):
-      jh = matches[j].group(1).strip()
+      jh = matches[j].title
       if jh == "मूलम्":
         break
       if jh.startswith("विश्वास-प्रस्तुतिः"):
-        vp_raw = matches[j].group(2)
+        vp_raw = matches[j].body_raw
         handled_vp_indices.add(j)
         break
 
     # Check if an existing पद-पाठः block already immediately follows this मूलम्
     next_m = matches[idx + 1] if idx + 1 < len(matches) else None
-    next_hdr = next_m.group(1).strip() if next_m is not None else ""
-    next_between = markdown_text[m.end() : next_m.start()] if next_m is not None else ""
+    next_hdr = next_m.title if next_m is not None else ""
+    next_between = markdown_text[m.end : next_m.start] if next_m is not None else ""
     has_adjacent_trad_pp = (
       next_m is not None
       and not next_between.strip()
@@ -650,27 +645,27 @@ def add_padapathas_to_markdown(
     if has_adjacent_mech_pp and not overwrite_existing_mechanical:
       continue
 
-    res = build_block_padapatha(m.group(2), vp_raw, lex)
+    res = build_block_padapatha(m.body_raw, vp_raw, lex)
     if not res.padas_us:
       continue
     results.append(res)
     pp_block = format_taittiriya_padapatha_details(res.padas_us)
     if has_adjacent_mech_pp and next_m is not None:
-      edits.append((next_m.start(), next_m.end(), pp_block))
+      edits.append((next_m.start, next_m.end, pp_block))
     else:
-      edits.append((m.end(), m.end(), "\n\n" + pp_block))
+      edits.append((m.end, m.end, "\n\n" + pp_block))
 
   # Also check for any direct विश्वास-प्रस्तुतिः without a paired मूलम् (e.g., 1 block in TB)
   for idx, m in enumerate(matches):
     if idx in handled_vp_indices:
       continue
-    hdr = m.group(1).strip()
+    hdr = m.title
     if not hdr.startswith("विश्वास-प्रस्तुतिः"):
       continue
     # Ensure no मूलम् follows before the next VP
     has_mula = False
     for j in range(idx + 1, min(len(matches), idx + 4)):
-      jh = matches[j].group(1).strip()
+      jh = matches[j].title
       if jh.startswith("विश्वास-प्रस्तुतिः"):
         break
       if jh.startswith("मूलम्"):
@@ -679,8 +674,8 @@ def add_padapathas_to_markdown(
     if has_mula:
       continue
     next_m = matches[idx + 1] if idx + 1 < len(matches) else None
-    next_hdr = next_m.group(1).strip() if next_m is not None else ""
-    next_between = markdown_text[m.end() : next_m.start()] if next_m is not None else ""
+    next_hdr = next_m.title if next_m is not None else ""
+    next_between = markdown_text[m.end : next_m.start] if next_m is not None else ""
     has_adjacent_mech_pp = (
       next_m is not None
       and not next_between.strip()
@@ -688,15 +683,15 @@ def add_padapathas_to_markdown(
     )
     if has_adjacent_mech_pp and not overwrite_existing_mechanical:
       continue
-    res = build_block_padapatha(None, m.group(2), lex)
+    res = build_block_padapatha(None, m.body_raw, lex)
     if not res.padas_us:
       continue
     results.append(res)
     pp_block = format_taittiriya_padapatha_details(res.padas_us)
     if has_adjacent_mech_pp and next_m is not None:
-      edits.append((next_m.start(), next_m.end(), pp_block))
+      edits.append((next_m.start, next_m.end, pp_block))
     else:
-      edits.append((m.end(), m.end(), "\n\n" + pp_block))
+      edits.append((m.end, m.end, "\n\n" + pp_block))
 
   if not edits:
     return markdown_text, results

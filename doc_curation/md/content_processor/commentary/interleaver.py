@@ -15,6 +15,8 @@ import logging
 import re
 from collections import deque
 
+from doc_curation.md.content_processor.details.common import parse_details as _parse_details
+
 try:
   from doc_curation.md.content_processor.details import get_details
   from doc_curation.md.file import MdFile
@@ -24,8 +26,6 @@ except ImportError:  # pragma: no cover - minimal env without bs4/yamldown.
   MdFile = None
   _HAS_HELPERS = False
 
-MULA_RE = r"<details><summary>मूलम्</summary>(.*?)</details>"
-TIKA_RE = r"<details><summary>टीका</summary>(.*?)</details>"
 TIKA_FMT = "\n\n<details><summary>टीका</summary>\n\n%s\n</details>"
 
 # Pratika cue: the iti-marker itself (iti/ity forms). A potential pratika is
@@ -88,8 +88,9 @@ _MAX_MULA_HITS = 5
 _LONG_PRATIKA_LEN = 8
 
 
-def _tika_re(tika_title="टीका"):
-  return r"<details><summary>%s</summary>(.*?)</details>" % re.escape(tika_title)
+def _find_details_with_titles(text, *titles):
+  wanted = {t.strip() for t in titles}
+  return [b for b in _parse_details(text, recursive=False, require_summary=True) if b.title in wanted]
 
 
 def _tika_fmt(tika_title="टीका"):
@@ -241,23 +242,21 @@ def _attribute_tikas(dest_body, tika_title="टीका"):
   tika_entries: list of dicts {span, mula_j, body} in document order, each tika
   attributed to its preceding mula (spec inserts directly below).
   """
-  mula_pat = re.compile(MULA_RE, re.DOTALL)
-  esc_t = re.escape(tika_title)
-  all_pat = re.compile(r"<details><summary>(मूलम्|%s)</summary>(.*?)</details>" % esc_t, re.DOTALL)
-  items = list(all_pat.finditer(dest_body))
-  mula_texts, owner, cur = [], {}, None
-  for ii, m in enumerate(items):
-    if m.group(1) == "मूलम्":
+  tika_key = tika_title.strip()
+  items = _find_details_with_titles(dest_body, "मूलम्", tika_key)
+  mula_texts, spans, owner, cur = [], [], {}, None
+  for ii, blk in enumerate(items):
+    if blk.title == "मूलम्":
       owner[ii] = len(mula_texts)
-      mula_texts.append(m.group(2))
+      mula_texts.append(blk.body_raw)
+      spans.append((blk.start, blk.end))
       cur = len(mula_texts) - 1
     else:
       owner[ii] = cur
   entries = [
-    {"span": (m.start(), m.end()), "mula_j": owner[ii], "body": m.group(2)}
-    for ii, m in enumerate(items) if m.group(1) == tika_title
+    {"span": (blk.start, blk.end), "mula_j": owner[ii], "body": blk.body_raw}
+    for ii, blk in enumerate(items) if blk.title == tika_key
   ]
-  spans = [(m.start(), m.end()) for m in mula_pat.finditer(dest_body)]
   return mula_texts, entries, spans
 
 
@@ -801,9 +800,7 @@ def _get_ordered_tika_blocks(commentary_file, tika_title="टीका"):
   with open(commentary_file, encoding="utf-8") as f:
     comm_raw = f.read()
   comm_body = _split_frontmatter(comm_raw)[1]
-  tika_bodies = [
-    m.group(1) for m in re.finditer(_tika_re(tika_title), comm_body, flags=re.DOTALL)
-  ]
+  tika_bodies = [b.body_raw for b in _find_details_with_titles(comm_body, tika_title)]
   if tika_bodies:
     return [b.strip() for b in tika_bodies if b.strip()]
   comm_body = re.sub(r"^#\d+ lines are missing\.\s*", "", comm_body, flags=re.MULTILINE)
@@ -825,17 +822,16 @@ def interleave_TIkA_below_mUla(dest_file, commentary_file, tika_title="टीक
   with open(dest_file, encoding="utf-8") as f:
     dest_raw = f.read()
   dest_head, dest_body = _split_frontmatter(dest_raw)
-  mula_pat = re.compile(MULA_RE, re.DOTALL)
-  mula_matches = list(mula_pat.finditer(dest_body))
-  if not mula_matches:
+  mula_blocks = _find_details_with_titles(dest_body, "मूलम्")
+  if not mula_blocks:
     logging.warning("No mūlam blocks in %s", dest_file)
     return
-  mula_texts = [m.group(1) for m in mula_matches]
+  mula_texts = [b.body_raw for b in mula_blocks]
   _, tika_entries, _ = _attribute_tikas(dest_body, tika_title=tika_title)
   owned = [e["mula_j"] for e in tika_entries if e["mula_j"] is not None]
   last_tika_mula = max(owned) if owned else None
   start_idx = (last_tika_mula + 1) if last_tika_mula is not None else 0
-  if start_idx >= len(mula_matches):
+  if start_idx >= len(mula_blocks):
     logging.info("All mulas already have tikas in %s; nothing to fill.", dest_file)
     return
   blocks = _get_ordered_tika_blocks(commentary_file, tika_title=tika_title)
@@ -845,10 +841,10 @@ def interleave_TIkA_below_mUla(dest_file, commentary_file, tika_title="टीक
   # Ordered map of tika-blocks to pratika lists, in commentary-file order.
   ordered = _build_TIkA_pratika_map(blocks)
   logging.info("interleave: %d tika blocks, %d mulas, starting at mula %d (last tika at %s).",
-               len(ordered), len(mula_matches), start_idx, last_tika_mula)
+               len(ordered), len(mula_blocks), start_idx, last_tika_mula)
   all_pratikas = [pratikas for _, pratikas in ordered]
   cand, usable, norm_prats, norm_mulas = _match_candidates(all_pratikas, mula_texts, start_idx)
-  n_blocks, n_mulas = len(ordered), len(mula_matches)
+  n_blocks, n_mulas = len(ordered), len(mula_blocks)
   fixed = _select_anchors(all_pratikas, norm_prats, norm_mulas, cand,
                           n_blocks, n_mulas, start_idx)
   # Longest sequence per segment between fixed anchors (fixed endpoints pin
@@ -916,9 +912,9 @@ def interleave_TIkA_below_mUla(dest_file, commentary_file, tika_title="टीक
       logging.info("interleave: no match yet; holding block (pratikas %r) as leading.", pratikas)
   tika_fmt = _tika_fmt(tika_title)
   parts, prev = [], 0
-  for idx, m in enumerate(mula_matches):
-    s, e = m.span()
-    nxt_start = mula_matches[idx + 1].start() if idx + 1 < len(mula_matches) else len(dest_body)
+  for idx, blk in enumerate(mula_blocks):
+    s, e = blk.start, blk.end
+    nxt_start = mula_blocks[idx + 1].start if idx + 1 < len(mula_blocks) else len(dest_body)
     between = dest_body[e:nxt_start]
     parts.append(dest_body[prev:e])
     if idx in to_insert:
@@ -944,7 +940,7 @@ def interleave_TIkA_below_mUla(dest_file, commentary_file, tika_title="टीक
   with open(dest_file, "w", encoding="utf-8") as f:
     f.write(dest_head + new_body)
   logging.info("Inserted %d ṭīkās into %s (mūlas=%d, matched=%d, attached=%d, leftovers=%d).",
-               len(to_insert), dest_file, len(mula_matches), len(matched),
+               len(to_insert), dest_file, len(mula_blocks), len(matched),
                len(attached), len(leftovers))
   return {"inserted": len(to_insert), "matched": matched, "attached": attached,
           "leftovers": leftovers, "pratikas": all_pratikas}
@@ -963,10 +959,7 @@ def verify_sentence_order(dest_file, commentary_file, start_string=None, tika_ti
     with open(dest_file, encoding="utf-8") as f:
       dest_raw = f.read()
     _, dest_content = _split_frontmatter(dest_raw)
-    tika_bodies = [
-      m.group(1) for m in
-      re.finditer(_tika_re(tika_title), dest_content, flags=re.DOTALL)
-    ]
+    tika_bodies = [b.body_raw for b in _find_details_with_titles(dest_content, tika_title)]
   dest_sents, dest_norms = [], []
   for body in tika_bodies:
     for s in _split_commentary_sentences(body):
@@ -1051,15 +1044,14 @@ def remove_commentary_blocks(dest_file, start_string, tika_title="टीका")
   with open(dest_file, encoding="utf-8") as f:
     dest_raw = f.read()
   dest_head, dest_body = _split_frontmatter(dest_raw)
-  tika_pat = re.compile(_tika_re(tika_title), re.DOTALL)
-  matches = list(tika_pat.finditer(dest_body))
+  matches = _find_details_with_titles(dest_body, tika_title)
   if not matches:
     logging.info("remove_commentary_blocks: no tika blocks in %s; nothing to do.", dest_file)
     return {"ok": True, "changed": False, "removed": 0}
   marker = _norm_for_match(start_string)
   cut = None
-  for idx, m in enumerate(matches):
-    if marker and marker in _norm_for_match(m.group(1)):
+  for idx, blk in enumerate(matches):
+    if marker and marker in _norm_for_match(blk.body_raw):
       cut = idx
       break
   if cut is None:
@@ -1071,14 +1063,14 @@ def remove_commentary_blocks(dest_file, start_string, tika_title="टीका")
   if len(_entries) == len(matches):
     _owner_by_span = {e["span"]: e["mula_j"] for e in _entries}
     _first = matches[cut]
-    _from_mula = _owner_by_span.get((_first.start(), _first.end()))
+    _from_mula = _owner_by_span.get((_first.start, _first.end))
     _owned = [e["mula_j"] for e in _entries if e["mula_j"] is not None]
     _last_mula = max(_owned) if _owned else None
   else:
     logging.warning("remove_commentary_blocks: parse counts differ; mula range unknown.")
   new_body = dest_body
-  for m in reversed(matches[cut:]):
-    s, e = m.span()
+  for blk in reversed(matches[cut:]):
+    s, e = blk.start, blk.end
     ps = s
     if new_body[max(0, s - 3):s] == "\n\n\n":
       ps = s - 3
@@ -1087,7 +1079,7 @@ def remove_commentary_blocks(dest_file, start_string, tika_title="टीका")
     new_body = new_body[:ps] + new_body[e:]
   with open(dest_file, "w", encoding="utf-8") as f:
     f.write(dest_head + new_body)
-  left = len(tika_pat.findall(new_body))
+  left = len(_find_details_with_titles(new_body, tika_title))
   logging.info("remove_commentary_blocks: removed %d tika blocks (%d left) from mula %s to %s in %s (start: %r).",
                len(matches) - cut, left, _from_mula, _last_mula, dest_file, start_string[:60])
   return {"ok": True, "changed": True, "removed": len(matches) - cut, "left": left,
@@ -1101,21 +1093,20 @@ def realign_TIkA_below_mUla(dest_file, start_string, commentary_file=None, tika_
   with open(dest_file, encoding="utf-8") as f:
     dest_raw = f.read()
   _, dest_body = _split_frontmatter(dest_raw)
-  tika_pat = re.compile(_tika_re(tika_title), re.DOTALL)
-  matches = list(tika_pat.finditer(dest_body))
+  matches = _find_details_with_titles(dest_body, tika_title)
   if not matches:
     logging.info("realign: no tika blocks in %s; nothing to do.", dest_file)
     return {"ok": True, "changed": False, "removed": 0}
   marker = _norm_for_match(start_string)
   cut = None
-  for idx, m in enumerate(matches):
-    if marker and marker in _norm_for_match(m.group(1)):
+  for idx, blk in enumerate(matches):
+    if marker and marker in _norm_for_match(blk.body_raw):
       cut = idx
       break
   if cut is None:
     logging.warning("realign: start string not found in any tika: %r", start_string[:60])
     return {"ok": False, "changed": False, "removed": 0}
-  extracted = [m.group(1).strip() for m in matches[cut:] if m.group(1).strip()]
+  extracted = [blk.body for blk in matches[cut:] if blk.body]
   tmpdir = "/tmp/opencode"
   try:
     os.makedirs(tmpdir, exist_ok=True)

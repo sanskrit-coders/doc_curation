@@ -1,11 +1,14 @@
 """General cross-śākhā commentary disambiguation and `सर्वाष् टीकाः` merging."""
 from __future__ import annotations
 
+import collections
 import difflib
+import functools
 import os
 import re
-from typing import Sequence
+from typing import Callable, Mapping, Sequence
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include.seeker import resolve_include_file_path
 from doc_curation.sanskrit.accent.reconciler import find_js_include_spans
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
@@ -18,6 +21,35 @@ from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.tika_merger import (
 )
 
 URL_ATTR_RE = re.compile(r"""url=["']([^"']+)["']""")
+
+
+def _rewrite_inline_sarva_wrappers(seg: str, chunk_fn: Callable[[str], str]) -> str:
+  """Rewrite inline ``सर्वाष् टीकाः`` wrapper blocks in a non-include Markdown segment."""
+  if "यान्त्रिकः -" not in seg or "सर्वाष् टीकाः" not in seg:
+    return seg
+  has_canon = any(
+    re.fullmatch(r"पद-?पाठः(?:\s*[-–(][^या<]*)?", blk.title)
+    for blk in details_common.parse_details(seg, skip_js_includes=False, recursive=True, require_summary=True)
+  )
+  if not has_canon:
+    return seg
+
+  def _repl(blk: details_common.DetailBlock) -> str:
+    inner_old = blk.body
+    inner_new = chunk_fn(inner_old)
+    if inner_new == inner_old:
+      return blk.raw
+    open_head = blk.raw[: blk.body_start - blk.start]
+    return f"{open_head}\n\n{inner_new}\n</details>"
+
+  return details_common.replace_detail_blocks(
+    seg,
+    _repl,
+    title_pattern=r"सर्वाष् टीकाः",
+    skip_js_includes=False,
+    recursive=False,
+    require_summary=True,
+  )
 
 
 def inline_nested_tika_includes(
@@ -422,6 +454,8 @@ _SHAKHA_TO_CORPUS_ABBR: dict[str, str] = {
   "काण्वम्": "VS-K",
   "तैत्तिरीयम्": "TS",
 }
+_CORPUS_ABBR_TO_SHAKHA: dict[str, str] = {v: k for k, v in _SHAKHA_TO_CORPUS_ABBR.items()}
+_DEVA_TO_ASCII_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 _CANON_REF_AV_RE = re.compile(
   r"/atharva/shaunakam/rUDha-saMhitA/sarvASh_TIkAH/(\d+)/(\d+)[^/]*/(\d+)[^/]*\.md$"
 )
@@ -432,8 +466,189 @@ _CANON_REF_VS_RE = re.compile(
   r"/vAjasaneyam/(mAdhyandinam|kANvam)/saMhitA/(?:Rk|yajuH)/sarvASh_TIkAH/(\d+)[^/]*/(\d+)[^/]*\.md$"
 )
 _CANON_REF_TS_RE = re.compile(
-  r"/taittirIyam/(?:sArasvata-vibhAgaH/)?saMhitA/(?:Rk|yajuH)/sarvASh_TIkAH/(\d+)[^/]*/(\d+)[^/]*/(\d+)[^/]*/(?:(\d+)[^/]*|[^/]+)\.md$"
+  r"/taittirIyam/(?:sArasvata-vibhAgaH/)?saMhitA/(?:Rk|yajuH|brAhmaNam)/sarvASh_TIkAH/(\d+)[^/]*/(\d+)[^/]*/(\d+)[^/]*/(?:(\d+)[^/]*|[^/]+)\.md$"
 )
+_CANON_REF_TS_DEEP_RE = re.compile(
+  r"/taittirIyam/(?:sArasvata-vibhAgaH/)?saMhitA/(?:Rk|yajuH|brAhmaNam)/sarvASh_TIkAH/(\d+)[^/]*/(\d+)[^/]*/([^/]+)/([^/]+)/(?:(\d+)[^/]*|[^/]+)\.md$"
+)
+_CANON_REF_TS_CONTENT_RE = re.compile(
+  r"/taittirIyam/(?:sArasvata-vibhAgaH/)?saMhitA/sarva-prastutiH/(\d+)[^/]*/(\d+)[^/]*/([^/]+)(?:/([^/]+))?\.md$"
+)
+
+
+def _parse_leading_int(text: str) -> int | None:
+  m = re.match(r"\s*([0-9०-९]+)", text)
+  return int(m.group(1).translate(_DEVA_TO_ASCII_DIGITS)) if m else None
+
+
+def _extract_canon_ref_from_path(path_str: str, canon_sh: str) -> str | None:
+  """Extract a finer canonical mantra/anuvāka ref from a native static or content path."""
+  if not path_str or not canon_sh:
+    return None
+  p = path_str.replace(os.sep, "/")
+  if canon_sh == "शौनकम्":
+    m = _CANON_REF_AV_RE.search(p)
+    if m:
+      return f"AV-{int(m.group(1))}.{int(m.group(2))}.{int(m.group(3))}"
+  elif canon_sh == "शाकलम्":
+    m = _CANON_REF_RV_RE.search(p)
+    if m:
+      return f"RV-{int(m.group(1))}.{int(m.group(2))}.{int(m.group(3))}"
+  elif canon_sh in ("माध्यन्दिनम्", "काण्वम्"):
+    m = _CANON_REF_VS_RE.search(p)
+    if m:
+      kind = "VS-M" if m.group(1) == "mAdhyandinam" else "VS-K"
+      if (kind == "VS-M" and canon_sh == "माध्यन्दिनम्") or (kind == "VS-K" and canon_sh == "काण्वम्"):
+        return f"{kind}-{int(m.group(2))}.{int(m.group(3))}"
+  elif canon_sh == "तैत्तिरीयम्":
+    m = _CANON_REF_TS_RE.search(p)
+    if m:
+      base = f"TS-{int(m.group(1))}.{int(m.group(2))}.{int(m.group(3))}"
+      return f"{base}.{int(m.group(4))}" if m.group(4) else base
+    md = _CANON_REF_TS_DEEP_RE.search(p)
+    if md:
+      k, pr = int(md.group(1)), int(md.group(2))
+      seg3, seg4, mnum = md.group(3), md.group(4), md.group(5)
+      if "ashvamedha" in seg3:
+        anuv = _parse_leading_int(seg4)
+        if anuv is not None:
+          base = f"TS-{k}.{pr}.{anuv}"
+          return f"{base}.{int(mnum)}" if mnum else base
+      else:
+        anuv = _parse_leading_int(seg3)
+        if anuv is not None:
+          return f"TS-{k}.{pr}.{anuv}"
+    mc = _CANON_REF_TS_CONTENT_RE.search(p)
+    if mc:
+      k, pr = int(mc.group(1)), int(mc.group(2))
+      seg3, seg4 = mc.group(3), mc.group(4)
+      if seg4 and "ashvamedha" in seg3:
+        anuv = _parse_leading_int(seg4)
+      else:
+        anuv = _parse_leading_int(seg3)
+      if anuv is not None:
+        return f"TS-{k}.{pr}.{anuv}"
+  return None
+
+
+def _static_path_to_hugo_url(file_path: str) -> tuple[str, str]:
+  """Return ``(hugo_base_dir, hugo_url)`` for a ``<base>/<repo>/static/...`` path, else ``("", "")``."""
+  if not file_path:
+    return "", ""
+  p = file_path.replace(os.sep, "/")
+  m = re.match(r"^(.+?)/(vedAH(?:_[^/]+)?|devaH|kalpAntaram)/static/(.+)$", p)
+  if not m:
+    return "", ""
+  return m.group(1), f"/{m.group(2)}/{m.group(3)}"
+
+
+def _canonical_ref_sort_key(ref: str) -> tuple[int, ...]:
+  nums = [int(x) for x in re.findall(r"\d+", ref)]
+  return tuple(nums) if nums else (999999,)
+
+
+@functools.lru_cache(maxsize=4)
+def build_reverse_canonical_ref_index(
+  hugo_base_dir: str = "/home/vvasuki/gitland/vishvAsa",
+) -> dict[tuple[str, str], tuple[str, ...]]:
+  """Map ``(static_hugo_url, corpus_abbr)`` -> sorted canonical finer refs (``TS-5.6.1``, ``VS-M-12.56``, ``VS-K-4.34``).
+
+  Scans only top-level ``js_include`` directives (outside nested includes) in canonical
+  ``sarva-prastutiH`` content trees so non-host canonical padapāṭhas always resolve to their
+  finer location rather than bare corpus names.
+  """
+  if not hugo_base_dir or not os.path.isdir(hugo_base_dir):
+    return {}
+
+  corpus_roots = (
+    ("TS", os.path.join(hugo_base_dir, "vedAH_yajuH/content/taittirIyam/sArasvata-vibhAgaH/saMhitA/sarva-prastutiH")),
+    ("VS-M", os.path.join(hugo_base_dir, "vedAH_yajuH/content/vAjasaneyam/mAdhyandinam/saMhitA/sarva-prastutiH")),
+    ("VS-K", os.path.join(hugo_base_dir, "vedAH_yajuH/content/vAjasaneyam/kANvam/saMhitA/sarva-prastutiH")),
+  )
+  raw_map: dict[tuple[str, str], set[str]] = collections.defaultdict(set)
+  inc_open_re = re.compile(r'<div\b[^>]*class="[^"]*js_include[^"]*"[^>]*>')
+  heading_re = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.M)
+
+  for corpus_abbr, croot in corpus_roots:
+    if not os.path.isdir(croot):
+      continue
+    for dp, _, fns in os.walk(croot):
+      for fn in sorted(fns):
+        if not fn.endswith(".md") or fn == "_index.md":
+          continue
+        cfp = os.path.join(dp, fn)
+        txt = open(cfp, encoding="utf-8", errors="ignore").read()
+        if "js_include" not in txt:
+          continue
+        if corpus_abbr == "TS":
+          rel_c = os.path.relpath(cfp, croot).replace(os.sep, "/")
+          segs = rel_c.split("/")
+          k = _parse_leading_int(segs[0]) if len(segs) >= 1 else None
+          pr = _parse_leading_int(segs[1]) if len(segs) >= 2 else None
+          anuv = None
+          if len(segs) == 3:
+            anuv = _parse_leading_int(segs[2])
+          elif len(segs) == 4:
+            anuv = _parse_leading_int(segs[3] if "ashvamedha" in segs[2] else segs[2])
+          if k is not None and pr is not None and anuv is not None:
+            ts_ref = f"TS-{k}.{pr}.{anuv}"
+            for im in inc_open_re.finditer(txt):
+              um = URL_ATTR_RE.search(im.group(0))
+              if um:
+                url = um.group(1)
+                if "/sarvASh_TIkAH/" in url or "/sarva-prastutiH/" in url:
+                  raw_map[(url, "TS")].add(ts_ref)
+          continue
+
+        js_spans = find_js_include_spans(txt)
+        # Keep only outer (non-nested) js_include spans so prefilled nested headings don't pollute VS-M/VS-K kaṇḍikā tracking.
+        outer_spans: list[tuple[int, int]] = []
+        for a, b in sorted(js_spans):
+          if not outer_spans or a >= outer_spans[-1][1]:
+            outer_spans.append((a, b))
+
+        headings: list[tuple[int, str]] = []
+        for hm in heading_re.finditer(txt):
+          pos = hm.start()
+          if not any(a <= pos < b for a, b in outer_spans):
+            headings.append((pos, hm.group(2).strip()))
+
+        h_ptr = 0
+        cur_h = ""
+        for a, b in outer_spans:
+          while h_ptr < len(headings) and headings[h_ptr][0] < a:
+            cur_h = headings[h_ptr][1]
+            h_ptr += 1
+          adh = _parse_leading_int(os.path.splitext(fn)[0])
+          kand = _parse_leading_int(cur_h)
+          if adh is None or kand is None:
+            continue
+          vs_ref = f"{corpus_abbr}-{adh}.{kand}"
+          for im in inc_open_re.finditer(txt, a, b):
+            um = URL_ATTR_RE.search(im.group(0))
+            if um:
+              url = um.group(1)
+              if "/sarvASh_TIkAH/" in url or "/sarva-prastutiH/" in url:
+                raw_map[(url, corpus_abbr)].add(vs_ref)
+
+  return {k: tuple(sorted(v, key=_canonical_ref_sort_key)) for k, v in raw_map.items()}
+
+
+def _pick_best_canonical_ref(refs: Sequence[str], canon_pp_body: str = "") -> str:
+  """Choose the best canonical ref among multiple occurrences, matching any trailing kaṇḍikā number in ``canon_pp_body``."""
+  if not refs:
+    return ""
+  if len(refs) == 1:
+    return refs[0]
+  if canon_pp_body:
+    m_end = re.search(r"[।॥]\s*([0-9०-९]+)\s*[।॥]?\s*$", canon_pp_body.strip())
+    if m_end:
+      kand_num = int(m_end.group(1).translate(_DEVA_TO_ASCII_DIGITS))
+      for r in refs:
+        m_r = re.search(r"-(\d+)\.(\d+)$", r)
+        if m_r and int(m_r.group(2)) == kand_num:
+          return r
+  return refs[0]
 
 
 def infer_canonical_mantra_ref(
@@ -441,8 +656,11 @@ def infer_canonical_mantra_ref(
   canon_pp_title: str,
   *,
   host_shAkha: str = "",
+  canon_pp_body: str = "",
+  ref_by_corpus: Mapping[str, str] | None = None,
+  hugo_base_dir: str = "",
 ) -> str:
-  """Infer a concise authoritative mantra/śākhā reference (e.g. ``AV-1.7.7``, ``RV-1.3.9``, ``TS-1.1.5``, ``VS-M-17.4``)."""
+  """Infer a concise authoritative mantra/anuvāka reference (e.g. ``AV-1.7.7``, ``RV-1.3.9``, ``TS-5.6.1``, ``VS-M-12.56``, ``VS-K-4.34``)."""
   ct = canon_pp_title.strip()
   p = file_path.replace(os.sep, "/") if file_path else ""
 
@@ -470,29 +688,30 @@ def infer_canonical_mantra_ref(
     canon_sh = "शाकलम्"
   elif "शौनक" in ct:
     canon_sh = "शौनकम्"
+  elif ct in _CORPUS_ABBR_TO_SHAKHA:
+    canon_sh = _CORPUS_ABBR_TO_SHAKHA[ct]
 
-  if p:
-    if canon_sh == "शौनकम्":
-      m = _CANON_REF_AV_RE.search(p)
-      if m:
-        return f"AV-{int(m.group(1))}.{int(m.group(2))}.{int(m.group(3))}"
-    elif canon_sh == "शाकलम्":
-      m = _CANON_REF_RV_RE.search(p)
-      if m:
-        return f"RV-{int(m.group(1))}.{int(m.group(2))}.{int(m.group(3))}"
-    elif canon_sh in ("माध्यन्दिनम्", "काण्वम्"):
-      m = _CANON_REF_VS_RE.search(p)
-      if m:
-        kind = "VS-M" if m.group(1) == "mAdhyandinam" else "VS-K"
-        if (kind == "VS-M" and canon_sh == "माध्यन्दिनम्") or (kind == "VS-K" and canon_sh == "काण्वम्"):
-          return f"{kind}-{int(m.group(2))}.{int(m.group(3))}"
-    elif canon_sh == "तैत्तिरीयम्":
-      m = _CANON_REF_TS_RE.search(p)
-      if m:
-        base = f"TS-{int(m.group(1))}.{int(m.group(2))}.{int(m.group(3))}"
-        return f"{base}.{int(m.group(4))}" if m.group(4) else base
+  abbr = _SHAKHA_TO_CORPUS_ABBR.get(canon_sh, "")
+  if ref_by_corpus:
+    for key in (abbr, canon_sh):
+      if key and ref_by_corpus.get(key) and re.search(r"\d", ref_by_corpus[key]):
+        return ref_by_corpus[key]
 
-  return _SHAKHA_TO_CORPUS_ABBR.get(canon_sh, ct or "canonical padapāṭha")
+  if p and canon_sh:
+    direct = _extract_canon_ref_from_path(p, canon_sh)
+    if direct:
+      return direct
+
+  if p and abbr:
+    inferred_base, static_url = _static_path_to_hugo_url(p)
+    base_dir = hugo_base_dir or inferred_base
+    if static_url and base_dir:
+      rev_idx = build_reverse_canonical_ref_index(base_dir)
+      refs = rev_idx.get((static_url, abbr))
+      if refs:
+        return _pick_best_canonical_ref(refs, canon_pp_body)
+
+  return abbr or ct or "canonical padapāṭha"
 
 
 def _strict_pada_match_key(w: str) -> str:
@@ -660,6 +879,8 @@ def compact_variant_mechanical_padapatha(
   *,
   file_path: str = "",
   host_shAkha: str = "",
+  ref_by_corpus: Mapping[str, str] | None = None,
+  hugo_base_dir: str = "",
   min_match_ratio: float = 0.50,
   min_copied_padas: int = 2,
 ) -> tuple[str, dict[str, object] | None]:
@@ -752,12 +973,12 @@ def compact_variant_mechanical_padapatha(
     is_host_pp = ct in ("पदपाठः", "पद-पाठः")
     score = (ratio, 1 if is_host_pp else 0)
     if best_cand is None or score > best_cand[0]:
-      best_cand = (score, ratio, ct, c_entries, sm.get_opcodes(), c_mula_raw)
+      best_cand = (score, ratio, ct, cb, c_entries, sm.get_opcodes(), c_mula_raw)
 
   if best_cand is None or best_cand[1] < min_match_ratio:
     return pp_body, None
 
-  _, best_ratio, best_ct, c_entries, opcodes, c_mula_raw = best_cand
+  _, best_ratio, best_ct, best_cb, c_entries, opcodes, c_mula_raw = best_cand
   c_mula_us = accent.to_US_accents(c_mula_raw, pauses=r"[।॥,;]+") if c_mula_raw else ""
 
   aligned_map: dict[int, int] = {}
@@ -828,7 +1049,14 @@ def compact_variant_mechanical_padapatha(
   if copied_count < min_copied_padas or (copied_count / len(bullet_lines)) < min_match_ratio:
     return pp_body, None
 
-  ref_label = infer_canonical_mantra_ref(file_path, best_ct, host_shAkha=host_shAkha)
+  ref_label = infer_canonical_mantra_ref(
+    file_path,
+    best_ct,
+    host_shAkha=host_shAkha,
+    canon_pp_body=best_cb,
+    ref_by_corpus=ref_by_corpus,
+    hugo_base_dir=hugo_base_dir,
+  )
   header_note = f"(Non-differing pada-s from the almost identical {ref_label})"
   new_body = f"{header_note}\n\n" + "\n".join(out_lines)
   return new_body, {
@@ -847,6 +1075,8 @@ def compact_variant_mechanical_padapathas(
   *,
   file_path: str = "",
   host_shAkha: str = "",
+  ref_by_corpus: Mapping[str, str] | None = None,
+  hugo_base_dir: str = "",
   skip_js_includes: bool = True,
   min_match_ratio: float = 0.50,
   min_copied_padas: int = 2,
@@ -900,6 +1130,8 @@ def compact_variant_mechanical_padapathas(
           sibling_blocks,
           file_path=file_path,
           host_shAkha=host_shAkha,
+          ref_by_corpus=ref_by_corpus,
+          hugo_base_dir=hugo_base_dir,
           min_match_ratio=min_match_ratio,
           min_copied_padas=min_copied_padas,
         )
@@ -916,48 +1148,12 @@ def compact_variant_mechanical_padapathas(
     return "\n\n".join(out_parts).strip()
 
   fm, body = split_frontmatter_verbatim(markdown_text)
-  if skip_js_includes and "js_include" in body and "<summary>सर्वाष् टीकाः</summary>" in body:
+  if skip_js_includes and "js_include" in body and "सर्वाष् टीकाः" in body:
     from doc_curation.sanskrit.accent.reconciler import transform_outside_includes
 
-    def _compact_inline_sarva(seg: str) -> str:
-      if "यान्त्रिकः -" not in seg or "सर्वाष् टीकाः" not in seg:
-        return seg
-      if not re.search(r"<summary>\s*पद-?पाठः(?:\s*[-–(][^या<]*)?\s*</summary>", seg):
-        return seg
-      out_s: list[str] = []
-      pos = 0
-      start_re = re.compile(r"<details(?:\s+open)?><summary>\s*सर्वाष् टीकाः\s*</summary>")
-      while True:
-        sm = start_re.search(seg, pos)
-        if sm is None:
-          out_s.append(seg[pos:])
-          break
-        idx = sm.start()
-        out_s.append(seg[pos:idx])
-        depth = 0
-        end_idx = -1
-        for tm in re.finditer(r"<details\b|</details>", seg[idx:]):
-          if tm.group(0).startswith("</"):
-            depth -= 1
-            if depth == 0:
-              end_idx = idx + tm.end()
-              break
-          else:
-            depth += 1
-        if end_idx == -1:
-          out_s.append(seg[idx:])
-          break
-        full_blk = seg[idx:end_idx]
-        inner_old = full_blk[len(sm.group(0)) : -len("</details>")].strip()
-        inner_new = _compact_chunk_body(inner_old)
-        if inner_new != inner_old:
-          out_s.append(f"{sm.group(0)}\n\n{inner_new}\n</details>")
-        else:
-          out_s.append(full_blk)
-        pos = end_idx
-      return "".join(out_s)
-
-    new_body = transform_outside_includes(body, _compact_inline_sarva)
+    new_body = transform_outside_includes(
+      body, lambda seg: _rewrite_inline_sarva_wrappers(seg, _compact_chunk_body)
+    )
     if not compacted:
       return markdown_text, []
     return f"{fm}{new_body}", compacted
@@ -969,6 +1165,70 @@ def compact_variant_mechanical_padapathas(
   if fm:
     return f"{fm.rstrip()}\n\n{new_body}{trailing}", compacted
   return f"{new_body}{trailing}", compacted
+
+
+_BARE_INHERITED_NOTE_RE = re.compile(
+  r"(\(Non-differing pada-s from the almost identical )([A-Za-z-]+)(\))"
+)
+
+
+def upgrade_bare_inherited_padapatha_refs(
+  markdown_text: str,
+  *,
+  file_path: str = "",
+  host_shAkha: str = "",
+  ref_by_corpus: Mapping[str, str] | None = None,
+  hugo_base_dir: str = "",
+  skip_js_includes: bool = True,
+) -> tuple[str, list[tuple[str, str]]]:
+  """Replace bare corpus-only ``(Non-differing pada-s from the almost identical TS|VS-M|VS-K)`` notes
+  outside ``js_include`` spans with their finer canonical location (e.g. ``TS-5.6.1``, ``VS-M-12.56``, ``VS-K-4.34``).
+  """
+  if "Non-differing pada-s from the almost identical " not in markdown_text:
+    return markdown_text, []
+  if not _BARE_INHERITED_NOTE_RE.search(markdown_text):
+    return markdown_text, []
+
+  from doc_curation.sanskrit.accent.reconciler import transform_outside_includes
+
+  changes: list[tuple[str, str]] = []
+
+  def _find_sibling_canon_body(seg: str, abbr: str) -> str:
+    sh = _CORPUS_ABBR_TO_SHAKHA.get(abbr, "")
+    if not sh:
+      return ""
+    for blk in details_common.parse_details(seg, skip_js_includes=False, recursive=True, require_summary=True):
+      st = blk.title
+      if not _CANON_PP_TITLE_RE.match(st) or "यान्त्रिकः" in st:
+        continue
+      if sh in _canonical_padapatha_shakhas([(st, blk.body_raw)], host_shAkha):
+        return blk.body_raw
+    return ""
+
+  def _upgrade_seg(seg: str) -> str:
+    if not _BARE_INHERITED_NOTE_RE.search(seg):
+      return seg
+
+    def _repl(m: re.Match) -> str:
+      bare_ref = m.group(2)
+      canon_body = _find_sibling_canon_body(seg, bare_ref)
+      finer = infer_canonical_mantra_ref(
+        file_path,
+        bare_ref,
+        host_shAkha=host_shAkha,
+        canon_pp_body=canon_body,
+        ref_by_corpus=ref_by_corpus,
+        hugo_base_dir=hugo_base_dir,
+      )
+      if finer != bare_ref and re.search(r"\d", finer):
+        changes.append((bare_ref, finer))
+        return f"{m.group(1)}{finer}{m.group(3)}"
+      return m.group(0)
+
+    return _BARE_INHERITED_NOTE_RE.sub(_repl, seg)
+
+  out = transform_outside_includes(markdown_text, _upgrade_seg) if skip_js_includes else _upgrade_seg(markdown_text)
+  return out, changes
 
 
 def prune_redundant_mechanical_padapathas(
@@ -1031,50 +1291,12 @@ def prune_redundant_mechanical_padapathas(
     return "\n\n".join(kept_parts).strip()
 
   fm, body = split_frontmatter_verbatim(markdown_text)
-  if skip_js_includes and "js_include" in body and "<summary>सर्वाष् टीकाः</summary>" in body:
+  if skip_js_includes and "js_include" in body and "सर्वाष् टीकाः" in body:
     from doc_curation.sanskrit.accent.reconciler import transform_outside_includes
 
-    # Inside content/ files, only rewrite `<details><summary>सर्वाष् टीकाः</summary>...</details>` wrappers outside includes.
-    def _prune_inline_sarva(seg: str) -> str:
-      if "यान्त्रिकः -" not in seg or "सर्वाष् टीकाः" not in seg:
-        return seg
-      if not re.search(r"<summary>\s*पद-?पाठः(?:\s*[-–(][^या<]*)?\s*</summary>", seg):
-        return seg
-      out_s: list[str] = []
-      pos = 0
-      # Use balanced scanning because inner <details> tags exist inside सर्वाष् टीकाः.
-      start_re = re.compile(r"<details(?:\s+open)?><summary>\s*सर्वाष् टीकाः\s*</summary>")
-      while True:
-        sm = start_re.search(seg, pos)
-        if sm is None:
-          out_s.append(seg[pos:])
-          break
-        idx = sm.start()
-        out_s.append(seg[pos:idx])
-        depth = 0
-        end_idx = -1
-        for tm in re.finditer(r"<details\b|</details>", seg[idx:]):
-          if tm.group(0).startswith("</"):
-            depth -= 1
-            if depth == 0:
-              end_idx = idx + tm.end()
-              break
-          else:
-            depth += 1
-        if end_idx == -1:
-          out_s.append(seg[idx:])
-          break
-        full_blk = seg[idx:end_idx]
-        inner_old = full_blk[len(sm.group(0)) : -len("</details>")].strip()
-        inner_new = _prune_chunk_body(inner_old)
-        if inner_new != inner_old:
-          out_s.append(f"{sm.group(0)}\n\n{inner_new}\n</details>")
-        else:
-          out_s.append(full_blk)
-        pos = end_idx
-      return "".join(out_s)
-
-    new_body = transform_outside_includes(body, _prune_inline_sarva)
+    new_body = transform_outside_includes(
+      body, lambda seg: _rewrite_inline_sarva_wrappers(seg, _prune_chunk_body)
+    )
     if not removed:
       return markdown_text, []
     return f"{fm}{new_body}", removed
@@ -1108,6 +1330,13 @@ def merge_tika_additions(
       existing_by_title.setdefault(ttl, []).append(inner)
 
   new_by_title: dict[str, list[str]] = {}
+  ref_by_corpus: dict[str, str] = {}
+  for src_spec, _, _, src_fp in additions:
+    if src_spec.name in _CORPUS_ABBR_TO_SHAKHA and src_fp:
+      inferred_ref = _extract_canon_ref_from_path(src_fp, src_spec.shAkha_label)
+      if inferred_ref and src_spec.name not in ref_by_corpus:
+        ref_by_corpus[src_spec.name] = inferred_ref
+
   for src_spec, is_ex, items, src_fp in additions:
     # Process non-padapāṭha entries first so incoming `मूलम् - <Śākhā>` is visible when checking padapāṭha redundancy.
     ordered_items = sorted(items, key=lambda kv: 1 if kv[0].strip().startswith("पद-पाठः (यान्त्रिकः") else 0)
@@ -1131,6 +1360,8 @@ def merge_tika_additions(
           sibling_blocks,
           file_path=target_path,
           host_shAkha=target_spec.shAkha_label,
+          ref_by_corpus=ref_by_corpus,
+          hugo_base_dir=hugo_base_dir,
         )
       is_pada = dst_ttl.startswith(("पदपाठः", "पद-पाठः"))
       is_mula = dst_ttl.startswith("मूलम्")
@@ -1312,13 +1543,22 @@ def qualify_cross_corpus_sarva_tika(
   if src_spec is None or caller_spec is None or src_spec.name == caller_spec.name:
     return rendered_block
 
-  m_wrap = re.match(
-    r"^\s*(<details(?:\s+open)?>\s*<summary>\s*सर्वाष् टीकाः\s*</summary>)\s*(.*?)\s*</details>\s*$",
+  top_blocks = details_common.parse_details(
     rendered_block,
-    re.DOTALL,
+    skip_js_includes=False,
+    recursive=False,
+    require_summary=True,
   )
-  open_tag = m_wrap.group(1) if m_wrap else ""
-  body = m_wrap.group(2) if m_wrap else rendered_block
+  wrap_blk = (
+    top_blocks[0]
+    if len(top_blocks) == 1
+    and top_blocks[0].title == "सर्वाष् टीकाः"
+    and not rendered_block[: top_blocks[0].start].strip()
+    and not rendered_block[top_blocks[0].end :].strip()
+    else None
+  )
+  open_tag = wrap_blk.raw[: wrap_blk.body_start - wrap_blk.start] if wrap_blk else ""
+  body = wrap_blk.body if wrap_blk else rendered_block
 
   norm_chunks: list[tuple[str, str, str]] = []
   for kind, data in _split_top_level_chunks(body):
@@ -1352,7 +1592,7 @@ def qualify_cross_corpus_sarva_tika(
         norm_chunks = kept[: last_sb_pp + 1] + foreign_mp + kept[last_sb_pp + 1 :]
 
   rebuilt_body = "\n\n".join(blk for _, _, blk in norm_chunks).strip()
-  if m_wrap:
+  if wrap_blk:
     return f"{open_tag}\n\n{rebuilt_body}\n</details>"
   return rebuilt_body
 

@@ -9,9 +9,9 @@ import re
 import shutil
 from typing import Sequence
 
+from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.details.common import parse_top_level_details
 from doc_curation.md.content_processor.include import transformer
-from doc_curation.sanskrit.accent.reconciler import find_js_include_spans
-from doc_curation.sanskrit.accent.samhita_splitter import parse_top_level_details
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.norm import normalize_phonetic
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.section_parser import _split_top_level_chunks
@@ -249,7 +249,7 @@ def rewrite_mula_callers_in_text(text: str, spec: CorpusMulamSpec) -> tuple[str,
 
 def _check_balanced_tags(text: str) -> bool:
   return (
-    len(re.findall(r"<details\b", text)) == text.count("</details>")
+    details_common.has_balanced_details(text, skip_js_includes=False)
     and len(re.findall(r"<div\b", text)) == text.count("</div>")
   )
 

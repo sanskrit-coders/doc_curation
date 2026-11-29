@@ -23,13 +23,13 @@ import os
 import re
 from typing import Sequence
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include import transformer as include_transformer
 from doc_curation.sanskrit.accent.provenance import (
   CORPUS_TAGS,
   VedicCorpusCounter,
   backfill_corpora_in_padapatha_markdown,
 )
-from doc_curation.sanskrit.accent.reconciler import LEAF_DETAILS_RE, find_js_include_spans
 from doc_curation.sanskrit.accent.validator import validate_padapatha_block
 
 _PROVENANCE_ERROR_KINDS = frozenset({
@@ -120,7 +120,9 @@ def backfill_corpora_in_directories(
     if updated == txt:
       continue
 
-    if updated.count("<details") != txt.count("<details") or updated.count("</details>") != txt.count("</details>"):
+    if not details_common.has_balanced_details(updated) or (
+      details_common.count_details_tags(updated) != details_common.count_details_tags(txt)
+    ):
       stats.unbalanced_hits += 1
       stats.warnings.append(f"UNBALANCED {fp}")
       continue
@@ -144,13 +146,10 @@ def backfill_corpora_in_directories(
       continue
 
     if validate_modified:
-      inc = find_js_include_spans(updated) if skip_js_includes else []
-      for m in LEAF_DETAILS_RE.finditer(updated):
-        if inc and any(a <= m.start() < b for a, b in inc):
-          continue
-        hdr = m.group(1).strip()
+      for blk in details_common.parse_details(updated, skip_js_includes=skip_js_includes, leaves_only=True):
+        hdr = blk.title
         if hdr.startswith("पद-पाठः (यान्त्रिकः"):
-          for err in validate_padapatha_block(hdr, m.group(2)):
+          for err in validate_padapatha_block(hdr, blk.body_raw):
             if err.kind in _PROVENANCE_ERROR_KINDS and any(tok in err.line for tok in target_tag_tokens):
               stats.provenance_error_hits += 1
               if len(stats.warnings) < 50:

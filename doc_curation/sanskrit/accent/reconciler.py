@@ -9,6 +9,7 @@ import os
 import re
 from typing import AbstractSet, Callable, Sequence
 
+from doc_curation.md.content_processor.details import common as details_common
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
@@ -38,11 +39,36 @@ _COMPOUND_STOP_VOICE_PAIRS = frozenset({
   ("त", "द"), ("द", "त"), ("प", "ब"), ("ब", "प"), ("ट", "ड"), ("ड", "ट"), ("क", "ग"),
 })
 
-DETAILS_RE = re.compile(r"<details(?:\s+open)?><summary>([^<]*)</summary>(.*?)</details>", re.S)
-LEAF_DETAILS_RE = re.compile(
-  r"<details(?:\s+open)?><summary>([^<]*)</summary>([^<]*(?:<(?!/?details\b)[^<]*)*)</details>",
-  re.S | re.I,
-)
+def clean_vs_summary(title: str) -> str:
+  """Strip optional ``<hN>...</hN>`` wrapper and ``...{Loading}...`` marker from a VS summary."""
+  return re.sub(r"</?h\d+\b[^>]*>|\s*(?:\.\.\.|…)\{Loading\}(?:\.\.\.|…)", "", title, flags=re.I).strip()
+
+
+def transform_padapatha_bodies(
+  markdown_text: str,
+  body_fn: Callable[[str], tuple[str, int]],
+  *,
+  skip_js_includes: bool = True,
+) -> tuple[str, int]:
+  """Apply ``body_fn(pp_core) -> (new_core, count)`` inside every ``पद-पाठः (यान्त्रिकः...)`` block."""
+  total = 0
+
+  def _tx(core: str) -> str:
+    nonlocal total
+    res, cnt = body_fn(core)
+    total += cnt
+    return res
+
+  out = details_common.transform_top_level_details(
+    markdown_text,
+    body_transformer=_tx,
+    title_pattern=r"पद-पाठः \(यान्त्रिकः.*",
+    skip_js_includes=skip_js_includes,
+    recursive=True,
+  )
+  return out, total
+
+
 PP_HEADER_RE = re.compile(
   r"^पद-पाठः \(यान्त्रिकः(?:\s*-\s*(?!\s*\d+/\d+\s*व्यत्यस्त-स्वराः)[^)]+?)?(?:\s*-\s*(\d+)/(\d+)\s*व्यत्यस्त-स्वराः)?\)$"
 )
@@ -1488,8 +1514,7 @@ def _reconcile_markdown_blocks_once(
   sync_vp_summaries: bool = False,
 ) -> tuple[str, list[str]]:
   """Execute one pass of :func:`reconcile_markdown_blocks`."""
-  js_divs = find_js_include_spans(markdown_text) if skip_js_includes else []
-  dmatches = [m for m in LEAF_DETAILS_RE.finditer(markdown_text) if not any(a <= m.start() < b for a, b in js_divs)]
+  dmatches = details_common.parse_details(markdown_text, skip_js_includes=skip_js_includes, leaves_only=True)
   replacements: list[tuple[int, int, str]] = []
   all_logs: list[str] = []
 
@@ -1507,18 +1532,18 @@ def _reconcile_markdown_blocks_once(
     "मूलम् - काण्वम्",
   })
   for i, m in enumerate(dmatches):
-    pp_hdr = m.group(1).strip()
+    pp_hdr = m.title
     if not pp_hdr.startswith("पद-पाठः (यान्त्रिकः"):
       continue
     pp_shAkha, _, _ = parse_padapatha_header(pp_hdr)
-    items = parse_padapatha_items(m.group(2).strip())
+    items = parse_padapatha_items(m.body)
     n_vyat = sum(1 for it in items if it.vyat)
     p_total = len(items)
     if refresh_pp_summaries and p_total > 0:
       expected_pp_hdr = format_padapatha_summary(n_vyat, p_total, shAkha_label=pp_shAkha)
       if expected_pp_hdr != pp_hdr:
-        pp_open = " open" if "<details open>" in m.group(0)[:20] else ""
-        replacements.append((m.start(), m.end(), f"<details{pp_open}><summary>{expected_pp_hdr}</summary>{m.group(2)}</details>"))
+        pp_open = " open" if "open" in m.attrs.lower().split() else ""
+        replacements.append((m.start, m.end, f"<details{pp_open}><summary>{expected_pp_hdr}</summary>{m.body_raw}</details>"))
         all_logs.append(f"PP_HDR: {pp_hdr} -> {expected_pp_hdr}")
 
     # When a shared static file contains both an unqualified padapāṭha (for the primary VP)
@@ -1528,7 +1553,7 @@ def _reconcile_markdown_blocks_once(
       for k in range(max(0, i - 6), min(len(dmatches), i + 6)):
         if k == i:
           continue
-        kh = dmatches[k].group(1).strip()
+        kh = dmatches[k].title
         if kh.startswith("पद-पाठः (यान्त्रिकः") and parse_padapatha_header(kh)[0] is None:
           has_primary_pp = True
           break
@@ -1537,25 +1562,25 @@ def _reconcile_markdown_blocks_once(
 
     is_sb_cluster = False
     for j in range(i - 1, max(-1, i - 12), -1):
-      ps = dmatches[j].group(1)
+      ps = dmatches[j].title_raw
       if ps.startswith("पद-पाठः (यान्त्रिकः"):
         if parse_padapatha_header(ps)[0] is not None:
           continue
         break
-      if "\n##" in markdown_text[dmatches[j].end() : m.start()]:
+      if "\n##" in markdown_text[dmatches[j].end : m.start]:
         break
       if ps.strip() in _SB_MULA_TITLES or (
-        ps == "मूलम्" and ("\u1cd8" in dmatches[j].group(2) or has_kanva_sb_doc)
+        ps == "मूलम्" and ("\u1cd8" in dmatches[j].body_raw or has_kanva_sb_doc)
       ):
         is_sb_cluster = True
       if ps.startswith("विश्वास-प्रस्तुतिः"):
         vp_m = dmatches[j]
-        ps_stripped = ps.strip()
-        vp_body = vp_m.group(2)
+        ps_stripped = vp_m.title
+        vp_body = vp_m.body_raw
         allow_826 = is_sb_cluster if allow_8_2_6_ekadesha_svarita is None else allow_8_2_6_ekadesha_svarita
         if "स्वराः पूर्याः" in ps_stripped:
           break
-        open_attr = " open" if "<details open>" in vp_m.group(0)[:20] else ""
+        open_attr = " open" if "open" in vp_m.attrs.lower().split() else ""
         is_direct_vp = _is_direct_fill_vp_block(ps_stripped, vp_body, is_sb_cluster=is_sb_cluster)
         if not is_direct_vp and has_us_accents(vp_body):
           new_vp, vlogs = reconcile_vp_suggestions(
@@ -1575,7 +1600,7 @@ def _reconcile_markdown_blocks_once(
             new_ps = format_suggested_vp_summary(ps_stripped, n_vyat, p_total)
           if new_vp != vp_body or new_ps != ps_stripped:
             hdr_out = new_ps if new_ps != ps_stripped else ps
-            replacements.append((vp_m.start(), vp_m.end(), f"<details{open_attr}><summary>{hdr_out}</summary>{new_vp}</details>"))
+            replacements.append((vp_m.start, vp_m.end, f"<details{open_attr}><summary>{hdr_out}</summary>{new_vp}</details>"))
             all_logs.extend(vlogs)
             if new_ps != ps_stripped:
               all_logs.append(f"VP_HDR: {ps_stripped} -> {new_ps}")
@@ -1592,7 +1617,7 @@ def _reconcile_markdown_blocks_once(
             mula_has_accents=("यन्त्र-स्वरः" not in ps_stripped),
           )
           if not unmapped and (new_vp != vp_body or new_ps != ps_stripped):
-            replacements.append((vp_m.start(), vp_m.end(), f"<details{open_attr}><summary>{new_ps}</summary>{new_vp}</details>"))
+            replacements.append((vp_m.start, vp_m.end, f"<details{open_attr}><summary>{new_ps}</summary>{new_vp}</details>"))
             all_logs.append(f"REFILLED_VP: {ps_stripped} -> {new_ps}")
         break
 
@@ -1675,23 +1700,22 @@ def sync_padapatha_summary_counts(
   skip_js_includes: bool = True,
 ) -> tuple[str, list[str]]:
   """Recompute ``N/M व्यत्यस्त-स्वराः`` headers on ``पद-पाठः (यान्त्रिकः...)`` blocks without editing bodies."""
-  js_divs = find_js_include_spans(markdown_text) if skip_js_includes else []
-  dmatches = [m for m in LEAF_DETAILS_RE.finditer(markdown_text) if not any(a <= m.start() < b for a, b in js_divs)]
+  dmatches = details_common.parse_details(markdown_text, skip_js_includes=skip_js_includes, leaves_only=True)
   replacements: list[tuple[int, int, str]] = []
   logs: list[str] = []
   for m in dmatches:
-    pp_hdr = m.group(1).strip()
+    pp_hdr = m.title
     if not pp_hdr.startswith("पद-पाठः (यान्त्रिकः"):
       continue
     pp_shAkha, _, _ = parse_padapatha_header(pp_hdr)
-    items = parse_padapatha_items(m.group(2).strip())
+    items = parse_padapatha_items(m.body)
     if not items:
       continue
     n_vyat = sum(1 for it in items if it.vyat)
     expected = format_padapatha_summary(n_vyat, len(items), shAkha_label=pp_shAkha)
     if expected != pp_hdr:
-      open_attr = " open" if "<details open>" in m.group(0)[:20] else ""
-      replacements.append((m.start(), m.end(), f"<details{open_attr}><summary>{expected}</summary>{m.group(2)}</details>"))
+      open_attr = " open" if "open" in m.attrs.lower().split() else ""
+      replacements.append((m.start, m.end, f"<details{open_attr}><summary>{expected}</summary>{m.body_raw}</details>"))
       logs.append(f"PP_HDR: {pp_hdr} -> {expected}")
   if not replacements:
     return markdown_text, []
@@ -1715,8 +1739,7 @@ def sync_vp_summary_counts(
     the paired ``पद-पाठः`` arrow count when ``prefer_inline_suggestions=False`` or when the cluster is direct-fill).
   - Leaves ``यन्त्र-स्वरः``, ``स्वराः पूर्याः``, and plain headers with 0 suggestions untouched.
   """
-  js_divs = find_js_include_spans(markdown_text) if skip_js_includes else []
-  dmatches = [m for m in LEAF_DETAILS_RE.finditer(markdown_text) if not any(a <= m.start() < b for a, b in js_divs)]
+  dmatches = details_common.parse_details(markdown_text, skip_js_includes=skip_js_includes, leaves_only=True)
   has_kanva_sb_doc = (
     "\u1cd8" in markdown_text
     or "<summary>C R Swaminathan</summary>" in markdown_text
@@ -1734,12 +1757,12 @@ def sync_vp_summary_counts(
   logs: list[str] = []
 
   for i, m in enumerate(dmatches):
-    hdr = m.group(1).strip()
+    hdr = m.title
     if not hdr.startswith("विश्वास-प्रस्तुतिः"):
       continue
     if "यन्त्र-स्वरः" in hdr or "स्वराः पूर्याः" in hdr:
       continue
-    body = m.group(2)
+    body = m.body_raw
     n_sug = len(_SUG_SPAN_RE.findall(body))
     dm = _VP_VYAT_SUMMARY_RE.search(hdr)
     if dm is None and n_sug == 0:
@@ -1751,14 +1774,14 @@ def sync_vp_summary_counts(
     is_sb_cluster = False
     fallback_pp: tuple[int, int] | None = None
     for j in range(i + 1, min(len(dmatches), i + 12)):
-      nh = dmatches[j].group(1).strip()
-      if nh.startswith("विश्वास-प्रस्तुतिः") or "\n##" in markdown_text[m.end() : dmatches[j].start()]:
+      nh = dmatches[j].title
+      if nh.startswith("विश्वास-प्रस्तुतिः") or "\n##" in markdown_text[m.end : dmatches[j].start]:
         break
-      if nh in sb_mula_titles or (nh == "मूलम्" and ("\u1cd8" in dmatches[j].group(2) or has_kanva_sb_doc)):
+      if nh in sb_mula_titles or (nh == "मूलम्" and ("\u1cd8" in dmatches[j].body_raw or has_kanva_sb_doc)):
         is_sb_cluster = True
       if nh.startswith("पद-पाठः (यान्त्रिकः"):
         shAkha, _, _ = parse_padapatha_header(nh)
-        items = parse_padapatha_items(dmatches[j].group(2).strip())
+        items = parse_padapatha_items(dmatches[j].body)
         if items:
           nv = sum(1 for it in items if it.vyat)
           if shAkha is None:
@@ -1783,8 +1806,8 @@ def sync_vp_summary_counts(
 
     expected = format_suggested_vp_summary(hdr, new_n, denom)
     if expected != hdr:
-      open_attr = " open" if "<details open>" in m.group(0)[:20] else ""
-      replacements.append((m.start(), m.end(), f"<details{open_attr}><summary>{expected}</summary>{body}</details>"))
+      open_attr = " open" if "open" in m.attrs.lower().split() else ""
+      replacements.append((m.start, m.end, f"<details{open_attr}><summary>{expected}</summary>{body}</details>"))
       logs.append(f"VP_HDR: {hdr} -> {expected}")
 
   if not replacements:
@@ -1840,19 +1863,14 @@ DUAL_ACCENT_COMPOUND_HYPHEN_MAP: tuple[tuple[str, str], ...] = (
 )
 
 
-def _hyphenate_dual_accent_chunk(
-  chunk: str,
+def _hyphenate_dual_accent_body(
+  body: str,
   mapping: Sequence[tuple[str, str]] = DUAL_ACCENT_COMPOUND_HYPHEN_MAP,
 ) -> tuple[str, int]:
   out_lines: list[str] = []
   changed = 0
-  in_pp = False
-  for ln in chunk.splitlines():
-    if "<details><summary>पद-पाठः (यान्त्रिकः" in ln:
-      in_pp = True
-    elif in_pp and "</details>" in ln:
-      in_pp = False
-    if in_pp and ln.startswith("- "):
+  for ln in body.splitlines():
+    if ln.startswith("- "):
       p_idx = ln.find("(")
       head, tail = (ln[:p_idx], ln[p_idx:]) if p_idx != -1 else (ln, "")
       new_head = head
@@ -1863,7 +1881,7 @@ def _hyphenate_dual_accent_chunk(
         changed += 1
         ln = new_head + tail
     out_lines.append(ln)
-  return "\n".join(out_lines) + ("\n" if chunk.endswith("\n") else ""), changed
+  return "\n".join(out_lines), changed
 
 
 def hyphenate_dual_accent_bullets(
@@ -1876,24 +1894,13 @@ def hyphenate_dual_accent_bullets(
 
   Leaves provenance parentheticals and (by default) ``<div class="js_include">...</div>`` spans untouched.
   """
-  if not skip_js_includes:
-    return _hyphenate_dual_accent_chunk(markdown_text, mapping=mapping)
-  spans = find_js_include_spans(markdown_text)
-  if not spans:
-    return _hyphenate_dual_accent_chunk(markdown_text, mapping=mapping)
-  parts: list[str] = []
-  pos = 0
-  total = 0
-  for s, e in spans:
-    new_chunk, c = _hyphenate_dual_accent_chunk(markdown_text[pos:s], mapping=mapping)
-    total += c
-    parts.append(new_chunk)
-    parts.append(markdown_text[s:e])
-    pos = e
-  new_tail, c = _hyphenate_dual_accent_chunk(markdown_text[pos:], mapping=mapping)
-  total += c
-  parts.append(new_tail)
-  return "".join(parts), total
+  if "पद-पाठः (यान्त्रिकः" not in markdown_text:
+    return markdown_text, 0
+  return transform_padapatha_bodies(
+    markdown_text,
+    lambda body: _hyphenate_dual_accent_body(body, mapping=mapping),
+    skip_js_includes=skip_js_includes,
+  )
 
 
 _NON_MULA_STAGE_RE = re.compile(
@@ -1988,20 +1995,19 @@ def reconcile_vprastuti_and_tiikaa_texts(
   Stage-direction parentheses and single-bracketed anuṣaṅga supplements absent from ``मूलम्`` are masked during alignment,
   and abbreviated ``vprastuti_text`` prefixes are aligned against the matching prefix of ``पद-पाठः`` items.
   """
-  js_tk = find_js_include_spans(tiikaa_text)
-  tk_blocks = [m for m in LEAF_DETAILS_RE.finditer(tiikaa_text) if not any(a <= m.start() < b for a, b in js_tk)]
-  m_pp = next((m for m in tk_blocks if m.group(1).strip().startswith("पद-पाठः (यान्त्रिकः")), None)
+  tk_blocks = details_common.parse_details(tiikaa_text, skip_js_includes=True, leaves_only=True)
+  m_pp = next((b for b in tk_blocks if b.title.startswith("पद-पाठः (यान्त्रिकः")), None)
   if m_pp is None:
     return vprastuti_text, []
-  m_mula = next((m for m in tk_blocks if m.group(1).strip().startswith("मूलम्")), None)
-  mula_body = m_mula.group(2) if m_mula is not None else ""
+  m_mula = next((b for b in tk_blocks if b.title.startswith("मूलम्")), None)
+  mula_body = m_mula.body_raw if m_mula is not None else ""
 
   vp_hdr, vp_body = _split_toml_frontmatter(vprastuti_text)
   vp_masked, masks = _mask_non_mula_spans(vp_body, mula_body, mask_stage_brackets=mask_stage_brackets)
   if not has_us_accents(vp_masked):
     return vprastuti_text, []
 
-  items = parse_padapatha_items(m_pp.group(2).strip())
+  items = parse_padapatha_items(m_pp.body)
   sub_items = _slice_items_for_partial_vp(items, vp_masked)
   if not sub_items:
     return vprastuti_text, []
@@ -2339,27 +2345,20 @@ def sync_yantra_vp_markdown(
         break
     return False
 
-  vp_matches = [
-    m
-    for m in LEAF_DETAILS_RE.finditer(markdown_text)
-    if not _in_inc(m.start()) and "विश्वास-प्रस्तुतिः" in m.group(1) and "यन्त्र-स्वरः" in m.group(1)
-  ]
+  all_leaves = details_common.parse_details(markdown_text, skip_js_includes=True, leaves_only=True)
+  vp_matches = [b for b in all_leaves if "विश्वास-प्रस्तुतिः" in b.title and "यन्त्र-स्वरः" in b.title]
   if not vp_matches:
     return markdown_text, totals
 
-  inline_pps = [
-    m
-    for m in LEAF_DETAILS_RE.finditer(markdown_text)
-    if not _in_inc(m.start()) and m.group(1).strip().startswith("पद-पाठः (यान्त्रिकः")
-  ]
+  inline_pps = [b for b in all_leaves if b.title.startswith("पद-पाठः (यान्त्रिकः")]
   replacements: list[tuple[int, int, str]] = []
   for vi, vm in enumerate(vp_matches):
-    w_start = vm.end()
-    w_end = vp_matches[vi + 1].start() if vi + 1 < len(vp_matches) else len(markdown_text)
+    w_start = vm.end
+    w_end = vp_matches[vi + 1].start if vi + 1 < len(vp_matches) else len(markdown_text)
     pp_body: str | None = None
     for pm in inline_pps:
-      if w_start <= pm.start() < w_end:
-        pp_body = pm.group(2)
+      if w_start <= pm.start < w_end:
+        pp_body = pm.body_raw
         break
     if pp_body is None:
       for im in _YANTRA_JS_INCLUDE_URL_RE.finditer(markdown_text, w_start, w_end):
@@ -2371,25 +2370,25 @@ def sync_yantra_vp_markdown(
               stxt = fh.read()
             cache[resolved] = stxt
           cand: str | None = None
-          for spm in LEAF_DETAILS_RE.finditer(stxt):
-            ss = spm.group(1).strip()
+          for spm in details_common.parse_details(stxt, skip_js_includes=False, leaves_only=True):
+            ss = spm.title
             if ss.startswith("पद-पाठः (यान्त्रिकः"):
               if prefer_summary_substring and prefer_summary_substring in ss:
-                cand = spm.group(2)
+                cand = spm.body_raw
                 break
               if cand is None:
-                cand = spm.group(2)
+                cand = spm.body_raw
           if cand is not None:
             pp_body = cand
             break
     if pp_body is None:
       continue
-    old_vp = vm.group(2)
+    old_vp = vm.body_raw
     new_vp, st = sync_yantra_vp_block(old_vp, pp_body, include_standalone_verbs=include_standalone_verbs)
     for k, v in st.items():
       totals[k] += v
     if new_vp != old_vp:
-      replacements.append((vm.start(2), vm.end(2), new_vp))
+      replacements.append((vm.body_start, vm.close_start, new_vp))
 
   if not replacements:
     return markdown_text, totals

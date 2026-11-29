@@ -6,16 +6,13 @@ import pathlib
 import re
 from collections.abc import Sequence
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.content_processor.include.transformer import surgical_prefill_transitive
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
 
 US_UDATTA = "\u1cd3"
 US_SVARITA = "\u1cd9"
 
-_JS_INCLUDE_BLOCK_RE = re.compile(
-  r'<div\s+class="js_include"[^>]*>.*?</div>(?:\s*</div>)*',
-  re.DOTALL,
-)
 _SYL_1_SVARITA_RE = re.compile(r"^((?:[क-ह]्)*[अ-औक-ह][ा-ौःंँ]*)\u1cd9")
 _DEV_SYL_RE = re.compile(
   r"(?:[क-ह]्)*[अ-औक-ह][ा-ौःंँ]*(?:[क-ह]्(?![अ-औक-ह]))?[\u0951\u0952\u1cd3\u1cd9\u1ce1]*"
@@ -35,9 +32,9 @@ def _norm_match_key(text: str) -> str:
 
 
 def _extract_details_body(text: str, summary_prefix: str) -> str:
-  for m in re.finditer(r"<details(?:\s+open)?><summary>([^<]*)</summary>(.*?)</details>", text, re.DOTALL):
-    if m.group(1).strip().startswith(summary_prefix):
-      return m.group(2).strip()
+  for blk in details_common.parse_details(text, skip_js_includes=False, leaves_only=True):
+    if blk.title.startswith(summary_prefix):
+      return blk.body
   return ""
 
 
@@ -361,26 +358,6 @@ def repair_gretil_svarita_leaks_in_vp(
   return "".join(out_parts), fixes
 
 
-_VP_BLOCK_RE = re.compile(
-  r"(<details(?:\s+open)?><summary>(विश्वास-प्रस्तुतिः[^<]*)</summary>\n?)(.*?)(\n?</details>)",
-  re.DOTALL,
-)
-
-
-def _split_top_level_preserving_js_include(body: str) -> list[tuple[bool, str]]:
-  """Split ``body`` into ``(is_js_include, chunk_text)`` segments preserving verbatim offsets."""
-  segs: list[tuple[bool, str]] = []
-  pos = 0
-  for m in _JS_INCLUDE_BLOCK_RE.finditer(body):
-    if m.start() > pos:
-      segs.append((False, body[pos : m.start()]))
-    segs.append((True, m.group(0)))
-    pos = m.end()
-  if pos < len(body):
-    segs.append((False, body[pos:]))
-  return segs
-
-
 def repair_svarita_leaks_in_markdown(
   md_text: str,
   *,
@@ -394,53 +371,52 @@ def repair_svarita_leaks_in_markdown(
 
   total_fixes = 0
   if is_sarva_prastuti:
-    segs = _split_top_level_preserving_js_include(body)
-    # Assemble full body slices for read-only mūla/pp context search after each VP block
-    out_segs: list[str] = []
-    # Compute byte/char offsets for context slicing
-    cursor = 0
-    for is_inc, chunk in segs:
-      chunk_end = cursor + len(chunk)
-      if is_inc or US_SVARITA not in chunk:
-        out_segs.append(chunk)
-        cursor = chunk_end
+    blocks = details_common.parse_details(
+      body,
+      title_pattern=r"विश्वास-प्रस्तुतिः.*",
+      skip_js_includes=True,
+      recursive=True,
+    )
+    edits: list[tuple[int, int, str]] = []
+    for b_idx, blk in enumerate(blocks):
+      if US_SVARITA not in blk.body_raw:
         continue
-      rebuilt: list[str] = []
-      lpos = 0
-      for vm in _VP_BLOCK_RE.finditer(chunk):
-        rebuilt.append(chunk[lpos : vm.start()])
-        abs_end = cursor + vm.end()
-        tail_ctx = body[abs_end : min(len(body), abs_end + 40000)]
-        # Truncate tail context at next VP block or heading
-        m_next = re.search(r"\n## |<details(?:\s+open)?><summary>विश्वास-प्रस्तुतिः", tail_ctx)
-        if m_next:
-          tail_ctx = tail_ctx[: m_next.start()]
-        mu_txt = _extract_details_body(tail_ctx, "मूलम् - काण्वम्") or _extract_details_body(tail_ctx, "मूलम् - माध्यन्दिनम्") or _extract_details_body(tail_ctx, "मूलम्")
-        pp_txt = _extract_details_body(tail_ctx, "पदपाठः - काण्वः") or _extract_details_body(tail_ctx, "पदपाठः")
-        fixed_vp, n_fx = repair_gretil_svarita_leaks_in_vp(
-          vm.group(3),
-          mula_text=mu_txt,
-          pp_text=pp_txt,
-        )
-        total_fixes += n_fx
-        rebuilt.append(f"{vm.group(1)}{fixed_vp}{vm.group(4)}")
-        lpos = vm.end()
-      rebuilt.append(chunk[lpos:])
-      out_segs.append("".join(rebuilt))
-      cursor = chunk_end
-    return fm + "".join(out_segs), total_fixes
+      nxt_vp = blocks[b_idx + 1].start if b_idx + 1 < len(blocks) else len(body)
+      m_hd = re.search(r"\n## ", body[blk.end:nxt_vp])
+      tail_end = min(blk.end + m_hd.start(), blk.end + 40000) if m_hd else min(nxt_vp, blk.end + 40000)
+      tail_ctx = body[blk.end:tail_end]
+      mu_txt = _extract_details_body(tail_ctx, "मूलम् - काण्वम्") or _extract_details_body(tail_ctx, "मूलम् - माध्यन्दिनम्") or _extract_details_body(tail_ctx, "मूलम्")
+      pp_txt = _extract_details_body(tail_ctx, "पदपाठः - काण्वः") or _extract_details_body(tail_ctx, "पदपाठः")
+      fixed_vp, n_fx = repair_gretil_svarita_leaks_in_vp(
+        blk.body_raw,
+        mula_text=mu_txt,
+        pp_text=pp_txt,
+      )
+      total_fixes += n_fx
+      if fixed_vp != blk.body_raw:
+        edits.append((blk.body_start, blk.close_start, fixed_vp))
+    if not edits:
+      return md_text, total_fixes
+    out_body = body
+    for s, e, rep in sorted(edits, key=lambda x: x[0], reverse=True):
+      out_body = out_body[:s] + rep + out_body[e:]
+    return fm + out_body, total_fixes
 
   mu_txt = _extract_details_body(tk_text, "मूलम् - शौनकम्") or _extract_details_body(tk_text, "मूलम्")
   pp_txt = _extract_details_body(tk_text, "पदपाठः")
-  out_segs = []
-  for is_inc, chunk in _split_top_level_preserving_js_include(body):
-    if is_inc or US_SVARITA not in chunk:
-      out_segs.append(chunk)
-      continue
+
+  def _repair_chunk(chunk: str) -> str:
+    nonlocal total_fixes
+    if US_SVARITA not in chunk:
+      return chunk
     fixed_c, n_fx = repair_gretil_svarita_leaks_in_vp(chunk, mula_text=mu_txt, pp_text=pp_txt)
     total_fixes += n_fx
-    out_segs.append(fixed_c)
-  return fm + "".join(out_segs), total_fixes
+    return fixed_c
+
+  repaired_body = details_common.transform_outside_spans(
+    body, _repair_chunk, skip_details=False, skip_js_includes=True
+  )
+  return fm + repaired_body, total_fixes
 
 
 def repair_tree_svarita_leaks(

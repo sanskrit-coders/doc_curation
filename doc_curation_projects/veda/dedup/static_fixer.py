@@ -12,11 +12,12 @@ from typing import Sequence
 
 from doc_curation.md.content_processor.include import transformer
 from doc_curation.md.content_processor.include.seeker import resolve_include_file_path
+from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.md.content_processor.details.common import parse_top_level_details
 from doc_curation.sanskrit.accent.reconciler import (
   format_suggested_vp_summary,
   parse_padapatha_header,
 )
-from doc_curation.sanskrit.accent.samhita_splitter import parse_top_level_details
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
 from doc_curation_projects.veda.dedup.block_parser import format_vp_summary_with_kind
 from doc_curation_projects.veda.dedup.cascade import (
@@ -449,12 +450,19 @@ def _find_companion_vyat_counts(
   bound = len(tail)
   for rx in (
     r"(?m)^##+\s",
-    r"<details(?:\s+open)?><summary>विश्वास-प्रस्तुतिः",
     r'/vishvAsa-prastutiH/',
   ):
     m_b = re.search(rx, tail)
     if m_b and m_b.start() < bound:
       bound = m_b.start()
+  vp_blocks = details_common.parse_details(
+    tail,
+    title_pattern=r"विश्वास-प्रस्तुतिः.*",
+    skip_js_includes=False,
+    recursive=False,
+  )
+  if vp_blocks and vp_blocks[0].start < bound:
+    bound = vp_blocks[0].start
   cluster_tail = tail[:bound]
 
   candidate_texts: list[str] = []

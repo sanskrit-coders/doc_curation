@@ -49,8 +49,8 @@ def adhikaraNa_sAra():
 
   # arrangement.shift_indices(dir_path="/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/tattvam/rAmAnujaH/shrI-bhAShyam/venkaTa-nAthaH/adhikaraNa-sArAvalI/34-ahobila-yatiH_pada-yojanA/4_prAptiH/4_muktiH", start_index=1, new_index_offset=-1, dry_run=False)
 
-  library.apply_function(fn=details_helper.interleave_from_file, dir_path=dest_dir, source_file=lambda x: x.replace("sarva-prastutiH", "34-ahobila-yatiH_pada-yojanA"), detail_title="३४-तमाहोबिल-यतिः", dest_pattern= r"<details.+?summary>विश्वास-प्रस्तुतिः *- *(\S+)</summary>[\s\S]+?</details>\n", source_pattern= r"(?<=\n|^)(\d+)\..+?(?=$|\n\n\d+\.)", dry_run=False,  use_dest_number=True)
-  # library.apply_function(fn=details_helper.interleave_from_file, dir_path=dest_dir, source_file=lambda x: x.replace("sarva-prastutiH", "kumAra-varadaH_chintAmaNiH"), detail_title="कुमार-वरदः", dest_pattern= r"<details.+?summary>विश्वास-प्रस्तुतिः *- *(\S+)</summary>[\s\S]+?</details>\n", source_pattern= r"(?<=\n|^)(\d+)\.[\s\S]+?(?=\n\n\d+\.|$)", dry_run=False, use_dest_number=True)
+  library.apply_function(fn=details_helper.interleave_from_file, dir_path=dest_dir, source_file=lambda x: x.replace("sarva-prastutiH", "34-ahobila-yatiH_pada-yojanA"), detail_title="३४-तमाहोबिल-यतिः", dest_title_id_pattern=r"विश्वास-प्रस्तुतिः *- *(\S+)", source_pattern= r"(?<=\n|^)(\d+)\..+?(?=$|\n\n\d+\.)", dry_run=False,  use_dest_number=True)
+  # library.apply_function(fn=details_helper.interleave_from_file, dir_path=dest_dir, source_file=lambda x: x.replace("sarva-prastutiH", "kumAra-varadaH_chintAmaNiH"), detail_title="कुमार-वरदः", dest_title_id_pattern=r"विश्वास-प्रस्तुतिः *- *(\S+)", source_pattern= r"(?<=\n|^)(\d+)\.[\s\S]+?(?=\n\n\d+\.|$)", dry_run=False, use_dest_number=True)
 
 
 if __name__ == '__main__':

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import regex
 
+from doc_curation.md.content_processor.details import common as details_common
 from .interleave_aligner import align_commentary_segments, refine_interleave_plan
 from .prompts import INTERLEAVER_SYSTEM_PROMPT
 
@@ -420,26 +421,22 @@ def assemble_cluster_blocks(
     out_clusters.append("\n\n".join(p for p in parts if p))
 
   assembled = "\n\n".join(out_clusters)
-  if assembled.count("<details") != assembled.count("</details>"):
+  if not details_common.has_balanced_details(assembled):
     raise RuntimeError("Unbalanced <details> tags after interleaving assembly")
   return assembled, withheld_host_blocks
 
 
-_DETAIL_SPAN_RE = regex.compile(
-  r"<details(?P<attrs>[^>]*)><summary>(?P<title>.*?)</summary>(?P<body>.*?)</details>",
-  flags=regex.DOTALL,
-)
-
-
 def parse_markdown_clusters(md_text: str) -> tuple[str, list[dict[str, str]], str, list[str]]:
   """Parse host Markdown into ``(preamble, clusters, postamble, core_mula_bodies)``."""
-  matches = list(_DETAIL_SPAN_RE.finditer(md_text or ""))
-  mula_indices = [i for i, m in enumerate(matches) if m.group("title").strip().startswith("मूलम्")]
+  matches = details_common.parse_details(
+    md_text or "", skip_js_includes=False, recursive=False, require_summary=False
+  )
+  mula_indices = [i for i, m in enumerate(matches) if m.title.startswith("मूलम्")]
   if not mula_indices:
     return md_text, [], "", []
 
   # Group each मूलम् with its preceding विश्वास-प्रस्तुतिः/viniyoga/translation and following tika
-  first_start = matches[0].start()
+  first_start = matches[0].start
   preamble = md_text[:first_start]
   clusters: list[dict[str, str]] = []
   mula_bodies: list[str] = []
@@ -459,8 +456,8 @@ def parse_markdown_clusters(md_text: str) -> tuple[str, list[dict[str, str]], st
     nxt_mi = mula_indices[k + 1]
     split_at = nxt_mi
     for j in range(mi + 1, nxt_mi):
-      between_txt = md_text[matches[j - 1].end():matches[j].start()]
-      if regex.search(r"(?m)^#{1,6}\s+\S", between_txt) or _is_upper_layer(matches[j].group("title")):
+      between_txt = md_text[matches[j - 1].end:matches[j].start]
+      if regex.search(r"(?m)^#{1,6}\s+\S", between_txt) or _is_upper_layer(matches[j].title):
         split_at = j
         break
     group_starts.append(split_at)
@@ -468,29 +465,29 @@ def parse_markdown_clusters(md_text: str) -> tuple[str, list[dict[str, str]], st
 
   for k, mi in enumerate(mula_indices):
     g0, g1 = group_starts[k], group_starts[k + 1]
-    pre_lead = md_text[matches[g0 - 1].end():matches[g0].start()].strip() if g0 > 0 else ""
+    pre_lead = md_text[matches[g0 - 1].end:matches[g0].start].strip() if g0 > 0 else ""
     vp_idx = next(
-      (j for j in range(g0, mi) if matches[j].group("title").strip().startswith("विश्वास-प्रस्तुतिः")),
+      (j for j in range(g0, mi) if matches[j].title.startswith("विश्वास-प्रस्तुतिः")),
       None,
     )
     if vp_idx is not None:
-      pre_end = matches[vp_idx].start()
+      pre_end = matches[vp_idx].start
       pre_part = (
-        (pre_lead + "\n\n" if pre_lead else "") + md_text[matches[g0].start():pre_end].strip()
+        (pre_lead + "\n\n" if pre_lead else "") + md_text[matches[g0].start:pre_end].strip()
       ).strip() if vp_idx > g0 else pre_lead
-      vp_and_mid = md_text[matches[vp_idx].start():matches[mi].start()].strip()
+      vp_and_mid = md_text[matches[vp_idx].start:matches[mi].start].strip()
     else:
       pre_part = (
-        (pre_lead + "\n\n" if pre_lead else "") + md_text[matches[g0].start():matches[mi].start()].strip()
+        (pre_lead + "\n\n" if pre_lead else "") + md_text[matches[g0].start:matches[mi].start].strip()
       ).strip() if mi > g0 else pre_lead
       vp_and_mid = ""
 
-    mula_raw = md_text[matches[mi].start():matches[mi].end()]
-    post_part = md_text[matches[mi].end():matches[g1 - 1].end()].strip() if g1 - 1 > mi else ""
+    mula_raw = matches[mi].raw
+    post_part = md_text[matches[mi].end:matches[g1 - 1].end].strip() if g1 - 1 > mi else ""
     clusters.append({"pre": pre_part, "vp": vp_and_mid, "mula": mula_raw, "post": post_part})
-    mula_bodies.append(matches[mi].group("body").strip())
+    mula_bodies.append(matches[mi].body)
 
-  postamble = md_text[matches[-1].end():]
+  postamble = md_text[matches[-1].end:]
   return preamble, clusters, postamble, mula_bodies
 
 
@@ -511,24 +508,27 @@ def verify_interleaved_markdown(
     if probe_n and probe_n not in norm_page:
       missing.append({"seg": idx, "head": seg[:80]})
 
-  open_count = assembled_md.count("<details")
-  close_count = assembled_md.count("</details>")
-  closed_vp = bool(regex.search(r"<details>\s*<summary>विश्वास-प्रस्तुतिः", assembled_md))
-  illegal_viniyoga = bool(
-    is_sarvash_tikah and regex.search(r"<summary>[^<]*विनियोगः</summary>", assembled_md)
+  details_balanced = details_common.has_balanced_details(assembled_md)
+  all_blocks = details_common.parse_details(
+    assembled_md, skip_js_includes=False, recursive=True, require_summary=False
   )
-  empty_blocks = bool(regex.search(r"<details[^>]*><summary>[^<]*</summary>\s*</details>", assembled_md))
+  closed_vp = any(
+    b.title.startswith("विश्वास-प्रस्तुतिः") and "open" not in b.attrs.lower().split()
+    for b in all_blocks
+  )
+  illegal_viniyoga = is_sarvash_tikah and any(b.title.endswith("विनियोगः") for b in all_blocks)
+  empty_blocks = any(b.has_summary and not b.body and not b.has_children for b in all_blocks)
   bold_edge = False
-  for m in _DETAIL_SPAN_RE.finditer(assembled_md):
-    t = m.group("title").strip()
-    b = m.group("body").strip()
-    if any(k in t for k in ("टीका", "भाष्य", "प्रकाशिका")):
-      if regex.match(r"^\*\*[^*\n]+॥\*\*", b) or regex.search(r"\*\*[^*\n]+॥\*\*\s*$", b):
+  for b in all_blocks:
+    if b.has_children:
+      continue
+    if any(k in b.title for k in ("टीका", "भाष्य", "प्रकाशिका")):
+      if regex.match(r"^\*\*[^*\n]+॥\*\*", b.body) or regex.search(r"\*\*[^*\n]+॥\*\*\s*$", b.body):
         bold_edge = True
 
   ok = (
     not missing
-    and open_count == close_count
+    and details_balanced
     and not closed_vp
     and not illegal_viniyoga
     and not empty_blocks
@@ -537,7 +537,7 @@ def verify_interleaved_markdown(
   return {
     "ok": ok,
     "missing": missing,
-    "details_balanced": open_count == close_count,
+    "details_balanced": details_balanced,
     "all_vp_open": not closed_vp,
     "sarvash_tikah_clean": not illegal_viniyoga,
     "no_empty_blocks": not empty_blocks,

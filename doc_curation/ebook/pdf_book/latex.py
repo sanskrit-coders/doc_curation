@@ -76,11 +76,6 @@ def headings_to_sections(content: str) -> str:
   return content
 
 
-def details_to_colorbox(md_text) -> str:
-  # Convert <details> blocks into tcolorbox
-  pattern = regex.compile(r"<details.*?><summary>(.*?)</summary>(.*?)</details>", regex.DOTALL)
-
-
 def to_pdf(latex_body, dest_path, metadata, paper_size="a5", **kwargs):
   """
   Wrap LaTeX body into a full book-style document and compile to PDF.

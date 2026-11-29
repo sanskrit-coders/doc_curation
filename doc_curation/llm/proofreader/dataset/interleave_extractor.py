@@ -20,7 +20,7 @@ from doc_curation.llm.proofreader.prompts import (
   INTERLEAVER_SYSTEM_PROMPT,
   PADAPATHA_ACCENT_SYSTEM_PROMPT,
 )
-from .text_normalizer import DETAILS_RE, msg_record
+from .text_normalizer import extract_detail_title_body_pairs, msg_record
 
 
 def extract_translation_matcher_examples(files: list[str], rng: random.Random, limit: int) -> list[dict]:
@@ -29,7 +29,7 @@ def extract_translation_matcher_examples(files: list[str], rng: random.Random, l
   examples: list[dict] = []
   for fp in files:
     try:
-      blocks = DETAILS_RE.findall(open(fp, encoding="utf-8").read())
+      blocks = extract_detail_title_body_pairs(open(fp, encoding="utf-8").read())
     except OSError:
       continue
     clusters: list[tuple[str, str]] = []
@@ -139,7 +139,7 @@ def extract_commentary_interleaver_examples(sources: list[str], rng: random.Rand
     if len(out) >= limit * 2:
       break
     try:
-      usable = _parse_role_clusters(DETAILS_RE.findall(open(fp, encoding="utf-8").read()))
+      usable = _parse_role_clusters(extract_detail_title_body_pairs(open(fp, encoding="utf-8").read()))
     except OSError:
       continue
     for st in range(0, len(usable) - 1, 3):
@@ -181,7 +181,7 @@ def extract_padapatha_examples(vedic_files: list[str], rng: random.Random, limit
       continue
     if "पद-पाठः (यान्त्रिकः" not in txt:
       continue
-    blocks = DETAILS_RE.findall(txt)
+    blocks = extract_detail_title_body_pairs(txt)
     for i, (lbl, body) in enumerate(blocks):
       ls = lbl.strip()
       if not ls.startswith("पद-पाठः (यान्त्रिकः"):

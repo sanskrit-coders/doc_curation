@@ -16,12 +16,12 @@ from doc_curation.llm.proofreader.guards import wrap_silent_mutations
 from doc_curation.llm.proofreader.prompts import build_system_prompt
 from .text_normalizer import (
   ANY_ACCENT_RE,
-  DETAILS_RE,
   MANIPRAVALA_RE,
   SUG_SPAN_RE,
   SYNTHETIC_CFG,
   clean_prastuti_target,
   collapse_prose_soft_breaks,
+  extract_detail_title_body_pairs,
   has_meaningful_prose_clause_breaks,
   inject_realistic_ocr_typo,
   is_verse_block,
@@ -163,7 +163,7 @@ def extract_proofreading_examples(
   rng.shuffle(shuffled)
   for fp in shuffled:
     try:
-      blocks = DETAILS_RE.findall(open(fp, encoding="utf-8").read())
+      blocks = extract_detail_title_body_pairs(open(fp, encoding="utf-8").read())
     except OSError:
       continue
     for i, (lbl, body) in enumerate(blocks):
@@ -183,7 +183,7 @@ def extract_structural_and_mixed_examples(files: list[str], rng: random.Random, 
   en_paras, sa_paras = [], []
   for fp in files:
     try:
-      blocks = DETAILS_RE.findall(open(fp, encoding="utf-8").read())
+      blocks = extract_detail_title_body_pairs(open(fp, encoding="utf-8").read())
     except OSError:
       continue
     for lbl, body in blocks:

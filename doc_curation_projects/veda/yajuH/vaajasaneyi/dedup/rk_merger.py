@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 from typing import Sequence
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
 
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.norm import (
@@ -40,8 +41,10 @@ def load_rk_index(rk_dir: pathlib.Path = VSM_RK_DIR) -> tuple[list[dict], dict[s
     rel = fp.relative_to(vp_root).as_posix()
     raw = fp.read_text(encoding="utf-8")
     if "js_include" in raw:
-      m = re.search(r"</summary>(.*?)</details>", raw, flags=re.S)
-      vp_body = m.group(1).strip() if m else split_frontmatter_verbatim(raw)[1].strip()
+      blocks = details_common.parse_details(
+        raw, skip_js_includes=False, recursive=True, require_summary=True
+      )
+      vp_body = blocks[0].body if blocks else split_frontmatter_verbatim(raw)[1].strip()
     else:
       vp_body = split_frontmatter_verbatim(raw)[1].strip()
     pb = normalize_phonetic(vp_body, include_accents=False, fold_orthography=True)

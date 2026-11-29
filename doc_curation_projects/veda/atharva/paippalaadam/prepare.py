@@ -7,6 +7,7 @@ import re
 from collections.abc import Sequence
 
 from doc_curation.md.content_processor import include as include_helper
+from doc_curation.md.content_processor.details import common as details_common
 from indic_transliteration import sanscript
 
 from doc_curation_projects.veda.dedup import mulam_merger, static_fixer
@@ -30,12 +31,6 @@ _SEE_SPEC_RE = re.compile(
 )
 _XML_SEE_RE = re.compile(r"\bsee\s+(?:stanza\s+)?(?:(\d+)[.,](\d+)[.,])?(\d+)([a-z]+)?", re.IGNORECASE)
 _TRIPLE_PLUS_RE = re.compile(r"\+\+\+.*?\+\+\+", re.DOTALL)
-_MANAS_DETAILS_RE = re.compile(
-  r"<details><summary>मानसतरङ्गिणीकृत्</summary>(.*?)</details>", re.DOTALL
-)
-_DETAILS_WRAP_RE = re.compile(
-  r"<details(?:\s+open)?><summary>([^<]*)</summary>(.*?)</details>", re.DOTALL
-)
 _FRONTMATTER_RE = re.compile(r"\A((?:\+\+\+.*?\+\+\+|---.*?---)\s*)(.*)\Z", re.DOTALL)
 _UNCLOSED_BRACKET_RE = re.compile(r"\s*\[(?:भत्त्|सेए)[^\n]*")
 _PRAPATHAKA_TRAIL_RE = re.compile(r"\s*॥\s*प्र[\u1cd3\u1cd9]?पाठक\s*॥\s*$")
@@ -682,9 +677,12 @@ def cleanup_avp_content_residual_ellipses_and_gretil(
         continue
       v = int(v_raw)
       blk = m.group(2)
-      mu_m = re.search(r"<details[^>]*><summary>मूलम् - पैप्पलादम् \(GR\)</summary>(.*?)</details>", blk, re.DOTALL)
-      vp_m = re.search(r"<details[^>]*><summary>विश्वास-प्रस्तुतिः[^<]*</summary>(.*?)</details>", blk, re.DOTALL)
-      src = mu_m.group(1).strip() if mu_m else (vp_m.group(1).strip() if vp_m else "")
+      blk_details = details_common.parse_details(
+        blk, skip_js_includes=False, recursive=True, require_summary=True
+      )
+      mu_blk = next((b for b in blk_details if b.title == "मूलम् - पैप्पलादम् (GR)"), None)
+      vp_blk = next((b for b in blk_details if b.title.startswith("विश्वास-प्रस्तुतिः")), None)
+      src = mu_blk.body if mu_blk else (vp_blk.body if vp_blk else "")
       if src:
         stanza_bare[(k, s, v)] = re.sub(r"[\u1cd0-\u1cff\u0951\u0952]", "", src)
 
@@ -847,13 +845,14 @@ def cleanup_avp_content_residual_ellipses_and_gretil(
       v_raw = hdr[3:].split()[0].translate(str.maketrans("०१२३४५६७८९", "0123456789"))
       v = int(v_raw) if v_raw.isdigit() else 0
 
-      def _tx_details(m_d: re.Match[str]) -> str:
+      def _tx_details(det: details_common.DetailBlock) -> str:
         nonlocal changed_file
-        full_open = m_d.group(0)
-        d_hdr = m_d.group(1)
-        d_body = m_d.group(2)
+        if det.has_children:
+          return det.raw
+        d_hdr = det.title
+        d_body = det.body_raw
         if not (d_hdr.startswith("विश्वास-प्रस्तुतिः") or d_hdr in ("मूलम् (GR)", "मूलम् - पैप्पलादम् (GR)")):
-          return full_open
+          return det.raw
         is_vp = d_hdr.startswith("विश्वास-प्रस्तुतिः")
         is_manual = is_vp and "(यन्त्र-स्वरः)" not in d_hdr
         new_body = _normalize_content_vp_residual_gretil(d_body.strip(), is_manual=is_manual)
@@ -872,19 +871,21 @@ def cleanup_avp_content_residual_ellipses_and_gretil(
           if "प्रपाठक" in d_body or "(" in d_body or "स्थ्" in d_body or "च् " in d_body or "म् " in d_body:
             stats["gretil_fixed"] = int(stats["gretil_fixed"]) + 1
           changed_file = True
-          open_tag = m_d.group(0).split("</summary>", 1)[0] + "</summary>"
+          open_tag = det.raw[: det.body_start - det.start]
           return f"{open_tag}\n\n{new_body}\n</details>"
-        return full_open
+        return det.raw
 
-      # Skip blocks inside `<div class="js_include"`
-      segs = re.split(r'(<div\s+class="js_include"[^>]*>.*?</div>(?:\s*</div>)*)', blk, flags=re.DOTALL)
-      new_segs = []
-      for seg in segs:
-        if seg.startswith('<div'):
-          new_segs.append(seg)
-        else:
-          new_segs.append(re.sub(r"<details(?:\s+open)?><summary>([^<]*)</summary>((?:(?!</?details\b).)*)</details>", _tx_details, seg, flags=re.DOTALL))
-      out_parts.append(hdr + "".join(new_segs))
+      out_parts.append(
+        hdr
+        + details_common.replace_detail_blocks(
+          blk,
+          _tx_details,
+          title_pattern=r"(?:विश्वास-प्रस्तुतिः.*|मूलम् \(GR\)|मूलम् - पैप्पलादम् \(GR\))",
+          skip_js_includes=True,
+          recursive=True,
+          require_summary=True,
+        )
+      )
 
     new_txt = "".join(out_parts)
     if new_txt != orig:
@@ -991,16 +992,39 @@ def prepare_paippalada_corpus(
     if mu_fp.is_file():
       _, mu_raw = split_frontmatter(mu_fp.read_text(encoding="utf-8"))
       # Fix colliding `मानसतरङ्गिणीकृत्` block name inside `mUlam/` before consolidation.
-      if "<summary>मानसतरङ्गिणीकृत्</summary>" in mu_raw:
-        new_mu = (mu_fp.read_text(encoding="utf-8")).replace(
-          "<summary>मानसतरङ्गिणीकृत्</summary>",
-          "<summary>मूलम् - मानसतरङ्गिणीकृत्</summary>",
+      if details_common.parse_details(
+        mu_raw, title_pattern="मानसतरङ्गिणीकृत्", skip_js_includes=False, recursive=True
+      ):
+        new_mu = details_common.replace_detail_blocks(
+          mu_fp.read_text(encoding="utf-8"),
+          lambda b: b.raw.replace(
+            "<summary>मानसतरङ्गिणीकृत्</summary>",
+            "<summary>मूलम् - मानसतरङ्गिणीकृत्</summary>",
+            1,
+          ),
+          title_pattern="मानसतरङ्गिणीकृत्",
+          skip_js_includes=False,
+          recursive=True,
+          require_summary=True,
         )
         stats["manas_mula_renamed"] += 1
         if not dry_run:
           mu_fp.write_text(new_mu, encoding="utf-8")
-      mu_core = _MANAS_DETAILS_RE.sub("", mu_raw)
-      mu_core = re.sub(r"</?details[^>]*>|<summary>.*?</summary>", "", mu_core, flags=re.DOTALL).strip()
+      mu_core_raw = details_common.remove_details(
+        mu_raw, title_pattern="मानसतरङ्गिणीकृत्", skip_js_includes=False, recursive=True
+      )
+      def _unwrap_details_text(text: str) -> str:
+        parts_u: list[str] = []
+        for blk_u, gap_u in details_common.split_details_and_gaps(
+          text, skip_js_includes=False, require_summary=False
+        ):
+          if blk_u is not None:
+            parts_u.append(_unwrap_details_text(blk_u.body_raw) if blk_u.has_children else blk_u.body_raw)
+          else:
+            parts_u.append(gap_u)
+        return "".join(parts_u).strip()
+
+      mu_core = _unwrap_details_text(mu_core_raw)
       raw_stanzas[coords] = mu_core
       if _is_manual_vp(vp_body, mu_core):
         manual_rels.add(rel)

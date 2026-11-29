@@ -30,9 +30,8 @@ from typing import AbstractSet, Any, Sequence
 
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.reconciler import (
-  DETAILS_RE,
-  LEAF_DETAILS_RE,
   PadapathaItem,
   format_filled_vp_summary,
   has_us_accents,
@@ -693,10 +692,10 @@ def _parse_file_slots(md_text: str) -> list[_FileClusterSlot]:
       continue
     norm_hdr = re.sub(r"\s+", " ", m_hdr.group(1).strip())
     for cl in _extract_vp_clusters(part):
-      vp_sum = cl.vp_match.group(1).strip() if cl.vp_match is not None else "विश्वास-प्रस्तुतिः"
-      vp_body = cl.vp_match.group(2).strip() if cl.vp_match is not None else ""
-      pp_body = cl.existing_pp_match.group(2).strip() if cl.existing_pp_match is not None else ""
-      pp_raw = cl.existing_pp_match.group(0) if cl.existing_pp_match is not None else ""
+      vp_sum = cl.vp_match.title if cl.vp_match is not None else "विश्वास-प्रस्तुतिः"
+      vp_body = cl.vp_match.body if cl.vp_match is not None else ""
+      pp_body = cl.existing_pp_match.body if cl.existing_pp_match is not None else ""
+      pp_raw = cl.existing_pp_match.raw if cl.existing_pp_match is not None else ""
       slots.append(
         _FileClusterSlot(
           heading=norm_hdr,
@@ -1354,15 +1353,14 @@ def audit_full_sb_corpus(
       inline_scope_url = "/vAjasaneyam/kANvam/shatapatha-brAhmaNam/" if is_sbk_root else "/vAjasaneyam/mAdhyandinam/shatapatha-brAhmaNam/"
       all_pp_in_sec = [
         m
-        for m in LEAF_DETAILS_RE.finditer(part)
-        if not any(a <= m.start() < b for a, b in sec_js_spans)
-        and _pp_header_matches_sb_side(m.group(1).strip(), inline_scope_url, is_sbk_root=is_sbk_root)
+        for m in details_common.parse_details(part, skip_js_includes=True, leaves_only=True)
+        if _pp_header_matches_sb_side(m.title, inline_scope_url, is_sbk_root=is_sbk_root)
       ]
       matched_pp_spans = {
-        (cl.existing_pp_match.start(), cl.existing_pp_match.end())
+        (cl.existing_pp_match.start, cl.existing_pp_match.end)
         for cl in clusters
         if cl.existing_pp_match is not None
-        and _pp_header_matches_sb_side(cl.existing_pp_match.group(1).strip(), inline_scope_url, is_sbk_root=is_sbk_root)
+        and _pp_header_matches_sb_side(cl.existing_pp_match.title, inline_scope_url, is_sbk_root=is_sbk_root)
       }
       if len(all_pp_in_sec) != len(matched_pp_spans):
         failures.append(
@@ -1399,7 +1397,7 @@ def audit_full_sb_corpus(
 
       ordered_events: list[tuple[int, str, object]] = []
       for ci, cl in enumerate(clusters):
-        cpos = cl.vp_match.start() if cl.vp_match is not None else (cl.mula_match.start() if cl.mula_match is not None else 0)
+        cpos = cl.vp_match.start if cl.vp_match is not None else (cl.mula_match.start if cl.mula_match is not None else 0)
         ordered_events.append((cpos, "inline", (ci, cl)))
       for a, b, u in inc_entries:
         if "/vishvAsa-prastutiH/" in u or "/sarva-prastutiH/" in u:
@@ -1407,7 +1405,7 @@ def audit_full_sb_corpus(
       ordered_events.sort(key=lambda x: x[0])
 
       next_vp_pos = [
-        (cl.vp_match.start() if cl.vp_match is not None else len(part))
+        (cl.vp_match.start if cl.vp_match is not None else len(part))
         for cl in clusters
       ]
 
@@ -1436,19 +1434,19 @@ def audit_full_sb_corpus(
           continue
 
         ci, cl = payload  # type: ignore[misc]
-        vp_body = cl.vp_match.group(2).strip() if cl.vp_match is not None else ""
-        vp_sum = cl.vp_match.group(1).strip() if cl.vp_match is not None else "विश्वास-प्रस्तुतिः"
+        vp_body = cl.vp_match.body if cl.vp_match is not None else ""
+        vp_sum = cl.vp_match.title if cl.vp_match is not None else "विश्वास-प्रस्तुतिः"
         weber_txt = cl.weber_text
         shri_txt = cl.shri_text
         mula_hdr = cl.mula_header
         has_pp = cl.existing_pp_match is not None
-        pp_body = cl.existing_pp_match.group(2).strip() if cl.existing_pp_match is not None else ""
-        pp_raw = cl.existing_pp_match.group(0) if cl.existing_pp_match is not None else ""
+        pp_body = cl.existing_pp_match.body if cl.existing_pp_match is not None else ""
+        pp_raw = cl.existing_pp_match.raw if cl.existing_pp_match is not None else ""
 
         if not has_pp and cl.vp_match is not None:
           end_bound = next_vp_pos[ci + 1] if ci + 1 < len(next_vp_pos) else len(part)
           for a, b, u in inc_entries:
-            if cl.vp_match.end() <= a < end_bound and ("/sarvASh_TIkAH/" in u or "/sarva-prastutiH/" in u):
+            if cl.vp_match.end <= a < end_bound and ("/sarvASh_TIkAH/" in u or "/sarva-prastutiH/" in u):
               leafs = _collect_include_leaf_blocks(u, hugo_base_dir=hugo_base_dir)
               if is_sbk_root:
                 if not shri_txt:

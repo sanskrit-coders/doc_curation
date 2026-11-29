@@ -14,9 +14,9 @@ import regex
 from doc_curation.sanskrit.hyphenator.lexicon import list_ramanujIya_source_files
 from doc_curation.sanskrit.hyphenator.slp1_codec import encode_curated_sentence
 from doc_curation.llm.proofreader.dataset.text_normalizer import (
-  DETAILS_RE,
   MANIPRAVALA_RE,
   clean_prastuti_target,
+  extract_detail_title_body_pairs,
   has_meaningful_prose_clause_breaks,
 )
 
@@ -67,8 +67,8 @@ def _extract_curated_paragraphs(md_path: str, heldout_keys: set[str]) -> list[st
   if "[यान्त्रिकम्]" in text[:600]:
     return []
   blocks = [
-    m.group(2) for m in DETAILS_RE.finditer(text)
-    if m.group(1).strip().startswith(("विश्वास-प्रस्तुतिः", "विश्वास-टिप्पनी")) and "यान्त्रिक" not in m.group(1)
+    body for title, body in extract_detail_title_body_pairs(text)
+    if title.startswith(("विश्वास-प्रस्तुतिः", "विश्वास-टिप्पनी")) and "यान्त्रिक" not in title
   ]
   if not blocks and "<details" not in text:
     blocks = [text]
@@ -114,7 +114,7 @@ def _collect_uncurated_for_teacher(max_passages: int, rng: random.Random) -> lis
     if "विश्वास-प्रस्तुतिः" in txt or MANIPRAVALA_RE.search(txt):
       continue
     # Pull clean मूलम् blocks or bare Devanāgarī paragraphs
-    blocks = [m.group(2) for m in DETAILS_RE.finditer(txt) if m.group(1).strip().startswith("मूलम्")]
+    blocks = [body for title, body in extract_detail_title_body_pairs(txt) if title.startswith("मूलम्")]
     if not blocks:
       blocks = [txt]
     for blk in blocks:

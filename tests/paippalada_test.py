@@ -922,12 +922,16 @@ def test_compact_variant_mechanical_padapatha_copies_authoritative_padas():
     "- नः (अनुदात्तम्, पा॰ ८.१.१८, *TS*-587)\n"
     "</details>\n"
   )
-  out_voc, infos_voc = compact_variant_mechanical_padapathas(avp_voc, host_shAkha="शौनकम्")
+  out_voc, infos_voc = compact_variant_mechanical_padapathas(avp_voc, file_path=fp_av, host_shAkha="शौनकम्")
   assert len(infos_voc) == 1
   assert "\n- मरुतः\n" in out_voc
   assert infos_voc[0][1]["accent_overrides"] == [("मरु᳓तः", "मरुतः")]
   assert validator.validate_accented_markdown(out_voc) == []
   assert auditor.audit_padapatha_markdown(out_voc, include_validator_issues=True)[0] == []
+  # Bare corpus-only inherited ref is flagged by auditor.
+  bare_voc = out_voc.replace("AV-1.7.7", "AV")
+  bare_findings = auditor.audit_padapatha_markdown(bare_voc, include_validator_issues=True)[0]
+  assert any(f.category == "bare_inherited_padapatha_ref" for f in bare_findings)
 
   # 5. EK canonical padapāṭha is NEVER used as an authoritative accent source.
   ek_only = (
@@ -956,5 +960,106 @@ def test_compact_variant_mechanical_padapatha_copies_authoritative_padas():
   assert len(infos_ts) == 1 and infos_ts[0][1]["copied"] == 5 and infos_ts[0][1]["differing"] == 0
   assert "(Non-differing pada-s from the almost identical TS-1.1.5)" in out_ts
   assert "\n- उ᳓त्\n" in out_ts
+
+
+def test_infer_finer_canonical_mantra_refs_and_upgrade(tmp_path):
+  from doc_curation_projects.veda.dedup.commentary_merger import (
+    build_reverse_canonical_ref_index,
+    compact_variant_mechanical_padapathas,
+    infer_canonical_mantra_ref,
+    upgrade_bare_inherited_padapatha_refs,
+  )
+
+  # 1. Deep TS static paths and native TS content paths never fall back to bare "TS".
+  assert (
+    infer_canonical_mantra_ref(
+      "/x/vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/saMhitA/Rk/sarvASh_TIkAH/1/5_punarAdheyAdi/03_punar-AdhAna-mantrAH/02_AhavanIyam/03_yat_tvA.md",
+      "पद-पाठः",
+    )
+    == "TS-1.5.3"
+  )
+  assert (
+    infer_canonical_mantra_ref(
+      "/x/vedAH_yajuH/static/taittirIyam/sArasvata-vibhAgaH/saMhitA/Rk/sarvASh_TIkAH/7/1/11_ashvamedhaH/11_ashvamedhamantreShu/04_abhidhA.md",
+      "पद-पाठः",
+    )
+    == "TS-7.1.11.4"
+  )
+  assert (
+    infer_canonical_mantra_ref(
+      "/x/vedAH_yajuH/content/taittirIyam/sArasvata-vibhAgaH/saMhitA/sarva-prastutiH/4/6/03_agnipraNayanam.md",
+      "पद-पाठः",
+    )
+    == "TS-4.6.3"
+  )
+
+  # 2. Cross-śākhā canonical padapāṭhas inside RV/AV static files resolve via reverse js_include index
+  #    and disambiguate multi-occurrence VS-M/VS-K refs using the trailing kaṇḍikā number.
+  ts_c = tmp_path / "vedAH_yajuH/content/taittirIyam/sArasvata-vibhAgaH/saMhitA/sarva-prastutiH/5/6/01_kumbheShTakA.md"
+  ts_c.parent.mkdir(parents=True)
+  ts_c.write_text(
+    '<div class="js_include collapsed" url="/vedAH/atharva/shaunakam/rUDha-saMhitA/sarvASh_TIkAH/03/013_ApaH/03_apakAmaM.md">\n</div>\n',
+    encoding="utf-8",
+  )
+  vsm_c1 = tmp_path / "vedAH_yajuH/content/vAjasaneyam/mAdhyandinam/saMhitA/sarva-prastutiH/12.md"
+  vsm_c1.parent.mkdir(parents=True)
+  vsm_c1.write_text(
+    "## ५६ इन्द्रं विश्वा\n"
+    '<div class="js_include collapsed" url="/vedAH_Rk/shAkalam/saMhitA/sarvASh_TIkAH/01/011/01_indraM.md"></div>\n',
+    encoding="utf-8",
+  )
+  vsm_c2 = tmp_path / "vedAH_yajuH/content/vAjasaneyam/mAdhyandinam/saMhitA/sarva-prastutiH/15.md"
+  vsm_c2.write_text(
+    "## ६१ इन्द्रं विश्वा\n"
+    '<div class="js_include collapsed" url="/vedAH_Rk/shAkalam/saMhitA/sarvASh_TIkAH/01/011/01_indraM.md"></div>\n',
+    encoding="utf-8",
+  )
+  vsk_c = tmp_path / "vedAH_yajuH/content/vAjasaneyam/kANvam/saMhitA/sarva-prastutiH/04.md"
+  vsk_c.parent.mkdir(parents=True)
+  vsk_c.write_text(
+    "## ३४ अभि त्यम्\n"
+    '<div class="js_include collapsed" url="/vedAH/atharva/shaunakam/rUDha-saMhitA/sarvASh_TIkAH/07/014_savitA/02_urdhvA.md"></div>\n',
+    encoding="utf-8",
+  )
+  build_reverse_canonical_ref_index.cache_clear()
+
+  av_fp = str(tmp_path / "vedAH/static/atharva/shaunakam/rUDha-saMhitA/sarvASh_TIkAH/03/013_ApaH/03_apakAmaM.md")
+  rv_fp = str(tmp_path / "vedAH_Rk/static/shAkalam/saMhitA/sarvASh_TIkAH/01/011/01_indraM.md")
+  av7_fp = str(tmp_path / "vedAH/static/atharva/shaunakam/rUDha-saMhitA/sarvASh_TIkAH/07/014_savitA/02_urdhvA.md")
+
+  assert infer_canonical_mantra_ref(av_fp, "पदपाठः - तैत्तिरीयः") == "TS-5.6.1"
+  assert infer_canonical_mantra_ref(av7_fp, "पदपाठः - काण्वः") == "VS-K-4.34"
+  assert infer_canonical_mantra_ref(rv_fp, "पदपाठः - दयानन्दादि", canon_pp_body="इन्द्र॑म्। पति॑म्। ६१।") == "VS-M-15.61"
+  assert infer_canonical_mantra_ref(rv_fp, "पदपाठः - दयानन्दादि", canon_pp_body="इन्द्र॑म्। पति॑म्। ५६।") == "VS-M-12.56"
+
+  # 3. upgrade_bare_inherited_padapatha_refs rewrites bare TS/VS-M/VS-K outside js_include only.
+  doc = (
+    '+++\ntitle = "01"\n+++\n\n'
+    "<details><summary>पदपाठः - दयानन्दादि</summary>\n\nइन्द्र॑म्। पति॑म्। ५६।\n</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - काठकम्)</summary>\n\n"
+    "(Non-differing pada-s from the almost identical VS-M)\n\n"
+    "- इ᳓न्द्रम्\n- प᳓तिम्\n</details>\n\n"
+    '<div class="js_include" url="/x.md">\n'
+    "(Non-differing pada-s from the almost identical TS)\n"
+    "</div>\n"
+  )
+  upgraded, changes = upgrade_bare_inherited_padapatha_refs(doc, file_path=rv_fp, host_shAkha="शाकलम्")
+  assert changes == [("VS-M", "VS-M-12.56")]
+  assert "(Non-differing pada-s from the almost identical VS-M-12.56)" in upgraded
+  assert "(Non-differing pada-s from the almost identical TS)" in upgraded  # inside js_include untouched
+
+  # 4. Explicit ref_by_corpus overrides bare fallback during compaction.
+  ts_in_av = (
+    "<details><summary>मूलम् - तैत्तिरीयम्</summary>\n\nदे॒वो वः॑ सवि॒ता पु॑नातु ॥\n</details>\n\n"
+    "<details><summary>मूलम् - काठकम्</summary>\n\nदेवो वः सविता पुनातु ॥\n</details>\n\n"
+    "<details><summary>पदपाठः - तैत्तिरीयः</summary>\n\nदे॒वः । वः॒ । स॒वि॒ता । पु॒ना॒तु॒ ।\n</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - काठकम्)</summary>\n\n"
+    "- देवः᳓ (*TS*-66)\n- वः (अनुदात्तम्, पा॰ ८.१.१८)\n- सविता᳓ (*TS*-50)\n- पुनातु (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "</details>\n"
+  )
+  out_c, infos_c = compact_variant_mechanical_padapathas(ts_in_av, ref_by_corpus={"TS": "TS-1.1.5"})
+  assert len(infos_c) == 1 and infos_c[0][1]["ref"] == "TS-1.1.5"
+  assert "(Non-differing pada-s from the almost identical TS-1.1.5)" in out_c
+
 
 

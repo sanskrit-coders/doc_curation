@@ -3,9 +3,7 @@ import os
 import re
 import urllib.request
 
-COMMENTARY_PATTERN = re.compile(r"<details[^>]*><summary>(सायण-टीका|भट्टभास्कर-टीका)</summary>")
-VINIYOGA_BLOCK_PATTERN = re.compile(r"<details[^>]*><summary>(सायणोक्त-विनियोगः|भास्करोक्त-विनियोगः)</summary>")
-VISHVASA_PATTERN = re.compile(r"<summary>विश्वास-प्रस्तुतिः")
+from doc_curation.md.content_processor.details import common as details_common
 
 NON_VINIYOGA_AHA = (
     "विशेषणमाह", "दृष्टान्तमाह", "हेतुमाह", "अर्थमाह",
@@ -402,23 +400,40 @@ def is_brAhmaNam_anuvAka(md_file):
     return False
 
 
-def _is_commentary(line):
-    match = COMMENTARY_PATTERN.match(line)
-    if match:
-        return match.group(1)
-    return None
+_COMMENTARY_TITLES = ("सायण-टीका", "भट्टभास्कर-टीका")
+_VINIYOGA_BLOCK_TITLES = ("सायणोक्त-विनियोगः", "भास्करोक्त-विनियोगः")
 
 
-def _is_viniyoga_block(line):
-    match = VINIYOGA_BLOCK_PATTERN.match(line)
-    if match:
-        return match.group(1)
-    return None
+def _details_by_start_line(text):
+    blocks = details_common.parse_details(
+        text, skip_js_includes=False, recursive=True, require_summary=True
+    )
+    by_line = {}
+    for blk in blocks:
+        start_line = text[:blk.start].count("\n")
+        end_line = text[:max(blk.start, blk.end - 1)].count("\n")
+        by_line.setdefault(start_line, (blk, end_line))
+    return by_line
 
 
-def _is_vishvasa(line):
+def _is_commentary(line_idx, details_by_line):
+    info = details_by_line.get(line_idx)
+    if info and info[0].title in _COMMENTARY_TITLES:
+        return info[0].title, info[1]
+    return None, None
+
+
+def _is_viniyoga_block(line_idx, details_by_line):
+    info = details_by_line.get(line_idx)
+    if info and info[0].title in _VINIYOGA_BLOCK_TITLES:
+        return info[0].title, info[1]
+    return None, None
+
+
+def _is_vishvasa(line, line_idx, details_by_line):
+    info = details_by_line.get(line_idx)
     return (
-        (line.startswith("<details") and VISHVASA_PATTERN.search(line))
+        (info is not None and info[0].title.startswith("विश्वास-प्रस्तुतिः"))
         or (line.startswith('<div class="js_include"') and ("vishvAsa-prastutiH" in line or "sarva-prastutiH" in line))
     )
 
@@ -428,14 +443,14 @@ def _norm_viniyoga(text):
 
 
 def _remove_empty_commentaries(lines):
+    text = "\n".join(lines)
+    details_by_line = _details_by_start_line(text)
     result = []
     index = 0
     while index < len(lines):
-        if _is_commentary(lines[index]):
-            end = index + 1
-            while end < len(lines) and lines[end].strip() != "</details>":
-                end += 1
-            if end < len(lines) and not any(line.strip() for line in lines[index + 1:end]):
+        label, end = _is_commentary(index, details_by_line)
+        if label is not None and end is not None:
+            if not any(line.strip() for line in lines[index + 1:end]):
                 index = end + 1
                 while index < len(lines) and not lines[index].strip():
                     index += 1
@@ -462,16 +477,16 @@ def _strip_viniyoga_from_include_target(div_line, commentary_label):
     if not target_path or not os.path.exists(target_path):
         return
     with open(target_path, encoding="utf-8") as handle:
-        t_lines = handle.read().split("\n")
+        t_text = handle.read()
+    t_lines = t_text.split("\n")
+    t_details = _details_by_start_line(t_text)
     t_out = []
     idx = 0
     changed = False
     while idx < len(t_lines):
-        if _is_commentary(t_lines[idx]) == commentary_label:
-            end = idx + 1
-            while end < len(t_lines) and t_lines[end].strip() != "</details>":
-                end += 1
-            if end < len(t_lines) and "_____" not in "\n".join(t_lines[idx + 1:end]):
+        label, end = _is_commentary(idx, t_details)
+        if label == commentary_label and end is not None:
+            if "_____" not in "\n".join(t_lines[idx + 1:end]):
                 vin, rem = _extract_viniyoga(t_lines[idx + 1:end], commentary_label)
                 if vin:
                     changed = True
@@ -496,6 +511,7 @@ def separate_viniyogas(md_file):
         return
     metadata, content = md_file.read()
     lines = content.split("\n")
+    details_by_line = _details_by_start_line(content)
     output = []
     index = 0
     div_stack = []
@@ -509,7 +525,7 @@ def separate_viniyogas(md_file):
         if line.startswith('<div class="js_include"'):
             in_normal_scope = not div_stack or "01_kumbheShTakA__" in div_stack[-1]
             if in_normal_scope and "01_kumbheShTakA__" not in line:
-                if _is_vishvasa(line):
+                if _is_vishvasa(line, index, details_by_line):
                     if seen_body_since_vishvasa:
                         current_unit_viniyogas = {}
                         current_vishvasa_index = len(output)
@@ -532,7 +548,8 @@ def separate_viniyogas(md_file):
             if "01_kumbheShTakA__" in top_div:
                 pass
             elif "/sarvASh_TIkAH/" in top_div and (("brAhmaNam" in md_file.file_path) == ("brAhmaNam" in top_div)):
-                if not _is_commentary(line):
+                c_label, _ = _is_commentary(index, details_by_line)
+                if not c_label:
                     output.append(line)
                     index += 1
                     continue
@@ -541,29 +558,28 @@ def separate_viniyogas(md_file):
                 index += 1
                 continue
 
-        if line.strip() == "<details><summary>मूलम् (संयुक्तम्)</summary>":
+        blk_info = details_by_line.get(index)
+        blk_title = blk_info[0].title if blk_info else None
+        if blk_title == "मूलम् (संयुक्तम्)":
             if seen_body_since_vishvasa:
                 current_unit_viniyogas = {}
                 current_vishvasa_index = None
                 seen_body_since_vishvasa = False
 
-        v_block_title = _is_viniyoga_block(line)
-        if v_block_title:
+        v_block_title, v_end_idx = _is_viniyoga_block(index, details_by_line)
+        if v_block_title and v_end_idx is not None:
             if seen_body_since_vishvasa:
                 current_unit_viniyogas = {}
                 current_vishvasa_index = None
                 seen_body_since_vishvasa = False
-            end = index + 1
-            while end < len(lines) and lines[end].strip() != "</details>":
-                end += 1
             v_start = len(output)
-            output.extend(lines[index:end + 1])
+            output.extend(lines[index:v_end_idx + 1])
             v_end = len(output) - 1
             current_unit_viniyogas[v_block_title] = (v_start, v_end)
-            index = end + 1
+            index = v_end_idx + 1
             continue
 
-        if _is_vishvasa(line):
+        if _is_vishvasa(line, index, details_by_line):
             if seen_body_since_vishvasa:
                 current_unit_viniyogas = {}
                 current_vishvasa_index = len(output)
@@ -574,16 +590,13 @@ def separate_viniyogas(md_file):
             index += 1
             continue
 
-        if line.startswith("<details><summary>मूलम्</summary>") or line.startswith("<details><summary>पद-पाठः</summary>"):
+        if blk_title in ("मूलम्", "पद-पाठः"):
             seen_body_since_vishvasa = True
 
-        commentary_label = _is_commentary(line)
-        if commentary_label:
+        commentary_label, end = _is_commentary(index, details_by_line)
+        if commentary_label and end is not None:
             seen_body_since_vishvasa = True
-            end = index + 1
-            while end < len(lines) and lines[end].strip() != "</details>":
-                end += 1
-            if end < len(lines) and not (
+            if not (
                 div_stack and "/sarvASh_TIkAH/" in div_stack[-1] and "_____" in "\n".join(lines[index + 1:end])
             ):
                 viniyoga, remaining = _extract_viniyoga(lines[index + 1:end], commentary_label)

@@ -26,7 +26,8 @@ logging.basicConfig(
 
 from tqdm import tqdm
 
-from doc_curation.md.content_processor import commentary_merger as cm
+from doc_curation.md.content_processor.commentary import multi_merger as cm
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.file import MdFile
 from doc_curation.md.library import get_md_files_from_path
 
@@ -272,6 +273,17 @@ def _relocate_misplaced_marathi(content):
     new_content = regex.sub(r"\n{3,}", "\n\n", new_content)
     n_moved += 1
   return (new_content, n_moved)
+
+
+def _replace_detail_body(old_block: str, new_body: str) -> str:
+  """Replace the body inside a single parsed ``<details>`` block without ad-hoc regexes."""
+  blks = details_common.parse_details(
+    old_block, skip_js_includes=False, recursive=False, require_summary=True
+  )
+  if len(blks) != 1:
+    return old_block
+  b = blks[0]
+  return f"{b.raw[: b.body_start - b.start]}\n\n{new_body.strip()}\n</details>"
 
 
 def repair_manas_file(path, dry_run=False):
@@ -576,9 +588,7 @@ def fix_leaked_prose_file(path, dry_run=False):
         continue
       old_block = new_content[h["start"]:h["end"]]
       new_body = "\n".join(kept)
-      new_block = regex.sub(r"(<summary>[^<]*</summary>\s*)\n[\s\S]*?(</details>)",
-                            lambda m: m.group(1) + "\n" + new_body.strip() + "\n" + m.group(2),
-                            old_block, count=1, flags=regex.S)
+      new_block = _replace_detail_body(old_block, new_body)
       if f"<summary>{h['title']}</summary>" not in old_block:
         stats["review"].append(f"{path}: offset drift, skipped holder edit")
         continue
@@ -593,9 +603,7 @@ def fix_leaked_prose_file(path, dry_run=False):
       if manas_norm(s) not in manas_norm(target["body"] or ""):
         tb = (target["body"] or "").rstrip() + "\n" + s.strip() + "\n"
         old_block = new_content[target["start"]:target["end"]]
-        new_block = regex.sub(r"(<summary>[^<]*</summary>\s*)\n[\s\S]*?(</details>)",
-                              lambda m: m.group(1) + "\n" + tb.strip() + "\n" + m.group(2),
-                              old_block, count=1, flags=regex.S)
+        new_block = _replace_detail_body(old_block, tb)
         new_content = new_content[:target["start"]] + new_block + new_content[target["end"]:]
         stats["lines_moved"] += 1
       else:
@@ -718,9 +726,7 @@ def dedup_bhavarth_lines_file(path, dry_run=False):
         continue
       old_block = new_content[d["start"]:d["end"]]
       new_body = "\n".join(kept)
-      new_block = regex.sub(r"(<summary>[^<]*</summary>\s*)\n[\s\S]*?(</details>)",
-                            lambda m: m.group(1) + "\n" + new_body.strip() + "\n" + m.group(2),
-                            old_block, count=1, flags=regex.S)
+      new_block = _replace_detail_body(old_block, new_body)
       if f"<summary>{d['title']}</summary>" not in old_block:
         stats["review"].append(f"{path}: offset drift, skipped holder edit")
         continue

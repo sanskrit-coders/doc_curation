@@ -24,6 +24,7 @@ from typing import Sequence
 
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
+from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.reconciler import (
   US_SVARITA,
   US_UDATTA,
@@ -42,7 +43,6 @@ DEFAULT_KS_ASHVAMEDHA_DIR = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/
 
 _FOOTNOTE_DEF_RE = re.compile(r"(?m)^\[\^([^\]]+)\]:\s*(.*)$")
 _FOOTNOTE_REF_RE = re.compile(r"\[\^([^\]]+)\]")
-_UNNUM_DETAILS_RE = re.compile(r"<details><summary>(टिप्पणी[^<]*)</summary>(.*?)</details>", re.S)
 _CF_TAIL_RE = re.compile(r"(?:\s+(?:cfr?\.|cf\b)[^\n]+)\s*$")
 _DEVA_TOKEN_RE = re.compile(r"[\u0900-\u0963\u0971-\u097f\u1cd0-\u1cff\u0951\u0952ऽ]+")
 _ALL_ACC_RE = re.compile(r"[\u0951-\u0957\u1cd0-\u1cff]")
@@ -579,13 +579,18 @@ def parse_ks_anuvaka(
 
   # 1. Extract `<details><summary>टिप्पणी...</summary>...</details>` blocks
   unnumbered_notes: list[str] = []
-  def _grab_tippani(m: re.Match) -> str:
-    hdr = m.group(1).strip()
-    inner = m.group(2).strip()
-    if inner:
-      unnumbered_notes.append(f"**{hdr}**\n\n{inner}")
+  def _grab_tippani(blk: details_common.DetailBlock) -> str:
+    if blk.body:
+      unnumbered_notes.append(f"**{blk.title}**\n\n{blk.body}")
     return ""
-  body = _UNNUM_DETAILS_RE.sub(_grab_tippani, body)
+  body = details_common.replace_detail_blocks(
+    body,
+    _grab_tippani,
+    title_pattern=r"टिप्पणी.*",
+    skip_js_includes=False,
+    recursive=False,
+    require_summary=True,
+  )
 
   # 2. Extract markdown footnote definitions `[^id]: ...`
   footnote_defs: dict[str, str] = {}
@@ -794,19 +799,26 @@ def repair_ks_schroeder_file_in_place(
   # operates on continuous Devanagari spans without ever moving a footnote ref or bold delimiter!
   protected_lines: list[str] = []
   all_repairs: list[tuple[str, str]] = []
-  in_details = False
+  detail_spans = [
+    (blk.start, blk.end)
+    for blk in details_common.parse_details(
+      body, skip_js_includes=False, recursive=False, require_summary=False
+    )
+  ]
+  span_i = 0
+  offset = 0
 
   # Process line-by-line for body paragraphs (Schroeder paragraphs are single or multi-line blocks outside footnotes/details)
   out_lines: list[str] = []
   for raw_ln in body.splitlines(keepends=True):
-    stripped = raw_ln.strip()
-    if stripped.startswith("<details"):
-      in_details = True
-    if in_details:
+    line_start = offset
+    offset += len(raw_ln)
+    while span_i < len(detail_spans) and detail_spans[span_i][1] <= line_start:
+      span_i += 1
+    if span_i < len(detail_spans) and detail_spans[span_i][0] < offset:
       out_lines.append(raw_ln)
-      if "</details>" in stripped:
-        in_details = False
       continue
+    stripped = raw_ln.strip()
     if (
       not stripped
       or stripped.startswith("[^")

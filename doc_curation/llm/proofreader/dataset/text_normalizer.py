@@ -7,15 +7,20 @@ import tomllib
 import regex
 
 from doc_curation.llm.proofreader.guards import canonical_sandhi_skeleton
+from doc_curation.md.content_processor.details import common as details_common
 
-DETAILS_RE = regex.compile(
-  r"<details(?:\s+open)?\s*>\s*<summary>([^<]+)</summary>(.*?)</details>",
-  flags=regex.DOTALL,
-)
 ANNO_PLUS_RE = regex.compile(r"\+\+\+\(.*?\)\+\+\+", flags=regex.DOTALL)
 SUG_SPAN_RE = regex.compile(r"\[\[([^|\]]+)\|([^\]]+)\]\]")
 MANIPRAVALA_RE = regex.compile(r"[\u090e\u0912\u0929\u0931\u0934]")
 ANY_ACCENT_RE = regex.compile(r"[\u0951-\u0954\u1cd0-\u1cff]")
+
+
+def extract_detail_title_body_pairs(text: str) -> list[tuple[str, str]]:
+  """Return ``(title, body_raw)`` pairs from balanced leaf ``<details>`` blocks."""
+  return [
+    (b.title, b.body_raw)
+    for b in details_common.parse_details(text or "", leaves_only=True)
+  ]
 
 _INDEP_TO_MATRA = {
   "अ": "", "आ": "ा", "इ": "ि", "ई": "ी", "उ": "ु", "ऊ": "ू",
