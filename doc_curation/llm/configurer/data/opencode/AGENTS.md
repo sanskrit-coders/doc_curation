@@ -51,6 +51,18 @@ For files with Sanskrit names you output, use something like `curation_utils.fil
 
 For meters, there is `chandas`. For archive.org work and "source to site-page" catalog updates, use the `archival-cataloging` skill.
 
+### Environment & Dependency Hygiene (Local Venv vs. Clean CI)
+
+The local `~/gitland/python_venv` contains editable checkouts of sister repos (`curation_utils`, `chandas`), optional extras, and local corpora. **Tests passing locally in `python_venv` does not guarantee CI passes on GitHub Actions!** Follow these rules:
+
+1. **Sister-repo dependencies (`curation_utils`, `chandas`)**: If your changes rely on new or modified code in a sister repo, you must:
+   - Bump `version` in the sister repo's `setup.py`.
+   - Ensure the sister repo's CI passes and publishes the new release to PyPI.
+   - Bump `requirements.txt` in the consuming repo (e.g. `curation_utils>=0.2.12`).
+   - Never push a consuming repo while pointing to an older PyPI release for newly added APIs.
+2. **Optional extras must be imported lazily**: Never import packages listed in `extras.txt` (like `pypdf`, `scipy`, `googleapiclient`, `selenium`) at module top level. Use function-local imports so module imports and test collection succeed on a bare `pip install .`.
+3. **Guard local-only data in tests**: Tests requiring local checkouts (`~/gitland/...`), local corpora, or `vidyut.kosha` FST data must be guarded with `@pytest.mark.skipif(...)` or `pytest.importorskip(...)`.
+
 ## Final report
 - Guess what the user may want to do next and next steps.
 - **Suggest retaining useful tooling:** When work produces a reusable utility, validator, parser, or workflow (even if prototyped as a scratch script), suggest promoting it into the appropriate shared repository (such as `doc_curation`) with tests rather than leaving it ephemeral.

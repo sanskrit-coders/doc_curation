@@ -42,6 +42,7 @@ IMPORTS_MUST_WORK = [
   "doc_curation.scraping.misc_sites.sambhashana_sandesha",
   "doc_curation.md.content_processor.commentary.sutra_aligner",
   "doc_curation.llm.gemini",
+  "doc_curation.mail_stream.reconciler",
 ]
 
 _CHILD_SCRIPT = """

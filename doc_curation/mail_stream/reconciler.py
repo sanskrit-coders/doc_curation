@@ -15,7 +15,10 @@ from pathlib import Path
 import re
 from typing import Mapping, Sequence
 
-from curation_utils.google import gmail
+try:
+    from curation_utils.google import gmail
+except ImportError:
+    gmail = None
 
 _FRONTMATTER_RE = re.compile(r"^\+\+\+\s*\n.*?\n\+\+\+\s*\n", re.DOTALL)
 _SOURCE_LINE_RE = re.compile(r"^\[\[.*?\[Source\]\(https?://.*?\)\]\]\s*$", re.MULTILINE)
@@ -166,6 +169,10 @@ def build_reply_manifest(
     Validates every `ANSWER` item with `curation_utils.google.gmail.build_message_payload`
     without sending any live emails. Compatible with `curation_utils.google.gmail.send_manifest`.
     """
+    if gmail is None:
+        raise ImportError(
+            "curation_utils>=0.2.12 with google.gmail is required to build reply manifests"
+        )
     out_dir = Path(drafts_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     dup_notes = optional_duplicate_notes or {}
