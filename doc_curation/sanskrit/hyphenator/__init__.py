@@ -90,6 +90,13 @@ from .iast import (  # noqa: E402
   reconcile_iast_hyphenation,
   restore_iast_protected_spans,
 )
+from .mixed import (  # noqa: E402
+  DEFAULT_NON_SANSKRIT_WORDS,
+  DEFAULT_UNSPLIT_WORDS,
+  hyphenate_mixed_markdown,
+  hyphenate_sanskrit_span,
+  is_sanskrit_span,
+)
 from .neural_slp1 import (  # noqa: E402
   DEFAULT_LOCAL_HYPHENATOR_DIR,
   is_neural_hyphenator_available,
@@ -102,6 +109,8 @@ __all__ = [
   "DATA_DIR",
   "DEFAULT_HYBRID_ENGLISH_SUFFIXES",
   "DEFAULT_LOCAL_HYPHENATOR_DIR",
+  "DEFAULT_NON_SANSKRIT_WORDS",
+  "DEFAULT_UNSPLIT_WORDS",
   "RA_SOURCES_TOML",
   "apply_iast_hyphenation_map",
   "build_validated_iast_map",
@@ -109,11 +118,14 @@ __all__ = [
   "has_iast_merger_violation",
   "hyphen",
   "hyphenate",
+  "hyphenate_mixed_markdown",
+  "hyphenate_sanskrit_span",
   "hyphenate_text",
   "hyphenate_word",
   "hyphene",
   "iast_to_devanagari",
   "is_neural_hyphenator_available",
+  "is_sanskrit_span",
   "is_valid_iast_hyphen_edit",
   "list_ramanujIya_source_files",
   "mask_iast_protected_spans",

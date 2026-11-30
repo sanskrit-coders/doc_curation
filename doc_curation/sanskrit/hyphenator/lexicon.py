@@ -100,6 +100,7 @@ _INFLECTED_TAIL_FINALS: tuple[tuple[str, tuple[str, ...]], ...] = (
   ("yAH", ("i", "I", "")),
   ("yE", ("i", "I", "")),
   ("yAm", ("i", "I", "")),
+  ("yAM", ("i", "I", "")),
   ("yA", ("i", "I", "")),
   ("e", ("a", "A", "t", "n", "s", "")),
   ("O", ("a", "i", "u", "t", "n", "s", "")),

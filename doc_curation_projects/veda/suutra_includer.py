@@ -11,7 +11,8 @@ from curation_utils import file_helper
 from doc_curation.md.content_processor import section_helper
 from doc_curation.md.content_processor.commentary import helper as commentary_helper
 from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker
+from doc_curation.md.content_processor.include import seeker, transformer
+from doc_curation.sanskrit.accent import us_converter
 from doc_curation.sanskrit.accent.samhita_splitter import strip_vedic_accents
 from indic_transliteration import sanscript
 
@@ -26,7 +27,13 @@ _FORBIDDEN_SEGMENT_RE = re.compile(r"(?:^|/)(?:mUlam|private|bhaTTa-bhAskara-bhA
 _KATHAKA_SEGMENT_RE = re.compile(r"(?:^|/)kAThakam(?:/|$)")
 _TAITT_KATHAKA_SEGMENT_RE = re.compile(r"(?:^|/)taittirIyam/sArasvata-vibhAgaH/kAThakam(?:/|$)")
 _APASTAMBA_MANTRADI_RE = re.compile(r"(?:^|/)taittirIyam/sUtram/ApastambaH/gRhyam/paddhatiH/mantrAdi(?:/|$)")
-_NUMBERED_VP_TITLE_RE = re.compile(r"^विश्वास-प्रस्तुतिः\s*-\s*([०-९0-9]+(?:\.[०-९0-9]+)?)(?:\s|$)")
+_NUMBERED_VP_TITLE_RE = re.compile(
+  r"^(विश्वास-प्रस्तुतिः(?:\s*-\s*(?:यजुः|ऋक्|ब्राह्मणम्))?\s*-\s*)([०-९0-9]+(?:\.[०-९0-9]+)?)(?:\s|$)"
+)
+_VOLATILE_VP_SUFFIX_RE = re.compile(
+  r"(?:\s*\((?:यन्त्र-स्वरः|[०-९0-9]+/[०-९0-9]+\s+व्यत्यस्त-स्वराः)\))+\s*$"
+)
+_JS_REGEX_META_RE = re.compile(r"([.^$*+?{}\[\]\\|()])")
 
 
 def is_forbidden_canonical_target(file_path: str | pathlib.Path) -> bool:
@@ -63,41 +70,85 @@ def is_taittiriya_or_shakala_target(file_path: str | pathlib.Path) -> bool:
   )
 
 
+def _escape_js_regex_literal(text: str) -> str:
+  """Escape only true regex metacharacters so patterns work in JS ``new RegExp(..., 'us')`` too."""
+  return _JS_REGEX_META_RE.sub(r"\\\1", text)
+
+
+def _strip_volatile_vp_suffix(title: str) -> str:
+  """Remove mutable svara-audit/machine-accent suffixes such as ``(13/23 व्यत्यस्त-स्वराः)``."""
+  return _VOLATILE_VP_SUFFIX_RE.sub("", title or "").strip()
+
+
 def make_details_pattern(
   titles: Sequence[str],
   all_summary_titles: Sequence[str],
 ) -> str:
-  """Build an unambiguous ``detailsPattern`` regex matching ``titles`` among ``all_summary_titles``.
+  """Build an unambiguous JS/Python-compatible ``detailsPattern`` matching ``titles``.
 
-  Intended for ``regex.search`` / JS ``RegExp.test`` parity in ``filter_details_by_pattern``.
+  Prefers the minimal stable identifier (verse/ordinal prefix or volatile-tag-stripped
+  base + ``.*``) so future svara fixes altering ``(N/P व्यत्यस्त-स्वराः)`` or
+  ``(यन्त्र-स्वरः)`` do not break includes, and avoids Python ``re.escape`` identity
+  escapes (``\\-``, ``\\ ``) or non-ASCII ``\\b`` that fail in browser JS ``/us`` mode.
   """
   unique_titles = list(dict.fromkeys(titles))
   if not unique_titles:
     raise ValueError("titles must be non-empty")
 
-  if len(unique_titles) == 1:
-    title = unique_titles[0]
-    pat = re.escape(title)
-    hits = [t for t in all_summary_titles if re.search(pat, t)]
-    if len(hits) != 1 or hits[0] != title:
-      return f"^{pat}$"
-    return pat
+  target_set = set(unique_titles)
 
-  nums: list[str] = []
+  def _matches_exactly(pat: str) -> bool:
+    compiled = re.compile(pat, flags=re.DOTALL)
+    hits = [t for t in all_summary_titles if compiled.search(t)]
+    return len(hits) == len(unique_titles) and set(hits) == target_set
+
+  prefixes_nums: list[tuple[str, str]] = []
   for title in unique_titles:
     m = _NUMBERED_VP_TITLE_RE.match(title)
     if not m:
-      nums = []
+      prefixes_nums = []
       break
-    nums.append(m.group(1))
-  if nums and len(set(nums)) == len(nums):
-    alt = "|".join(re.escape(n) for n in nums)
-    pat = rf"^विश्वास-प्रस्तुतिः - (?:{alt})(?:\s|$).*"
-    hits = [t for t in all_summary_titles if re.search(pat, t)]
-    if len(hits) == len(unique_titles) and set(hits) == set(unique_titles):
-      return pat
+    prefixes_nums.append((m.group(1), m.group(2)))
+  if prefixes_nums:
+    prefixes = {p for p, _ in prefixes_nums}
+    nums = [n for _, n in prefixes_nums]
+    if len(prefixes) == 1 and len(set(nums)) == len(nums):
+      prefix = _escape_js_regex_literal(next(iter(prefixes)))
+      if len(nums) == 1:
+        alt = _escape_js_regex_literal(nums[0])
+      else:
+        alt = "(?:" + "|".join(_escape_js_regex_literal(n) for n in nums) + ")"
+      pat = rf"^{prefix}{alt}(?:\s|$).*"
+      if _matches_exactly(pat):
+        return pat
 
-  return "^(?:" + "|".join(re.escape(t) for t in unique_titles) + ")$"
+  if len(unique_titles) == 1:
+    title = unique_titles[0]
+    base = _strip_volatile_vp_suffix(title)
+    if base:
+      esc_base = _escape_js_regex_literal(base)
+      for cand in (rf"^{esc_base}(?:\s|$).*", rf"^{esc_base}.*"):
+        if _matches_exactly(cand):
+          return cand
+    escaped = _escape_js_regex_literal(title)
+    if _matches_exactly(escaped):
+      return escaped
+    return f"^{escaped}$"
+
+  inner_parts: list[str] = []
+  for title in unique_titles:
+    single = make_details_pattern([title], all_summary_titles)
+    if single.startswith("^") and single.endswith("$"):
+      inner_parts.append(single[1:-1])
+    elif single.startswith("^"):
+      inner_parts.append(single[1:])
+    else:
+      inner_parts.append(rf".*{single}.*")
+  combined = "^(?:" + "|".join(inner_parts) + ")$"
+  if _matches_exactly(combined):
+    return combined
+
+  return "^(?:" + "|".join(_escape_js_regex_literal(t) for t in unique_titles) + ")$"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -410,3 +461,162 @@ def extract_rk_vps_to_static(
     },
     "orig_idx_to_new_top_idx": {oi: ni for ni, oi in enumerate(kept_orig_top)},
   }
+
+
+_JS_BAD_ESCAPE_RE = re.compile(r"\\[- ,:;!@/#~]")
+_NON_ASCII_WORD_BOUNDARY_RE = re.compile(r"[^\x00-\x7f]\\b|\\b[^\x00-\x7f]")
+_ESCAPED_VOLATILE_RE = re.compile(r"(?:\\ )?\\\([^)]*(?:व्यत्यस्त|यन्त्र)[^)]*\\\)")
+
+
+def is_fragile_details_pattern(pattern: str | None) -> bool:
+  """Return True if ``pattern`` has JS-invalid escapes, non-ASCII ``\\b``, or volatile svara tags."""
+  if not pattern:
+    return False
+  return bool(
+    _JS_BAD_ESCAPE_RE.search(pattern)
+    or _NON_ASCII_WORD_BOUNDARY_RE.search(pattern)
+    or "व्यत्यस्त" in pattern
+    or "यन्त्र" in pattern
+  )
+
+
+def _extract_target_summary_titles(
+  target_path: pathlib.Path,
+  cache: dict[str, tuple[list[str], list[str]]] | None = None,
+) -> tuple[list[str], list[str]]:
+  key = str(target_path)
+  if cache is not None and key in cache:
+    return cache[key]
+  raw = target_path.read_text(encoding="utf-8")
+  _, body = us_converter.split_frontmatter_verbatim(raw)
+  top_titles = [b.title for b in details_common.parse_details(body, recursive=False, require_summary=False)]
+  rec_titles = [b.title for b in details_common.parse_details(body, recursive=True, require_summary=False)]
+  pair = (top_titles, rec_titles)
+  if cache is not None:
+    cache[key] = pair
+  return pair
+
+
+def _match_titles_for_fragile_pattern(pattern: str, titles: Sequence[str]) -> list[str]:
+  """Match ``pattern`` against ``titles``, retrying without volatile suffix if broken by svara edits."""
+  try:
+    comp = re.compile(pattern, flags=re.DOTALL)
+    hits = [t for t in titles if comp.search(t)]
+    if hits:
+      return hits
+  except re.error:
+    pass
+
+  stripped = _ESCAPED_VOLATILE_RE.sub("", pattern)
+  stripped = _strip_volatile_vp_suffix(stripped)
+  stripped = _JS_BAD_ESCAPE_RE.sub(lambda m: m.group(0)[1:], stripped).strip()
+  if not stripped:
+    return []
+  try:
+    comp2 = re.compile(stripped, flags=re.DOTALL)
+    hits = [t for t in titles if comp2.search(t)]
+    if hits:
+      return hits
+  except re.error:
+    pass
+  esc = _escape_js_regex_literal(stripped)
+  return [t for t in titles if re.search(esc, t)]
+
+
+def upgrade_fragile_details_patterns_in_text(
+  text: str,
+  file_path: str | pathlib.Path,
+  *,
+  hugo_base_dir: str = "/home/vvasuki/gitland/vishvAsa",
+  prefill: bool = True,
+  target_cache: dict[str, tuple[list[str], list[str]]] | None = None,
+) -> tuple[str, list[dict]]:
+  """Upgrade fragile ``detailsPattern`` attributes on top-level ``js_include`` blocks in ``text``."""
+  blocks = seeker.parse_js_includes(text, recursive=False)
+  edits: list[tuple[seeker.JsIncludeBlock, str, str, list[str]]] = []
+  for blk in blocks:
+    attrs = blk.attrs_dict()
+    old_dp = attrs.get("detailspattern")
+    if not is_fragile_details_pattern(old_dp) or not blk.url:
+      continue
+    tgt_str = seeker.resolve_include_file_path(blk.url, hugo_base_dir, str(file_path))
+    if not tgt_str or not pathlib.Path(tgt_str).is_file():
+      continue
+    top_titles, rec_titles = _extract_target_summary_titles(pathlib.Path(tgt_str), cache=target_cache)
+    pool = top_titles or rec_titles
+    matched = _match_titles_for_fragile_pattern(old_dp, pool)
+    if not matched and pool is not rec_titles:
+      matched = _match_titles_for_fragile_pattern(old_dp, rec_titles)
+      if matched:
+        pool = rec_titles
+    if not matched:
+      continue
+    new_dp = make_details_pattern(matched, pool)
+    if new_dp != old_dp:
+      edits.append((blk, old_dp, new_dp, matched))
+
+  if not edits:
+    return text, []
+
+  updated = text
+  updated_urls: set[str] = set()
+  changes: list[dict] = []
+  for blk, old_dp, new_dp, matched in sorted(edits, key=lambda x: x[0].start, reverse=True):
+    parsed_attrs = seeker.parse_open_tag_attrs(blk.open_tag)
+    new_attrs = seeker.set_tag_attr(parsed_attrs, "detailsPattern", new_dp)
+    new_open = seeker.format_open_tag(new_attrs)
+    updated = updated[: blk.start] + new_open + updated[blk.open_end :]
+    if blk.url:
+      updated_urls.add(blk.url)
+    changes.append({"url": blk.url, "old": old_dp, "new": new_dp, "matched": matched})
+
+  if prefill and updated_urls:
+    updated, _ = transformer.surgical_prefill_content(
+      updated,
+      str(file_path),
+      url_filter=lambda u: u in updated_urls,
+      hugo_base_dir=hugo_base_dir,
+      only_if_prefilled=True,
+    )
+
+  issue = seeker.check_tag_balance(updated, file_path=str(file_path))
+  if issue is not None:
+    raise ValueError(f"Tag balance error upgrading detailsPattern in {file_path}: {issue}")
+  return updated, changes
+
+
+def upgrade_fragile_details_patterns(
+  roots: Sequence[str | pathlib.Path] | str | pathlib.Path,
+  *,
+  hugo_base_dir: str = "/home/vvasuki/gitland/vishvAsa",
+  prefill: bool = True,
+  dry_run: bool = False,
+) -> dict:
+  """Rewrite fragile ``detailsPattern`` regexes across Markdown trees to invariant JS-safe forms."""
+  root_list = [roots] if isinstance(roots, (str, pathlib.Path)) else list(roots)
+  target_cache: dict[str, tuple[list[str], list[str]]] = {}
+  files_modified: list[str] = []
+  all_changes: list[dict] = []
+  for root in root_list:
+    root_p = pathlib.Path(root)
+    md_paths = [root_p] if root_p.is_file() else sorted(root_p.rglob("*.md"))
+    for md in md_paths:
+      if not md.is_file():
+        continue
+      orig = md.read_text(encoding="utf-8")
+      if "detailsPattern=" not in orig:
+        continue
+      updated, changes = upgrade_fragile_details_patterns_in_text(
+        orig,
+        md,
+        hugo_base_dir=hugo_base_dir,
+        prefill=prefill,
+        target_cache=target_cache,
+      )
+      if changes and updated != orig:
+        files_modified.append(str(md))
+        for c in changes:
+          all_changes.append({"file": str(md), **c})
+        if not dry_run:
+          md.write_text(updated, encoding="utf-8")
+  return {"files_modified": files_modified, "changes": all_changes}

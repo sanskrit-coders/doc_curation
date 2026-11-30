@@ -5,9 +5,11 @@ from doc_curation_projects.veda.suutra_includer import (
   audit_slp1_mantra_coverage,
   extract_rk_vps_to_static,
   is_forbidden_canonical_target,
+  is_fragile_details_pattern,
   is_taittiriya_or_shakala_target,
   make_details_pattern,
   to_slp1_words,
+  upgrade_fragile_details_patterns,
 )
 
 
@@ -125,31 +127,54 @@ def test_make_details_pattern_and_transformer_parity():
     "अन्या - विश्वास-प्रस्तुतिः - ०३ इन्द्रम्",
     "विश्वास-प्रस्तुतिः - ०३ इन्द्रम्",
     "विश्वास-प्रस्तुतिः - १० सूर्यम्",
+    "विश्वास-प्रस्तुतिः - ७० तद् अप्य् (13/23 व्यत्यस्त-स्वराः)",
+    "विश्वास-प्रस्तुतिः - ऋक् (यन्त्र-स्वरः)",
   ]
 
-  # Single title that is a prefix of another title gets ^...$ anchoring
+  # Single title that is a prefix of another distinct entry in all_titles gets exact ^...$ anchoring
   pat1 = make_details_pattern(["विश्वास-प्रस्तुतिः - ०१ अग्निम्"], all_titles)
-  assert pat1.startswith("^") and pat1.endswith("$")
+  assert pat1 == "^विश्वास-प्रस्तुतिः - ०१ अग्निम्$"
+  assert r"\-" not in pat1 and r"\ " not in pat1
 
-  # Unique single title (not a substring of any other) keeps clean escaped form
+  # Unique numbered single title drops incipit and volatile (N/P व्यत्यस्त-स्वराः) tag
   pat2 = make_details_pattern(["विश्वास-प्रस्तुतिः - ०२ वायुम्"], all_titles)
-  assert not pat2.startswith("^")
+  assert pat2 == r"^विश्वास-प्रस्तुतिः - ०२(?:\s|$).*"
+
+  pat70 = make_details_pattern(["विश्वास-प्रस्तुतिः - ७० तद् अप्य् (13/23 व्यत्यस्त-स्वराः)"], all_titles)
+  assert pat70 == r"^विश्वास-प्रस्तुतिः - ७०(?:\s|$).*"
+  # Survives future svara-count updates or complete tag removal
+  assert transformer.filter_details_by_pattern(
+    "<details open><summary>विश्वास-प्रस्तुतिः - ७० तद् अप्य् (2/23 व्यत्यस्त-स्वराः)</summary>\n\nBody\n</details>",
+    details_pattern=pat70,
+  )
+  assert transformer.filter_details_by_pattern(
+    "<details open><summary>विश्वास-प्रस्तुतिः - ७० तद् अप्य्</summary>\n\nBody\n</details>",
+    details_pattern=pat70,
+  )
+
+  # Unnumbered block with volatile (यन्त्र-स्वरः) tag strips the volatile suffix
+  pat_rk = make_details_pattern(["विश्वास-प्रस्तुतिः - ऋक् (यन्त्र-स्वरः)"], all_titles)
+  assert pat_rk == r"^विश्वास-प्रस्तुतिः - ऋक्(?:\s|$).*"
 
   # Duplicate single title collapses cleanly
   assert make_details_pattern(["विश्वास-प्रस्तुतिः - ०२ वायुम्", "विश्वास-प्रस्तुतिः - ०२ वायुम्"], all_titles) == pat2
 
-  # Numbered multi-title falls back when an unrelated summary contains substring "विश्वास-प्रस्तुतिः - ०३",
-  # and succeeds cleanly with compact form when target numbers are unambiguous!
-  pat_ambig = make_details_pattern(
+  # Numbered multi-title drops volatile/incipit cleanly; mixed/ambiguous multi-title composes clean JS-safe stems
+  pat_mixed = make_details_pattern(
     ["विश्वास-प्रस्तुतिः - ०२ वायुम्", "अन्या - विश्वास-प्रस्तुतिः - ०३ इन्द्रम्"],
     all_titles,
   )
-  assert pat_ambig.startswith("^(?:")
+  assert pat_mixed.startswith("^(?:")
+  assert r"\-" not in pat_mixed and r"\ " not in pat_mixed
   pat_compact = make_details_pattern(
     ["विश्वास-प्रस्तुतिः - ०२ वायुम्", "विश्वास-प्रस्तुतिः - १० सूर्यम्"],
     all_titles,
   )
   assert pat_compact == r"^विश्वास-प्रस्तुतिः - (?:०२|१०)(?:\s|$).*"
+
+  # Anchoring protects विश्वास-प्रस्तुतिः - ०३ इन्द्रम् against अन्या - विश्वास-प्रस्तुतिः - ०३ इन्द्रम्
+  pat_indram = make_details_pattern(["विश्वास-प्रस्तुतिः - ०३ इन्द्रम्"], all_titles)
+  assert pat_indram == r"^विश्वास-प्रस्तुतिः - ०३(?:\s|$).*"
 
   # End-to-end verification with transformer.filter_details_by_pattern
   sample_md = "\n\n".join(
@@ -159,6 +184,9 @@ def test_make_details_pattern_and_transformer_parity():
   for selected in (
     ["विश्वास-प्रस्तुतिः - ०१ अग्निम्"],
     ["विश्वास-प्रस्तुतिः - ०२ वायुम्"],
+    ["विश्वास-प्रस्तुतिः - ७० तद् अप्य् (13/23 व्यत्यस्त-स्वराः)"],
+    ["विश्वास-प्रस्तुतिः - ऋक् (यन्त्र-स्वरः)"],
+    ["विश्वास-प्रस्तुतिः - ०२ वायुम्", "अन्या - विश्वास-प्रस्तुतिः - ०३ इन्द्रम्"],
     ["विश्वास-प्रस्तुतिः - ०२ वायुम्", "विश्वास-प्रस्तुतिः - १० सूर्यम्"],
     ["विश्वास-प्रस्तुतिः - ०३ इन्द्रम्", "विश्वास-प्रस्तुतिः - १० सूर्यम्"],
   ):
@@ -167,3 +195,49 @@ def test_make_details_pattern_and_transformer_parity():
     for t in all_titles:
       expected = t in selected
       assert (f"Body of {t}" in filtered) is expected
+
+
+def test_upgrade_fragile_details_patterns(tmp_path):
+  target_dir = tmp_path / "vedAH_yajuH/content/taittirIyam/sArasvata-vibhAgaH/AraNyakam/sarva-prastutiH"
+  target_dir.mkdir(parents=True)
+  (target_dir / "10.md").write_text(
+    '+++\ntitle = "10"\n+++\n\n'
+    '<details open><summary>विश्वास-प्रस्तुतिः - ०४ अनड्वाहम्</summary>\n\n'
+    'अनड्वा᳓हम् अन्वा᳓रभामहे ।\n'
+    '</details>\n\n'
+    '<details open><summary>विश्वास-प्रस्तुतिः - ७० तद् अप्य् (13/23 व्यत्यस्त-स्वराः)</summary>\n\n'
+    'त᳓द् अप्य् एष᳓ श्लो᳓को भवति ।\n'
+    '</details>\n',
+    encoding="utf-8",
+  )
+
+  host_dir = tmp_path / "vedAH_yajuH/content/taittirIyam/sUtram/baudhAyanaH/gRhyam/paddhatiH"
+  host_dir.mkdir(parents=True)
+  host = host_dir / "test.md"
+  host.write_text(
+    '+++\ntitle = "t"\n+++\n\n'
+    '<div class="js_include" includetitle="false" newlevelforh1="5" unfilled detailsPattern="विश्वास\\-प्रस्तुतिः\\ \\-\\ ०४\\ अनड्वाहम्\\ \\(1/14\\ व्यत्यस्त\\-स्वराः\\)" url="/vedAH_yajuH/taittirIyam/sArasvata-vibhAgaH/AraNyakam/sarva-prastutiH/10">\n'
+    '<details open><summary>विश्वास-प्रस्तुतिः - ०४ अनड्वाहम् (1/14 व्यत्यस्त-स्वराः)</summary>\n\n'
+    'stale body\n'
+    '</details>\n'
+    '</div>\n\n'
+    '<div class="js_include" includetitle="false" newlevelforh1="5" unfilled detailsPattern="विश्वास\\-प्रस्तुतिः\\ \\-\\ ७०\\ तद्\\ अप्य्\\ \\(13/23\\ व्यत्यस्त\\-स्वराः\\)" url="/vedAH_yajuH/taittirIyam/sArasvata-vibhAgaH/AraNyakam/sarva-prastutiH/10">\n'
+    '</div>\n',
+    encoding="utf-8",
+  )
+
+  assert is_fragile_details_pattern(r"विश्वास\-प्रस्तुतिः\ \-\ ०४")
+  assert is_fragile_details_pattern(r"विश्वास-प्रस्तुतिः - ५\.१\b.*")
+  assert not is_fragile_details_pattern(r"^विश्वास-प्रस्तुतिः - ७०(?:\s|$).*")
+
+  dry = upgrade_fragile_details_patterns(host_dir, hugo_base_dir=str(tmp_path), dry_run=True)
+  assert len(dry["changes"]) == 2
+  assert "stale body" in host.read_text(encoding="utf-8")
+
+  live = upgrade_fragile_details_patterns(host_dir, hugo_base_dir=str(tmp_path), dry_run=False)
+  assert len(live["changes"]) == 2
+  updated = host.read_text(encoding="utf-8")
+  assert r'detailsPattern="^विश्वास-प्रस्तुतिः - ०४(?:\s|$).*"' in updated
+  assert r'detailsPattern="^विश्वास-प्रस्तुतिः - ७०(?:\s|$).*"' in updated
+  assert "अनड्वा᳓हम् अन्वा᳓रभामहे" in updated
+  assert "stale body" not in updated

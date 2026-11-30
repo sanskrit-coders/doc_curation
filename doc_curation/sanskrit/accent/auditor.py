@@ -131,7 +131,7 @@ _YAD_RELATIVE_SET = frozenset({
   "यतमः", "यतमम्", "यतमत्", "यतमा", "यतमान्", "यतमाः", "यतरः", "यतरम्", "यतरत्", "यतरान्", "यतमेन",
   "यत्कामः", "यत्कामम्", "यत्कामा", "यत्कामाः", "यथाकामः",
   "यावान्", "यावत्", "यावती", "यावन्तः", "यावन्तम्", "यावतीम्",
-  "यतिथः", "यतिथम्", "यतिथीम्", "यतिथ्याम्", "यादृश्", "यादृक्", "यादृशम्", "यादृशात्", "यद्वा",
+  "यति", "यतिथः", "यतिथम्", "यतिथीम्", "यतिथ्याम्", "यावता", "यावद्भिः", "यादृश्", "यादृक्", "यादृशः", "यादृशी", "यादृशम्", "यादृशात्", "यद्वा",
   "यम्यम्", "यथायथा", "यद्यत्", "यत्रयत्र", "योयः",
 })
 _CLAUSE_BOUNDARY_SET = frozenset({
@@ -1333,6 +1333,122 @@ def audit_padapatha_markdown(
                 f"accented गति '{new_tok}' immediately precedes accented finite verb '{nxt_tok}' (violates पा॰ ८.१.२८ / ८.१.७१)",
               )
             )
+
+      # 10b. Split गतिकृदन्त / prefixed-nominal compound: upasarga → **accented** before accented kṛdanta/nominal
+      if (
+        is_arrow
+        and not SVARA_MARK_RE.search(ar)
+        and SVARA_MARK_RE.search(new_tok)
+        and bare_ref in _UPASARGA_BARE_SET
+        and "कर्मप्रवचनीय" not in prov
+        and idx_it + 1 < len(flat)
+      ):
+        nxt_it_sc = flat[idx_it + 1][1]
+        nxt_tok_sc = nxt_it_sc.ref.strip("* ")
+        nxt_bare_sc = _strip_marks_for_probe(nxt_tok_sc)
+        nxt_prov_sc = nxt_it_sc.prov or ""
+        if (
+          SVARA_MARK_RE.search(nxt_tok_sc)
+          and nxt_bare_sc not in _UPASARGA_BARE_SET
+          and "तिङन्त" not in nxt_prov_sc
+          and "८.१.२८" not in nxt_prov_sc
+          and nxt_bare_sc not in ("एतत्", "यत्", "तत्", "न", "अहम्", "वयम्", "इति", "हि", "इदम्", "अस्मान्", "सर्वे")
+        ):
+          if any(tag in nxt_prov_sc for tag in ("८.१.६६", "८.१.३०", "८.१.३४", "८.१.५६")):
+            findings.append(
+              AuditFinding(
+                "gati_plus_accented_verb",
+                path,
+                ln,
+                f"upasarga arrow '{ar} → {new_tok}' before accented subordinate verb '{nxt_tok_sc}' violates पा॰ ८.१.७१ तिङि चोदात्तवति",
+              )
+            )
+          else:
+            _BOUND_KRDANTA_RE = re.compile(
+              r"^(?:वेशन|पारण|तरण|विदान|जिगीवा|आन[ःम्]|वेशया[म्न्]|शीर्य|स्याः|मृत[ःम्ैा]|रराण|स्तृण|छिन्न|उदर्य|वास्य|वादयाम्|रोचयाम्)"
+              r"|(?:उप-?विश्य|परि-?इत्य|परा-?मृश्य|विश्य|इत्य|शीर्य|ख्याय|धाय)$"
+            )
+            is_bound_krdanta = bool(
+              _BOUND_KRDANTA_RE.search(nxt_bare_sc)
+              or any(k in nxt_prov_sc for k in ("ल्यप्", "आम्-प्रत्यय", "३.१.३५", "क्तः"))
+            )
+            if not is_bound_krdanta and counter is not None:
+              joined_cand = f"{bare_ref}-{nxt_tok_sc}"
+              for cp_sc in ("TS", "RV", "TB", "AV", "SB-M", "SB-K", "VS-M", "VS-K", "MS"):
+                if counter.count(joined_cand, cp_sc) > 0:
+                  is_bound_krdanta = True
+                  break
+            if is_bound_krdanta:
+              findings.append(
+                AuditFinding(
+                  "split_upasarga_krdanta_compound",
+                  path,
+                  ln,
+                  f"upasarga arrow '{ar} → {new_tok}' before accented '{nxt_tok_sc}' likely splits a single गतिकृदन्त/prefixed compound ('{bare_ref}-{nxt_tok_sc}', पा॰ ६.२.१३९)",
+                )
+              )
+
+      # 10c. Devanagari ङ्/ड् OCR confusion in padapāṭha bullets (e.g. पष्ठ-ङ्वा᳓ट्, पष्ठवाङ्, तुर्यवाङ्, अनङ्वान्)
+      _BAD_NG_FOR_D_RE = re.compile(
+        r"(?:पष्ठ-?वाङ्|पष्ठ-?ङ्|दित्य-?वाङ्|तुर्य-?वाङ्|तुरी-?वाङ्|श्वेत-?वाङ्|हव्य-?वाङ्|कव्य-?वाङ्|अनङ्व|वि-?राङ्|सम्-?राङ्|स्व-?राङ्|भ्रात्ङ्व)"
+      )
+      _OK_NG_STEMS = (
+        "प्राङ्", "प्रत्यङ्", "उदङ्", "तिर्यङ्", "अर्वाङ्", "सम्यङ्", "न्यङ्", "अपाङ्", "पराङ्", "अधराङ्",
+        "सध्र्यङ्", "सदृङ्", "दध्र्यङ्", "अन्वाङ्", "अभ्याङ्", "अध्याङ्", "सध्रीङ्", "प्रतीङ्", "समीङ्",
+        "अवाङ्", "विश्वङ्", "विष्ङ्", "वृङ्धि", "अङ्धि", "युङ्धि", "भङ्धि", "वृङ्ध्व", "अङ्ध्व", "युङ्ध्व",
+      )
+      if "ङ्" in bare_ref and (
+        _BAD_NG_FOR_D_RE.search(bare_ref)
+        or (
+          re.search(r"ङ्[^कखगघङनमणञ\s]", bare_ref)
+          and not any(ok in bare_ref for ok in _OK_NG_STEMS)
+        )
+      ):
+        findings.append(
+          AuditFinding(
+            "suspicious_ng_for_d_ocr",
+            path,
+            ln,
+            f"suspicious 'ङ्' in '{new_tok}' (likely Devanagari ड्/ङ् OCR confusion)",
+          )
+        )
+
+      if is_arrow:
+        from doc_curation.sanskrit.accent.shatapatha_solver import _is_dual_accent_word
+        n_old_acc = sum(1 for ch in ar if ch in ("\u1cd3", "\u1cd9"))
+        n_new_acc = sum(1 for ch in new_tok if ch in ("\u1cd3", "\u1cd9"))
+        if (
+          n_old_acc == 2
+          and n_new_acc < 2
+          and _is_dual_accent_word(ar)
+          and not any(tag in prov for tag in ("आमन्त्रित", "६.१.१९८", "८.१.१९", "समाहारद्वन्द्व"))
+          and (
+            "अनेकोदात्त" in prov
+            or not any(bare_ref.startswith(ex) for ex in ("इन्द्राग्नी", "रायस्पोष", "ओषधिवनस्पत"))
+          )
+        ):
+          findings.append(
+            AuditFinding(
+              "false_dual_accent_strip",
+              path,
+              ln,
+              f"'{ar} → {new_tok}' strips legal dual-udātta (पा॰ ६.२.१४०–१४१ देवताद्वन्द्व/वनस्पत्यादि)",
+            )
+          )
+        if (
+          n_old_acc == 2
+          and n_new_acc == 1
+          and "-" in ar
+          and bare_ref in ("आउत", "आयन्", "सुवर्गताः", "इडस्पदे", "इळस्पदे")
+        ):
+          findings.append(
+            AuditFinding(
+              "false_compound_two_padas",
+              path,
+              ln,
+              f"'{ar} → {new_tok}' falsely clubs two separate accented padas into a compound",
+            )
+          )
 
       if (
         idx_it > 0

@@ -127,6 +127,13 @@ cases = [
   { input = "अन्यदाहुरविद्याया", expected = "अन्यदाहुर् अविद्याया", note = "shift false ra-vidyAyA cut left onto r" },
   { input = "पर्यगाच्छुक्रमकायमव्रणम्", expected = "पर्यगाच् छुक्रम् अकायम् अव्रणम्", note = "shift cCu-kram cut onto c and ma-kAyam onto m" },
   { input = "ब्रह्मराजन्या᳙भ्याँ", expected = "ब्रह्म-राजन्या᳙भ्याँ", note = "never shift ma-cut left onto hm cluster (brahm)" },
+  { input = "शुककन्यायां", expected = "शुक-कन्यायां", note = "shift ka-cut left onto Suka before kanyAyAm" },
+  { input = "शूद्रकन्यायां", expected = "शूद्र-कन्यायां", note = "shift ka-cut left onto SUdra before kanyAyAm" },
+  { input = "ब्राह्मणकन्यायां", expected = "ब्राह्मण-कन्यायां", note = "shift ka-cut left onto brAhmaRa before kanyAyAm" },
+  { input = "पारशव", expected = "पारशव", note = "attested noun stays whole" },
+  { input = "पारशवचण्डालौ", expected = "पारशव-चण्डालौ", note = "do not split attested pAraSava when followed by compound member" },
+  { input = "कन्यायाम्", expected = "कन्यायाम्", note = "single inflected word with -m stays whole" },
+  { input = "कन्यायां", expected = "कन्यायां", note = "single inflected word with anusvara -M stays whole" },
 ]
 
 [avagraha]

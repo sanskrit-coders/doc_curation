@@ -270,7 +270,7 @@ YAD_VRTTA_TRIGGERS: frozenset[str] = frozenset({
   "यः", "या", "यत्", "यद्", "यम्", "याम्", "येन", "यया", "यस्मै", "यस्यै",
   "यस्मात्", "यस्याः", "यस्य", "यस्मिन्", "यस्याम्", "यौ", "ये", "याः", "यान्",
   "यानि", "यैः", "याभिः", "येभिः", "याभ्याम्", "येभ्यः", "याभ्यः", "येषाम्",
-  "यासाम्", "येषु", "यासु", "ययोः", "यत्र", "यदा", "यथा", "यावत्", "यतः",
+  "यासाम्", "येषु", "यासु", "ययोः", "यत्र", "यदा", "यथा", "यावत्", "यतः", "यति",
   "यर्हि", "यथैव", "यथावित्", "यादृशः", "यादृशम्",
 })
 NIPATA_8130_TRIGGERS: frozenset[str] = frozenset({"यदि", "नेत्", "चेत्", "कुवित्", "हन्त", "कच्चित्"})
@@ -450,8 +450,14 @@ def _normalize_lookup_key(word_deva: str) -> str:
   return w
 
 
+_DUAL_ACCENT_NORM_STEMS: tuple[str, ...] = tuple(
+  _normalize_lookup_key(st) for st in DUAL_ACCENT_STEMS
+)
+
+
 def _is_dual_accent_word(bare: str) -> bool:
-  return bare == "वाव" or any(st in bare for st in DUAL_ACCENT_STEMS)
+  norm = _normalize_lookup_key(bare)
+  return norm == "वाव" or any(st in norm for st in _DUAL_ACCENT_NORM_STEMS)
 
 
 _DEVA_IND_VOWELS = frozenset("अआइईउऊऋॠऌॡएऐओऔ")

@@ -1107,6 +1107,91 @@ def test_validator_allows_vidatha_simplex_and_ks_aa_antariksham_hiatus():
   assert val_issues == []
 
 
+def test_split_upasarga_krdanta_compound_and_ng_for_d_ocr_checks():
+  md = """<details><summary>मूलम्</summary>
+
+सव्ँ॒ वेश॑नः । अनुपवि᳘श्य । पष्ठवाङ्गौः ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - 2/6 व्यत्यस्त-स्वराः)</summary>
+
+- सम् → **स᳓म्** (*TS*-547)
+- वे᳓शनः (ञ्नित्यादिर्नित्यम् पा॰ ६.१.१९७)
+- अनु → **अ᳓नु** (*RV*-475)
+- उप-वि᳓श्य (*AV*-1)
+- पष्ठ-ङ्वा᳓ट् (*VS-M*-1)
+- गौः᳓ (*RV*-10)
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(md, path="split_and_ocr.md", include_validator_issues=False)
+  split_hits = [f for f in findings if f.category == "split_upasarga_krdanta_compound"]
+  ocr_hits = [f for f in findings if f.category == "suspicious_ng_for_d_ocr"]
+  assert len(split_hits) == 2
+  assert any("सम् → **स᳓म्**" in f.line for f in split_hits)
+  assert any("अनु → **अ᳓नु**" in f.line for f in split_hits)
+  assert len(ocr_hits) == 1
+  assert "पष्ठ-ङ्वा᳓ट्" in ocr_hits[0].line
+  # Verify 2sg aorist अधृषः is allowed under पा॰ ८.१.२८ without false unsplit_upasarga_tinanta
+  aor_md = """<details><summary>मूलम्</summary>
+
+एव᳘ मेद᳘मधृषः ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- एव᳓ (*TS*-3243)
+- मा (अनुदात्तम्, पा॰ ८.१.१८)
+- इद᳓म् (*TS*-139/965)
+- अधृषः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)
+</details>
+"""
+  aor_findings, _ = audit_padapatha_markdown(aor_md, path="adhrshah.md", include_validator_issues=True)
+  assert [f for f in aor_findings if f.category == "validator_issue"] == []
+
+
+def test_dual_accent_parasavarna_and_false_compound_two_padas_checks():
+  from doc_curation.sanskrit.accent.shatapatha_solver import _is_dual_accent_word
+  assert _is_dual_accent_word("इन्द्रावरुणयोः")
+  assert _is_dual_accent_word("इंद्रावरुणयोः")
+  assert _is_dual_accent_word("इ᳓न्द्रा-व᳓रुणयोः")
+  assert _is_dual_accent_word("इ᳓न्द्रा-व᳓रुणाभ्याम्")
+
+  bad_md = """<details><summary>मूलम्</summary>
+
+इ᳓न्द्राव᳓रुणयोः सुव॑र्ग॒ताः ओ᳓त᳓ आ᳓यं᳓ इड᳓स्पदे᳓ ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - 5/5 व्यत्यस्त-स्वराः)</summary>
+
+- इ᳓न्द्रा-व᳓रुणयोः → **इ᳓न्द्रावरुणयोः** (अनेकोदात्त-दोषः पा॰ ६.१.१५८)
+- सु᳓वर्-गताः᳓ → **सुवर्-गताः᳓** (पा॰ ६.२.१४४)
+- आ᳓-उत᳓ → **आ-उत᳓** (अनेकोदात्त-दोषः पा॰ ६.१.१५८, पा॰ ६.२.१३९)
+- आ᳓-य᳓न् → **आ᳓-यन्** (अनेकोदात्त-दोषः पा॰ ६.१.१५८)
+- इड᳓स्-पदे᳓ → **इडस्-पदे᳓** (अनेकोदात्त-दोषः पा॰ ६.१.१५८, पा॰ ६.१.२२३)
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(bad_md, path="dual_and_false_cpd.md", include_validator_issues=False)
+  assert [f for f in findings if f.category == "false_dual_accent_strip"]
+  two_pada_hits = [f for f in findings if f.category == "false_compound_two_padas"]
+  assert len(two_pada_hits) == 4
+
+  yati_and_vi_md = """<details><summary>मूलम्</summary>
+
+यति॒ ष्ठ । वि॑मृ॒तैः ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - 2/4 व्यत्यस्त-स्वराः)</summary>
+
+- य᳓ति (*RV*-4/1367)
+- स्थ᳓ → **स्थ** (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *RV*-7)
+- वि → **वि᳓** (*RV*-952)
+- मृतैः᳓ (*RV*-1/4)
+</details>
+"""
+  yv_findings, _ = audit_padapatha_markdown(yati_and_vi_md, path="yati_and_vi.md", include_validator_issues=True)
+  assert any(f.category == "validator_issue" and "false_nighata_arrow" in f.detail for f in yv_findings)
+  assert any(f.category == "split_upasarga_krdanta_compound" and "वि → **वि᳓**" in f.line for f in yv_findings)
+
+
+
+
+
 
 
 

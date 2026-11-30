@@ -426,6 +426,13 @@ def _should_veto_yv_cut(slp_tok: str, pos: int, next_cut: int, l_seg: str, r_seg
   return False
 
 
+def _stem_or_word_count(slp_w: str) -> int:
+  """Return max attestation score of ``slp_w`` or its inferred stem base."""
+  from .lexicon import stem_base_slp1, word_count_slp1
+
+  return max(word_count_slp1(slp_w), word_count_slp1(stem_base_slp1(slp_w) or ""))
+
+
 def _fix_shifted_hyphen_cut(slp_tok: str, cuts: list[int], pos: int, prev_cut: int, l_seg: str, r_seg: str) -> None:
   from .lexicon import is_valid_member_slp1, stem_base_slp1, word_count_slp1
 
@@ -438,6 +445,13 @@ def _fix_shifted_hyphen_cut(slp_tok: str, cuts: list[int], pos: int, prev_cut: i
   if slp_tok[pos - 1] == "k" and word_count_slp1(l_seg) == 0 and stem_base_slp1(l_seg) is None and len(l_seg) >= 6 and l_seg[-3] in _STOPS and word_count_slp1("k" + ch + r_seg) >= 2:
     cuts[pos], cuts[pos - 2] = 0, 3
     return
+  if pos >= prev_cut + 4 and slp_tok[pos - 2] in _ALL_VOWELS and slp_tok[pos - 1] in _STOPS:
+    l_back2, r_back2 = l_seg[:-2], l_seg[-2:] + r_seg
+    l_cur_sc, r_cur_sc = _stem_or_word_count(l_seg), _stem_or_word_count(r_seg)
+    l_sh_sc, r_sh_sc = _stem_or_word_count(l_back2), _stem_or_word_count(r_back2)
+    if len(l_back2) >= 3 and l_sh_sc >= max(20, l_cur_sc * 10) and r_sh_sc >= 20 and r_sh_sc > r_cur_sc * 2:
+      cuts[pos], cuts[pos - 2] = 0, 1
+      return
   l_back, r_back = l_seg[:-1], ch + r_seg
   if l_seg == "antara" and r_seg.startswith("jAyamAn"):
     cuts[pos], cuts[pos - 1] = 0, 3
@@ -480,6 +494,7 @@ def _prune_pre_cuts(slp_tok: str, cuts: list[int]) -> None:
 def _handle_hyphen_cut(
   slp_tok: str,
   cuts: list[int],
+  p_non_zero: list[float],
   pos: int,
   prev_cut: int,
   next_cut: int,
@@ -554,8 +569,11 @@ def _handle_hyphen_cut(
     for k in range(max(0, len(l_seg) - 8), max(0, len(l_seg) - 3)):
       lt = l_seg[k:]
       joined_cand = lt + r_seg
-      joined_wc = max(word_count_slp1(joined_cand), word_count_slp1(stem_base_slp1(joined_cand) or ""))
-      if joined_wc >= 2 and joined_wc > max(20, word_count_slp1(lt) * 3) if word_count_slp1(lt) > 0 else joined_wc >= 2:
+      joined_wc = _stem_or_word_count(joined_cand)
+      if joined_wc >= 2 and (
+        (p_non_zero[pos] < 0.75 and joined_wc >= 50)
+        or (joined_wc > max(20, word_count_slp1(lt) * 3) if word_count_slp1(lt) > 0 else True)
+      ):
         cuts[pos] = 0
         return
   if "or" in slp_tok[pos + 1:] and l_seg == "prARa" and "Atmanor" in slp_tok:
@@ -721,7 +739,7 @@ def refine_token_cuts_with_lexicon(slp_tok: str, raw_sep_preds, is_prob_matrix: 
           cuts[pos] = 0
           continue
       if cuts[pos] in (1, 2):
-        _handle_hyphen_cut(slp_tok, cuts, pos, prev_cut, next_cut, l_seg, r_seg, tok_valid, prons, parts)
+        _handle_hyphen_cut(slp_tok, cuts, p_non_zero, pos, prev_cut, next_cut, l_seg, r_seg, tok_valid, prons, parts)
         if cuts[pos] in (1, 2):
           _fix_shifted_hyphen_cut(slp_tok, cuts, pos, prev_cut, l_seg, r_seg)
       if cuts[pos] == 3:

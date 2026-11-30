@@ -317,8 +317,6 @@ def _call_with_keys(
           raise
 
         if _should_rotate_key(e):
-          base_delay = min(2 ** attempt, 300)
-          delay = _get_retry_delay(e, base_delay)
           banned.add(key_name)
           quota_banned.add(key_name)
           try:
@@ -326,13 +324,10 @@ def _call_with_keys(
                              retry_after=_quota_cooldown_seconds(e))
           except Exception as status_error:
             logging.warning(f"Could not record quota status in {keys_file}: {status_error}")
-          logging.warning(
-            f"Cred {key} quota/rate-limit ({e}). "
-            "Sleeping %.1fs, banning it for the rest of the run, and rotating.",
-            delay,
-          )
-          time.sleep(delay)
           if len(banned) >= len(keys):
+            logging.warning(
+              f"Cred {key} quota/rate-limit ({e}); banning it for the rest of the run (no keys left).",
+            )
             _report_dead_keys(keys_file, api_key_path, dead_found, dead_marked, product)
             if quota_banned == banned:
               raise AllQuotaExhaustedError(
@@ -341,6 +336,14 @@ def _call_with_keys(
             raise RuntimeError(
               f"All {len(keys)} API keys banned for rest of run: {sorted(banned)}"
             )
+          base_delay = min(2 ** attempt, 5)
+          delay = min(_get_retry_delay(e, base_delay), 5)
+          logging.warning(
+            f"Cred {key} quota/rate-limit ({e}). "
+            "Banning it for the rest of the run, sleeping %.1fs, and rotating.",
+            delay,
+          )
+          time.sleep(delay)
           break
 
         # Model overload / transient 5xx / transport blip (e.g. 503
