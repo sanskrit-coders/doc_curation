@@ -17,6 +17,40 @@ _EXTERNAL_URL_RE = regex.compile(r"^(?:https?:|mailto:|javascript:|#)", regex.IG
 _JS_INCLUDE_CLASS_RE = details_common._JS_INCLUDE_CLASS_RE
 is_js_include_open_tag = details_common.is_js_include_open_tag
 _OPEN_TAG_ATTR_RE = regex.compile(r"""([A-Za-z_:][A-Za-z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?""")
+_FENCED_CODE_RE = regex.compile(
+  r"(?ms)^[ \t]*(?P<fence>\x60{3,}|~{3,})[^\n]*\r?\n.*?(?:^[ \t]*(?P=fence)(?:\x60|~)*[ \t]*(?:\r?\n|\Z)|\Z)"
+)
+_INLINE_CODE_RE = regex.compile(
+  r"(?s)(?P<ticks>\x60+)(?![\x60]).*?(?<![\x60])(?P=ticks)(?![\x60])"
+)
+_HTML_CODE_RE = regex.compile(r"(?is)<(pre|code)\b[^>]*>.*?</\1>")
+
+
+def get_code_spans(content: str) -> list[tuple[int, int]]:
+  """Return sorted disjoint ``(start, end)`` spans for fenced code blocks, inline code, and HTML code/pre tags."""
+  if not content or ("`" not in content and "~" not in content and "<" not in content):
+    return []
+  spans: list[tuple[int, int]] = []
+  if "`" in content or "~" in content:
+    for m in _FENCED_CODE_RE.finditer(content):
+      spans.append((m.start(), m.end()))
+  if "<" in content:
+    for m in _HTML_CODE_RE.finditer(content):
+      spans.append((m.start(), m.end()))
+  if "`" in content:
+    for m in _INLINE_CODE_RE.finditer(content):
+      spans.append((m.start(), m.end()))
+  if not spans:
+    return []
+  spans.sort()
+  merged: list[tuple[int, int]] = [spans[0]]
+  for s, e in spans[1:]:
+    last_s, last_e = merged[-1]
+    if s <= last_e:
+      merged[-1] = (last_s, max(last_e, e))
+    else:
+      merged.append((s, e))
+  return merged
 
 
 def parse_open_tag_attrs(open_tag: str) -> list[tuple[str, str | None, str]]:
@@ -167,6 +201,7 @@ def parse_js_includes(
   url_pattern: str | None = None,
   title_pattern: str | None = None,
   require_url: bool = False,
+  skip_fenced_code: bool = True,
 ) -> list[JsIncludeBlock]:
   """Return balanced :class:`JsIncludeBlock` items sorted by document offset.
 
@@ -174,6 +209,7 @@ def parse_js_includes(
   ``class="collapsed js_include"``), arbitrary attribute ordering, nested plain
   ``<div>`` containers, and nested ``js_include`` snapshots. Setting
   ``recursive=False`` keeps only outermost top-level ``js_include`` blocks.
+  When ``skip_fenced_code=True``, ignore ``js_include`` tags inside code blocks.
   """
   if not content or "js_include" not in content.lower():
     return []
@@ -181,11 +217,20 @@ def parse_js_includes(
   url_rx = regex.compile(url_pattern) if isinstance(url_pattern, str) else url_pattern
   title_rx = regex.compile(title_pattern) if isinstance(title_pattern, str) else title_pattern
 
+  code_spans = get_code_spans(content) if skip_fenced_code else []
+  code_idx = 0
+  n_code = len(code_spans)
+
   stack: list[list] = []
   js_depth = 0
   blocks: list[JsIncludeBlock] = []
 
   for match in _DIV_TAG_RE.finditer(content):
+    pos = match.start()
+    while code_idx < n_code and code_spans[code_idx][1] <= pos:
+      code_idx += 1
+    if code_idx < n_code and code_spans[code_idx][0] <= pos < code_spans[code_idx][1]:
+      continue
     tok = match.group(0)
     if not tok.lower().startswith("</"):
       is_js = is_js_include_open_tag(tok)
@@ -244,6 +289,7 @@ def get_js_include_spans(
   recursive: bool = False,
   url_pattern: str | None = None,
   title_pattern: str | None = None,
+  skip_fenced_code: bool = True,
 ) -> list[tuple[int, int]]:
   """Return balanced ``(start, end)`` spans of ``js_include`` blocks."""
   return [
@@ -253,6 +299,7 @@ def get_js_include_spans(
       recursive=recursive,
       url_pattern=url_pattern,
       title_pattern=title_pattern,
+      skip_fenced_code=skip_fenced_code,
     )
   ]
 
@@ -395,12 +442,20 @@ def diagnose_include_url(url, hugo_base_dir, current_file_path=None) -> str | No
   return "missing_target"
 
 
-def check_tag_balance(content: str, file_path: str = "") -> TagBalanceIssue | None:
+def check_tag_balance(content: str, file_path: str = "", *, skip_fenced_code: bool = True) -> TagBalanceIssue | None:
   """Return a :class:`TagBalanceIssue` when ``<details>`` or ``<div>`` tags are unbalanced."""
   det = 0
   div = 0
   underflow = False
+  code_spans = get_code_spans(content) if skip_fenced_code else []
+  code_idx = 0
+  n_code = len(code_spans)
   for m in _TAG_BALANCE_RE.finditer(content):
+    pos = m.start()
+    while code_idx < n_code and code_spans[code_idx][1] <= pos:
+      code_idx += 1
+    if code_idx < n_code and code_spans[code_idx][0] <= pos < code_spans[code_idx][1]:
+      continue
     is_close = m.group(1) == "/"
     if m.group(2).lower() == "details":
       det += -1 if is_close else 1
@@ -415,10 +470,18 @@ def check_tag_balance(content: str, file_path: str = "") -> TagBalanceIssue | No
   return None
 
 
-def has_balanced_divs(content: str) -> bool:
+def has_balanced_divs(content: str, *, skip_fenced_code: bool = True) -> bool:
   """Return True iff every ``<div>`` and ``</div>`` nests cleanly without underflow."""
   depth = 0
+  code_spans = get_code_spans(content) if skip_fenced_code else []
+  code_idx = 0
+  n_code = len(code_spans)
   for m in _DIV_TAG_RE.finditer(content or ""):
+    pos = m.start()
+    while code_idx < n_code and code_spans[code_idx][1] <= pos:
+      code_idx += 1
+    if code_idx < n_code and code_spans[code_idx][0] <= pos < code_spans[code_idx][1]:
+      continue
     if m.group(0).lower().startswith("</"):
       depth -= 1
       if depth < 0:
@@ -428,11 +491,11 @@ def has_balanced_divs(content: str) -> bool:
   return depth == 0
 
 
-def has_balanced_tags(content: str, *, skip_js_includes: bool = False) -> bool:
+def has_balanced_tags(content: str, *, skip_js_includes: bool = False, skip_fenced_code: bool = True) -> bool:
   """Return True iff ``<details>`` and ``<div>`` tags are balanced cleanly."""
   if not skip_js_includes:
-    return check_tag_balance(content or "") is None
-  return has_balanced_divs(content) and details_common.has_balanced_details(content, skip_js_includes=True)
+    return check_tag_balance(content or "", skip_fenced_code=skip_fenced_code) is None
+  return has_balanced_divs(content, skip_fenced_code=skip_fenced_code) and details_common.has_balanced_details(content, skip_js_includes=True)
 
 
 def audit_includes_in_content(

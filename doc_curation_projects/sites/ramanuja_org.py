@@ -1,3 +1,4 @@
+import glob
 import logging
 import os
 import time
@@ -169,8 +170,36 @@ def thread_dir_path(stream, first_dt, thread_title, thread_id):
     return os.path.join(DEST_BASE, stream, "undated", thread_subdir)
 
 
+def _find_existing_thread_dir(stream, thread_id, expected_count, root_p):
+    """Fast local check: find an already-complete thread dir without HTTP fetch."""
+    suffix = "__%s" % thread_id[:8]
+    pattern = os.path.join(DEST_BASE, stream, "**", "*%s" % suffix)
+    for tdir in glob.glob(pattern, recursive=True):
+        if not os.path.isdir(tdir):
+            continue
+        existing = [f for f in os.listdir(tdir) if f.endswith(".md")]
+        if len(existing) < expected_count:
+            continue
+        # Verify it's the same thread (thread ids like 0000 collide across months).
+        for fname in existing[:1]:
+            try:
+                with open(os.path.join(tdir, fname), "r", encoding="utf-8") as f:
+                    head = f.read(500)
+            except Exception:
+                continue
+            if ("p=%s" % root_p) in head or ("p=%s" % unquote(root_p)) in head:
+                return tdir, len(existing)
+    return None, 0
+
+
 def dump_thread(stream, thread_articles):
     """Dump a thread (list of {p,title}) into google-groups-like layout."""
+    root_p = unquote(thread_articles[0]["p"])
+    thread_id = os.path.splitext(os.path.basename(root_p))[0]
+    tdir, existing_count = _find_existing_thread_dir(stream, thread_id, len(thread_articles), root_p)
+    if tdir is not None:
+        logging.info("Thread complete, skipping: %s", tdir)
+        return existing_count
     # Fetch root first to determine thread dir; skip if already complete.
     try:
         root = scrape_article(thread_articles[0]["p"])
@@ -180,8 +209,6 @@ def dump_thread(stream, thread_articles):
     root["index_title"] = thread_articles[0]["title"]
     root["dt"] = parse_date(root.get("date_str"))
     thread_title = root["title"] or root["index_title"] or "UNKNOWN"
-    root_p = unquote(thread_articles[0]["p"])
-    thread_id = os.path.splitext(os.path.basename(root_p))[0]
     # We need first_dt; may be in root or later messages. Use root for now, refine if needed.
     first_dt = root["dt"]
     tdir = thread_dir_path(stream, first_dt, thread_title, thread_id)

@@ -18,6 +18,16 @@ The sources below are read-only reference corpora. Choose by question type, then
 
 ## 1. Pāṇini with commentaries
 
+Quick unified CLI (`doc_curation.sanskrit.grammar_lookup`) for sūtra/commentary lookup, Vedic `*svara*` Babylon dicts, Monier-Williams, and verifying Pāṇini sūtra citations in draft text:
+
+```bash
+~/gitland/python_venv/bin/python -m doc_curation.sanskrit.grammar_lookup sutra 6.1.223 ६.२.४९
+~/gitland/python_venv/bin/python -m doc_curation.sanskrit.grammar_lookup search "गतिरनन्तर"
+~/gitland/python_venv/bin/python -m doc_curation.sanskrit.grammar_lookup svara विष्णवे
+~/gitland/python_venv/bin/python -m doc_curation.sanskrit.grammar_lookup mw वार्त
+~/gitland/python_venv/bin/python -m doc_curation.sanskrit.grammar_lookup verify draft.txt
+```
+
 `~/gitland/sanskrit/raw_etexts/vyAkaraNam/aShTAdhyAyI-com-data/` — the dataset behind ashtadhyayi.com (edit upstream via the website; don't edit here).
 
 ### `sutraani/`

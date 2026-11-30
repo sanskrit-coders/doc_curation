@@ -1421,3 +1421,123 @@ def test_balanced_js_include_parsers_replacers_and_balance_helpers(tmp_path):
   assert '<div class="note"' in after_txt
   assert "REPL(/outer/a.md)" in after_txt
   assert "/inner/b.md" not in after_txt
+
+
+def test_include_in_code_blocks_ignored(tmp_path):
+  md = textwrap.dedent("""
+  +++
+  title = "Documentation"
+  +++
+
+  ## Usage Example
+
+  In your file, write:
+
+  ```html
+  <div class="js_include" includetitle="true" newlevelforh1="2" unfilled url="/target/example.md"></div>
+  ```
+
+  And here is an indented example:
+  - Step 1:
+      ```html
+      <div class="js_include" url="/target/example2.md"></div>
+      ```
+
+  And inline: `<div class="js_include" url="/target/inline.md"></div>`
+
+  And in pre:
+  <pre><code>
+  <div class="js_include" url="/target/pre.md"></div>
+  </code></pre>
+  """).strip()
+
+  # parse_js_includes skips all code block includes by default
+  assert include_helper.parse_js_includes(md) == []
+  assert include_helper.get_js_include_spans(md) == []
+  assert include_helper.find_js_include_divs(md) == []
+
+  # But returns them if skip_fenced_code=False is explicitly set
+  raw_incs = include_helper.parse_js_includes(md, skip_fenced_code=False)
+  assert len(raw_incs) == 4
+
+  # Tag balance treats tags inside code blocks as inert text
+  assert include_helper.has_balanced_divs(md)
+  assert include_helper.check_tag_balance(md) is None
+
+
+def test_prefill_does_not_touch_code_blocks(tmp_path):
+  static_dir = tmp_path / "vedAH" / "static" / "target"
+  static_dir.mkdir(parents=True)
+  (static_dir / "real.md").write_text("+++\ntitle = \"Real Verse\"\n+++\nReal Content\n", encoding="utf-8")
+  (static_dir / "example.md").write_text("+++\ntitle = \"Example Verse\"\n+++\nExample Content\n", encoding="utf-8")
+
+  content_dir = tmp_path / "vedAH" / "content" / "guide"
+  content_dir.mkdir(parents=True)
+  doc_path = content_dir / "instructions.md"
+
+  original_code_block = textwrap.dedent("""
+  ```html
+  <div class="js_include" includetitle="true" newlevelforh1="2" unfilled url="/vedAH/target/example.md"></div>
+  ```
+  """).strip()
+
+  doc_content = textwrap.dedent(f"""
+  +++
+  title = "Guide"
+  +++
+
+  ## Code Block Example
+
+  {original_code_block}
+
+  ## Live Include
+
+  <div class="js_include" includetitle="true" newlevelforh1="2" unfilled url="/vedAH/target/real.md"></div>
+  """).strip()
+  doc_path.write_text(doc_content, encoding="utf-8")
+
+  # 1. Test surgical_prefill_content
+  surg_out, n_surg = include_helper.surgical_prefill_content(
+    doc_content,
+    str(doc_path),
+    hugo_base_dir=str(tmp_path),
+  )
+  assert n_surg == 1
+  assert original_code_block in surg_out
+  assert "Real Content" in surg_out
+  assert "Example Content" not in surg_out
+
+  # 2. Test transform_includes_with_soup / prefill_includes
+  soup_out = include_helper.transform_includes_with_soup(
+    doc_content,
+    {"_file_path": str(doc_path)},
+    include_helper.prefill_include,
+    hugo_base_dir=str(tmp_path),
+  )
+  assert original_code_block in soup_out
+  assert "Real Verse" in soup_out
+  assert "Example Content" not in soup_out
+
+  # 3. Test prefill on file having ONLY code block includes
+  code_only_content = textwrap.dedent(f"""
+  +++
+  title = "Only Code"
+  +++
+
+  {original_code_block}
+  """).strip()
+  surg_code_only, n_code_only = include_helper.surgical_prefill_content(
+    code_only_content,
+    str(doc_path),
+    hugo_base_dir=str(tmp_path),
+  )
+  assert n_code_only == 0
+  assert surg_code_only == code_only_content
+
+  soup_code_only = include_helper.transform_includes_with_soup(
+    code_only_content,
+    {"_file_path": str(doc_path)},
+    include_helper.prefill_include,
+    hugo_base_dir=str(tmp_path),
+  )
+  assert soup_code_only == code_only_content

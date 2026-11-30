@@ -26,7 +26,7 @@ from doc_curation_projects.veda.dedup.block_parser import (
   replace_group_tokens,
   tokenize_markdown_body,
 )
-from doc_curation_projects.veda.dedup.commentary_merger import merge_tika_additions
+from doc_curation_projects.veda.dedup.commentary_merger import _similar_text, merge_tika_additions
 from doc_curation_projects.veda.dedup.matcher import (
   InvertedVedaIndex,
   TargetEntry,
@@ -167,6 +167,93 @@ def normalize_corpus_vp_us_accents(spec: VedaCorpusSpec, *, dry_run: bool = Fals
   return changed
 
 
+_MULA_OR_PADA_TITLES = ("मूलम्", "पदपाठः", "पद-पाठः", "पद-पाठः (यान्त्रिकः)")
+_DROP_INLINE_TITLES = ("मूलम् (संयुक्तम्)", "परिचयः")
+
+
+def _is_short_pratika_fragment(text: str) -> bool:
+  b = text.strip()
+  stripped_b = re.sub(r"[।॥०-९0-9\s\.\u2026]", "", b)
+  return len(stripped_b) < 22 or b.rstrip().endswith(("..", "…"))
+
+
+def _is_standalone_unwrap_title(title: str) -> bool:
+  t = title.strip()
+  return t.startswith("विस्वरपाठः") or t.startswith("मूलम् (संशयास्पद")
+
+
+def _filter_partial_inline_tika_items(
+  items: Sequence[tuple[str, str]],
+  target_sarva_text: str,
+  target_vp_text: str,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+  """Split inline `सर्वाष् टीकाः` entries into `(kept_for_merge, standalone_unwraps)`, dropping pratīkas/noise."""
+  target_by_title: dict[str, list[str]] = {}
+  _, tgt_body = split_frontmatter_verbatim(target_sarva_text)
+  for kind, data in _split_top_level_chunks(tgt_body):
+    if kind == "details":
+      target_by_title.setdefault(data[0].strip(), []).append(data[1].strip())
+
+  raw_mula = next((b.strip() for t, b in items if t.strip() == "मूलम्"), "")
+  valid_inline_mula = raw_mula if (raw_mula and not _is_short_pratika_fragment(raw_mula)) else ""
+
+  kept: list[tuple[str, str]] = []
+  unwraps: list[tuple[str, str]] = []
+  for title, body in items:
+    t = title.strip()
+    b = body.strip()
+    if not b or t in _DROP_INLINE_TITLES or t.startswith("विस्तारः"):
+      continue
+    if _is_standalone_unwrap_title(t):
+      unwraps.append((t, b))
+      continue
+
+    collapsed = re.sub(r"\s+", " ", b).strip()
+    has_auth_en = any(k in target_by_title for k in ("Keith", "Griffith", "Whitney", "Eggeling", "Wilson"))
+    if t == "Keith":
+      if b.rstrip().endswith(("..", "…", ",", ";", "-", "—")) or (has_auth_en and len(collapsed) < 35):
+        continue
+      if any(_similar_text(b, ex, threshold=0.80) for ex in target_by_title.get("Keith", ())):
+        continue
+
+    if t == "Gemini 3.8 Flash":
+      incomplete = (
+        b.rstrip().endswith(("..", "…", ",", ";", "-", "—"))
+        or (len(collapsed) < 35 and not b.rstrip().endswith((".", "!", "?", "।", "॥")))
+      )
+      if incomplete and (has_auth_en or b.rstrip().endswith(("..", "…", ",", ";", "-", "—"))):
+        continue
+      if any(_similar_text(b, ex, threshold=0.80) for ex in target_by_title.get("Gemini 3.8 Flash", ())):
+        continue
+
+    if t in _MULA_OR_PADA_TITLES or t.startswith(("पदपाठः - ", "पद-पाठः - ")):
+      if _is_short_pratika_fragment(b):
+        continue
+      check_text = valid_inline_mula if (valid_inline_mula and t != "मूलम्") else b
+      check_clean = re.sub(r"\[\d+\]", "", check_text)
+      if (t == "मूलम्" or valid_inline_mula) and target_vp_text:
+        from doc_curation_projects.veda.dedup.matcher import classify_match
+
+        ok, _, _ = classify_match(
+          check_clean,
+          normalize_phonetic(check_clean, include_accents=False, fold_orthography=True),
+          target_vp_text,
+          normalize_phonetic(target_vp_text, include_accents=False, fold_orthography=True),
+          allow_variant=True,
+          min_len_exact=12,
+          min_len_var=12,
+          min_ratio=0.70,
+        )
+        if not ok:
+          continue
+
+    if t == "सायण-टीका" and re.fullmatch(r"अथ\s+\S+(?:\s+\S+)?\s*ऽनुवाकः\s*।?", collapsed):
+      continue
+
+    kept.append((t, b))
+  return kept, unwraps
+
+
 def sweep_partial_inline_tikas(
   spec: VedaCorpusSpec,
   all_specs: dict[str, VedaCorpusSpec],
@@ -174,8 +261,10 @@ def sweep_partial_inline_tikas(
   *,
   hugo_base_dir: str = "/home/vvasuki/gitland/vishvAsa",
   dry_run: bool = False,
+  allow_same_corpus: bool = True,
+  prefill_inserted: bool = True,
 ) -> dict:
-  """Merge leftover inline `<details><summary>सर्वाष् टीकाः</summary>` blocks next to existing upstream includes."""
+  """Merge leftover inline `<details><summary>सर्वाष् टीकाः</summary>` blocks next to existing includes."""
   swept = 0
   files_touched: list[str] = []
   sarva_touched: set[pathlib.Path] = set()
@@ -193,6 +282,7 @@ def sweep_partial_inline_tikas(
     groups = group_mantra_units(tokens)
     h_lvl = _detect_heading_level(raw, spec)
     edited = False
+    inserted_urls: set[str] = set()
 
     for grp in groups:
       if grp.inline_tika_idx is None or not grp.inline_tika_items:
@@ -203,59 +293,88 @@ def sweep_partial_inline_tikas(
       if not target_url:
         continue
       target_spec = _spec_by_url(target_url, all_specs)
-      if not target_spec or target_spec.name == spec.name:
+      if not target_spec or (not allow_same_corpus and target_spec.name == spec.name):
         continue
       sarva_fp_str = resolve_include_file_path(url=target_url, hugo_base_dir=hugo_base_dir, current_file_path=str(fp))
       if not sarva_fp_str or not pathlib.Path(sarva_fp_str).is_file():
         continue
       sarva_fp = pathlib.Path(sarva_fp_str)
 
-      # Sanity guard: verify inline Mūlam aligns with included target's Mūlam/VP before merging.
+      # Sanity guard: verify full inline Mūlam aligns with included target's Mūlam/VP before merging.
       vp_url = target_url.replace("/sarvASh_TIkAH/", "/vishvAsa-prastutiH/")
       vp_fp_str = resolve_include_file_path(url=vp_url, hugo_base_dir=hugo_base_dir, current_file_path=str(fp))
       inline_mula = next((b for t, b in grp.inline_tika_items if t.strip() == "मूलम्"), "")
-      cmp_text = grp.vp_text or inline_mula
+      full_inline_mula = inline_mula if (inline_mula and not _is_short_pratika_fragment(inline_mula)) else ""
+      cmp_text = grp.vp_text or full_inline_mula
+      target_vp = ""
       exact_reading = False
-      if vp_fp_str and pathlib.Path(vp_fp_str).is_file() and cmp_text:
-        target_vp = re.sub(r"</?(?:div|details|summary)[^>]*>", "", split_frontmatter_verbatim(pathlib.Path(vp_fp_str).read_text(encoding="utf-8"))[1]).strip()
-        if grp.is_vp_include and inline_mula:
-          from doc_curation_projects.veda.dedup.matcher import classify_match
-          ok_align, _, _ = classify_match(
-            inline_mula,
-            normalize_phonetic(inline_mula, include_accents=False, fold_orthography=True),
-            target_vp,
-            normalize_phonetic(target_vp, include_accents=False, fold_orthography=True),
-            allow_variant=True,
-            min_len_exact=12,
-            min_len_var=12,
-            min_ratio=0.70,
-          )
-          if not ok_align:
-            continue
-        exact_reading = is_no_patha_bheda(cmp_text, target_vp) if grp.vp_text else True
+      if vp_fp_str and pathlib.Path(vp_fp_str).is_file():
+        target_vp = re.sub(
+          r"</?(?:div|details|summary)[^>]*>",
+          "",
+          split_frontmatter_verbatim(pathlib.Path(vp_fp_str).read_text(encoding="utf-8"))[1],
+        ).strip()
+        if cmp_text and target_vp:
+          if grp.is_vp_include and full_inline_mula:
+            from doc_curation_projects.veda.dedup.matcher import classify_match
+
+            mula_clean = re.sub(r"\[\d+\]", "", full_inline_mula)
+            ok_align, _, _ = classify_match(
+              mula_clean,
+              normalize_phonetic(mula_clean, include_accents=False, fold_orthography=True),
+              target_vp,
+              normalize_phonetic(target_vp, include_accents=False, fold_orthography=True),
+              allow_variant=True,
+              min_len_exact=12,
+              min_len_var=12,
+              min_ratio=0.70,
+            )
+            if not ok_align:
+              continue
+          exact_reading = is_no_patha_bheda(cmp_text, target_vp) if grp.vp_text else True
+        elif grp.is_vp_include:
+          exact_reading = True
       elif grp.is_vp_include:
         exact_reading = True
 
       old_sarva = sarva_fp.read_text(encoding="utf-8")
-      new_sarva = merge_tika_additions(
+      kept_items, standalone_unwraps = _filter_partial_inline_tika_items(
+        grp.inline_tika_items,
         old_sarva,
-        target_spec,
-        [(spec, exact_reading, grp.inline_tika_items, str(fp))],
-        hugo_base_dir=hugo_base_dir,
-        target_path=str(sarva_fp),
+        target_vp,
       )
-      if new_sarva != old_sarva:
-        if not _balanced_tags(new_sarva):
-          raise ValueError(f"Tag imbalance in {sarva_fp}")
-        if not dry_run:
-          sarva_fp.write_text(new_sarva, encoding="utf-8")
-        sarva_touched.add(sarva_fp)
+
+      if standalone_unwraps and not kept_items and grp.sarva_include_idx is None:
+        unwrap_md = "\n\n".join(format_details_block(t, b) for t, b in standalone_unwraps)
+        replace_group_tokens(tokens, grp, new_sarva_stub=unwrap_md, drop_inline_tika=True)
+        swept += 1
+        edited = True
+        continue
+
+      if kept_items:
+        new_sarva = merge_tika_additions(
+          old_sarva,
+          target_spec,
+          [(spec, exact_reading, kept_items, str(fp))],
+          hugo_base_dir=hugo_base_dir,
+          target_path=str(sarva_fp),
+        )
+        if new_sarva != old_sarva:
+          if not _balanced_tags(new_sarva):
+            raise ValueError(f"Tag imbalance in {sarva_fp}")
+          if not dry_run:
+            sarva_fp.write_text(new_sarva, encoding="utf-8")
+          sarva_touched.add(sarva_fp)
 
       new_stub = None
       if grp.sarva_include_idx is None:
         _, new_stub = render_host_include_pair(
           exact_reading=exact_reading, vp_url=vp_url, sarva_url=target_url, heading_level=h_lvl,
         )
+        inserted_urls.add(target_url)
+      if standalone_unwraps:
+        unwrap_md = "\n\n".join(format_details_block(t, b) for t, b in standalone_unwraps)
+        new_stub = f"{new_stub}\n\n{unwrap_md}" if new_stub else unwrap_md
       replace_group_tokens(tokens, grp, new_sarva_stub=new_stub, drop_inline_tika=True)
       swept += 1
       edited = True
@@ -264,6 +383,17 @@ def sweep_partial_inline_tikas(
       new_raw = render_tokens(fm, tokens)
       if not _balanced_tags(new_raw):
         raise ValueError(f"Tag imbalance after sweep in {fp}")
+      if not dry_run and prefill_inserted and inserted_urls:
+        prefilled, n_pref = transformer.surgical_prefill_content(
+          new_raw,
+          str(fp),
+          url_filter=lambda u, urls=inserted_urls: u in urls,
+          hugo_base_dir=hugo_base_dir,
+          only_if_empty=False,
+          only_if_prefilled=False,
+        )
+        if n_pref > 0 and _balanced_tags(prefilled):
+          new_raw = prefilled
       if not dry_run:
         fp.write_text(new_raw, encoding="utf-8")
       files_touched.append(str(fp))

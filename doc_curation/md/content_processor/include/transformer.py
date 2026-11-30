@@ -18,6 +18,7 @@ from doc_curation.md.content_processor.include.seeker import (
   check_tag_balance,
   file_path_from_url,
   format_open_tag,
+  get_code_spans,
   get_tag_attr,
   has_balanced_tags,
   is_js_include_open_tag,
@@ -41,6 +42,7 @@ def replace_js_includes(
   title_pattern: str | None = None,
   require_url: bool = False,
   collapse_blank_lines: bool = False,
+  skip_fenced_code: bool = True,
 ) -> str:
   """Replace or remove balanced ``js_include`` blocks using ``replacer(block) -> str | None``.
 
@@ -52,7 +54,7 @@ def replace_js_includes(
   if not content or "js_include" not in content.lower():
     return content
 
-  all_blocks = parse_js_includes(content, recursive=recursive, require_url=require_url)
+  all_blocks = parse_js_includes(content, recursive=recursive, require_url=require_url, skip_fenced_code=skip_fenced_code)
   if not all_blocks:
     return content
 
@@ -147,6 +149,7 @@ def strip_js_includes(
   recursive: bool = False,
   require_url: bool = False,
   collapse_blank_lines: bool = True,
+  skip_fenced_code: bool = True,
 ) -> str:
   """Remove balanced ``js_include`` blocks (optionally filtered by URL/title) from ``content``."""
   return replace_js_includes(
@@ -157,6 +160,7 @@ def strip_js_includes(
     title_pattern=title_pattern,
     require_url=require_url,
     collapse_blank_lines=collapse_blank_lines,
+    skip_fenced_code=skip_fenced_code,
   )
 
 
@@ -166,7 +170,7 @@ def transform_include_lines(md_file, transformer, dry_run=False):
   new_content = replace_js_includes(content, transformer, recursive=False)
   md_file.replace_content_metadata(new_content=new_content, dry_run=dry_run)
 
-def transform_includes_with_soup(content, metadata, transformer, *args, **kwargs):
+def _transform_includes_with_soup_impl(content, metadata, transformer, *args, **kwargs):
   # Stray usage of < can fool the soup parser. Hence the below.
   # This will still pass through md files with non js_inclde tags which can be messed up, like  
   # {{< figure src="images/vaidika-puM-deva-jAlam.jpg" title="" class="thumbnail">}}  
@@ -206,7 +210,31 @@ def transform_includes_with_soup(content, metadata, transformer, *args, **kwargs
   if len(html_escapes) > 0:
     logging.warning(f"Somehow < or > was replaced in " + metadata["_file_path"])
     return content
-  return  new_content
+  return new_content
+
+
+def transform_includes_with_soup(content, metadata, transformer, *args, **kwargs):
+  if not content or "js_include" not in content:
+    return content
+
+  # If there are no real js_include directives outside code blocks, leave content untouched.
+  if not parse_js_includes(content, recursive=True):
+    return content
+
+  code_spans = get_code_spans(content)
+  code_spans = [s for s in code_spans if "js_include" in content[s[0]:s[1]]]
+  if code_spans:
+    parts = []
+    pos = 0
+    for s, e in code_spans:
+      if s > pos:
+        parts.append(_transform_includes_with_soup_impl(content[pos:s], metadata, transformer, *args, **kwargs))
+      parts.append(content[s:e])
+      pos = e
+    if pos < len(content):
+      parts.append(_transform_includes_with_soup_impl(content[pos:], metadata, transformer, *args, **kwargs))
+    return "".join(parts)
+  return _transform_includes_with_soup_impl(content, metadata, transformer, *args, **kwargs)
 
 def old_include_remover(inc, *args, **kwargs):
   """To be used with transform_include_lines.
@@ -667,11 +695,11 @@ def _match_loading_details_wrapper(text: str):
   return blk, h_lvl, inner_title
 
 
-def find_js_include_divs(content):
+def find_js_include_divs(content, skip_fenced_code: bool = True):
   """Return balanced ``(s_open, e_open, body_start, body_end, e_close, open_tag)`` tuples for all ``js_include`` divs."""
   return [
     (blk.start, blk.open_end, blk.body_start, blk.body_end, blk.end, blk.open_tag)
-    for blk in parse_js_includes(content, recursive=True)
+    for blk in parse_js_includes(content, recursive=True, skip_fenced_code=skip_fenced_code)
   ]
 
 
@@ -683,6 +711,7 @@ def surgical_prefill_content(
   hugo_base_dir="/home/vvasuki/gitland/vishvAsa",
   only_if_prefilled=False,
   only_if_empty=False,
+  skip_fenced_code=True,
 ):
   """Refresh ``js_include`` prefills via exact string slicing without BeautifulSoup re-serialization.
 
@@ -699,7 +728,7 @@ def surgical_prefill_content(
   if "js_include" not in content:
     return content, 0
 
-  all_divs = find_js_include_divs(content)
+  all_divs = find_js_include_divs(content, skip_fenced_code=skip_fenced_code)
   target_divs = []
   covered = []
   for d in sorted(all_divs, key=lambda x: (x[0], -(x[4] - x[0]))):
@@ -851,14 +880,10 @@ def surgical_prefill_transitive(
     return os.path.abspath(tgt) if tgt else None
 
   def _index_host_urls(fp: str, txt: str) -> None:
-    for m_div in _OPEN_DIV_RE.finditer(txt):
-      tok = m_div.group(0)
-      if 'class="js_include' in tok or "class='js_include" in tok:
-        m_u = _ATTR_URL_RE.search(tok)
-        if m_u:
-          tgt_abs = _resolve_abs(m_u.group(1), fp)
-          if tgt_abs:
-            rev_deps.setdefault(tgt_abs, set()).add(fp)
+    for blk in parse_js_includes(txt, recursive=True, require_url=True):
+      tgt_abs = _resolve_abs(blk.url, fp)
+      if tgt_abs:
+        rev_deps.setdefault(tgt_abs, set()).add(fp)
 
   seen_cands: set[str] = set()
   for root in roots:
@@ -1042,6 +1067,7 @@ def deinclude_content(
   title=None,
   preserve_open_state=True,
   hugo_base_dir="/home/vvasuki/gitland/vishvAsa",
+  skip_fenced_code=True,
 ):
   """Inline matching ``js_include`` divs directly into ``content`` via balanced string slicing.
 
@@ -1064,7 +1090,7 @@ def deinclude_content(
   if "js_include" not in content:
     return content, []
 
-  all_divs = find_js_include_divs(content)
+  all_divs = find_js_include_divs(content, skip_fenced_code=skip_fenced_code)
   target_divs = []
   covered = []
   for d in sorted(all_divs, key=lambda x: (x[0], -(x[4] - x[0]))):

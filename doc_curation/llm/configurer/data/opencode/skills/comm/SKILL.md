@@ -23,8 +23,12 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 
 1. Authorize: `python -m curation_utils.google.gmail auth`
 2. Inspect latest thread: `python -m curation_utils.google.gmail latest --q "to:sanskrit-programmers@googlegroups.com OR list:sanskrit-programmers.googlegroups.com" --limit 5`
-3. Preview draft: `python -m curation_utils.google.gmail send --to ... --reply-query ... --body-file /path/to/msg.txt --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
+3. Preview draft: `python -m curation_utils.google.gmail send --to ... --reply-query ... --body-file /path/to/msg.md --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
 4. Send (only after user approval): drop `--dry-run`.
+5. **HTML formatting (default for Gmail):** Gmail does **not** render raw Markdown in plain-text emails. `gmail.send_email`, `gmail.send_manifest`, and the `send` / `send-manifest` CLIs therefore render Markdown (`**bold**`, `*italic*`, lists, blockquotes, tables) to Gmail-compatible **HTML with `font-size: large`** (`multipart/alternative` with a plain-text fallback) by default (`gmail.markdown_to_gmail_html`; override with `--font-size` or `--plain-only` only when explicitly requested).
+6. Batch reply manifests (reconciled from archived mail streams via `doc_curation.mail_stream.reconciler`):
+   - Dry-run validate: `python -m curation_utils.google.gmail send-manifest send_manifest.json --recipient-mode list-only|preserve-groups|self-only`
+   - Live send (resumable via `sent_log.json`, rate-limited with 403/429 backoff; only after user approval): add `--execute --delay 6.0` (add `--only D01,D02` / `--skip ...` as needed). `bvparishat` is excluded by default.
 
 ### LinkedIn (`curation_utils.social.linkedin`)
 
@@ -50,6 +54,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 ## Safety & Attribution Rules
 
 - **Mandatory draft approval before publishing/sending:** Always run `--dry-run`, show the exact recipient/platform, thread/target, and full text to the user, and wait for explicit approval before sending/posting.
+- **Draft presentation format:** When displaying email/post drafts in review artifacts or replies (including messages already sent), render them as proper Markdown inside `<details open><summary>...</summary>...</details>` blocks — **not** inside raw fenced code blocks (` ```text `).
 - **Always prepend attribution with the actual LLM name (except short messages):** Every non-short message (emails, LinkedIn posts, long Instagram captions, etc.) sent or drafted on the user's behalf must begin with:
   ```text
   Sent by <LLM name> on behest of vishvAsa's prompt - {<PROMPT>}

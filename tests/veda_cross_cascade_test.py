@@ -1175,3 +1175,84 @@ def test_inline_single_caller_veda_static_handles_all_edge_cases(tmp_path: Path)
   assert "sUtram/ApastambaH/vishvAsa-prastutiH/01.md" in h1_out
 
 
+def test_sweep_partial_inline_same_corpus_filters_pratika_unwraps_and_prefills(tmp_path: Path):
+  from doc_curation_projects.veda.dedup.cascade import sweep_partial_inline_tikas
+  from doc_curation_projects.veda.dedup.targets import VedaCorpusSpec
+
+  v_root = tmp_path / "vishvAsa"
+  ts_c = v_root / "vedAH_yajuH" / "content" / "ts" / "sarva-prastutiH"
+  ts_vp = v_root / "vedAH_yajuH" / "static" / "ts" / "Rk" / "vishvAsa-prastutiH"
+  ts_tk = v_root / "vedAH_yajuH" / "static" / "ts" / "Rk" / "sarvASh_TIkAH"
+  for d in (ts_c, ts_vp, ts_tk):
+    d.mkdir(parents=True, exist_ok=True)
+
+  (ts_vp / "01_agnim.md").write_text(
+    '+++\ntitle = "०१"\n+++\n\nअग्नि᳓म् ईळे पुरो᳓हितं यज्ञ᳓स्य देव᳓म् ऋत्वि᳓जम् ।\n',
+    encoding="utf-8",
+  )
+  (ts_tk / "01_agnim.md").write_text(
+    '+++\ntitle = "०१"\n+++\n\n<details><summary>Keith</summary>\n\nAgni I praise, the household priest of the sacrifice.\n</details>\n\n'
+    '<details><summary>मूलम्</summary>\n\nअ॒ग्निमी॑ळे पु॒रोहि॑तं य॒ज्ञस्य॑ दे॒वमृ॒त्विज॑म् ।\n</details>\n',
+    encoding="utf-8",
+  )
+  (ts_vp / "02_anuvaka.md").write_text('+++\ntitle = "०२"\n+++\n\nइषे᳓ त्वा ।\n', encoding="utf-8")
+  (ts_tk / "02_anuvaka.md").write_text(
+    '+++\ntitle = "०२"\n+++\n\n<details><summary>Keith</summary>\n\nFor food thee.\n</details>\n',
+    encoding="utf-8",
+  )
+
+  host = ts_c / "01.md"
+  host.write_text(
+    '+++\ntitle = "01"\n+++\n\n'
+    '<div class="js_include" newlevelforh1="4" title="विश्वास-प्रस्तुतिः" unfilled url="/vedAH_yajuH/ts/Rk/vishvAsa-prastutiH/01_agnim.md"></div>\n\n'
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>मूलम्</summary>\n\nअ॒ग्निमी॑ळे..\n</details>\n\n"
+    "<details><summary>पद-पाठः</summary>\n\nअ॒ग्निम् । ई॒ळे ।\n</details>\n\n"
+    "<details><summary>Keith</summary>\n\nAgni I praise,\n</details>\n\n"
+    "<details><summary>Gemini 3.8 Flash</summary>\n\nwhich the\n</details>\n\n"
+    "<details><summary>सायण-टीका</summary>\n\nअथ प्रथमो ऽनुवाकः ।\n</details>\n\n"
+    "<details><summary>भट्टभास्कर-टीका</summary>\n\nअग्निमीळे स्तौमि पुरोहितम्।\n</details>\n"
+    "</details>\n\n"
+    '<div class="js_include" newlevelforh1="4" title="विश्वास-प्रस्तुतिः" unfilled url="/vedAH_yajuH/ts/Rk/vishvAsa-prastutiH/02_anuvaka.md"></div>\n\n'
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>विस्वरपाठः (द्रष्टुं नोद्यम्)</summary>\n\nसमस्तो ऽनुवाकः अत्र तिष्ठतु।\n</details>\n"
+    "</details>\n",
+    encoding="utf-8",
+  )
+
+  specs = {
+    "TS": VedaCorpusSpec(
+      name="TS",
+      shAkha_label="तैत्तिरीयम्",
+      pada_label="पदपाठः - तैत्तिरीयः",
+      sayana_variant_label="सायण-टीका",
+      content_dir=ts_c,
+      vp_dir=ts_vp,
+      sarva_dir=ts_tk,
+      vp_url_prefix="/vedAH_yajuH/ts/Rk/vishvAsa-prastutiH",
+      sarva_url_prefix="/vedAH_yajuH/ts/Rk/sarvASh_TIkAH",
+    )
+  }
+
+  res = sweep_partial_inline_tikas(specs["TS"], specs, [ts_c], hugo_base_dir=str(v_root), dry_run=False)
+  assert res["swept"] == 2
+
+  tk1 = (ts_tk / "01_agnim.md").read_text(encoding="utf-8")
+  assert "<summary>भट्टभास्कर-टीका</summary>" in tk1
+  assert "अग्निमीळे स्तौमि" in tk1
+  assert "अ॒ग्निमी॑ळे.." not in tk1
+  assert "अथ प्रथमो ऽनुवाकः" not in tk1
+  assert "which the" not in tk1
+  assert "Agni I praise,\n" not in tk1
+
+  tk2 = (ts_tk / "02_anuvaka.md").read_text(encoding="utf-8")
+  assert "विस्वरपाठः" not in tk2
+
+  host_txt = host.read_text(encoding="utf-8")
+  assert "/vedAH_yajuH/ts/Rk/sarvASh_TIkAH/01_agnim.md" in host_txt
+  assert "अग्निमीळे स्तौमि पुरोहितम्।" in host_txt  # newly inserted sarvASh_TIkAH stub prefilled!
+  assert "<details><summary>विस्वरपाठः (द्रष्टुं नोद्यम्)</summary>" in host_txt
+  assert "सर्वाष् टीकाः</summary>" not in host_txt
+
+
+
