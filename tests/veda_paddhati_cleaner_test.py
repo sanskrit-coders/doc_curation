@@ -167,6 +167,54 @@ def test_strip_tiikaa_includes_tree_respects_exclusions(tmp_path):
   assert "58.md" in skipped.read_text(encoding="utf-8")
 
 
+def test_filter_sarva_prastuti_tree_include_dual_details(tmp_path):
+  hugo_base = tmp_path / "hugo"
+  site = hugo_base / "rAmAnujIyam"
+  shloka = site / "static" / "vyakti" / "01_shloka.md"
+  prose_target = site / "content" / "kriyA" / "essay.md"
+  intro_target = site / "static" / "vyakti" / "02_intro.md"
+  ritual = site / "content" / "kriyA" / "nityam.md"
+
+  for fp in (shloka, prose_target, intro_target, ritual):
+    fp.parent.mkdir(parents=True, exist_ok=True)
+
+  shloka.write_text(
+    '+++\ntitle = "Shloka"\n+++\n\n'
+    '## खण्डः\n'
+    '<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nशुक्ल-अम्बर-धरम्\n</details>\n'
+    '<details><summary>मूलम्</summary>\n\nशुक्लाम्बरधरम्\n</details>\n',
+    encoding="utf-8",
+  )
+  prose_target.write_text(
+    '+++\ntitle = "Essay"\n+++\n\nअथ विधिक्रमः।\n'
+    '<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nअंशः\n</details>\n',
+    encoding="utf-8",
+  )
+  intro_target.write_text(
+    '+++\ntitle = "Intro"\n+++\n\n<details><summary>परिचयः</summary>\n\nविवरणम्\n</details>\n',
+    encoding="utf-8",
+  )
+  ritual.write_text(
+    '+++\ntitle = "Nityam"\n+++\n\n'
+    '<div class="js_include" includetitle="false" newlevelforh1="5" unfilled url="/rAmAnujIyam/vyakti/01_shloka.md"></div>\n'
+    '<div class="js_include" includetitle="false" newlevelforh1="5" unfilled url="/rAmAnujIyam/kriyA/essay"></div>\n'
+    '<div class="js_include" includetitle="false" newlevelforh1="5" unfilled url="/rAmAnujIyam/vyakti/02_intro.md"></div>\n',
+    encoding="utf-8",
+  )
+
+  report = paddhati_cleaner.filter_sarva_prastuti_tree(
+    [site / "content" / "kriyA"],
+    hugo_base_dir=str(hugo_base),
+    include_dual_details=True,
+  )
+  assert report.invariant_failures == ()
+  assert report.includes_updated == 1
+  text = ritual.read_text(encoding="utf-8")
+  assert 'detailsPattern="^विश्वास-प्रस्तुतिः.*" unfilled url="/rAmAnujIyam/vyakti/01_shloka.md"' in text
+  assert 'detailsPattern="^विश्वास-प्रस्तुतिः.*" url="/rAmAnujIyam/kriyA/essay"' not in text
+  assert 'detailsPattern="^विश्वास-प्रस्तुतिः.*" url="/rAmAnujIyam/vyakti/02_intro.md"' not in text
+
+
 def test_mask_and_scan_accent_and_sandhi_issues():
   doc = (
     '+++\ntitle = "Mangled देवॅसवितः"\n+++\n\n'

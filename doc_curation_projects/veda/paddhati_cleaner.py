@@ -90,6 +90,7 @@ _ACCENT_STRIP_RE = regex.compile(r"[\u0951\u0952\u1cdc\u1cd3\u1cd9\u094d\u093d]+
 _PAGE_MARKER_RE = re.compile(r"\[\[([0-9०-९]+)\]\]")
 _FOOTNOTE_ID_RE = re.compile(r"\[\^([^\]]+)\]")
 _LINE_CLEAN_SNIPPET_RE = re.compile(r"\s+")
+_BARE_HEADING_OR_HR_RE = re.compile(r"^(?:#{1,6}\s+.*|[_-]{3,})$")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -253,20 +254,77 @@ def is_unfiltered_sarva_prastuti_include(
   return "detailspattern" not in attrs and "title" not in attrs
 
 
-def filter_sarva_prastuti_includes_in_text(
+def is_narrowable_vp_include(
+  block: seeker.JsIncludeBlock,
+  current_file_path: str | Path | None = None,
+  *,
+  url_substring: str = DEFAULT_SARVA_PRASTUTI_URL_SUBSTR,
+  hugo_base_dir: str = DEFAULT_HUGO_BASE_DIR,
+  details_pattern: str = DEFAULT_VP_DETAILS_PATTERN,
+  include_dual_details: bool = False,
+) -> bool:
+  """Return True if ``block`` should be narrowed to ``details_pattern``.
+
+  Always matches unfiltered includes whose URL contains ``url_substring``. When
+  ``include_dual_details=True`` and ``current_file_path`` is provided, also matches
+  unfiltered includes whose resolved target consists solely of ``<details>`` blocks
+  (excluding headings/horizontal rules) and contains at least one match for ``details_pattern``.
+  """
+  if is_unfiltered_sarva_prastuti_include(block, url_substring=url_substring):
+    return True
+  if not include_dual_details or current_file_path is None or not block.url:
+    return False
+  attrs = block.attrs_dict()
+  if "detailspattern" in attrs or "title" in attrs:
+    return False
+  target_path = seeker.resolve_include_file_path(
+    block.url,
+    hugo_base_dir,
+    current_file_path=str(current_file_path),
+  )
+  if not target_path or not os.path.isfile(target_path):
+    return False
+  raw = Path(target_path).read_text(encoding="utf-8")
+  _, body = us_converter.split_frontmatter_verbatim(raw)
+  if not transformer.filter_details_by_pattern(body, details_pattern).strip():
+    return False
+  rem = body
+  for det in sorted(
+    details_common.parse_details(body, recursive=False, require_summary=False),
+    key=lambda d: d.start,
+    reverse=True,
+  ):
+    rem = rem[:det.start] + rem[det.end:]
+  return all(
+    _BARE_HEADING_OR_HR_RE.match(line.strip())
+    for line in rem.splitlines()
+    if line.strip()
+  )
+
+
+def _filter_narrowable_includes(
   text: str,
   *,
-  details_pattern: str = DEFAULT_VP_DETAILS_PATTERN,
-  url_substring: str = DEFAULT_SARVA_PRASTUTI_URL_SUBSTR,
-) -> tuple[str, int]:
-  """Inject ``detailsPattern`` into unfiltered ``/sarva-prastutiH/`` top-level ``js_include`` tags in ``text``.
-
-  Returns ``(updated_text, num_includes_updated)``.
-  """
+  details_pattern: str,
+  url_substring: str,
+  current_file_path: str | Path | None,
+  hugo_base_dir: str,
+  include_dual_details: bool,
+) -> tuple[str, set[str], int]:
   blocks = seeker.parse_js_includes(text, recursive=False)
-  targets = [b for b in blocks if is_unfiltered_sarva_prastuti_include(b, url_substring=url_substring)]
+  targets = [
+    b for b in blocks
+    if is_narrowable_vp_include(
+      b,
+      current_file_path=current_file_path,
+      url_substring=url_substring,
+      hugo_base_dir=hugo_base_dir,
+      details_pattern=details_pattern,
+      include_dual_details=include_dual_details,
+    )
+  ]
   if not targets:
-    return text, 0
+    return text, set(), 0
 
   updated = text
   for blk in sorted(targets, key=lambda b: b.start, reverse=True):
@@ -274,7 +332,31 @@ def filter_sarva_prastuti_includes_in_text(
     new_attrs = seeker.set_tag_attr(attrs, "detailsPattern", details_pattern)
     new_open = seeker.format_open_tag(new_attrs)
     updated = updated[:blk.start] + new_open + updated[blk.open_end:]
-  return updated, len(targets)
+  return updated, {b.url for b in targets if b.url}, len(targets)
+
+
+def filter_sarva_prastuti_includes_in_text(
+  text: str,
+  *,
+  details_pattern: str = DEFAULT_VP_DETAILS_PATTERN,
+  url_substring: str = DEFAULT_SARVA_PRASTUTI_URL_SUBSTR,
+  current_file_path: str | Path | None = None,
+  hugo_base_dir: str = DEFAULT_HUGO_BASE_DIR,
+  include_dual_details: bool = False,
+) -> tuple[str, int]:
+  """Inject ``detailsPattern`` into unfiltered ``/sarva-prastutiH/`` (or dual-detail VP) top-level ``js_include`` tags.
+
+  Returns ``(updated_text, num_includes_updated)``.
+  """
+  updated, _, cnt = _filter_narrowable_includes(
+    text,
+    details_pattern=details_pattern,
+    url_substring=url_substring,
+    current_file_path=current_file_path,
+    hugo_base_dir=hugo_base_dir,
+    include_dual_details=include_dual_details,
+  )
+  return updated, cnt
 
 
 def _iter_md_files(
@@ -331,9 +413,10 @@ def filter_sarva_prastuti_tree(
   refresh_host_dirs: Sequence[str | Path] = (),
   only_if_prefilled_hosts: bool = True,
   skip_sources_with_empty_includes: bool = False,
+  include_dual_details: bool = False,
   dry_run: bool = False,
 ) -> IncludeFilterReport:
-  """Filter unfiltered ``/sarva-prastutiH/`` includes across ``roots`` and refresh prefilled hosts."""
+  """Filter unfiltered ``/sarva-prastutiH/`` (or dual-detail VP) includes across ``roots`` and refresh prefilled hosts."""
   root_list = [roots] if isinstance(roots, (str, Path)) else list(roots)
   md_files = _iter_md_files(
     root_list,
@@ -346,10 +429,13 @@ def filter_sarva_prastuti_tree(
 
   for path in md_files:
     orig = path.read_text(encoding="utf-8")
-    updated, cnt = filter_sarva_prastuti_includes_in_text(
+    updated, selected_urls, cnt = _filter_narrowable_includes(
       orig,
       details_pattern=details_pattern,
       url_substring=url_substring,
+      current_file_path=path,
+      hugo_base_dir=hugo_base_dir,
+      include_dual_details=include_dual_details,
     )
     if cnt == 0:
       continue
@@ -357,7 +443,7 @@ def filter_sarva_prastuti_tree(
       updated, _ = transformer.surgical_prefill_content(
         updated,
         str(path),
-        url_filter=lambda u: url_substring in u,
+        url_filter=lambda u, su=selected_urls: u in su,
         hugo_base_dir=hugo_base_dir,
         only_if_prefilled=True,
       )

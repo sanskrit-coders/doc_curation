@@ -167,6 +167,16 @@ def _disambiguate_incoming_entry(
   if t.startswith("पदपाठः - ") or t.startswith("पद-पाठः - "):
     return t, b
 
+  if t == "स्वर-व्युत्पत्तिः":
+    if is_exact_reading and any(k.startswith("स्वर-व्युत्पत्तिः") for k in existing_by_title):
+      return None
+    if "स्वर-व्युत्पत्तिः" in existing_by_title:
+      return f"स्वर-व्युत्पत्तिः - {src_spec.shAkha_label}", b
+    return t, b
+
+  if t.startswith("स्वर-व्युत्पत्तिः - "):
+    return t, b
+
   if t in ("सायणः", "सायण-टीका", "सायणटीका"):
     if src_spec.name in ("SB-M", "SB-K"):
       if target_spec.name == src_spec.name:

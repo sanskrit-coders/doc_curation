@@ -686,9 +686,12 @@ def normalize_trad_pp_token(raw_tok: str, *, is_pada_start: bool = False) -> Tra
   # Pure classical dependent accents -> convert via shatapatha_solver.classical_padapatha_to_us
   has_classical = (_CL_ANUDATTA in tok) or (_CL_SVARITA in tok)
   if not has_classical:
-    # Unmarked token: monosyllabic non-enclitic in RV/AV padapāṭha is udātta (e.g. `आ`, `सः`, `तत्`)
+    # Unmarked monosyllable: pure enclitics (`च`, `वा`, `मे`, `नः`, `वः`, `त्वा`, `नौ`, `कम्`, ...)
+    # are anudātta; ambiguous monosyllables (`मा` = prohibitive `मा᳓` vs enclitic `मा॒`; `ते` = `ते᳓` vs `ते॒`;
+    # `वाम्` = `वा᳓म्` vs `वा॒म्`) carry explicit `॒` when enclitic, so unmarked = udātta!
+    _UNAMBIGUOUS_ENCLITICS = ENCLITIC_8118_SET | {"मे", "नः", "वः", "त्वा", "नौ"}
     if n_syl == 1:
-      if clean_bare in ENCLITIC_8118_SET or clean_bare in ENCLITIC_PRONOUN_RULE:
+      if clean_bare in _UNAMBIGUOUS_ENCLITICS:
         marks = ("",)
       else:
         marks = ("U",)
@@ -864,9 +867,28 @@ def _stem_final_idx_for_stem(bare_deva: str, n_syl: int, stem_deva: str = "") ->
 # Core rule-verified derivation engine
 # ---------------------------------------------------------------------------
 
+_KANVA_POST_R_GEMINATE_RE = re.compile(r"र्([क-ह])्\1")
+
+
 def _norm_for_kosha(word_deva: str) -> str:
-  """Normalize Vedic ळ/ळ्ह and candrabindu before vidyut.kosha lookup."""
-  return ss._normalize_lookup_key(word_deva).replace("ळ्ह", "ढ").replace("ळ", "ड")
+  """Normalize Vedic ळ/ळ्ह, Kāṇva post-r gemination (ऊर्ज्जे -> ऊर्जे), and candrabindu."""
+  s = ss._normalize_lookup_key(word_deva).replace("ळ्ह", "ढ").replace("ळ", "ड")
+  return _KANVA_POST_R_GEMINATE_RE.sub(r"र्\1", s)
+
+
+def _kosha_get_deva(bare_deva: str) -> tuple:
+  """Query vidyut.kosha with both anusvāra and homorganic-nasal spellings (fixes इन्द्र/मन्त्र/बृहन्त)."""
+  norm = _norm_for_kosha(bare_deva)
+  slp = ss._deva_to_slp(norm)
+  ents = ss._kosha_get_slp(slp)
+  if not ents:
+    slp_hom = ss._slp_anusvara_to_homorganic(slp)
+    if slp_hom != slp:
+      ents = ss._kosha_get_slp(slp_hom)
+  if not ents and slp.endswith("H"):
+    slp_s = slp[:-1] + "s"
+    ents = ss._kosha_get_slp(slp_s) or ss._kosha_get_slp(ss._slp_anusvara_to_homorganic(slp_s))
+  return ents
 
 
 def _single_udatta_idx(marks: Sequence[str]) -> int | None:
@@ -889,11 +911,7 @@ def _kosha_subanta_info(bare_deva: str) -> tuple[list[tuple[str, str, str, str]]
   Returns ``(krt_list, can_be_voc, only_voc, is_neuter_only)`` where each item in
   ``krt_list`` is ``(dhatu_slp, krt_name, stem_deva, vibhakti_name)``.
   """
-  norm = _norm_for_kosha(bare_deva)
-  slp = ss._deva_to_slp(norm)
-  ents = ss._kosha_get_slp(slp)
-  if not ents and slp.endswith("H"):
-    ents = ss._kosha_get_slp(slp[:-1] + "s")
+  ents = _kosha_get_deva(bare_deva)
   krt_list: list[tuple[str, str, str, str]] = []
   has_voc = False
   has_non_voc = False
@@ -915,7 +933,6 @@ def _kosha_subanta_info(bare_deva: str) -> tuple[list[tuple[str, str, str, str]]
       if dh_slp in _SPURIOUS_KOSHA_DHATUS:
         continue
       krt_name = str(pe.krt).split(".")[-1]
-      # Reconstruct stem text if available
       pr_obj = getattr(pe, "pratipadika", None)
       st_slp = getattr(pr_obj, "text", "") if pr_obj is not None else ""
       st_deva = ss._slp_to_deva(st_slp) if st_slp else ""
@@ -926,9 +943,7 @@ def _kosha_subanta_info(bare_deva: str) -> tuple[list[tuple[str, str, str, str]]
 
 def _kosha_stems(bare_deva: str) -> list[str]:
   """Return distinct nominal prātipadika stems (Devanagari) from vidyut.kosha."""
-  norm = _norm_for_kosha(bare_deva)
-  slp = ss._deva_to_slp(norm)
-  ents = ss._kosha_get_slp(slp)
+  ents = _kosha_get_deva(bare_deva)
   stems: list[str] = []
   seen: set[str] = set()
   for e in ents:
@@ -947,15 +962,14 @@ def _kosha_stems(bare_deva: str) -> list[str]:
 
 
 def _looks_vedic_tinanta_bare(bare_deva: str) -> bool:
-  """Conservative check for Vedic finite verbs missed by classical vidyut (e.g. ``शृणुहि``, ``अभवः``, ``ईळे``)."""
+  """Conservative check for Vedic finite verbs missed by classical vidyut (e.g. ``शृणुहि``, ``सत्सि``, ``ईशत``)."""
   norm = _norm_for_kosha(bare_deva)
   slp = ss._deva_to_slp(norm)
-  # Clear Vedic verbal endings not colliding with nominals
   if slp.endswith((
-    "Ruhi", "Rota", "Rotu", "Roti", "Romi", "RumaH", "Rute", "Rvate",
+    "Ruhi", "nuhi", "Rota", "Rotu", "Roti", "Romi", "RumaH", "Rute", "Rvate",
     "masi", "tana", "Tana", "aTa", "anti", "ante", "anta", "antu", "antAm",
     "azva", "asva", "izva", "uzva", "sva", "Dve", "Dvam", "mahe", "vahe",
-    "yAt", "yAtAm", "yAma", "yAH", "eyuH", "eran", "Ita", "ItAm",
+    "yAt", "yAtAm", "yAma", "yAH", "eyuH", "eran", "Ita", "ItAm", "tsi", "ata",
   )):
     return True
   return False
@@ -986,8 +1000,8 @@ def _derive_vibhakti_shift(
   if u_idx == n_syl - 1 and slp.endswith(("AnAm", "InAm", "UnAm", "FnAm", "ARAm", "IRAm", "URAm", "FRAm")):
     return "नामन्यतरस्याम् पा॰ ६.१.१७७"
 
-  # पा॰ ६.१.१७० अञ्चेश्छन्दस्यसर्वनामस्थानम् (`प्रतीचः᳓`, `समीची᳓`, `उदीचः᳓`)
-  if u_idx == n_syl - 1 and re.search(r"(?:ती|मी|दी|वा|रा|धी)च(?:ा|े|ः|ि|ी|ीम्|्या|्यै|्याः|्याम्|ोः|ाम्)$", norm):
+  # पा॰ ६.१.१७० अञ्चेश्छन्दस्यसर्वनामस्थानम् (`प्रतीचः᳓`, `समीची᳓`, `उदीचः᳓`, `अवाचः᳓`)
+  if u_idx == n_syl - 1 and re.search(r"(?:प्रती|समी|उदी|अवा|परा|दधी|तिरश्च|सध्री|विश्वी|न्या)च(?:ा|े|ः|ि|ी|ीम्|्या|्यै|्याः|्याम्|ोः|ाम्)$", norm):
     return "अञ्चेश्छन्दस्यसर्वनामस्थानम् पा॰ ६.१.१७०"
 
   # पा॰ ६.१.१७३ शतुरनुमो नद्यजादी (`बृहते᳓`, `महते᳓`, `तुदतः᳓`, `सतः᳓`)
@@ -1147,9 +1161,15 @@ def _derive_compound_svara(
   # 1b. Prefixed finite verb in padapāṭha (e.g. AV `परि-य᳓न्ति`): check before nominal compound!
   if p0 in UPASARGA_ADYUDATTA or p0 == "अभि":
     rest_norm = _norm_for_kosha(p_rest_clean)
+    rest_slp = ss._deva_to_slp(rest_norm)
     rest_morph = lex.analyze_morph(rest_norm)
     is_vw_verb = any(v.is_verb for v in vw_infos)
-    if (is_vw_verb or (rest_morph["is_tinanta"] and not rest_morph["is_subanta"])) and u_idx is not None and u_idx >= n0:
+    is_clear_verb = (
+      is_vw_verb
+      or (rest_morph["is_tinanta"] and (not rest_morph["is_subanta"] or rest_slp.endswith(_CLEAR_TINANTA_ENDINGS_SLP)))
+      or _looks_vedic_tinanta_bare(rest_norm)
+    )
+    if is_clear_verb and u_idx is not None and u_idx >= n0:
       inner_marks = tp.marks[n0:]
       tin_cands = ss._derive_paninian_tinanta_accent(p_rest_clean, rest_morph, sub_rule="")
       for cand_m, cand_r in tin_cands:
@@ -1157,6 +1177,26 @@ def _derive_compound_svara(
           prefix = f"{sub_rule}; " if sub_rule else ""
           return f"{prefix}तिङि चोदात्तवति पा॰ ८.१.७१, {cand_r.lstrip(', ')}"
       return f"{sub_rule}; तिङि चोदात्तवति पा॰ ८.१.७१" if sub_rule else "तिङि चोदात्तवति पा॰ ८.१.७१"
+
+  # 1c. Compound with unhyphenated `-तम*` / `-तर*` on uttarapada (e.g. `रत्न-धा᳓तमम्`)
+  m_sup_tail = re.search(r"(तम|तर)(?:ः|म्|े|ा|ाम्|ाः|ान्|स्य|ेन|ाय|ात्|ेषु|ानि)?$", p_rest_clean)
+  if m_sup_tail and m_sup_tail.start() >= 1:
+    base_rest = p_rest_clean[: m_sup_tail.start()]
+    base_hyph = f"{p0}-{base_rest}"
+    base_n = ss._fast_syllable_count(base_hyph.replace("-", ""))
+    if 1 <= base_n < n_syl and any(tp.marks[:base_n]) and not any(tp.marks[base_n:]):
+      suff = "तमप्" if m_sup_tail.group(1) == "तम" else "तरप्"
+      sub_tp = TradPada(
+        _apply_us_marks_to_hyph(base_hyph, tp.marks[:base_n]),
+        base_hyph,
+        base_hyph.replace("-", ""),
+        tp.marks[:base_n],
+        tp.is_pada_start,
+      )
+      base_r = _derive_compound_svara(sub_tp, lex, tables, vw_infos)
+      if base_r:
+        return f"{base_r}; {suff} पित् अनुदात्तः पा॰ ३.१.४"
+      return f"{suff} पित् अनुदात्तः पा॰ ३.१.४"
 
   # 2. Specific Pāṇinian compound sūtras
   # (a) कुरुगार्हपतादि पा॰ ६.२.४२
@@ -1283,11 +1323,17 @@ def _derive_krdanta_svara(
   if u_idx == 0 and any(norm.startswith(st) for st in PANINI_61214_STEMS):
     return "ईडवन्दवृशंसदुहां ण्यतः पा॰ ६.१.२१४"
 
-  # 3. पा॰ ३.२.५९ ऋत्विग्दधृक्...
+  # 3. पा॰ ३.२.५९ ऋत्विग्दधृक्... (handles halanta stem-final syllable properly!)
   stems = _kosha_stems(norm)
   end_idx = ss._stem_final_syl_idx(norm, n_syl)
-  if u_idx == end_idx and any(st in PANINI_3259_STEMS for st in stems):
-    return "पा॰ ३.२.५९, प्रत्ययस्वरः पा॰ ३.१.३"
+  for st in stems:
+    st_end = _stem_final_idx_for_stem(norm, n_syl, st)
+    if st in PANINI_3259_STEMS and u_idx == st_end:
+      if st == "ऋत्विज्":
+        return "पा॰ ३.२.५९, गतिकारकोपपदात् कृत् पा॰ ६.२.१३९"
+      return "पा॰ ३.२.५९, प्रत्ययस्वरः पा॰ ३.१.३"
+    if st in PACADYAC_31134_STEMS and u_idx == st_end and n_syl >= 2:
+      return "पचाद्यच् पा॰ ३.१.१३४, चितः पा॰ ६.१.१६३"
 
   # 4. पा॰ ६.१.२०९ जुष्टार्पिते च छन्दसि
   if u_idx == 0 and (norm.startswith("जुष्ट") or norm.startswith("अर्पित")):
@@ -1296,7 +1342,7 @@ def _derive_krdanta_svara(
   # 5. Root-noun / क्विप् uttarapada inside compound (e.g. `रत्न-धा᳓`, `जीव-सूः᳓`, `अग्नि-चि᳓त्`, `सत्य-वि᳓त्`)
   if allow_kvip_uttarapada and u_idx is not None and n_syl <= 2 and u_idx == end_idx:
     if re.search(r"(?:धा|दा|स्था|पा|गा|जा|या|भू|सू|नी|कृत्|जित्|विद्|वित्|सद्|हन्|घ्न|घ्नी|दः|दाः|दम्|जः|जम्|स्थः|स्थम्|गः|गम्|इत्|इज्|वाह्|वहः|वहम्|याज्|यज्|साह्|सहः|चक्ष्|दृश्|भृत्|श्रुत्|हुत्|स्तुत्|स्पृश्|मुच्|युज्|भुज्|रुध्|क्षिप्|तप्|दह्|वह्)", norm):
-      return "कृत्-प्रत्ययस्वरः / धातोः पा॰ ६.१.१६२"
+      return "क्विप् / धातोः पा॰ ६.१.१६२"
 
   # 6. `shatapatha_solver._derive_paninian_krdanta_and_compound_accents` (ल्यप्, क्त्वा, तुमुन्, क्त, तृन्, तृच्, शतृ, शानच्, यक्, सन्, ईयसुन्, एनप्)
   ss_cands = ss._derive_paninian_krdanta_and_compound_accents(norm, lex)
@@ -1304,6 +1350,14 @@ def _derive_krdanta_svara(
     if cand_m == marks and cand_r:
       return cand_r
 
+  # 6b. Reduplicated जुहोत्यादि present participle (`बि᳓भ्रतः`, `द᳓दतः`, `द᳓धतः`, `जु᳓ह्वतः`, `जा᳓ग्रतः`) -> अभ्यस्तानामादिः पा॰ ६.१.१८९
+  if u_idx == 0 and n_syl >= 2:
+    ents = _kosha_get_deva(norm)
+    for e in ents:
+      pe = getattr(e, "pratipadika_entry", None)
+      if pe is not None and hasattr(pe, "krt") and "Satf" in str(pe.krt):
+        if "Juhotyadi" in str(pe.dhatu_entry.dhatu.gana):
+          return "अभ्यस्तानामादिः पा॰ ६.१.१८९"
   # 7. vidyut.kosha Krt parses verified against exact it-letter prediction!
   krt_list, _, _, _ = _kosha_subanta_info(norm)
   if not krt_list:
@@ -1338,7 +1392,8 @@ def _derive_krdanta_svara(
         if krt_name == "Ramul" and norm.endswith("म्") and u_idx == n_syl - 2:
           return f"{krt_deva} {sutra}"
     elif mode == "stem_final":
-      if u_idx == end_idx and n_syl >= 2:
+      st_end = _stem_final_idx_for_stem(norm, n_syl, st_deva)
+      if u_idx == st_end and n_syl >= 2:
         return f"{krt_deva} {sutra}"
     elif mode == "svarita":
       if s_idx == end_idx:
@@ -1422,9 +1477,9 @@ def _derive_taddhita_svara(bare_deva: str, marks: tuple[str, ...]) -> str | None
 
   # 9. मतुप् (`-मन्त्`/`-वन्त्`) unhyphenated
   if u_idx is not None and n_syl >= 3:
-    m_mat = re.search(r"(?:वन्त|मन्त|वान्|मान्|वतः|मतः|वते|मते|वता|मता|वती|मती|वत्सु|मत्सु|वद्भिः|मद्भिः|वद्भ्यः|मद्भ्यः|वत्|मत्)$", norm)
+    m_mat = re.search(r"(?:वन्त|मन्त|वान्|मान्|वतः|मतः|वते|मते|वता|मता|वतीः|मतीः|वतीम्|मतीम्|वती|मती|वत्सु|मत्सु|वद्भिः|मद्भिः|वद्भ्यः|मद्भ्यः|वत्|मत्)$", norm)
     if m_mat:
-      if u_idx >= n_syl - 2 and slp.endswith(("vAn", "mAn", "vantaH", "mantaH", "vantam", "mantam", "vatA", "matA", "vate", "mate", "vataH", "mataH", "vatI", "matI", "vat", "mat")):
+      if u_idx >= n_syl - 2 and slp.endswith(("vAn", "mAn", "vantaH", "mantaH", "vantam", "mantam", "vatA", "matA", "vate", "mate", "vataH", "mataH", "vatI", "matI", "vatIH", "matIH", "vatIm", "matIm", "vat", "mat")):
         return "ह्रस्वनुड्भ्यां मतुप् पा॰ ६.१.१७६" if u_idx == end_idx else "मतुप् प्रत्ययस्वरः पा॰ ३.१.३"
       if u_idx < n_syl - 2:
         return "मतुप् पित् अनुदात्तः पा॰ ३.१.४"
@@ -1434,8 +1489,13 @@ def _derive_taddhita_svara(bare_deva: str, marks: tuple[str, ...]) -> str | None
     if norm.startswith(("देवता", "जनता", "बन्धुता", "मित्रता", "पुरुता", "वसुता", "अमृतता", "वीरता", "पुरुषता")):
       return "तल् लिति पा॰ ६.१.१९३"
 
-  # 11. यत् taddhita (`पा॰ ४.३.५३/५.१.६`, `यतोऽनावः पा॰ ६.१.२१३` or `तित्स्वरितम् पा॰ ६.१.१८५`)
-  if s_idx == end_idx and slp.endswith(("yaH", "yam", "yA", "ye", "yAH", "yAn", "yasya", "yena", "yAya", "yAt", "yezu", "yAni")):
+  # 11. यत् taddhita (`तित्स्वरितम् पा॰ ६.१.१८५`), excluding pronouns (`अन्य`, `स्य`, `त्य`) and `-स्य` genitives
+  if (
+    s_idx == end_idx
+    and not slp.endswith("sya")
+    and slp.endswith(("yaH", "yam", "yA", "ye", "yAH", "yAn", "yena", "yAya", "yAt", "yezu", "yAni"))
+    and not any(norm.startswith(st) for st in _NON_YAT_STEMS)
+  ):
     return "यत् तित्स्वरितम् पा॰ ६.१.१८५"
 
   return None
@@ -1448,11 +1508,14 @@ def derive_mantra_svara_vyutpatti(
   tables: GrammarTables | None = None,
   vedaweb_morph: dict[str, list[VedawebMorphInfo]] | None = None,
   context_text: str = "",
-) -> list[tuple[str, str]]:
-  """Derive concise, verified Pāṇinian/Uṇādi/Phiṭ accent rules for derivable padas.
+  include_avyutpanna: bool = True,
+) -> list[tuple[str, str | None]]:
+  """Derive concise, verified Pāṇinian/Uṇādi/Phiṭ accent rules for every pada in order.
 
-  Returns a deduplicated (in first-appearance order) list of ``(us_pada, derivation)``
-  pairs, skipping *avyutpanna* padas where no verified rule predicts the attested accent.
+  When ``include_avyutpanna=True`` (default), returns one ``(us_pada, rule_or_None)``
+  tuple per pada in mantra order, with ``None`` for *avyutpanna* padas (rendered as
+  bare ``- <us_pada>`` without comment). When ``include_avyutpanna=False``, skips
+  *avyutpanna* padas.
   """
   if not padas:
     return []
@@ -1484,22 +1547,17 @@ def derive_mantra_svara_vyutpatti(
     if vw:
       return any(v.is_verb for v in vw)
     m = lex.analyze_morph(b)
-    if m["is_tinanta"]:
+    if m["is_tinanta"] and (not m["is_subanta"] or ss._deva_to_slp(b).endswith(_CLEAR_TINANTA_ENDINGS_SLP)):
       return True
     return _looks_vedic_tinanta_bare(b)
 
-  results: list[tuple[str, str]] = []
-  seen_pairs: set[tuple[str, str]] = set()
-
+  results: list[tuple[str, str | None]] = []
   for i, tp in enumerate(padas):
     deriv = _derive_single_pada(
       i, tp, padas, clause_ctx[i], lex, tables, vw_map, _is_finite_verb
     )
-    if deriv:
-      pair = (tp.us_form, deriv)
-      if pair not in seen_pairs:
-        seen_pairs.add(pair)
-        results.append(pair)
+    if deriv or include_avyutpanna:
+      results.append((tp.us_form, deriv))
   return results
 
 
@@ -1601,6 +1659,15 @@ def _derive_single_pada(
       _, can_be_voc, only_voc, _ = _kosha_subanta_info(norm)
       if only_voc:
         return "आमन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८"
+      if tp.is_pada_start and "-" in tp.hyph_bare:
+        # Pāda-initial compound vocative (`दे᳓व-बर्हिः`, `श᳓त-क्रतो`) where pūrvapada is non-ādyudātta
+        cparts = [p for p in tp.hyph_bare.split("-") if p]
+        if len(cparts) >= 2:
+          p0_hits = lex.lookup_stem(cparts[0]) or lex.lookup_form(cparts[0])
+          p0_non_init = bool(p0_hits) and all(len(m) >= 2 and not m[0] and any(m[1:]) for m in p0_hits)
+          _, last_voc, _, _ = _kosha_subanta_info(cparts[-1])
+          if p0_non_init and last_voc:
+            return "आमन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८"
       if tp.is_pada_start and can_be_voc:
         # Verify the non-vocative stem accent in the corpus is NOT already ādyudātta (avoid false `६.१.१९८` on nom/acc!)
         stems = _kosha_stems(norm)
@@ -1624,36 +1691,54 @@ def _derive_single_pada(
       return comp_r
 
   # =========================================================================
-  # TIER 5: Accented finite verbs (तिङन्तम्)
+  # TIER 5: Subanta vibhakti accent shifts (६.१.१६८, १७०, १७१, १७३, १७४, १७७, २११–२१२)
+  # Checked before kosha-only verb fallback so `इषे᳓` / `ऊर्जे᳓` are never misparsed as verbs!
+  # =========================================================================
+  stems = _kosha_stems(norm)
+  if not (vw_infos and any(v.is_verb for v in vw_infos)):
+    vib_r = _derive_vibhakti_shift(norm, marks, stems, vw_infos)
+    if vib_r is not None:
+      return vib_r
+
+  # =========================================================================
+  # TIER 6: Accented finite verbs (तिङन्तम्)
   # =========================================================================
   morph = lex.analyze_morph(norm)
+  norm_slp = ss._deva_to_slp(norm)
   is_verb_vw = bool(vw_infos) and any(v.is_verb for v in vw_infos)
-  is_verb_kosha = (not vw_infos) and morph["is_tinanta"] and (not morph["is_subanta"] or cctx.get("in_subordinate") or tp.is_pada_start)
+  is_verb_kosha = (
+    (not vw_infos)
+    and (
+      (morph["is_tinanta"] and (not morph["is_subanta"] or norm_slp.endswith(_CLEAR_TINANTA_ENDINGS_SLP)))
+      or _looks_vedic_tinanta_bare(norm)
+    )
+  )
   if (is_verb_vw or is_verb_kosha) and n_acc == 1:
     syn_tag = ""
     if cctx.get("in_subordinate") and cctx.get("sub_rule"):
       syn_tag = str(cctx["sub_rule"])
     elif tp.is_pada_start:
       syn_tag = "पादादावनिघातः पा॰ ८.१.२८"
+    else:
+      # Check पा॰ ८.१.५९ चवायोगे प्रथमा (first of two clauses linked by `च ... च` / `वा ... वा`)
+      has_ch_before = any(_norm_for_kosha(padas[j].clean_bare) in ("च", "वा") for j in range(max(0, idx - 5), idx))
+      has_ch_after = any(_norm_for_kosha(padas[j].clean_bare) in ("च", "वा") for j in range(idx + 1, min(len(padas), idx + 5)))
+      if has_ch_before and has_ch_after:
+        syn_tag = "चवायोगे प्रथमा पा॰ ८.१.५९"
     tin_cands = ss._derive_paninian_tinanta_accent(norm, morph, sub_rule="")
     for cand_m, cand_r in tin_cands:
       if cand_m == marks and cand_r:
         cr = cand_r.lstrip(", ")
         return f"{syn_tag}; {cr}" if syn_tag else cr
-    # Fallback for Vedic augmented forms (e.g. `अ᳓भवत्`, `अ᳓करोत्`, `ऐ᳓रयत्`) missed by vidyut
+    # Fallback for Vedic augmented forms (e.g. `अ᳓भवत्`, `अ᳓करोत्`, `ऐ᳓रयत्`) & स्वादि `शृणुहि᳓` missed by vidyut
     if u_idx == 0 and norm[0] in ("अ", "आ", "ऐ", "औ") and any(v.tense in ("IMPF", "AOR") for v in vw_infos):
       aug_r = "आडजादीनाम् पा॰ ६.४.७२" if norm[0] in ("आ", "ऐ", "औ") else "लुङ्लङ्लृङ्क्ष्वडुदात्तः पा॰ ६.४.७१"
       return f"{syn_tag}; {aug_r}" if syn_tag else aug_r
-    if syn_tag and is_verb_vw:
+    if u_idx == n_syl - 1 and norm_slp.endswith(("Ruhi", "nuhi")):
+      r_hi = "तिङ् अपित् प्रत्ययस्वरः पा॰ ३.१.३"
+      return f"{syn_tag}; {r_hi}" if syn_tag else r_hi
+    if syn_tag and (is_verb_vw or _looks_vedic_tinanta_bare(norm)):
       return syn_tag
-
-  # =========================================================================
-  # TIER 6: Subanta vibhakti accent shifts (६.१.१६८, १७०, १७१, १७३, १७४, १७७, २११–२१२)
-  # =========================================================================
-  stems = _kosha_stems(norm)
-  vib_r = _derive_vibhakti_shift(norm, marks, stems, vw_infos)
-  if vib_r is not None:
-    return vib_r
 
   # =========================================================================
   # TIER 7: Kṛdanta & Taddhita suffixes (verified against marks!)
@@ -1708,9 +1793,10 @@ def _derive_single_pada(
 
   # 8d. Pāṇinian Gaṇas: वृषादिः (६.१.२०३), उञ्छादिः (६.१.१६०)
   for st in cand_stems:
+    st_end = _stem_final_idx_for_stem(norm, n_syl, st)
     if u_idx == 0 and n_syl >= 2 and st in tables.vrsadi:
       return "वृषादीनां च पा॰ ६.१.२०३"
-    if u_idx == end_idx and n_syl >= 2 and st in tables.unchadi:
+    if u_idx == st_end and n_syl >= 2 and st in tables.unchadi:
       return "उञ्छादीनां च पा॰ ६.१.१६०"
 
   # 8e. Explicit Uṇādi table (`unaadi/data.txt`)
@@ -1718,12 +1804,13 @@ def _derive_single_pada(
     u_entries = tables.unaadi_by_stem.get(st)
     if not u_entries:
       continue
+    st_end = _stem_final_idx_for_stem(norm, n_syl, st)
     for ue in u_entries:
       if ue.mode == "init" and u_idx == 0 and n_syl >= 2:
         return ue.sutra_rule
-      if ue.mode == "stem_final" and u_idx == end_idx and n_syl >= 2:
+      if ue.mode == "stem_final" and u_idx == st_end and n_syl >= 2:
         return ue.sutra_rule
-      if ue.mode == "svarita" and s_idx == end_idx:
+      if ue.mode == "svarita" and s_idx == st_end:
         return ue.sutra_rule
 
   # 8f. Productive Uṇādi neuter `-अस्` (`उणा॰ ४.१८८ असुन्`) & `-मन्` (`उणा॰ ४.१४४ मनिन्`)
@@ -1763,12 +1850,16 @@ def _derive_single_pada(
 # ---------------------------------------------------------------------------
 
 def format_vyutpatti_block(
-  entries: Sequence[tuple[str, str]],
+  entries: Sequence[tuple[str, str | None]],
   *,
   summary: str = "स्वर-व्युत्पत्तिः",
 ) -> str:
-  """Render ``<details><summary>स्वर-व्युत्पत्तिः</summary>`` from ``(us_pada, rule)`` pairs."""
-  lines = [f"- {pada} ({rule})" for pada, rule in entries]
+  """Render ``<details><summary>स्वर-व्युत्पत्तिः</summary>`` from ``(us_pada, rule_or_None)`` pairs.
+
+  Derivable padas are emitted as ``- <us_pada> (<rule>)``; *avyutpanna* padas are
+  listed bare as ``- <us_pada>`` with no comment.
+  """
+  lines = [f"- {pada} ({rule})" if rule else f"- {pada}" for pada, rule in entries]
   body = "\n".join(lines)
   return f"<details><summary>{summary}</summary>\n\n{body}\n</details>"
 
@@ -1782,13 +1873,14 @@ def insert_svara_vyutpatti_in_text(
   """Insert or update ``<details><summary>स्वर-व्युत्पत्तिः...</summary>`` under traditional padapāṭha blocks.
 
   Skips ``js_include`` bodies completely. Within each container (file body or ``सर्वाष् टीकाः``
-  wrapper), emits ``स्वर-व्युत्पत्तिः`` after the primary traditional padapāṭha block, and
-  for any secondary śākhā traditional padapāṭha (e.g. ``पदपाठः - तैत्तिरीयः`` in an RV file)
-  emits ``स्वर-व्युत्पत्तिः - <Śākhā>`` only for padas whose accented US form differs from
+  wrapper), emits ``स्वर-व्युत्पत्तिः`` after the primary traditional padapāṭha block (listing
+  every pada in order, with derivation if verified and bare pada otherwise), and for any
+  secondary śākhā traditional padapāṭha (e.g. ``पदपाठः - तैत्तिरीयः`` in an RV file) emits
+  ``स्वर-व्युत्पत्तिः - <Śākhā>`` only when it has padas whose accented US form differs from
   the primary padapāṭha in that container.
   """
   if "पद-पाठः" not in text and "पदपाठः" not in text:
-    return text, {"blocks_written": 0, "padas_derived": 0}
+    return text, {"blocks_written": 0, "padas_total": 0, "padas_derived": 0}
 
   if lex is None:
     lex = ss.UnifiedVedicLexicon.load_or_build()
@@ -1804,29 +1896,27 @@ def insert_svara_vyutpatti_in_text(
   all_details = details_common.parse_details(
     text, skip_js_includes=False, recursive=True, require_summary=True
   )
-  # Filter out blocks inside js_include
   live_blocks = [b for b in all_details if not _in_include(b.start)]
 
-  # Group traditional padapāṭha blocks by their immediate parent container (either None=top-level or enclosing details block start)
   parent_of: dict[int, int | None] = {}
   for b in live_blocks:
     enclosing = [p for p in live_blocks if p.start < b.start and b.end <= p.end]
     parent_of[b.start] = max(enclosing, key=lambda p: p.start).start if enclosing else None
 
-  # Map each block index to its immediately following sibling block (if any) in the same container
   by_parent: dict[int | None, list[details_common.DetailBlock]] = {}
   for b in live_blocks:
     by_parent.setdefault(parent_of[b.start], []).append(b)
   for lst in by_parent.values():
     lst.sort(key=lambda b: b.start)
 
-  # Compute edits as (start_pos, end_pos, replacement_text) in non-overlapping coordinates
   edits: list[tuple[int, int, str]] = []
   blocks_written = 0
+  padas_total = 0
   padas_derived = 0
 
   for parent_key, siblings in by_parent.items():
     primary_us_forms: set[str] | None = None
+    primary_qual: str | None = None
     for idx_s, blk in enumerate(siblings):
       m_pp = TRAD_PP_SUMMARY_RE.match(blk.title.strip())
       if not m_pp:
@@ -1836,26 +1926,24 @@ def insert_svara_vyutpatti_in_text(
       if not padas:
         continue
 
-      # Determine if this is the primary padapāṭha in this container or a secondary śākhā variant
-      is_primary = primary_us_forms is None
-      # Use Vedaweb morph only for RV/primary Śākala padapāṭha (or when matching form exists)
-      use_vw = vw_morph if (is_primary or not qual) else {}
+      # Treat a repeated same-qual traditional padapāṭha in a flat file as a NEW primary mantra!
+      is_primary = (primary_us_forms is None) or (qual == primary_qual)
+      use_vw = vw_morph
       entries = derive_mantra_svara_vyutpatti(
-        padas, lex=lex, tables=tables, vedaweb_morph=use_vw, context_text=blk.body
+        padas, lex=lex, tables=tables, vedaweb_morph=use_vw, context_text=blk.body, include_avyutpanna=True
       )
 
       if is_primary:
         primary_us_forms = {p.us_form.replace("ळ्ह", "ढ").replace("ळ", "ड") for p in padas}
+        primary_qual = qual
         target_summary = "स्वर-व्युत्पत्तिः"
       else:
-        # Keep only derivations for padas whose US form differs from the primary padapāṭha
         entries = [
           (u, r) for (u, r) in entries
           if u.replace("ळ्ह", "ढ").replace("ळ", "ड") not in primary_us_forms
         ]
         target_summary = f"स्वर-व्युत्पत्तिः - {qual}" if qual else "स्वर-व्युत्पत्तिः"
 
-      # Check if an existing `स्वर-व्युत्पत्तिः` block immediately follows this padapāṭha block
       next_blk = siblings[idx_s + 1] if idx_s + 1 < len(siblings) else None
       has_existing_vyut = (
         next_blk is not None
@@ -1870,7 +1958,8 @@ def insert_svara_vyutpatti_in_text(
 
       new_block = format_vyutpatti_block(entries, summary=target_summary)
       blocks_written += 1
-      padas_derived += len(entries)
+      padas_total += len(entries)
+      padas_derived += sum(1 for _, r in entries if r)
       if has_existing_vyut and next_blk is not None:
         if text[next_blk.start : next_blk.end] != new_block:
           edits.append((next_blk.start, next_blk.end, new_block))
@@ -1878,13 +1967,12 @@ def insert_svara_vyutpatti_in_text(
         edits.append((blk.end, blk.end, "\n\n" + new_block))
 
   if not edits:
-    return text, {"blocks_written": blocks_written, "padas_derived": padas_derived}
+    return text, {"blocks_written": blocks_written, "padas_total": padas_total, "padas_derived": padas_derived}
 
-  # Apply edits from right to left so offsets remain exact
   out = text
   for s, e, rep in sorted(edits, key=lambda x: (x[0], x[1]), reverse=True):
     out = out[:s] + rep + out[e:]
 
   if not include_seeker.has_balanced_tags(out):
     raise ValueError("Tag imbalance after inserting स्वर-व्युत्पत्तिः blocks")
-  return out, {"blocks_written": blocks_written, "padas_derived": padas_derived}
+  return out, {"blocks_written": blocks_written, "padas_total": padas_total, "padas_derived": padas_derived}

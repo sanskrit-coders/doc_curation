@@ -376,7 +376,7 @@ yajuh_sarva_url = "/vedAH_yajuH/kAThakam/kaTha-kapiShTalAH/saMhitA/yajuH/sarvASh
   rk_tk = rk_tk_files[0].read_text(encoding="utf-8")
   assert "<summary>मूलम् - मैत्रायणीयम्</summary>" in rk_tk
   assert "<summary>मूलम् - काठकम्</summary>" in rk_tk
-  assert "<summary>पद-पाठः (यान्त्रिकः - काठकम्)</summary>" in rk_tk
+  assert "<summary>पद-पाठः (यान्त्रिकः - काठकम् - 1/3 व्यत्यस्त-स्वराः)</summary>" in rk_tk
 
 
 def test_format_static_title_and_stem_ignores_accents():
