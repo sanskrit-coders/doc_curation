@@ -14,6 +14,7 @@ from pathlib import Path
 # module below must not require them.
 BLOCKED_TOP_LEVELS = [
   "pypdf",
+  "scipy",
   "pymupdf",
   "pikepdf",
   "img2pdf",
@@ -39,6 +40,8 @@ IMPORTS_MUST_WORK = [
   "doc_curation.blog",
   "doc_curation.blog.rss",
   "doc_curation.scraping.misc_sites.sambhashana_sandesha",
+  "doc_curation.md.content_processor.commentary.sutra_aligner",
+  "doc_curation.llm.gemini",
 ]
 
 _CHILD_SCRIPT = """
@@ -71,10 +74,16 @@ def test_imports_work_without_optional_deps():
 
 
 def test_ci_installs_test_only_deps():
-  # The mail_stream tests import selenium and lxml directly, and the (mocked)
-  # vsk_bhashya proofreading test imports google.genai, but those stay out of
-  # requirements.txt (extras only); the CI pytest step must install them
-  # explicitly instead of relying on transitive deps.
+  # The mail_stream tests import selenium and lxml directly, the (mocked)
+  # vsk_bhashya proofreading test imports google.genai, and the sutra_aligner
+  # bipartite test imports scipy, but those stay out of requirements.txt
+  # (extras only); the CI pytest step must install them explicitly instead of
+  # relying on transitive deps.
   workflow = Path(__file__).resolve().parent.parent / ".github/workflows/pythonpackage.yml"
   test_step = workflow.read_text().split("Test with pytest", 1)[1]
-  assert "selenium" in test_step and "lxml" in test_step and "google-genai" in test_step
+  assert (
+    "selenium" in test_step
+    and "lxml" in test_step
+    and "google-genai" in test_step
+    and "scipy" in test_step
+  )

@@ -18,7 +18,6 @@ from typing import Any
 
 import regex
 from indic_transliteration import sanscript
-from scipy.optimize import linear_sum_assignment
 
 from doc_curation.llm.proofreader.interleave_aligner import _clean_sanskrit_surface
 from doc_curation.llm.proofreader.translation_aligner import (
@@ -2174,6 +2173,8 @@ def align_reordered_verses(
       sim = base_sc + pos_weight * (1.0 - abs(i / max(1, m) - j / max(1, n)))
       cost[i][j] = -sim
     cost[i][n + i] = -min_score
+
+  from scipy.optimize import linear_sum_assignment
 
   row_ind, col_ind = linear_sum_assignment(cost)
   assign: dict[int, int] = {}

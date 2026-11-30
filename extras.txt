@@ -13,6 +13,7 @@ pdf2image
 img2pdf
 lxml
 rarfile
+scipy
 
 aksharamukha
 

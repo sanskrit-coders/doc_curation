@@ -5,7 +5,6 @@ import os
 import tempfile
 
 import regex
-from pypdf import PdfReader, PdfWriter
 from tqdm import tqdm
 
 from doc_curation.llm import dump_to_md
@@ -56,6 +55,7 @@ def process_pdf_chunks(file_in, prompt, dest_path, pages_per_chunk=5, model_id=N
     from doc_curation.llm.gemini.backend import GeminiBackend
     backend = GeminiBackend(api_key_path=api_key_path, model_id=model_id, cred_path=cred_path)
 
+  from pypdf import PdfReader, PdfWriter
   reader = PdfReader(file_in)
   total_pages = len(reader.pages)
 
