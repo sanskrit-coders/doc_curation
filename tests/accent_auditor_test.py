@@ -1244,6 +1244,55 @@ def test_uncompacted_variant_padapatha_and_canon_split_mismatch_checks():
     if f.category in ("uncompacted_variant_padapatha", "canon_padapatha_split_mismatch")
   ]
 
+  # Equal-count sandhi boundary shift (`छाया᳓म् + ऋ᳓तम्` vs `छाया + अमृतम्`) MUST fire,
+  # while genuine morphological variants (`अप + कृणुत` vs `अपि + कृणुता`) must NOT fire.
+  shift_md = (
+    "<details><summary>मूलम् - शाकलम्</summary>\n\nयस्य॑ छा॒यामृतं॒ यस्य॑ मृ॒त्युः ।\n</details>\n\n"
+    "<details><summary>मूलम् - मैत्रायणीयम्</summary>\n\nय᳓स्य छाया᳓मृ᳓तँ य᳓स्य मृत्युः᳓\n</details>\n\n"
+    "<details><summary>पद-पाठः</summary>\n\nयस्य॑ । छा॒या । अ॒मृत॑म् । यस्य॑ । मृ॒त्युः ॥\n</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - मैत्रायणीयम्)</summary>\n\n"
+    "(Non-differing pada-s from the almost identical RV-10.121.2)\n\n"
+    "- य᳓स्य\n- छाया᳓म् (*RV*-1/3)\n- ऋ᳓तम् (*TS*-3/7)\n- य᳓स्य\n- मृत्युः᳓\n</details>\n"
+  )
+  shift_findings, _ = audit_padapatha_markdown(shift_md, path=fp_rv, include_validator_issues=False)
+  assert any(
+    f.category == "canon_padapatha_split_mismatch" and "छा॒या | अ॒मृत॑म्" in f.line
+    for f in shift_findings
+  )
+
+  morph_md = (
+    "<details><summary>मूलम् - शौनकम्</summary>\n\nयथाभिचक्र देवास्तथाप कृणुत पुनः ।\n</details>\n\n"
+    "<details><summary>मूलम् - पैप्पलादम् (GR)</summary>\n\nयथाभिचक्र देवास् तथापि कृणुता पुनः ।\n</details>\n\n"
+    "<details><summary>पदपाठः</summary>\n\nयथा॑। अ॒भि॒ऽच॒क्र॒। दे॒वाः। तथा॑। अप॑। कृ॒णु॒त॒। पुनः॑।\n</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - पैप्पलादम्)</summary>\n\n"
+    "(Non-differing pada-s from the almost identical AV-3.9.1)\n\n"
+    "- य᳓था\n- अभि-चक्र\n- देवाः᳓\n- त᳓था\n- अ᳓पि (*AV*-1)\n- कृणुता (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n- पु᳓नः\n</details>\n"
+  )
+  morph_findings, _ = audit_padapatha_markdown(morph_md, path=fp_rv, include_validator_issues=False)
+  assert not [f for f in morph_findings if f.category == "canon_padapatha_split_mismatch"]
+
+
+def test_non_lit_61193_antipattern():
+  md = """<details><summary>मूलम्</summary>
+
+उ॒त्तमे॑ शिख॑रे मश॑कः आका᳘शम् ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - 2/4 व्यत्यस्त-स्वराः)</summary>
+
+- उत्तमे᳓ (*TS*-5)
+- शि᳓खरे → **शिख᳓रे** (शिख᳓र *MW*, रप्रत्ययः पा॰ ५.२.१०७, ६.१.१९३)
+- म᳓शकः → **मश᳓कः** (*TS*-0/1, कन्/ड्वुन् लिति पा॰ ६.१.१९३)
+- आ-का᳓शम् (णमुल्, लिति पा॰ ६.१.१९३, गतिकारकोपपदात् कृत् पा॰ ६.२.१३९)
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(md, path="liti_test.md", include_validator_issues=False)
+  bad = [f for f in findings if f.category == "known_false_svara_antipattern" and "६.१.१९३" in f.detail]
+  assert len(bad) == 2
+  assert any("शिख᳓रे" in f.line for f in bad)
+  assert any("मश᳓कः" in f.line for f in bad)
+  assert not any("आ-का᳓शम्" in f.line for f in bad)
+
+
 
 
 

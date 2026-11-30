@@ -681,7 +681,12 @@ class VedicCorpusCounter:
           (clean_vs_summary(b.title), b.body_raw)
           for b in details_common.parse_details(sec, skip_js_includes=False, leaves_only=True)
         ]
-        pp_bodies = [b for h, b in blocks if "पदपाठः" in h or "पद-पाठः" in h]
+        if corpus == "AV":
+          pp_bodies = [b for h, b in blocks if h == "पदपाठः - शौनकः"] or [
+            b for h, b in blocks if h in ("पदपाठः", "पद-पाठः")
+          ] or [b for h, b in blocks if "पदपाठः" in h or "पद-पाठः" in h]
+        else:
+          pp_bodies = [b for h, b in blocks if "पदपाठः" in h or "पद-पाठः" in h]
         if pp_bodies:
           for piece in re.split(r"[।॥\s]+", pp_bodies[0]):
             conv = classical_padapatha_to_us(piece)

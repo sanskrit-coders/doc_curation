@@ -796,3 +796,18 @@ def test_ks_ms_simplex_and_inherited_padapatha_guards():
     "- नय (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *AV*-10)\n"
   )
   assert validate_padapatha_block("पद-पाठः (यान्त्रिकः)", inherited_body) == []
+
+
+def test_tripadi_pluta_dual_udatta_exempted():
+  from doc_curation.sanskrit.accent.validator import find_multi_udatta_padas
+
+  # Legal Tripādī pluta dual-udātta (पा॰ ८.२.८२, ८.२.८४, ८.२.९७ + पूर्वत्रासिद्धम् पा॰ ८.२.१) must pass cleanly.
+  assert find_multi_udatta_padas([
+    "- सम्-स्था᳓प्या᳓३म् (यत् पा॰ ३.१.९७, यतोऽनावः पा॰ ६.१.२१३, ६.२.१३९; विचार्यमाणानाम् पा॰ ८.२.९७, ८.२.८२, ८.२.१)",
+    "- अभि-घा᳓र्या᳓३ः (विचार्यमाणानाम् पा॰ ८.२.९७, ८.२.८२, ८.२.१)",
+    "- अ᳓ग्ना᳓३इ (पा॰ ६.१.१९८, ८.२.८४, ८.२.८२, ८.२.१)",
+    "- ब्र᳓ह्मा᳓३न् (पा॰ ६.१.१९८, ८.२.८४)",
+  ]) == []
+  # True illegal multi-udātta without pluta still fires!
+  assert len(find_multi_udatta_padas(["- अ᳓ग्नि᳓म् (*TS*-1)"])) == 1
+

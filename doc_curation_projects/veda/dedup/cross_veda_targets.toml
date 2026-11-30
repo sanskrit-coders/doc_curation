@@ -15,9 +15,10 @@ sarva_url_prefix = "/vedAH_Rk/shAkalam/saMhitA/sarvASh_TIkAH"
 [corpora.AV]
 name = "AV"
 shAkha_label = "शौनकम्"
-pada_label = "पदपाठः"
+pada_label = "पदपाठः - शौनकः"
 sayana_variant_label = "सायण-टीका (शौनकीया)"
 has_two_part_rk = true
+content_dir = "/home/vvasuki/gitland/vishvAsa/vedAH/content/atharva/shaunakam/rUDha-saMhitA/sarva-prastutiH"
 vp_dir = "/home/vvasuki/gitland/vishvAsa/vedAH/static/atharva/shaunakam/rUDha-saMhitA/vishvAsa-prastutiH"
 sarva_dir = "/home/vvasuki/gitland/vishvAsa/vedAH/static/atharva/shaunakam/rUDha-saMhitA/sarvASh_TIkAH"
 vp_url_prefix = "/vedAH/atharva/shaunakam/rUDha-saMhitA/vishvAsa-prastutiH"

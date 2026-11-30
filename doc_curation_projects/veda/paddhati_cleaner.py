@@ -30,6 +30,8 @@ from doc_curation.sanskrit.accent import us_converter
 DEFAULT_HUGO_BASE_DIR = "/home/vvasuki/gitland/vishvAsa"
 DEFAULT_VP_DETAILS_PATTERN = r"^विश्वास-प्रस्तुतिः.*"
 DEFAULT_SARVA_PRASTUTI_URL_SUBSTR = "/sarva-prastutiH/"
+DEFAULT_SARVASH_TIKAH_URL_SUBSTR = "/sarvASh_TIkAH/"
+DEFAULT_EXCLUDE_TIKAH_URL_SUBSTRINGS = ("sUtra-pAThaH/sarvASh_TIkAH/",)
 DEFAULT_EXCLUDE_INCLUDE_FILTER_SUBSTRINGS = ("ArSheya-kANDa-vibhAgaH",)
 DEFAULT_EXCLUDE_INCLUDE_FILTER_FILES = (
   "bhRgu-vallI/01_brahmajijnAsA.md",
@@ -387,6 +389,124 @@ def filter_sarva_prastuti_tree(
     files_modified=tuple(modified_files),
     includes_updated=total_includes,
     hosts_refreshed=tuple(hosts_refreshed),
+    invariant_failures=tuple(invariant_failures),
+  )
+
+
+def _outermost_blocks(blocks: Sequence[seeker.JsIncludeBlock]) -> list[seeker.JsIncludeBlock]:
+  """Drop nested blocks contained inside another matched block."""
+  ordered = sorted(blocks, key=lambda b: (b.start, -b.end))
+  kept: list[seeker.JsIncludeBlock] = []
+  last_end = -1
+  for blk in ordered:
+    if blk.start < last_end:
+      continue
+    kept.append(blk)
+    last_end = blk.end
+  return kept
+
+
+def _remove_span_preserving_newlines(text: str, start: int, end: int) -> str:
+  """Remove ``text[start:end]`` and tidy line breaks around the splice point."""
+  cut_start = start
+  cut_end = end
+  line_start = text.rfind("\n", 0, start) + 1
+  if not text[line_start:start].strip():
+    cut_start = line_start
+    if text[end:end + 2] == "\r\n":
+      cut_end = end + 2
+    elif text[end:end + 1] in ("\n", "\r"):
+      cut_end = end + 1
+    elif cut_end == len(text):
+      while cut_start > 0 and text[cut_start - 1] in "\r\n":
+        cut_start -= 1
+      if cut_start > 0:
+        cut_start += 1
+  before = text[:cut_start]
+  after = text[cut_end:]
+  while before.endswith("\n\n") and after.startswith("\n"):
+    after = after[1:]
+  while before.endswith("\n") and after.startswith("\n\n"):
+    after = after[1:]
+  return before + after
+
+
+def strip_tiikaa_includes_in_text(
+  text: str,
+  *,
+  url_substring: str = DEFAULT_SARVASH_TIKAH_URL_SUBSTR,
+  exclude_url_substrings: Sequence[str] = DEFAULT_EXCLUDE_TIKAH_URL_SUBSTRINGS,
+  recursive: bool = True,
+) -> tuple[str, int]:
+  """Remove balanced ``js_include`` blocks whose URL includes ``url_substring``.
+
+  Intended for ``paddhatiH`` files where ``vishvAsa-prastutiH`` is already present and
+  accompanying ``sarvASh_TIkAH`` commentary blocks (top-level or nested inside a
+  prefilled ``js_include``) should be stripped without breaking outer ``<div>`` balance.
+  Returns ``(updated_text, num_includes_removed)``.
+  """
+  blocks = seeker.parse_js_includes(text, recursive=recursive)
+  targets = [
+    b for b in blocks
+    if b.url
+    and url_substring in b.url
+    and not any(ex in b.url for ex in exclude_url_substrings)
+  ]
+  if not targets:
+    return text, 0
+  outer = _outermost_blocks(targets)
+  updated = text
+  for blk in sorted(outer, key=lambda b: b.start, reverse=True):
+    updated = _remove_span_preserving_newlines(updated, blk.start, blk.end)
+  return updated, len(outer)
+
+
+def strip_tiikaa_includes_tree(
+  roots: Sequence[str | Path] | str | Path,
+  *,
+  url_substring: str = DEFAULT_SARVASH_TIKAH_URL_SUBSTR,
+  exclude_url_substrings: Sequence[str] = DEFAULT_EXCLUDE_TIKAH_URL_SUBSTRINGS,
+  exclude_path_substrings: Sequence[str] = DEFAULT_EXCLUDE_INCLUDE_FILTER_SUBSTRINGS,
+  exclude_file_suffixes: Sequence[str] = DEFAULT_EXCLUDE_INCLUDE_FILTER_FILES,
+  recursive: bool = True,
+  dry_run: bool = False,
+) -> IncludeFilterReport:
+  """Strip matching ``sarvASh_TIkAH`` ``js_include`` blocks across ``roots`` with invariant checks."""
+  root_list = [roots] if isinstance(roots, (str, Path)) else list(roots)
+  md_files = _iter_md_files(
+    root_list,
+    exclude_path_substrings=exclude_path_substrings,
+    exclude_file_suffixes=exclude_file_suffixes,
+  )
+  modified_files: list[str] = []
+  total_removed = 0
+  invariant_failures: list[DocumentInvariantReport] = []
+
+  for path in md_files:
+    orig = path.read_text(encoding="utf-8")
+    updated, cnt = strip_tiikaa_includes_in_text(
+      orig,
+      url_substring=url_substring,
+      exclude_url_substrings=exclude_url_substrings,
+      recursive=recursive,
+    )
+    if cnt == 0:
+      continue
+    inv = verify_document_invariants(orig, updated, file_path=str(path))
+    if not inv.ok:
+      invariant_failures.append(inv)
+      logging.warning("Skipping tiikaa-strip write due to invariant issue in %s: %s", path, inv)
+      continue
+    modified_files.append(str(path))
+    total_removed += cnt
+    if not dry_run:
+      path.write_text(updated, encoding="utf-8")
+
+  return IncludeFilterReport(
+    files_scanned=len(md_files),
+    files_modified=tuple(modified_files),
+    includes_updated=total_removed,
+    hosts_refreshed=(),
     invariant_failures=tuple(invariant_failures),
   )
 

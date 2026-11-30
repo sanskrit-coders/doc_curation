@@ -54,6 +54,33 @@ Two standalone prompts in `dyumatsyAH` (read by `doc_curation.llm.get_prompt(pat
 
 3. **Verify:** Run `~/gitland/python_venv/bin/python` to confirm `doc_curation.llm.get_prompt(path)` extracts the full prompt cleanly (`block_index=0`) from both files without any coding-agent tool references.
 
+## Inspecting session transcripts and thought chains
+
+JetBrains Air exports agent sessions as `.airsession` archives (zip files containing `manifest.json` and `events.jsonl`, or extracted directories). `doc_curation.llm.session` parses them to inspect the agent's thought chain, tool invocations, and interactions:
+
+- **CLI Usage**:
+  ```bash
+  # Extract thought chain, tool calls, and user prompts to a Markdown file:
+  ~/gitland/python_venv/bin/python -m doc_curation.llm.session /path/to/session.airsession --dest /path/to/transcript.md --user --tools
+
+  # Include everything (user, tool calls, thinking, and agent messages):
+  ~/gitland/python_venv/bin/python -m doc_curation.llm.session /path/to/session.airsession --dest /path/to/transcript.md --all
+  ```
+
+- **Python API**:
+  ```python
+  from doc_curation.llm import session
+
+  transcript = session.airsession_to_transcript(
+      session_path="/path/to/session.airsession",
+      dest_path="transcript.md",
+      include_user=True,
+      include_tool_calls=True,
+      include_thoughts=True,
+      include_agent=False,
+  )
+  ```
+
 ## Gotchas
 
 - Renaming a command file renames the generated TOML too; the stale one is pruned. After a rename, run `sync` rather than editing the generated file.

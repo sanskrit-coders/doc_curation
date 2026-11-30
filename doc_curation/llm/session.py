@@ -177,3 +177,41 @@ def airsession_to_transcript(session_path, dest_path=None, include_user=False, i
       f.write(transcript)
     logging.info(f"Wrote transcript to {dest_path}")
   return transcript
+
+
+if __name__ == "__main__":
+  import argparse
+  parser = argparse.ArgumentParser(
+    description="Convert an Air session (.airsession zip or directory) to a Markdown transcript."
+  )
+  parser.add_argument(
+    "session_path",
+    help="Path to .airsession zip archive or directory containing manifest.json and events.jsonl",
+  )
+  parser.add_argument("--dest", "-o", default=None, help="Destination Markdown file path")
+  parser.add_argument("--user", action="store_true", default=False, help="Include user messages")
+  parser.add_argument("--tools", action="store_true", default=False, help="Include tool-call summaries")
+  parser.add_argument("--no-thoughts", dest="include_thoughts", action="store_false", default=True,
+                      help="Omit runtime thinking/thoughts")
+  parser.add_argument("--no-agent", dest="include_agent", action="store_false", default=True,
+                      help="Omit visible agent messages")
+  parser.add_argument("--all", action="store_true", default=False,
+                      help="Include everything (user messages, tool-call summaries, thoughts, and agent messages)")
+  args = parser.parse_args()
+
+  include_user = args.user or args.all
+  include_tool_calls = args.tools or args.all
+  include_thoughts = args.include_thoughts if not args.all else True
+  include_agent = args.include_agent if not args.all else True
+
+  transcript = airsession_to_transcript(
+    args.session_path,
+    dest_path=args.dest,
+    include_user=include_user,
+    include_tool_calls=include_tool_calls,
+    include_thoughts=include_thoughts,
+    include_agent=include_agent,
+  )
+  if args.dest is None:
+    print(transcript)
+

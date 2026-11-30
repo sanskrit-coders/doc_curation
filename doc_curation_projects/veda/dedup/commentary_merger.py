@@ -144,6 +144,14 @@ def _disambiguate_incoming_entry(
       if any(k.startswith("पद-पाठः (यान्त्रिकः") for k in existing_by_title):
         return None
       return t, b
+    ym_in = _YANT_PP_TITLE_RE.match(t)
+    qual_sh = (ym_in.group(1) or "").split(" - ")[0].strip() if ym_in else ""
+    if qual_sh and "व्यत्यस्त" not in qual_sh and qual_sh != src_spec.shAkha_label:
+      # Carried-along downstream śākhā mechanical padapāṭha (e.g. तैत्तिरीयारण्यकम्/पैप्पलादम्/काठकम्
+      # carried inside AV when merging AV -> RV): preserve its own śākhā qualification verbatim.
+      if qual_sh == target_spec.shAkha_label:
+        return None
+      return t, b
     if is_exact_reading and "व्यत्यस्त" not in t and src_spec.name not in ("SB-M", "SB-K") and any(
       k.startswith(("पदपाठः", "पद-पाठः")) for k in existing_by_title
     ):
@@ -154,9 +162,7 @@ def _disambiguate_incoming_entry(
       if src_spec.pada_label.startswith("पद-पाठः (यान्त्रिकः"):
         return _qualify_pada_label(src_spec.pada_label, t), b
       return _qualify_pada_label(f"पद-पाठः (यान्त्रिकः - {src_spec.shAkha_label})", t), b
-    if "व्यत्यस्त" not in t and re.search(r"यान्त्रिकः\s*-\s*\S", t):
-      return t, b
-    return f"पद-पाठः (यान्त्रिकः - {src_spec.shAkha_label})", b
+    return _qualify_pada_label(f"पद-पाठः (यान्त्रिकः - {src_spec.shAkha_label})", t), b
 
   if t.startswith("पदपाठः - ") or t.startswith("पद-पाठः - "):
     return t, b
@@ -181,6 +187,13 @@ def _disambiguate_incoming_entry(
       if any(_similar_text(b, ex, threshold=0.85) for ex in existing_by_title["भट्टभास्कर-टीका"]):
         return None
       return (src_spec.bb_variant_label or f"भट्टभास्कर-टीका ({src_spec.shAkha_label})"), b
+    return t, b
+
+  if t == "अधिमन्त्रम् (VC)":
+    if "अधिमन्त्रम् (VC)" in existing_by_title:
+      if any(_similar_text(b, ex, threshold=0.85) for ex in existing_by_title["अधिमन्त्रम् (VC)"]):
+        return None
+      return f"अधिमन्त्रम् (VC - {src_spec.shAkha_label})", b
     return t, b
 
   if t == "Griffith":
@@ -293,7 +306,11 @@ def _fold_orth_for_pada_redundancy(text: str) -> str:
   s = re.sub(r"-\s*\n\s*-", "", s)
   s = re.sub(r"\[\^[^\]]+\]", "", s)
   s = re.sub(r"\[\[([^|\]]*)\|([^\]]*)\]\]", r"\1", s)
+  s = re.sub(r"\[[^\]]*\]", "", s)
   s = re.sub(r"[०-९0-9]+", "", s)
+  s = re.sub(r"[वय]्ँ", "ं", s)
+  s = re.sub(r"[ᳵᳶ]", "ः", s)
+  s = s.replace("ऽ", "")
   p = normalize_phonetic(s, include_accents=False, fold_orthography=True)
   p = p.replace("ळ", "ड").replace("ऽ", "")
   # Fold hiatus vs yaṇ-sandhi (e.g. `नक्तंजातासि ओषधे` vs `नक्तंजातास्य् ओषधे`, `प्रशस्तिषु अश्वा` vs `प्रशस्तिष्वश्वा`).
@@ -302,6 +319,8 @@ def _fold_orth_for_pada_redundancy(text: str) -> str:
   p = re.sub(r"[ङञणनम]्(?=[क-ह])", "ं", p)
   p = p.replace("ँ", "ं")
   p = re.sub(r"[शषस]्(?=[क-ह])", "ः", p)
+  p = re.sub(r"ः+", "ः", p)
+  p = re.sub(r"ः(?=[अआइईउऊऋएऐओऔ])", "", p)
   p = re.sub(r"([क-ह])्\1", r"\1", p)
   p = p.replace("ष्ट", "स्त").replace("ण", "न").replace("ष", "स")
   p = re.sub(r"(?:ः|ं|म्)$", "", p)
@@ -425,9 +444,7 @@ def is_redundant_mechanical_padapatha(
   ]
   q_mulas = [mb for mt, mb in mulas if sh in mt]
 
-  if not q_mulas:
-    return "no_mula"
-  if canon_mulas:
+  if q_mulas and canon_mulas:
     qm_fold = _fold_orth_for_pada_redundancy(q_mulas[0])
     if any(qm_fold == _fold_orth_for_pada_redundancy(cm) for _, cm in canon_mulas):
       return "exact_canon_mula"
@@ -441,6 +458,8 @@ def is_redundant_mechanical_padapatha(
         return "same_canon_padas"
       if "".join(cp) == yp_joined:
         return "same_canon_joined"
+  if not q_mulas and not yp:
+    return "no_mula"
   return None
 
 
@@ -1278,6 +1297,25 @@ def find_uncompacted_variant_padapathas(
   return out
 
 
+def _fold_sandhi_boundary_key(s: str) -> str:
+  """Fold Devanagari vowel/virama/nasal boundaries to detect equal-count sandhi boundary shifts
+  (e.g. ``छायाम् + ऋतम्`` vs ``छाया + अमृतम्``, ``रथे + अना`` vs ``रथेन + आ``, ``ऋत + स्यात्`` vs ``ऋतस्य + आत्``).
+  """
+  t = re.sub(r"[ःंँऽ\-]", "", s)
+  for ind, matra in (
+    ("अ", ""), ("आ", "ा"), ("इ", "ि"), ("ई", "ी"), ("उ", "ु"), ("ऊ", "ू"),
+    ("ऋ", "ृ"), ("ए", "े"), ("ऐ", "ै"), ("ओ", "ो"), ("औ", "ौ"),
+  ):
+    t = t.replace("्" + ind, matra)
+  t = (
+    t.replace("आ", "अ").replace("ा", "")
+    .replace("ई", "इ").replace("ी", "ि")
+    .replace("ऊ", "उ").replace("ू", "ु")
+    .replace("अ", "")
+  )
+  return t
+
+
 def find_canon_padapatha_split_mismatches_in_markdown(
   markdown_text: str,
   *,
@@ -1353,8 +1391,6 @@ def find_canon_padapatha_split_mismatches_in_markdown(
         if tag != "replace":
           continue
         nc, ny = i2 - i1, j2 - j1
-        if nc == ny:
-          continue
         c_seg = [ce[k][4] for k in range(i1, i2)]
         y_seg_lines = [blines[k] for k in range(j1, j2)]
         y_seg_items = [y_items[k] for k in range(j1, j2)]
@@ -1364,8 +1400,51 @@ def find_canon_padapatha_split_mismatches_in_markdown(
           continue
 
         has_arrow = any(it.vyat or "→" in ln for it, ln in zip(y_seg_items, y_seg_lines))
+        if nc == ny:
+          if nc < 2:
+            continue
+          if not has_arrow and any(
+            "प्रादिसमास" in (it.prov or "")
+            or "भिन्नपदम्" in (it.prov or "")
+            or bool(re.search(r"\*(?:RV|AV|TS|VS-[MK])-\d", it.prov or ""))
+            for it in y_seg_items
+          ):
+            continue
+          c_f = _fold_sandhi_boundary_key(c_join)
+          y_f = _fold_sandhi_boundary_key(y_join)
+          if not c_f or not y_f:
+            continue
+          fold_sim = difflib.SequenceMatcher(None, c_f, y_f, autojunk=False).ratio()
+          if fold_sim < 0.88:
+            continue
+          c_ks = [ce[k][2] for k in range(i1, i2)]
+          y_ks = [y_keys[k] for k in range(j1, j2)]
+          c_fs = [_fold_sandhi_boundary_key(a) for a in c_ks]
+          y_fs = [_fold_sandhi_boundary_key(b) for b in y_ks]
+          len_diffs = [len(fb) - len(fa) for fa, fb in zip(c_fs, y_fs)]
+          if not (any(d > 0 for d in len_diffs) and any(d < 0 for d in len_diffs)):
+            continue
+          indiv_close = all(
+            difflib.SequenceMatcher(None, fa, fb, autojunk=False).ratio() >= 0.72
+            for fa, fb in zip(c_fs, y_fs)
+          )
+          if indiv_close:
+            continue
+          mismatches.append({
+            "title": ttl,
+            "canon_title": ct,
+            "ratio": round(ratio, 3),
+            "canon_padas": c_seg,
+            "yantrika_padas": [it.ref for it in y_seg_items],
+            "yantrika_lines": y_seg_lines,
+            "has_arrow": has_arrow,
+            "exact_join": c_join == y_join,
+            "join_sim": round(fold_sim, 3),
+          })
+          continue
+
         # Benign conventions (single or adjacent multi-token windows):
-        if not has_arrow and ny > nc:
+        if ny > nc:
           # Check whether every canonical token in c_seg decomposes strictly via benign
           # `इव`, `वीप्सा`, `पा॰ ८.१.७१`, or main-clause `ऽ`/`-` `upasarga(s) + पा॰ ८.१.२८ verb` splits.
           yi_ptr = 0
@@ -1378,19 +1457,21 @@ def find_canon_padapatha_split_mismatches_in_markdown(
               y0_k = _strict_pada_match_key(accent.strip_accents(y_seg_items[yi_ptr].ref))
               y1_k = _strict_pada_match_key(accent.strip_accents(y_seg_items[yi_ptr + 1].ref))
               if y0_k + y1_k == c_k:
-                if y1_k == "इव" and c_plain.endswith("इव"):
+                if y1_k == "इव" and c_plain.endswith("इव") and not (
+                  y_seg_items[yi_ptr + 1].vyat or "→" in y_seg_lines[yi_ptr + 1]
+                ):
                   yi_ptr += 2
                   matched_step = True
-                elif y0_k == y1_k and ("ऽ" in c_plain or "-" in c_plain):
+                elif not has_arrow and y0_k == y1_k and ("ऽ" in c_plain or "-" in c_plain):
                   yi_ptr += 2
                   matched_step = True
-                elif ("ऽ" in c_plain or "-" in c_plain) and y0_k in _SPLIT_UPASARGAS and (
+                elif not has_arrow and ("ऽ" in c_plain or "-" in c_plain) and y0_k in _SPLIT_UPASARGAS and (
                   "८.१.७१" in (y_seg_items[yi_ptr].prov or "")
                   or "८.१.२८" in (y_seg_items[yi_ptr + 1].prov or "")
                 ):
                   yi_ptr += 2
                   matched_step = True
-            if not matched_step and yi_ptr + 3 <= ny and ("ऽ" in c_plain or "-" in c_plain):
+            if not matched_step and not has_arrow and yi_ptr + 3 <= ny and ("ऽ" in c_plain or "-" in c_plain):
               y0_k = _strict_pada_match_key(accent.strip_accents(y_seg_items[yi_ptr].ref))
               y1_k = _strict_pada_match_key(accent.strip_accents(y_seg_items[yi_ptr + 1].ref))
               y2_k = _strict_pada_match_key(accent.strip_accents(y_seg_items[yi_ptr + 2].ref))
@@ -1624,6 +1705,15 @@ def merge_tika_additions(
         continue
       dst_ttl, clean_b = resolved
       if dst_ttl.startswith("पद-पाठः (यान्त्रिकः") and src_spec.name not in ("SB-M", "SB-K"):
+        ym_in = _YANT_PP_TITLE_RE.match(dst_ttl)
+        sh_in = (ym_in.group(1) or "").split(" - ")[0].strip() if ym_in else ""
+        if sh_in and "व्यत्यस्त" not in sh_in and any(
+          k.startswith("पद-पाठः (यान्त्रिकः")
+          and (m_ex := _YANT_PP_TITLE_RE.match(k)) is not None
+          and (m_ex.group(1) or "").split(" - ")[0].strip() == sh_in
+          for k in existing_by_title
+        ):
+          continue
         sibling_blocks = [(k, v) for k, vals in existing_by_title.items() for v in vals]
         if is_redundant_mechanical_padapatha(
           dst_ttl, clean_b, sibling_blocks, host_shAkha=target_spec.shAkha_label
@@ -1637,6 +1727,7 @@ def merge_tika_additions(
           host_shAkha=target_spec.shAkha_label,
           ref_by_corpus=ref_by_corpus,
           hugo_base_dir=hugo_base_dir,
+          recompact=True,
         )
       is_pada = dst_ttl.startswith(("पदपाठः", "पद-पाठः"))
       is_mula = dst_ttl.startswith("मूलम्")

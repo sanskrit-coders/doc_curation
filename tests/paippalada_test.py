@@ -1132,6 +1132,65 @@ def test_compact_vyatyasta_variant_padapatha_and_tb_danda_pruning():
   assert len(rem) == 1 and rem[0][1] == "same_canon_padas"
   assert "यान्त्रिकः - तैत्तिरीय-ब्राह्मणम्" not in pruned
 
+  # 3. Missing `मूलम् - <Śākhā>` must NOT prune a variant padapāṭha whose padas genuinely differ from canonical.
+  no_mula_var = (
+    "<details><summary>मूलम् - शाकलम्</summary>\n\nय आ॑त्म॒दा ब॑ल॒दा यस्य॑ दे॒वाः ।\n</details>\n\n"
+    "<details><summary>पद-पाठः</summary>\n\nयः । आ॒त्म॒ऽदाः । ब॒ल॒ऽदाः । यस्य॑ । दे॒वाः ॥\n</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - काठकम्)</summary>\n\n"
+    "- यः᳓ (*RV*-1)\n- ओजः-दाः᳓ (*RV*-1)\n- बल-दाः᳓ (*RV*-1)\n- य᳓स्य (*RV*-1)\n- देवाः᳓ (*RV*-1)\n</details>\n"
+  )
+  pruned_nm, rem_nm = prune_redundant_mechanical_padapathas(no_mula_var, host_shAkha="शाकलम्")
+  assert rem_nm == []
+  assert "ओजः-दाः᳓" in pruned_nm
+
+
+def test_av_to_rv_merge_preserves_shaunaka_and_carried_downstream_padapatha():
+  from doc_curation_projects.veda.dedup.commentary_merger import merge_tika_additions
+  from doc_curation_projects.veda.dedup.cascade import load_corpus_specs
+
+  specs = load_corpus_specs()
+  rv, av = specs["RV"], specs["AV"]
+  assert av.pada_label == "पदपाठः - शौनकः"
+  assert av.content_dir is not None
+
+  rv_target = (
+    '+++\ntitle = "010"\n+++\n\n'
+    "<details><summary>मूलम् - शाकलम्</summary>\n\nप्र॒त्नो हि क॒मीड्यो॑ अध्व॒रेषु॑ ॥\n</details>\n\n"
+    "<details><summary>पद-पाठः</summary>\n\nप्र॒त्नः । हि । क॒म् । ईड्यः॑ । अ॒ध्व॒रेषु॑ ॥\n</details>\n\n"
+    "<details><summary>Griffith</summary>\n\nRV Griffith text.\n</details>\n\n"
+    "<details><summary>अधिमन्त्रम् (VC)</summary>\n\n- अग्निः\n- वत्सः काण्वः\n</details>\n"
+  )
+  av_items = [
+    ("Griffith", "AV Griffith distinct translation."),
+    ("मूलम् - शौनकम्", "प्र॒त्नो हि कमीड्यो॑ अध्व॒रेषु॑ ॥"),
+    ("मूलम् - तैत्तिरीयारण्यकम्", "प्र॒त्नोषि॑ क॒म् ईड्यो॑ अध्व॒रेषु॑ ।"),
+    ("पदपाठः", "प्र॒त्नः। हि। कम्। ईड्यः॑। अ॒ध्व॒रेषु॑। ११०.१।"),
+    (
+      "पद-पाठः (यान्त्रिकः - तैत्तिरीयारण्यकम् - 1/5 व्यत्यस्त-स्वराः)",
+      "(Non-differing pada-s from the almost identical AV-6.110.1)\n\n"
+      "- प्रत्नः᳓\n"
+      "- असि → **असि** (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+      "- कम् (अनुदात्तम्, पा॰ ८.१.१८)\n"
+      "- ई᳓ड्यः\n"
+      "- अध्वरे᳓षु\n",
+    ),
+    ("अधिमन्त्रम् (VC)", "- अग्निः\n- अथर्वा\n- दीर्घायु सूक्त\n"),
+  ]
+  merged = merge_tika_additions(
+    rv_target,
+    rv,
+    [(av, False, av_items, "/tmp/06/110_dIrghAyuH_prAptiH/01_pratno_hi.md")],
+    target_path="/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/sarvASh_TIkAH/08/011/10_pratno_hi.md",
+  )
+  assert "<summary>पदपाठः - शौनकः</summary>" in merged
+  assert "<summary>पद-पाठः (यान्त्रिकः - तैत्तिरीयारण्यकम् - 1/5 व्यत्यस्त-स्वराः)</summary>" in merged
+  assert "यान्त्रिकः - शौनकम्" not in merged
+  assert "(Non-differing pada-s from the almost identical RV-8.11.10)" in merged
+  assert "\n- कम्\n" in merged  # re-compacted against RV-8.11.10 where कम् is anudātta
+  assert "<summary>अधिमन्त्रम् (VC - शौनकम्)</summary>" in merged
+  assert "<summary>Griffith (शौनकम्)</summary>" in merged
+
+
 
 
 

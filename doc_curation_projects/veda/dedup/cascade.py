@@ -970,6 +970,7 @@ def run_stage_cascade(
   }
 
   # 1. Migrate existing src static 2-part Rk/yajuH/brAhmaNam trees into upstream static targets.
+  by_vp_url = {e.vp_url: e for e in index.entries if e.vp_url}
   for tree_kind, vp_dir, sarva_dir, vp_pref, sarva_pref in (() if allow_self_static and src_name in target_names else _iter_two_part_trees(src_spec)):
     for vp_fp in _iter_md_files(vp_dir):
       assert vp_dir is not None and sarva_dir is not None
@@ -978,21 +979,45 @@ def run_stage_cascade(
       if not sarva_fp.is_file():
         continue
       vp_raw = split_frontmatter_verbatim(vp_fp.read_text(encoding="utf-8"))[1]
+      is_vp_wrapper = False
       if "js_include" in vp_raw:
-        continue
-      vp_text = re.sub(r"</?(?:div|details|summary)[^>]*>", "", vp_raw).strip()
-      is_rk_like = (tree_kind == "rk_2part") if src_name != "EK" else ("\n" in vp_text.strip())
-      hit = index.find_best(
-        vp_text,
-        src_summary="ऋक्" if is_rk_like else "",
-        src_corpus=src_name,
-        src_rel=rel,
-        allow_target_variants_from_inline=(src_name in ("SB-M", "SB-K")),
-        allow_self_static=allow_self_static,
-      )
-      if hit is None:
-        continue
-      ent, ratio, is_exact = hit
+        m_wrap = re.search(r"""url=["']([^"']+)["']""", vp_raw)
+        wrap_ent = by_vp_url.get(m_wrap.group(1)) if m_wrap else None
+        if wrap_ent is None:
+          continue
+        is_vp_wrapper = True
+        ent = wrap_ent
+        ratio = 1.0
+        # Check whether sarva_fp's native mūlam matches target verbatim so variant readings keep `मूलम् - <Śākhā>`.
+        src_sarva_chk = sarva_fp.read_text(encoding="utf-8")
+        m_mula = re.search(
+          rf"<details><summary>मूलम्(?:\s*-\s*{re.escape(src_spec.shAkha_label)})?</summary>\s*(.*?)\s*</details>",
+          src_sarva_chk,
+          flags=re.S,
+        )
+        if m_mula:
+          from indic_transliteration.sanscript.schemes.brahmic import accent as _acc
+
+          m_us = _acc.to_US_accents(m_mula.group(1), pauses=r"[।॥,;]+")
+          is_exact = normalize_phonetic(m_us, include_accents=True, fold_orthography=True) == normalize_phonetic(
+            ent.vp, include_accents=True, fold_orthography=True
+          )
+        else:
+          is_exact = True
+      else:
+        vp_text = re.sub(r"</?(?:div|details|summary)[^>]*>", "", vp_raw).strip()
+        is_rk_like = (tree_kind == "rk_2part") if src_name != "EK" else ("\n" in vp_text.strip())
+        hit = index.find_best(
+          vp_text,
+          src_summary="ऋक्" if is_rk_like else "",
+          src_corpus=src_name,
+          src_rel=rel,
+          allow_target_variants_from_inline=(src_name in ("SB-M", "SB-K")),
+          allow_self_static=allow_self_static,
+        )
+        if hit is None:
+          continue
+        ent, ratio, is_exact = hit
       src_vp_url = f"{vp_pref}/{rel}"
       src_sarva_url = f"{sarva_pref}/{rel}"
       has_vp_only_callers = bool(set(url_index.files_for(src_vp_url)) - set(url_index.files_for(src_sarva_url)))
@@ -1057,11 +1082,11 @@ def run_stage_cascade(
             target_sarva_fp.write_text(new_t, encoding="utf-8")
           changed_paths.append(str(target_sarva_fp))
         changed_paths.extend(_rewrite_url_across_callers(f"{sarva_pref}/{rel}", ent.sarva_url, None, caller_roots, dry_run=dry_run, url_index=url_index))
-        if is_exact and ent.vp_url:
+        if (is_exact or is_vp_wrapper) and ent.vp_url:
           changed_paths.extend(_rewrite_url_across_callers(f"{vp_pref}/{rel}", ent.vp_url, None, caller_roots, dry_run=dry_run, url_index=url_index))
 
       stats["matches"].append(("static_2part", rel, ent.corpus, ent.rel, is_exact, round(ratio, 3)))
-      eff_exact = is_exact and (ent.kind in ("yajuh_combined", "brahmana_combined") or bool(ent.vp_url))
+      eff_exact = (is_exact or is_vp_wrapper) and (ent.kind in ("yajuh_combined", "brahmana_combined") or bool(ent.vp_url))
       if eff_exact:
         stats["static_exact"] += 1
         if not dry_run:

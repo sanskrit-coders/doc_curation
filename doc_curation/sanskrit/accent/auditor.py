@@ -604,6 +604,21 @@ def _check_provenance_guards(
       )
     )
 
+  if (
+    "६.१.१९३" in prov
+    and "न पा॰ ६.१.१९३" not in prov
+    and re.search(r"(?:रप्रत्यय|अरच्|(?<![अ-औक-ह])कन्(?![अ-औक-ह])|ड्वुन्|घञ्)", prov)
+    and not re.search(r"(?:ल्युट्|ल्यप्|ण्वुल्|णमुल्|तसिल्|त्रल्|तल्|थाल्|असिल्|कल्|यत्|व्यत्)", prov)
+  ):
+    findings.append(
+      AuditFinding(
+        "known_false_svara_antipattern",
+        path,
+        ln,
+        "पा॰ ६.१.१९३ लिति applies only to लित् suffixes (ल्युट्/ल्यप्/ण्वुल्/णमुल्/तसिल्/त्रल्/तल्/थाल्), not रप्रत्यय/अरच्/कन्/ड्वुन्/घञ्",
+      )
+    )
+
   if not SVARA_MARK_RE.search(new_w) and "न पा॰ ८.१.३" not in prov and _AMREDITA_PROV_RE.search(prov):
     if new_bare in _AMREDITA_ENCLITIC_SET or (new_bare == "मा" and "८.१.१०" not in prov):
       findings.append(

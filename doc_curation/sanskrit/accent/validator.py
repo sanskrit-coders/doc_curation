@@ -1280,7 +1280,14 @@ def find_multi_udatta_padas(pp_lines: Sequence[str]) -> list[str]:
     if n_acc >= 2:
       from doc_curation.sanskrit.accent.shatapatha_solver import _is_dual_accent_word
       if (
-        any(tag in it.prov for tag in ("६.२.१४०", "६.२.१४१", "६.१.२००", "अन्तश्च तवै", "देवताद्वन्द्व", "उभे वनस्पत्यादिषु"))
+        any(
+          tag in it.prov
+          for tag in (
+            "६.२.१४०", "६.२.१४१", "६.१.२००", "अन्तश्च तवै", "देवताद्वन्द्व", "उभे वनस्पत्यादिषु",
+            "प्लुत", "८.२.८२", "८.२.८३", "८.२.८४", "८.२.९७",
+          )
+        )
+        or (n_acc == 2 and ("३" in it.ref or "3" in it.ref))
         or bare == "वाव"
         or bare.endswith("तवै")
         or any(st in bare for st in dual_accent_stems)

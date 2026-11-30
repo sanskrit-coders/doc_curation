@@ -101,6 +101,72 @@ def test_filter_sarva_prastuti_tree_prefill_and_transitive_host(tmp_path):
   assert 'detailsPattern' not in excluded_file.read_text(encoding="utf-8")
 
 
+def test_strip_tiikaa_includes_in_text_nested_and_excluded():
+  src = (
+    '+++\ntitle = "Tarpanam"\n+++\n\n'
+    '<div class="js_include" url="/vedAH_yajuH/paddhatiH/mantrAdi/A_yantu.md">\n'
+    '<details open><summary><h5>आ यन्तु</h5></summary>\n'
+    '<details open><summary>विश्वास-प्रस्तुतिः</summary>\n'
+    'आ᳓ यन्तु\n'
+    '</details>\n\n'
+    '<div class="js_include" url="/vedAH_yajuH/vAjasaneyam/saMhitA/Rk/sarvASh_TIkAH/19/58_A_yantu.md" unfilled> </div>\n'
+    '</details>\n'
+    '</div>\n\n'
+    '<div class="js_include" url="/vedAH_yajuH/taittirIyam/saMhitA/Rk/sarvASh_TIkAH/3/1/35.md">\n'
+    '<details open><summary><h4>सर्वाष् टीकाः</h4></summary>\n'
+    '<details><summary>मूलम्</summary>\nविष्णो\n</details>\n'
+    '</details>\n'
+    '</div>\n'
+    '<div class="js_include collapsed" url="/vedAH_yajuH/taittirIyam/sUtram/ApastambaH/gRhyam/sUtra-pAThaH/sarvASh_TIkAH/04/07_27.md">\n'
+    '<details><summary>सुदर्शनः</summary>भाष्यम्</details>\n'
+    '</div>'
+  )
+  updated, count = paddhati_cleaner.strip_tiikaa_includes_in_text(src)
+  assert count == 2
+  assert "58_A_yantu.md" not in updated
+  assert "sarvASh_TIkAH/3/1/35.md" not in updated
+  assert "sUtra-pAThaH/sarvASh_TIkAH/04/07_27.md" in updated
+  assert "आ᳓ यन्तु" in updated
+  assert paddhati_cleaner.seeker.check_tag_balance(updated) is None
+
+
+def test_strip_tiikaa_includes_tree_respects_exclusions(tmp_path):
+  target = tmp_path / "paddhatiH" / "a.md"
+  skipped = tmp_path / "paddhatiH" / "prayoga-ratna-mAlA" / "1_pUrvaH.md"
+  target.parent.mkdir(parents=True)
+  skipped.parent.mkdir(parents=True)
+  body = (
+    '<details open><summary>विश्वास-प्रस्तुतिः</summary>\n'
+    'आ᳓ यन्तु\n'
+    '</details>\n\n'
+    '<div class="js_include" url="/vedAH_yajuH/vAjasaneyam/Rk/sarvASh_TIkAH/19/58.md" unfilled> </div>'
+  )
+  target.write_text(body, encoding="utf-8")
+  skipped.write_text(body, encoding="utf-8")
+
+  dry = paddhati_cleaner.strip_tiikaa_includes_tree(
+    [tmp_path / "paddhatiH"],
+    exclude_file_suffixes=("prayoga-ratna-mAlA/1_pUrvaH.md",),
+    dry_run=True,
+  )
+  assert dry.includes_updated == 1
+  assert "58.md" in target.read_text(encoding="utf-8")
+
+  res = paddhati_cleaner.strip_tiikaa_includes_tree(
+    [tmp_path / "paddhatiH"],
+    exclude_file_suffixes=("prayoga-ratna-mAlA/1_pUrvaH.md",),
+    dry_run=False,
+  )
+  assert res.invariant_failures == ()
+  assert res.includes_updated == 1
+  assert target.read_text(encoding="utf-8") == (
+    '<details open><summary>विश्वास-प्रस्तुतिः</summary>\n'
+    'आ᳓ यन्तु\n'
+    '</details>\n'
+  )
+  assert "58.md" in skipped.read_text(encoding="utf-8")
+
+
 def test_mask_and_scan_accent_and_sandhi_issues():
   doc = (
     '+++\ntitle = "Mangled देवॅसवितः"\n+++\n\n'
