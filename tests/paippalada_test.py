@@ -1062,4 +1062,76 @@ def test_infer_finer_canonical_mantra_refs_and_upgrade(tmp_path):
   assert "(Non-differing pada-s from the almost identical TS-1.1.5)" in out_c
 
 
+def test_compact_vyatyasta_variant_padapatha_and_tb_danda_pruning():
+  from doc_curation.sanskrit.accent import auditor, reconciler, validator
+  from doc_curation_projects.veda.dedup.commentary_merger import (
+    compact_variant_mechanical_padapathas,
+    prune_redundant_mechanical_padapathas,
+  )
+
+  # 1. Near-identical व्यत्यस्त-स्वराः block (AV 6.110.1 / TA style) MUST compact non-differing padas
+  #    while preserving `→` arrow lines and genuinely differing padas with full provenance.
+  fp_av = "/home/vvasuki/gitland/vishvAsa/vedAH/static/atharva/shaunakam/rUDha-saMhitA/sarvASh_TIkAH/06/110_dIrghAyuH_prAptiH/01_pratno_hi.md"
+  doc = (
+    '+++\ntitle = "०१ प्रत्नो हि"\n+++\n\n'
+    "<details><summary>मूलम् - शौनकम्</summary>\n\n"
+    "प्र॒त्नो हि कमीड्यो॑ अध्व॒रेषु॑ स॒नाच्च॒ होता॒ नव्य॑श्च॒ सत्सि॑।\n"
+    "</details>\n\n"
+    "<details><summary>मूलम् - तैत्तिरीयारण्यकम्</summary>\n\n"
+    "प्र॒त्नोषि॑ क॒म् ईड्यो॑ अध्व॒रेषु॑ स॒नाच् च॒ होता॒ नव्य॑श् च॒ सत्सि॑।\n"
+    "</details>\n\n"
+    "<details><summary>पदपाठः</summary>\n\n"
+    "प्र॒त्नः। हि। कम्। ईड्यः॑। अ॒ध्व॒रेषु॑। स॒नात्। च॒। होता॑। नव्यः॑। च॒। स॒त्सि॒।\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - तैत्तिरीयारण्यकम् - 3/11 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- प्र → **प्र᳓** (*TS*-780)\n"
+    "- त्नोषि᳓ → **त्नोषि** (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "- कम् (अनुदात्तम्, पा॰ ८.१.१८, *RV*-22)\n"
+    "- ई᳓ड्यः (*TS*-6, *RV*-23/39)\n"
+    "- अध्वरे᳓षु (*TS*-4/27, *RV*-27/196)\n"
+    "- सना᳓त् (*RV*-21)\n"
+    "- च (अनुदात्तम्, पा॰ ८.१.१८, *TS*-1411)\n"
+    "- हो᳓ता (*TS*-43/63, *RV*-150/244)\n"
+    "- न᳓व्यः (*TS*-1/3, *RV*-12/46)\n"
+    "- च (अनुदात्तम्, पा॰ ८.१.१८, *TS*-1411)\n"
+    "- स᳓त्सि → **सत्सि** (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *RV*-10)\n"
+    "</details>\n"
+  )
+  # Auditor flags uncompacted variant block before compaction.
+  pre_findings, _ = auditor.audit_padapatha_markdown(doc, path=fp_av, include_validator_issues=False)
+  assert any(f.category == "uncompacted_variant_padapatha" for f in pre_findings)
+
+  out, infos = compact_variant_mechanical_padapathas(doc, file_path=fp_av, host_shAkha="शौनकम्")
+  assert len(infos) == 1
+  assert infos[0][1]["ref"] == "AV-6.110.1"
+  assert infos[0][1]["copied"] == 7
+  assert "(Non-differing pada-s from the almost identical AV-6.110.1)" in out
+  assert "\n- ई᳓ड्यः\n" in out and "\n- हो᳓ता\n" in out
+  # Arrows & differing accent (`कम्` vs AV `क᳓म्`) kept intact with full provenance.
+  assert "\n- प्र → **प्र᳓** (*TS*-780)\n" in out
+  assert "\n- स᳓त्सि → **सत्सि** (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *RV*-10)\n" in out
+  assert "\n- कम् (अनुदात्तम्, पा॰ ८.१.१८, *RV*-22)\n" in out
+  # Idempotent & passes validator + auditor + reconciler cleanly.
+  assert compact_variant_mechanical_padapathas(out, file_path=fp_av, host_shAkha="शौनकम्") == (out, [])
+  assert validator.validate_accented_markdown(out) == []
+  post_findings, _ = auditor.audit_padapatha_markdown(out, path=fp_av, include_validator_issues=True)
+  assert not [f for f in post_findings if f.category == "uncompacted_variant_padapatha"]
+  pp_body = out.split("<summary>पद-पाठः (यान्त्रिकः - तैत्तिरीयारण्यकम् - 3/11 व्यत्यस्त-स्वराः)</summary>")[1].split("</details>")[0]
+  its = reconciler.parse_padapatha_items(pp_body)
+  assert len(its) == 11 and sum(1 for it in its if it.vyat) == 3
+
+  # 2. 100%-identical `।`-separated TB block is pruned by prune_redundant_mechanical_padapathas.
+  tb_doc = (
+    "<details><summary>मूलम् - शाकलम्</summary>\n\nइन्द्रं॑ व॒यं म॑हाध॒न इन्द्र॒मर्भे॑ हवामहे ॥\n</details>\n\n"
+    "<details><summary>मूलम् - तैत्तिरीय-ब्राह्मणम्</summary>\n\nइन्द्रव्ँ॑व॒यम्म॑हाध॒ने । इन्द्र॒मर्भे॑ हवामहे ॥\n</details>\n\n"
+    "<details><summary>पद-पाठः</summary>\n\nइन्द्र॑म् । व॒यम् । म॒हा॒ऽध॒ने । इन्द्र॑म् । अर्भे॑ । ह॒वा॒म॒हे॒ ॥\n</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - तैत्तिरीय-ब्राह्मणम्)</summary>\n\n"
+    "इ᳓न्द्रम् । वय᳓म् । महा-धने᳓ । इ᳓न्द्रम् । अ᳓र्भे । हवामहे ।\n</details>\n"
+  )
+  pruned, rem = prune_redundant_mechanical_padapathas(tb_doc, host_shAkha="शाकलम्")
+  assert len(rem) == 1 and rem[0][1] == "same_canon_padas"
+  assert "यान्त्रिकः - तैत्तिरीय-ब्राह्मणम्" not in pruned
+
+
+
 

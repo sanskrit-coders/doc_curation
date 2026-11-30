@@ -365,6 +365,7 @@ def test_tinanta_sutra_and_missing_aa_upasarga_guards():
   assert find_tinanta_sutra_on_non_tinanta(good_hicha) == []
   assert len(find_tinanta_sutra_on_non_tinanta(["- याः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)", "- यायाः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)"])) == 2
   assert validate_padapatha_block("पद-पाठः (यान्त्रिकः)", "- न᳓ (*SB-M*-2493)\n- हि᳓ (*SB-M*-2665)\n- व्यथा᳓म् (नामपदम् (स्त्रीलिङ्गम्), *MW*)") == []
+  assert validate_padapatha_block("पद-पाठः (यान्त्रिकः)", "- इमा᳓ (*RV*-61)\n- विवक्ति (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *RV*-4)") == []
 
   # 2. Missing `आ᳓` upasarga split (`जै᳓त्र्याय᳓ → **जै᳓त्र्याय**` + `अविशताम्`) and double-canceling `आ` + `अ-`verb arrows
   bad_aa = [

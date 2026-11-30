@@ -1,0 +1,47 @@
+---
+name: review
+description: Reviews code and Sanskrit text diffs for correctness, modularity, and regressions, and documents/invokes the diff_san review tools (local-diff-san, pull_requests_san, pada_svara). Use when a diff, PR, Vedic accent review, or set of edits needs review, verification, or diff tooling before merging or handing off.
+---
+
+Review the current changes. List findings in severity order with file and line references.
+
+## Code review rules
+
+- **Function size**: Functions should not be too big — severity increases every 100 lines. Split into smaller functions.
+- **Module size**: Modules should not be too big — severity increases every 10 functions. Convert into a package with multiple modules.
+- **Data externalization**: Any significantly large data should be externalized into TOML files and such.
+
+## Sanskrit & code diff tools (`~/gitland/sanskrit-coders/diff_san`)
+
+Tools are installed editable in `~/gitland/python_venv/bin/` (web bundles live at `https://sanskrit-coders.github.io/diff_san/`).
+
+### 1. `local-diff-san` — Local file, directory & Git revision diff GUI
+
+- **Package / code**: `~/gitland/sanskrit-coders/diff_san/local_diff` (`local-diff-san` / `~/gitland/python_venv/bin/python -m local_diff_san`, default port `8772`).
+- **Invocations**:
+  - `~/gitland/python_venv/bin/local-diff-san` — changed files in current repo vs `HEAD`
+  - `~/gitland/python_venv/bin/local-diff-san <file-or-dir> [--rev HEAD~1]`
+  - `~/gitland/python_venv/bin/local-diff-san <left.md> <right.md>` (add `--head` to compare both paths against `--rev` instead)
+  - Flags: `--rev REV`, `--head`, `--port PORT`, `--no-browser`, `--restart`, `--export-static docs/local_diff/index.html`
+- **Capabilities**: Default Single-pane inline word flow (toggleable to 2-pane LHS/RHS), `Word` / `Char (\X)` (`Alt+W`, keeping combining Vedic accent marks such as `U+1CD3` `᳓` attached) / `Codept` modes, Unicode normalization (`NFC`/`NFD`/`NFKC`/`NFKD`), `No punct`, Sandhi diff highlighting (`Alt+Shift+↑`/`↓`), `Tab`/`Shift+Tab` diff stepping, `Ctrl+Space` **"Checked until here"** marker, inline Row 3 codepoint-exact Find (`Ctrl+F`, `Ctrl+G`/`Ctrl+Shift+G`, `Esc` clears), `Tiro Devanagari Sanskrit` typography, scoped `git commit --only` & push (`Ctrl+A` selects all dirty files, reloads to 0 changed files after commit+push), GoldenDict (`📖 GD`), IntelliJ IDEA `--line` links, and browser `localStorage` location persistence.
+
+### 2. `pull_requests_san` — Multi-repo / single-repo GitHub PR reviewer
+
+- **Package / code**: `~/gitland/sanskrit-coders/diff_san/pull_requests` (`pull_requests_san` / `~/gitland/python_venv/bin/python -m pull_requests_san`, default port `8770`).
+- **Invocations**:
+  - `~/gitland/python_venv/bin/pull_requests_san [--owner vishvAsa] [--state pend_comm|open|merged|all] [--repo REPO] [--local-org-dir DIR]`
+  - Flags: `--token TOKEN`, `--port PORT`, `--no-browser`, `--restart`, `--export-static docs/pull_requests/index.html`
+- **Capabilities**: Same Sanskrit diff engine + GitHub PR review workflow (`Pend+Comm` default filter; `Alt+O`/`Alt+C`/`Alt+M`/`Alt+L`), `Alt+S` resolve/unresolve selected thread & `Alt+Shift+S` reply, `Ctrl+D`/`Ctrl+Shift+D` (`Alt+D`/`Alt+Shift+D` unresolved) comment navigation, `Ctrl+Click` / line-range draft comments, 3-way merge conflict diffs, `Alt+B` open PR in browser, `Alt+Shift+M` merge, `Alt+Shift+C` close/reopen, inline Row 3 Find (`Ctrl+F`), and browser `localStorage` location persistence.
+
+### 3. `pada_svara` — Vedic accent (`[[OLD|NEW]]`) & feedback reviewer
+
+- **Package / code**: `~/gitland/sanskrit-coders/diff_san/vishvAsa/pada_svara` (`pada_svara` / `~/gitland/python_venv/bin/python -m pada_svara`, default port `8765`).
+- **Invocations**:
+  - `~/gitland/python_venv/bin/pada_svara --dir <path> [-n CONTEXT_LINES] [--port 8765] [--no-browser] [--restart]`
+- **Capabilities**: Pairs `विश्वास-प्रस्तुतिः` (US accents `᳓`/`᳙`) and `सर्वाष् टीकाः` / `पद-पाठः (यान्त्रिकः)` blocks (`2`-leaf expanded card header tree, active `विश्वास-प्रस्तुतिः` sidebar highlight), `Accept`/`Reject`/`Feedback` (`Alt+1`/`Alt+2`/`Alt+3`, `Enter`, `Ctrl+Enter`), per-block **Accept All** (`Alt+Shift+1`), `Ctrl+Z` undo, `Ctrl+R` rescan, `js_include` prefill sync, `ashtadhyayi.com/sutraani/<a>/<p>/<n>` Pāṇini sūtra links, GoldenDict chips, IntelliJ IDEA & `[V]` VS Code links, and scoped `git commit --only` (`Ctrl+A`).
+
+### Operations, IDE integrations & gotchas
+
+- **IDE launchers ("Github-san tools")**: JetBrains (`~/gitland/sanskrit-coders/jetbrains_san`) and VS Code / Antigravity / Cursor (`~/gitland/sanskrit-coders/vscode_san`) plugins invoke `local-diff-san` directly from editor context menus.
+- **Server lifecycle & hot reload**: All three CLIs reuse an already-running server instance by default (passing `--restart` kills other running instances of that server first). UI templates and assets (`pr_review.html`, `local_diff.html`, `diff_viewer.{css,js}`, and `pada_svara/review_gui.py` `_load_rendered_html()`) reload dynamically from disk on browser tab reload (`F5` / Reload button) — only Python backend changes outside templates/assets require `--restart`.
+- **Static docs & `.gitignore` note**: Regenerate GitHub Pages bundles with `--export-static docs/{local_diff,pull_requests}/index.html`. Global `.gitignore` ignores `local_diff` on bare `git`/`rg` commands, so use `rg -u` and `git add -u` when touching `local_diff/` or `docs/local_diff/`.

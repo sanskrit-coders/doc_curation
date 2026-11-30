@@ -1555,6 +1555,44 @@ def audit_padapatha_markdown(
         )
       )
 
+  if "यान्त्रिकः" in markdown_text and ("पद-पाठः" in markdown_text or "पदपाठः" in markdown_text):
+    try:
+      from doc_curation_projects.veda.dedup import commentary_merger as _cm
+    except Exception:
+      _cm = None
+    if _cm is not None:
+      for u_ttl, u_action, u_info in _cm.find_uncompacted_variant_padapathas(
+        markdown_text,
+        file_path=path,
+        summary_include_substring=summary_include_substring,
+      ):
+        if u_action == "prune":
+          detail = (
+            f"redundant with sibling canonical padapāṭha (reason={u_info.get('reason')}); "
+            "run prune_redundant_mechanical_padapathas"
+          )
+        else:
+          detail = (
+            f"near-identical to sibling canonical padapāṭha ({u_info.get('ref')}, "
+            f"{u_info.get('copied')}/{u_info.get('total')} matching padas); "
+            "run compact_variant_mechanical_padapathas"
+          )
+        findings.append(AuditFinding("uncompacted_variant_padapatha", path, u_ttl, detail))
+      for mm in _cm.find_canon_padapatha_split_mismatches_in_markdown(
+        markdown_text,
+        summary_include_substring=summary_include_substring,
+      ):
+        c_str = " | ".join(mm["canon_padas"])  # type: ignore[arg-type]
+        y_str = " + ".join(mm["yantrika_padas"])  # type: ignore[arg-type]
+        findings.append(
+          AuditFinding(
+            "canon_padapatha_split_mismatch",
+            path,
+            f"{mm['title']}: {c_str} ≠ {y_str}",
+            f"sibling {mm['canon_title']} (ratio={mm['ratio']}, join_sim={mm['join_sim']}) splits differently; align with canonical padapāṭha",
+          )
+        )
+
   return findings, len(blocks)
 
 

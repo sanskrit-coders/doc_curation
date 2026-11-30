@@ -1189,6 +1189,63 @@ def test_dual_accent_parasavarna_and_false_compound_two_padas_checks():
   assert any(f.category == "split_upasarga_krdanta_compound" and "वि → **वि᳓**" in f.line for f in yv_findings)
 
 
+def test_uncompacted_variant_padapatha_and_canon_split_mismatch_checks():
+  fp_rv = "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/sarvASh_TIkAH/10/075/05_imaM_me.md"
+  bad_split_md = (
+    "<details><summary>मूलम् - शाकलम्</summary>\n\n"
+    "इ॒मं मे॑ गङ्गे यमुने सरस्वति॒ शुतु॑द्रि॒ स्तोमं॑ सचता॒ परु॒ष्ण्या ।\n"
+    "</details>\n\n"
+    "<details><summary>मूलम् - तैत्तिरीयारण्यकम्</summary>\n\n"
+    "इ॒मं मे॑ गङ्गे यमुने सरस्वति॒ शुतु॑द्रि॒ स्तोमँ॑ सचता॒ परु॒ष्णिया ।\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः</summary>\n\n"
+    "इ॒मम् । मे॒ । ग॒ङ्गे॒ । य॒मु॒ने॒ । स॒र॒स्व॒ति॒ । शुतु॑द्रि । स्तोम॑म् । स॒च॒त॒ । परु॑ष्णि । आ ।\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - तैत्तिरीयारण्यकम् - 1/9 व्यत्यस्त-स्वराः)</summary>\n\n"
+    "- इम᳓म् (*TS*-107)\n"
+    "- मे (अनुदात्तम्, पा॰ ८.१.१८)\n"
+    "- गङ्गे (आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)\n"
+    "- यमुने (आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)\n"
+    "- सरस्वति (आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)\n"
+    "- शु᳓तुद्रि (आमन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८)\n"
+    "- स्तो᳓मम् (*TS*-21)\n"
+    "- सचता (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"
+    "- प᳓रुष्णिया᳓ → **परुष्णिया᳓** (अनेकोदात्त-दोषः पा॰ ६.१.१५८)\n"
+    "</details>\n"
+  )
+  findings, _ = audit_padapatha_markdown(bad_split_md, path=fp_rv, include_validator_issues=False)
+  assert any(f.category == "uncompacted_variant_padapatha" for f in findings)
+  assert any(
+    f.category == "canon_padapatha_split_mismatch" and "परु॑ष्णि | आ" in f.line
+    for f in findings
+  )
+
+  # After splitting `प᳓रुष्णि` + `आ᳓` and compacting against RV-10.75.5, both findings disappear.
+  clean_md = (
+    "<details><summary>मूलम् - शाकलम्</summary>\n\n"
+    "इ॒मं मे॑ गङ्गे यमुने सरस्वति॒ शुतु॑द्रि॒ स्तोमं॑ सचता॒ परु॒ष्ण्या ।\n"
+    "</details>\n\n"
+    "<details><summary>मूलम् - तैत्तिरीयारण्यकम्</summary>\n\n"
+    "इ॒मं मे॑ गङ्गे यमुने सरस्वति॒ शुतु॑द्रि॒ स्तोमँ॑ सचता॒ परु॒ष्णिया ।\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः</summary>\n\n"
+    "इ॒मम् । मे॒ । ग॒ङ्गे॒ । य॒मु॒ने॒ । स॒र॒स्व॒ति॒ । शुतु॑द्रि । स्तोम॑म् । स॒च॒त॒ । परु॑ष्णि । आ ।\n"
+    "</details>\n\n"
+    "<details><summary>पद-पाठः (यान्त्रिकः - तैत्तिरीयारण्यकम्)</summary>\n\n"
+    "(Non-differing pada-s from the almost identical RV-10.75.5)\n\n"
+    "- इम᳓म्\n- मे\n- गङ्गे\n- यमुने\n- सरस्वति\n- शु᳓तुद्रि\n- स्तो᳓मम्\n"
+    "- सचता (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *MS*-1)\n"
+    "- प᳓रुष्णि\n- आ᳓\n"
+    "</details>\n"
+  )
+  clean_findings, _ = audit_padapatha_markdown(clean_md, path=fp_rv, include_validator_issues=True)
+  assert not [
+    f for f in clean_findings
+    if f.category in ("uncompacted_variant_padapatha", "canon_padapatha_split_mismatch")
+  ]
+
+
+
 
 
 
