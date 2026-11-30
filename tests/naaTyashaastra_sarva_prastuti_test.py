@@ -285,3 +285,69 @@ def test_end_to_end_process_chapter(tmp_path: Path):
 
     # Balanced <details> tags
     assert out.count("<details") == out.count("</details>")
+
+
+def test_fragment_merging_and_editorial_cleanup():
+    # Preclean removes </section> </report> and collapses multi-line [^..]: lacunae
+    raw_frag = (
+        "</section>\n</report>\n\n"
+        "निपुणः वेदी ।\n\n[^..]:\n\n[^..]:\n\n[^..]: दर्दरी च प्रशस्यते ।। २४३ ।।"
+    )
+    cleaned = nsp.preclean_chapter_raw(raw_frag, "34_1_vAdyAdhyAyaH.md")
+    assert "</section>" not in cleaned and "</report>" not in cleaned
+    assert "… दर्दरी च प्रशस्यते" in cleaned
+
+    # Editorial '?' markers stay intact (never split verse mid-word/phrase)
+    blks_q = nsp._segment_paragraph_text(
+        "रत्नानि चात्र देयानि पूर्वे वजं/?नैऋ/?तानि च ॥ २ ॥\n\n"
+        "जलहर विहा (?दा)ण पिहि (?अं) सोहो ॥",
+        use_local_hyphenator=False,
+    )
+    assert len(blks_q) == 2
+    assert "वजं/?नैऋ/?तानि" in blks_q[0]
+    assert "(?दा)" in blks_q[1]
+
+    # Prose Q&A, speaker labels, यथा--, and trailing sigils/+++(...)+++ merge cleanly
+    mula_pages = [
+        (
+            "205",
+            "दृश्यं श्रव्यं च यद्भवेत् ॥ ११ ।।+++(5)+++\n\n"
+            "अत्राह--प्रवृत्तिरिति कस्मात् ? उच्यते--पृथिव्यां वृत्तिः प्रवृत्तिश्च निवेदने ।\n\n"
+            "अथ विभाव इति कस्मात् ।\n\nउच्यते--विभावो विज्ञानार्थः ।\n\n"
+            "यथा---\n\nदिग्ले जम्बुकपलितकते ।। ११२ ।।\n\n"
+            "अत्राह--यथा पृथिव्यां नानादेशाः",
+        ),
+        (
+            "206",
+            "सन्ति कथमासां प्रयोगः ?\n\nउच्यते--तत्तु सत्यम् ।\n\n"
+            "ऋषय उचुः\n\nयज्ञवद् ब्रह्मणा प्रोक्तम् ॥ ३८ ॥",
+        ),
+    ]
+    # Also ensure +++(5)+++ does not lose digit 5 when 5 is a footnote key
+    refs_plus = nsp.find_inline_refs("वेदैः5 समं ।। ११ ।।+++(5)+++", {"5"})
+    assert len(refs_plus) == 1 and refs_plus[0][0] < 10
+
+    _, clusters = nsp.build_mula_clusters(
+        mula_pages, {}, [], use_local_hyphenator=False
+    )
+    vps = [c.vp_body for c in clusters]
+    # Zero isolated fragment VP blocks
+    assert not any(v.strip() in {"+++(5)+++", "यथा---", "ऋषय उचुः", "अत्राह--प्रवृत्तिरिति कस्मात् ?"} for v in vps)
+    assert any("+++(5)+++" in v and "११" in v for v in vps)
+    assert any("अत्राह--प्रवृत्तिरिति कस्मात् ?" in v and "उच्यते--पृथिव्यां" in v for v in vps)
+    assert any("अथ विभाव इति कस्मात् ।  \nउच्यते--विभावो" in v for v in vps)
+    assert any("यथा---" in v and "११२" in v for v in vps)
+    assert any("नानादेशाः" in v and "सन्ति कथमासां प्रयोगः ?" in v and "उच्यते--तत्तु सत्यम्" in v for v in vps)
+    assert any("ऋषय उचुः" in v and "३८" in v for v in vps)
+
+    # Non-question sentences ending in '-ikA' or finite verb stay separate (no over-merging)
+    _, keep_cls = nsp.build_mula_clusters(
+        [("155", "अथ वृद्धस्य कर्तव्या गतिः कम्पित-देहिका ।\n\nभावानिदानीं व्याख्यास्यामः ।\n\nकुतः ।\n\nषोडशैव तु दृष्टानि ॥ १० ॥")],
+        {},
+        [],
+        use_local_hyphenator=False,
+    )
+    assert len(keep_cls) == 3
+    assert "कम्पित-देहिका" in keep_cls[0].vp_body
+    assert "भावानिदानीं व्याख्यास्यामः" in keep_cls[1].vp_body
+    assert "कुतः ।" in keep_cls[2].vp_body and "१०" in keep_cls[2].vp_body

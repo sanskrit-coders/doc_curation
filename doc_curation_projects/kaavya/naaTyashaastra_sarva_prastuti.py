@@ -119,8 +119,16 @@ def preclean_chapter_raw(text: str, filename: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n")
     text = text.replace("<i>", "*").replace("</i>", "*")
     text = text.replace("<b>", "**").replace("</b>", "**")
+    # Strip stray XML structural wrapper tags from earlier scan conversions
+    text = regex.sub(r"</?(?:section|report)\b[^>]*>", "", text)
 
-    # Fix spurious [^...]: lacuna corruption from earlier conversion
+    # Collapse repeated empty [^..]: lacuna lines into inline ellipsis so verse halves stay joined
+    text = regex.sub(
+        r"(?:\n+[ \t]*\[\^\.+\]:[ \t]*(?=\n|$))+(?:\n+[ \t]*\[\^\.+\]:[ \t]*)?",
+        "\n… ",
+        text,
+    )
+    # Fix remaining non-empty spurious [^...]: lacuna corruption from earlier conversion
     text = regex.sub(r"\[\^(\.+)\]:", r"\1:", text)
     text = regex.sub(r"\[\^\.(\d+)\]:", r"[^\1]:", text)
     if filename in ("22_sAmAnyAbhinayaH.md", "22_vaishikaH.md"):
@@ -312,10 +320,14 @@ def find_inline_refs(
         ctx_after = text[m.end() : min(len(text), m.end() + 6)]
         if tok.isdigit() and re.search(r"[।॥]\s*$", ctx_before) and re.search(r"^\s*[।॥]", ctx_after):
             continue
-        # Avoid matching page/chapter refs inside parens like (ना.शा. 15/227) or (4-6)
+        # Avoid matching page/chapter refs inside parens like (ना.शा. 15/227) or (4-6),
+        # or editorial insertions inside +++(...)+++ like +++(5)+++
         before_all = text[: m.start()]
-        if tok.isdigit() and before_all.count("(") > before_all.count(")") and any(
-            ch in ctx_before + ctx_after for ch in ("-", "/", "–")
+        if tok.isdigit() and (
+            (before_all.count("(") > before_all.count(")") and any(
+                ch in ctx_before + ctx_after for ch in ("-", "/", "–")
+            ))
+            or re.search(r"\+\+\+\([^)]*$", before_all)
         ):
             continue
         if tok == "+" and ("++" in ctx_before or "++" in ctx_after):
@@ -665,6 +677,37 @@ def resolve_raw_chapter_footnotes(
 # ---------------------------------------------------------------------------
 
 
+def _page_ends_mid_unit(prev_text: str, next_text: str) -> bool:
+    """Return True if a GOS page ends mid-word, mid-sentence, or mid-verse."""
+    tail = RAW_FN_RE.sub("", prev_text).rstrip()
+    tail = re.sub(r"(?:\s*\+\+\+\([^)]*\)\+\+\+)+\s*$", "", tail).rstrip()
+    if not tail:
+        return False
+    # Mid-word hyphen wrap across page boundary (preserve '--' / visarga-colon introducers)
+    if (
+        len(tail) >= 2
+        and tail.endswith("-")
+        and not tail.endswith("--")
+        and tail[-2] in "अआइईउऊऋॠऌएऐओऔकखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह\u0900\u0901\u0902\u093e\u093f\u0940\u0941\u0942\u0943\u0944\u0947\u0948\u094b\u094c\u094d"
+    ):
+        return True
+    last_ln = tail.splitlines()[-1].strip()
+    if re.match(r"^(?:\*{1,2}.*\*{1,2}|#+|.*ऽ?ध्यायः[*।॥\s]*)$", last_ln):
+        return False
+    # Complete verse/sentence ending
+    if re.search(r"(?:[।॥?\])\*!०-९0-9]|--|:-)\s*$", tail):
+        # Single half-verse on a short line when next page completes the numbered verse
+        if (
+            not re.search(r"[।॥]{2}", last_ln)
+            and last_ln.endswith("।")
+            and len(last_ln) < 110
+            and re.search(r"[।॥]{2}\s*[०-९]+", next_text.split("\n\n", 1)[0])
+        ):
+            return True
+        return False
+    return True
+
+
 def _join_pages_with_breaks(
     pages: list[tuple[str, str]],
 ) -> tuple[str, list[tuple[str, int, int]]]:
@@ -678,7 +721,7 @@ def _join_pages_with_breaks(
             spans.append((pg, pos, pos))
             continue
         if chunks:
-            sep = "\n\n"
+            sep = "\n" if _page_ends_mid_unit(chunks[-1], clean_t) else "\n\n"
             chunks.append(sep)
             pos += len(sep)
         start = pos
@@ -714,32 +757,189 @@ def _strip_fn_with_map(text: str) -> tuple[str, list[int], list[int]]:
     return "".join(out_chars), char_to_raw, char_to_raw_end
 
 
+_Q_SENTINEL = "\uE005"
+
+
+def _mask_editorial_questions(text: str) -> str:
+    """Mask editorial doubt '?' markers (/?, (?...), [?...], (॰कालः?)) during daṇḍa splitting."""
+    t = text.replace("/?", "/" + _Q_SENTINEL)
+    # Mask '?' inside short parenthetical/bracketed editorial notes <= 28 chars
+    t = regex.sub(
+        r"(\([^\)\n]{0,28})\?([^\(\n]{0,28}\))",
+        lambda m: m.group(1) + _Q_SENTINEL + m.group(2),
+        t,
+    )
+    t = regex.sub(
+        r"(\[[^\]\n]{0,28})\?([^\[\n]{0,28}\])",
+        lambda m: m.group(1) + _Q_SENTINEL + m.group(2),
+        t,
+    )
+    # Handle unclosed '(?' or '[?' and '?' followed immediately by non-whitespace
+    t = t.replace("(?", "(" + _Q_SENTINEL).replace("[?", "[" + _Q_SENTINEL)
+    t = regex.sub(r"\?(?=[^\s\n।॥\"'\)\]])", _Q_SENTINEL, t)
+    return t
+
+
+def _unmask_editorial_questions(text: str) -> str:
+    return text.replace(_Q_SENTINEL, "?")
+
+
+def _is_colophon_block(text: str) -> bool:
+    s = re.sub(r"\s+", " ", text).strip()
+    return bool(
+        re.search(r"इति\s+(?:श्री)?(?:भारतीये|महामाहेश्वर).*?(?:नाट्य[- ]?शास्त्रे|अध्याय|विवृतौ)|संपूर्णम्", s)
+        and not re.search(r"॥\s*[०-९]+\s*(?:॥)?\s*$", s)
+    )
+
+
+def _is_backward_fragment(b: str) -> bool:
+    """Return True for stray trailing sigils, +++(...)+++, lacunae, or closing 'इति ] N'."""
+    s = re.sub(r"\s+", " ", b).strip()
+    if not s or _is_colophon_block(s):
+        return False
+    # Never swallow a numbered heading/chapter title
+    if re.search(r"ऽ?ध्यायः[*।॥\s]*$", s):
+        return False
+    no_anno = re.sub(r"\+\+\+\([^)]*\)\+\+\+", "", s).strip()
+    if not no_anno:
+        return True
+    # Trailing closing marker like 'इति ।', 'इति ]', 'इति ] १३८', or short parenthetical '(वैशिकः)'
+    if re.fullmatch(r"[\]\)]*\s*इति\s*[\]\)]?\s*[।॥]*\s*[०-९0-9a-zA-Z*]*\s*", no_anno):
+        return True
+    if re.fullmatch(r"\([^\s।॥\-]{2,20}\)", no_anno):
+        return True
+    # Lacks any >=2-char Devanagari letter/matra sequence (digits/sigils/punctuation/lacuna dots like 2a, 5a १७३, ९०*, ..:)
+    if not re.search(r"[\u0904-\u094d\u0958-\u0963]{2,}", no_anno):
+        return True
+    return False
+
+
+def _is_forward_fragment(b: str, nxt: str) -> bool:
+    """Return True if b is an incomplete introducer/speaker label/unanswered question belonging with nxt."""
+    s = re.sub(r"\s+", " ", b).strip()
+    if not s or _is_colophon_block(s) or _is_colophon_block(nxt):
+        return False
+    if re.search(r"॥\s*[०-९]+\s*(?:॥)?\s*$", s):
+        return False
+    if re.search(r"ऽ?ध्यायः[*।॥\s]*$", s):
+        return False
+
+    lines = [ln.strip() for ln in b.splitlines() if ln.strip()]
+    last_ln = lines[-1] if lines else s
+    # Case 1: Short dash/colon lead-in (yathA--, atra shlokaH-, uchyate--, atha madhyamAnAm :-)
+    last_trimmed = re.sub(r"[\)\]]+$", "", last_ln).rstrip()
+    if (
+        len(s) < 100
+        and ".." not in last_trimmed
+        and last_trimmed.endswith(("-", "--", ":-"))
+        and not last_trimmed.endswith(("।-", "॥-"))
+    ):
+        return True
+    # Already answered multi-line / multi-clause block stops here unless last line opens another quote/clause
+    if "उच्यते" in s or s.count("।") >= 2:
+        return False
+    if "॥" in s or len(s) >= 160:
+        return False
+
+    # Case 2: Short bare introducer / speaker attribution / verse-intro formula
+    if len(s) < 85:
+        if re.fullmatch(r"(?:\(?यथा\)?|तत्र|तद्यथा|अथवा)(?:\s*[।॥:])?", s):
+            return True
+        if len(s.split()) <= 5 and re.fullmatch(
+            r"[\[\(०-९0-9a-zA-Z]*(?:भरत|मुनय|ऋषय|देवा|ब्रह्मा?|सूत|नारद)[\s\u0900-\u097f]*(?:उवाच|ऊचुः|उचुः|आह)\s*[।॥:\-]*",
+            s,
+        ):
+            return True
+        if re.match(
+            r"^[०-९0-9a-zA-Z]*(?:अत्र|तत्र|भवति\s+चात्र|भवन्ति\s+चात्र|तथा\s+चात्र|अपि\s+चात्र|श्लोका?श्चात्र).*?(?:श्लोक[ःौा]*|आर्य[ाेः]*|गाथ[ाेः]*)\s*(?:भव(?:ति|तः|न्ति))?\s*[।॥:\-]*$",
+            s,
+        ):
+            return True
+
+    # Case 3: Unanswered short prose question (ends in genuine '?', or atraha/ko dRSTAntaH/kasmAt/followed by uchyate)
+    if last_ln.endswith("?"):
+        return True
+    if re.fullmatch(r"(?:कुतः|कस्मात्|कथम्|किम्)\s*[।?]*", s):
+        return True
+    if len(s) < 120 and s.count("।") <= 1 and re.match(r"^(?:उच्यते-|उच्यते–|उच्यते\s)", nxt.lstrip()):
+        return True
+    if re.match(
+        r"^[०-९0-9a-zA-Z]*(?:अत्राह|तत्राह|को\s+दृष्टान्त|अथ|तत्र)\b",
+        s,
+    ) and (
+        re.search(
+            r"(?<![\u0900-\u0963\-])(?:कस्मात्|किम्|किं|कथम्|कथं|कः|का|कुतः|दृष्टान्तः)\s*[।?]?$",
+            s,
+        )
+        or (s.startswith(("अत्राह", "तत्राह", "को दृष्टान्त")) and not re.search(r"(?:उच्यते|स्यात्|भवति|स्मृतम्|ज्ञेयम्)", s))
+    ):
+        return True
+    return False
+
+
+def _merge_fragment_blocks(blocks: list[str]) -> list[str]:
+    """Attach trailing sigil/bracket fragments backward and introducers/questions forward."""
+    # Pass 1: attach backward fragments cleanly onto the preceding block
+    back_merged: list[str] = []
+    for blk in blocks:
+        s = blk.strip()
+        if not s:
+            continue
+        if back_merged and _is_backward_fragment(s):
+            sep = "" if s.startswith(("+++", "*")) else " "
+            back_merged[-1] = back_merged[-1].rstrip() + sep + s
+        elif _is_backward_fragment(s) and re.fullmatch(r"(?:\.\.:|…|\*|\+\+\+\(\)\+\+\+)+", s):
+            # Drop leading orphan ellipsis/empty annotation before any real block in section
+            continue
+        else:
+            back_merged.append(s)
+
+    # Pass 2: attach forward introducers / speakers / unanswered questions cleanly onto the next block
+    out: list[str] = []
+    for blk in back_merged:
+        if out and _is_forward_fragment(out[-1], blk):
+            out[-1] = out[-1].rstrip() + "  \n" + blk.lstrip()
+        else:
+            out.append(blk)
+    return out
+
+
 def _segment_paragraph_text(
     para: str, use_local_hyphenator: bool = True
 ) -> list[str]:
     """Segment a clean paragraph into sense units using block_splitter."""
-    # First check if a prose sentence precedes a numbered metrical verse inside one paragraph
-    # Split off numbered verse boundaries when preceded by prose ending in danda
-    segs = block_splitter.split_into_danda_segments(para)
+    masked = _mask_editorial_questions(para)
+    raw_segs = block_splitter.split_into_danda_segments(masked)
+    segs = [_unmask_editorial_questions(s) for s in raw_segs]
     if not segs:
         return []
-    if len(segs) == 1:
-        return segs
-    # Detect whether this paragraph mixes a prose prelude with metrical verse(s)
-    # Heuristic: if last segment ends with ॥ [०-९]+ and earlier segments (>2) look like prose,
-    # prevent group_sense_unit_blocks from merging multi-sentence prose with the verse.
+    # Reattach trailing sigils/+++(...)+++/bracket endings split off from ॥ N before chunking
+    clean_segs: list[str] = []
+    for s in segs:
+        if clean_segs and re.search(r"॥\s*[०-९]+[^\n]*$", clean_segs[-1]):
+            m_lead_anno = re.match(r"^((?:\+\+\+\([^)]*\)\+\+\+\s*)+)([\s\S]+)$", s)
+            if m_lead_anno:
+                clean_segs[-1] = clean_segs[-1].rstrip() + m_lead_anno.group(1).strip()
+                s = m_lead_anno.group(2).strip()
+        if clean_segs and _is_backward_fragment(s):
+            sep = "" if s.startswith(("+++", "*")) else " "
+            clean_segs[-1] = clean_segs[-1].rstrip() + sep + s
+        else:
+            clean_segs.append(s)
+    if len(clean_segs) == 1:
+        return clean_segs
+    # Flush chunks cleanly after numbered verses
     chunks: list[list[str]] = [[]]
-    for idx, seg in enumerate(segs):
+    for idx, seg in enumerate(clean_segs):
         chunks[-1].append(seg)
-        # Complete verse terminator -> flush block
-        if re.search(r"॥\s*[०-९]+\s*(?:॥)?\s*$", seg) and idx < len(segs) - 1:
+        if re.search(r"॥\s*[०-९]+[^\n]*$", seg) and idx < len(clean_segs) - 1:
             chunks.append([])
     out: list[str] = []
     for ch in chunks:
         if not ch:
             continue
         out.extend(block_splitter.group_sense_unit_blocks(ch, use_local_hyphenator=use_local_hyphenator))
-    return [b for b in out if b.strip()]
+    return _merge_fragment_blocks([b for b in out if b.strip()])
 
 
 @dataclasses.dataclass
@@ -867,6 +1067,7 @@ def build_mula_clusters(
         clean_blocks: list[str] = []
         for p in merged_paras:
             clean_blocks.extend(_segment_paragraph_text(p, use_local_hyphenator=use_local_hyphenator))
+        clean_blocks = _merge_fragment_blocks(clean_blocks)
 
         # Map each clean_block strictly onto clean_sec offsets, then back to sec_text verbatim
         clean_cursor = 0
@@ -937,8 +1138,8 @@ def build_mula_clusters(
             ]
             mula_verbatim = "\n".join(raw_mula_lines).strip()
 
-            # Build hyphenated VP block without footnote refs
-            vp_src = blk.strip()
+            # Build hyphenated VP block without footnote refs (healing cross-line/page word wraps)
+            vp_src = re.sub(r"([\u0900-\u0963])-\n([\u0900-\u0963])", r"\1\2", blk.strip())
             is_col = bool(
                 re.search(r"इति\s+भारतीये\s+नाट्यशास्त्रे|समाप्तोऽध्यायः|संपूर्णम्|समाप्ता?\s*$", vp_src)
                 and not re.search(r"॥\s*[०-९]+\s*(?:॥)?\s*$", vp_src)
@@ -2267,6 +2468,37 @@ def process_chapter_06(
                 section_heading=hd,
             )
         )
+
+    # Merge Part 1 forward/backward intro/sigil fragments cleanly (respecting section headings)
+    def _combine_mula_bodies(ma: str, mb: str, sep: str) -> str:
+        if "[^" in ma or "[^" in mb:
+            return fn_helper.define_footnotes_near_use(
+                ma.rstrip() + "\n\n" + mb.lstrip(), preserve_ids=True
+            )
+        return ma.rstrip() + sep + mb.lstrip()
+
+    p1_back: list[MulaCluster] = []
+    for cl in part1_clusters:
+        if p1_back and not cl.section_heading and _is_backward_fragment(cl.vp_body):
+            prev = p1_back[-1]
+            prev.vp_body = prev.vp_body.rstrip() + " " + cl.vp_body.lstrip()
+            prev.mula_body = _combine_mula_bodies(prev.mula_body, cl.mula_body, " ")
+            prev.page_nums = list(dict.fromkeys(prev.page_nums + cl.page_nums))
+            prev.verse_num = cl.verse_num if cl.verse_num is not None else prev.verse_num
+        else:
+            p1_back.append(cl)
+    p1_merged: list[MulaCluster] = []
+    for cl in p1_back:
+        if p1_merged and not cl.section_heading and _is_forward_fragment(p1_merged[-1].vp_body, cl.vp_body):
+            prev = p1_merged[-1]
+            prev.vp_body = prev.vp_body.rstrip() + "  \n" + cl.vp_body.lstrip()
+            prev.mula_body = _combine_mula_bodies(prev.mula_body, cl.mula_body, "  \n")
+            prev.page_nums = list(dict.fromkeys(prev.page_nums + cl.page_nums))
+            prev.verse_num = cl.verse_num if cl.verse_num is not None else prev.verse_num
+            prev.is_colophon = cl.is_colophon
+        else:
+            p1_merged.append(cl)
+    part1_clusters = p1_merged
 
     # Convert Part 2 raw pages with standard pipeline, then attach unmatched (मू) notes across ALL clusters
     _, part2_clusters = build_mula_clusters(
