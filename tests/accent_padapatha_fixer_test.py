@@ -1,6 +1,15 @@
 """Unit tests for :mod:`doc_curation.sanskrit.accent.padapatha_fixer`."""
 from __future__ import annotations
 
+import pytest
+
+from doc_curation.sanskrit.accent.shatapatha_solver import vidyut_kosha_available
+
+needs_vidyut_kosha = pytest.mark.skipif(
+  not vidyut_kosha_available(),
+  reason="vidyut.kosha FST data not installed locally",
+)
+
 from doc_curation.sanskrit.accent import (
   PadapathaRepairStats,
   SAFE_UNLIC_VOCATIVES,
@@ -49,6 +58,7 @@ def test_repair_asya_tinanta_misapplied_preserves_verbal_upasarga_asya():
   assert '<div class="js_include" url="/x.md">\n<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n- अस्य (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-100)' in out
 
 
+@needs_vidyut_kosha
 def test_repair_unlicensed_anudatta_and_full_pipeline():
   md = (
     "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
@@ -102,6 +112,7 @@ def test_repair_non_initial_vocative_respects_commentator_and_pada_init():
   assert "- इन्द्र (अपादादौ आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९, *TS*-100)" in out
 
 
+@needs_vidyut_kosha
 def test_repair_unlicensed_does_not_tag_ambiguous_nominal():
   md = (
     "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n"
