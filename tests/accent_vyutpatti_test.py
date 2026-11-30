@@ -6,6 +6,11 @@ import pytest
 
 from doc_curation.sanskrit.accent import shatapatha_solver as ss, vyutpatti as vy
 
+needs_local_data = pytest.mark.skipif(
+  not ss.default_data_available(),
+  reason="local indic-dict padasvara lexica or VS corpus not installed",
+)
+
 
 @pytest.fixture(scope="module")
 def lex():
@@ -35,6 +40,7 @@ def test_unmarked_monosyllable_maa_vs_enclitics():
   assert tp_cha is not None and tp_cha.us_form == "च"
 
 
+@needs_local_data
 def test_rv_1_1_1_all_eight_padas(lex, tables):
   pp = """अ॒ग्निम् । ई॒ळे॒ । पु॒रःऽहि॑तम् । य॒ज्ञस्य॑ । दे॒वम् । ऋ॒त्विज॑म् ।
 होता॑रम् । र॒त्न॒ऽधात॑मम् ॥"""
@@ -62,6 +68,7 @@ agním ← agní- (nominal stem)
   assert "६.२.१३९" in (by_p["रत्न-धा᳓तमम्"] or "") and "३.१.४" in (by_p["रत्न-धा᳓तमम्"] or "")
 
 
+@needs_local_data
 def test_avyutpanna_listed_bare_without_comment(lex, tables):
   # `इम᳓म्` / `वित᳓स्तया` are listed bare (`- इम᳓म्`) without comment; derivable padas carry `(rule)`.
   md = """<details><summary>पद-पाठः</summary>
@@ -78,6 +85,7 @@ def test_avyutpanna_listed_bare_without_comment(lex, tables):
   assert out2 == out
 
 
+@needs_local_data
 def test_vibhakti_61168_kanva_geminate_and_not_61170(lex, tables):
   # `इषे᳓`, `ऊर्ज्जे᳓`, `वाचः᳓` all get पा॰ ६.१.१६८ (never पा॰ ६.१.१७० or false finite verb!).
   pp = "इ॒षे । त्वा॒ । ऊ॒र्ज्जे । वा॒चः ।"
