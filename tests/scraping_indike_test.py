@@ -539,4 +539,156 @@ def test_interleave_indike_work_into_dir_with_bare_split_and_fallback(tmp_path):
   assert "<summary>Gemini 3.8 Flash</summary>" not in (work_dir / "01" / "03.md").read_text(encoding="utf-8")
 
 
+def test_human_translation_parsers_and_inserter():
+  # 1. Subba Rau: synopsis + unnumbered v1 + OCR hyphenation + bracketed interpolation + merged ch 1.5 + 10.87 V/D
+  sr_payload = {
+    "path": "in.purana.bhagavata~en-subbarau",
+    "passages": [
+      {"loc": "1.4.p1", "text": "Synopsis of ch 4."},
+      {"loc": "1.4.p2", "text": "1. Suta said: First verse of ch 4 re-"},
+      {"loc": "1.4.p3", "text": "nounced the world."},
+      {"loc": "1.4.p4", "text": "[1. Interpolated Vijayadhvaja verse.]"},
+      {"loc": "1.4.p5", "text": "15. Fifteenth verse of ch 4."},
+      {"loc": "1.4.p6", "text": "Synopsis of ch 5."},
+      {"loc": "1.4.p7", "text": "1. Suta said: First verse of ch 5."},
+      {"loc": "10.87.p1", "text": "Sruti Gita."},
+      {"loc": "10.87.p2", "text": "Parikshit said: Unnumbered verse one."},
+      {"loc": "10.87.p3", "text": "2. Second verse."},
+      {"loc": "10.87.p4", "text": "II VISISHTA - ADVAITA."},
+      {"loc": "10.87.p5", "text": "1. V. Visishtadvaita reading of verse one."},
+      {"loc": "10.87.p6", "text": "(Vijayadhvaja’s commentary.)"},
+      {"loc": "10.87.p7", "text": "1. D. Dvaita reading of verse one."},
+    ],
+  }
+  sr = indike.parse_subbarau_chapters(sr_payload, expected_chapters={(1, 4), (1, 5), (10, 87)})
+  assert (1, 4) in sr and (1, 5) in sr and (10, 87) in sr
+  syn4, e4 = sr[(1, 4)]
+  assert syn4 == "Synopsis of ch 4."
+  assert len(e4) == 2 and e4[0].start_v == 1 and "renounced the world." in e4[0].text
+  assert "[1. Interpolated Vijayadhvaja verse.]" in e4[0].text
+  syn5, e5 = sr[(1, 5)]
+  assert syn5 == "Synopsis of ch 5." and len(e5) == 1 and e5[0].start_v == 1
+  syn87, e87 = sr[(10, 87)]
+  assert syn87 == "Sruti Gita." and len(e87) == 2
+  assert "**Viśiṣṭādvaita:** Visishtadvaita reading" in e87[0].text
+  assert "**Dvaita (Vijayadhvaja):** Dvaita reading" in e87[0].text
+
+  # 2. Vijñānānanda: multi-verse ranges + Note + colophon strip
+  vij_payload = {
+    "passages": [
+      {"loc": "1.1.1", "text": "Verse one.\nNote:-- First note."},
+      {"loc": "1.1.2", "text": "Verses two and three.\nThus ends the first chapter of the first Skandha."},
+    ]
+  }
+  vij = indike.parse_vijnanananda_chapters(vij_payload)
+  mulas = ["श्लोक एकः ॥ १ ॥", "श्लोक द्वौ ॥ २ ॥", "श्लोक त्रयः ॥ ३ ॥"]
+  bodies, labels, st = indike.align_numbered_translations_to_mula_blocks(
+    mulas, vij[(1, 1)], open_last_range=True
+  )
+  assert st["matched_entries"] == 2
+  assert "> *Note:* First note." in bodies[0] and labels[0] == ""
+  assert "Thus ends" not in bodies[1] and labels[1] == "2–3"
+  assert bodies[2] == ""
+
+  # 3. Taluqdar: trailing —N. + Note.— folding + placement ahead of Gemini 3.8 Flash
+  tal_payload = {
+    "passages": [
+      {"loc": "1.p1", "text": "May the feet of Bhava disperse obstacles.—1."},
+      {"loc": "1.p2", "text": "Note.—Bhava is Śiva."},
+      {"loc": "1.p3", "text": "Verses two and three translated.—2–3."},
+    ]
+  }
+  tal = indike.parse_taluqdar_chapters(tal_payload)
+  tbodies, tlabels, tst = indike.align_numbered_translations_to_mula_blocks(mulas, tal[1])
+  assert tst["matched_entries"] == 2
+  assert "> *Note:* Bhava is Śiva." in tbodies[0]
+  assert tlabels[1] == "2–3"
+
+  host = (
+    "<details open><summary>विश्वास-प्रस्तुतिः - १</summary>\n\nश्लोक एकः ॥ १ ॥\n</details>\n\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>Gemini 3.8 Flash</summary>\n\nMT verse 1.\n</details>\n\n"
+    "<details><summary>मूलम्</summary>\n\nश्लोक एकः ॥ १ ॥\n</details>\n</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः - २</summary>\n\nश्लोक द्वौ ॥ २ ॥\n</details>\n\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>Gemini 3.8 Flash</summary>\n\nMT verse 2.\n</details>\n\n"
+    "<details><summary>मूलम्</summary>\n\nश्लोक द्वौ ॥ २ ॥\n</details>\n</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः - ३</summary>\n\nश्लोक त्रयः ॥ ३ ॥\n</details>\n\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>मूलम्</summary>\n\nश्लोक त्रयः ॥ ३ ॥\n</details>\n</details>\n"
+  )
+  out, ins = indike.insert_commentary_or_translation_blocks(
+    host, tbodies, summary_title="Taluqdar", position="above_mula", range_labels=tlabels
+  )
+  assert ins == 2
+  # Human translation sits BEFORE Gemini 3.8 Flash
+  assert out.index("<summary>Taluqdar</summary>") < out.index("<summary>Gemini 3.8 Flash</summary>")
+  assert "<summary>Taluqdar (vv. 2–3)</summary>" in out
+  # Idempotent re-run
+  out2, ins2 = indike.insert_commentary_or_translation_blocks(
+    out, tbodies, summary_title="Taluqdar", position="above_mula", range_labels=tlabels
+  )
+  assert ins2 == 2 and out2 == out
+
+
+def test_sanskrit_commentary_chapter_and_verse_alignment():
+  assert "ॐ नमो भगवते वासुदेवाय ॥" in indike.transliterate_indike_sa_to_devanagari(
+    "※ || oṃ namo bhagavate vāsudevāya ||"
+  )
+
+  # Chapter mapping: two OCR-split groups map to ch 1, noise skipped, ch 2 mapped
+  local_chs = [
+    (1, "सूत उवाच । नमस्कृत्वाप्रमेयाय विष्णवे कूर्मरूपिणे । पुराणं सम्प्रवक्ष्यामि यदुक्तं विश्वयोनिना ॥ १ ॥"),
+    (2, "गीतेन सरहस्येन कलकण्ठीकलेन हि ॥ १३ ॥ सुतालेन सुरङ्गेण धातुमात्राकलावता ॥ १४ ॥"),
+  ]
+  comm_groups = [
+    ("0", [("0.1", "prastāvanā mudraṇālaye kalikātāyām")]),
+    ("1a", [("1a.1", "namaskṛtyāprameyāya viṣṇave kūrmarūpiṇe iti ||")]),
+    ("1b", [("1b.1", "purāṇaṃ sampravakṣyāmi yaduktaṃ viśvayoninā ||")]),
+    ("2", [
+      ("2.12", "sarahasyena gopyasahitena | kalakaṇṭhīkalena kokilasvaramanohareṇa ||"),
+      ("2.13", "sutālena śobhanatālena suraṅgeṇa dhātumātrākalāvatā ||"),
+    ]),
+  ]
+  mapped, trace = indike.map_commentary_chapters_monotonic(comm_groups, local_chs, min_cos=0.05)
+  assert list(mapped.keys()) == [1, 2]
+  assert len(mapped[1]) == 2  # merged 1a + 1b
+
+  # Verse alignment with +1 verse offset (loc 2.12 -> verse 13, loc 2.13 -> verse 14) + noise skip
+  local_mulas = [
+    "कुम्भोद्भूत तदाश्चर्यं विलोक्य जगदम्बिका ॥ १ ॥",
+    "गीतेन सरहस्येन कलकण्ठीकलेन हि ॥ १३ ॥",
+    "सुतालेन सुरङ्गेण धातुमात्राकलावता ॥ १४ ॥",
+  ]
+  entries = [
+    ("80.12", "sarahasyena gopyasahitena | kalakaṇṭhīkalena kokilasvaramanohareṇa ||"),
+    ("80.13", "sutālena śobhanatālena suraṅgeṇa dhātumātrākalāvatā ||"),
+    ("80.99", "asambaddham apāṭhitaṃ vākyaṃ nāsti atra ||"),
+  ]
+  bodies, st = indike.align_sanskrit_commentary_to_mula_blocks(local_mulas, entries, min_score=0.12)
+  assert st["matched_entries"] == 2
+  assert bodies[0] == ""
+  assert "सरहस्येन गोप्यसहितेन" in bodies[1]
+  assert "सुतालेन शोभनतालेन" in bodies[2]
+
+  # Insertion below मूलम् into unwrapped markdown wraps into सर्वाष् टीकाः & is idempotent
+  unwrapped = (
+    "<details open><summary>विश्वास-प्रस्तुतिः - १३</summary>\n\n"
+    "गीतेन सरहस्येन कलकण्ठीकलेन हि ॥ १३ ॥\n</details>\n\n"
+    "<details><summary>मूलम्</summary>\n\n"
+    "गीतेन सरहस्येन कलकण्ठीकलेन हि ॥ १३ ॥\n</details>\n"
+  )
+  out, ins = indike.insert_commentary_or_translation_blocks(
+    unwrapped, [bodies[1]], summary_title="रामानन्दः", position="below_mula"
+  )
+  assert ins == 1
+  assert "<summary>सर्वाष् टीकाः</summary>" in out
+  assert out.index("<summary>मूलम्</summary>") < out.index("<summary>रामानन्दः</summary>")
+  out2, ins2 = indike.insert_commentary_or_translation_blocks(
+    out, [bodies[1]], summary_title="रामानन्दः", position="below_mula"
+  )
+  assert ins2 == 1 and out2 == out
+
+
+
 

@@ -1352,3 +1352,1000 @@ def interleave_indike_work_into_dir(
         idx_p.write_text(f"{idx_txt.rstrip()}\n\n{attr_block}\n", encoding="utf-8")
 
   return stats
+
+
+# ---------------------------------------------------------------------------
+# Human translations (verse-numbered / range-keyed) & Sanskrit commentaries
+# ---------------------------------------------------------------------------
+
+_DEVA_TO_ASCII_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
+_MULA_VNUM_RE = re.compile(
+  r"[॥।|]{1,2}\s*(?:[०-९0-9]+\.)?([०-९0-9]+)(?:\s*[-–—]\s*(?:[०-९0-9]+\.)?([०-९0-9]+))?\s*[॥।|]{1,2}"
+)
+_LEADING_DETAILS_INDENT_RE = re.compile(r"(?m)^[ \t]+(?=</?(?:details|summary)\b)")
+
+
+@dataclasses.dataclass(frozen=True)
+class NumberedTranslationEntry:
+  """One verse- or verse-range-keyed human translation unit."""
+
+  start_v: int
+  end_v: int
+  text: str
+  notes: tuple[tuple[str, str], ...] = ()
+
+  def rendered_markdown(self) -> str:
+    body = self.text.strip()
+    if not self.notes:
+      return body
+    defs_txt = "\n\n".join(f"[^{fid}]: {nt}" for fid, nt in self.notes)
+    combined = f"{body}\n\n{defs_txt}" if body else defs_txt
+    return footnote_helper.define_footnotes_near_use(combined, preserve_ids=True).strip()
+
+
+def transliterate_indike_sa_to_devanagari(
+  text: str,
+  *,
+  strip_prefix_re: str | None = None,
+) -> str:
+  """Convert a Pramāṇa IAST Sanskrit commentary passage cleanly to Devanagari."""
+  from indic_transliteration import sanscript
+
+  raw = (text or "").strip()
+  if not raw:
+    return ""
+  raw = re.sub(r"^(?:※\s*)+", "", raw)
+  if strip_prefix_re:
+    raw = re.sub(strip_prefix_re, "", raw).strip()
+  raw = raw.replace("※", " ")
+
+  out_paras: list[str] = []
+  for para in re.split(r"\n\s*\n", raw):
+    lines_out: list[str] = []
+    for ln in para.splitlines():
+      s = ln.strip()
+      if not s:
+        continue
+      # Preserve already-Devanagari lines; transliterate IAST segments
+      if re.search(r"[\u0900-\u097f]", s) and not re.search(r"[a-zA-Zāīūṛṝḷēōṃḥṅñṭḍṇśṣ]", s):
+        deva = s
+      else:
+        s_norm = s.replace("||", " ॥ ").replace("|", " । ").replace("ṁ", "ṃ")
+        deva = sanscript.transliterate(s_norm, sanscript.IAST, sanscript.DEVANAGARI)
+      deva = re.sub(r"[ \t]{2,}", " ", deva).strip()
+      deva = re.sub(r"\s+([।॥])", r" \1", deva)
+      if deva:
+        lines_out.append(deva)
+    if lines_out:
+      out_paras.append("  \n".join(lines_out))
+  return "\n\n".join(out_paras).strip()
+
+
+_MULA_DOTTED_LINE_VNUM_RE = re.compile(
+  r"(?m)(?:^|\s)[०-९0-9]{1,3}\.([०-९0-9]{1,3})\s*$"
+)
+
+
+def extract_mula_verse_numbers(
+  local_mulas: Sequence[str],
+) -> list[tuple[int, int] | None]:
+  """Extract ``(start_v, end_v)`` verse numbers from each local ``मूलम्`` block body."""
+  out: list[tuple[int, int] | None] = []
+  for mu in local_mulas:
+    text = mu or ""
+    matches = list(_MULA_VNUM_RE.finditer(text))
+    if matches:
+      first = matches[0]
+      last = matches[-1]
+      a = int(first.group(1).translate(_DEVA_TO_ASCII_DIGITS))
+      b_raw = last.group(2) or last.group(1)
+      b = int(b_raw.translate(_DEVA_TO_ASCII_DIGITS))
+      if b < a:
+        b = a
+      out.append((a, b))
+      continue
+    dotted = list(_MULA_DOTTED_LINE_VNUM_RE.finditer(text))
+    if dotted:
+      a = int(dotted[0].group(1).translate(_DEVA_TO_ASCII_DIGITS))
+      b = int(dotted[-1].group(1).translate(_DEVA_TO_ASCII_DIGITS))
+      if b < a:
+        b = a
+      out.append((a, b))
+      continue
+    out.append(None)
+  return out
+
+
+def _join_ocr_paragraphs(prev: str, nxt: str) -> str:
+  """Append ``nxt`` to ``prev``, de-hyphenating OCR line/page-break splits like ``re-`` + ``nounced``."""
+  p = prev.rstrip()
+  n = nxt.lstrip()
+  if not p:
+    return n
+  if not n:
+    return p
+  if re.search(r"[A-Za-z]-$", p) and re.match(r"^[a-z]", n):
+    return p[:-1] + n
+  return f"{p} {n}"
+
+
+_SUBBARAU_VNUM_RE = re.compile(
+  r"^(\d{1,3})(?:(?:\s*[.,]\s*|\s+)(?:(?:[-–—]|&|and|to)\s*)?\d{1,3})*\.?\s+(.*)$",
+  re.S,
+)
+_SUBBARAU_HDR_END_RE = re.compile(r"^(\d{1,3}(?:(?:\s*[.,]\s*|\s+)(?:(?:[-–—]|&|and|to)\s*)?\d{1,3})*)\.?\s+(.*)$", re.S)
+
+
+def _match_subbarau_vnum(text: str) -> tuple[int, int, str] | None:
+  """Match leading verse number or list/range like ``1.``, ``3.—4.``, ``1, 2 & 3.``, ``2. to 4.``."""
+  m = _SUBBARAU_HDR_END_RE.match(text)
+  if not m:
+    return None
+  hdr, body = m.group(1), m.group(2).strip()
+  # Require punctuation (`.` or `,` or dash/`&`/`and`/`to`) in header so bare `"20 years ago"` doesn't match
+  if hdr.isdigit() and not text[len(hdr) :].startswith("."):
+    return None
+  nums = [int(x) for x in re.findall(r"\d+", hdr)]
+  if not nums or not body:
+    return None
+  return nums[0], nums[-1], body
+_SUBBARAU_STOP_RE = re.compile(
+  r"^(?:\(\s*Vijayadhvaja['’]?s\s+reading\.?\s*\)|\[\s*Vijayadhvaja['’]?s\s+reading\.?\s*\]|II\s+VISISHTA\s*-\s*ADVAITA\.?)",
+  re.I,
+)
+_SUBBARAU_ALT_RE = re.compile(r"^(\d{1,3})\.\s*([VD])\.\s+(.*)$", re.S)
+
+
+def _split_subbarau_chapter_runs(
+  raw_items: Sequence[tuple[str, str]],
+) -> list[list[tuple[str, str]]]:
+  """Split a Subba Rau chapter stream at clean unbracketed chapter resets (before Vijayadhvaja)."""
+  runs: list[list[tuple[str, str]]] = [[]]
+  prev_v = 0
+  in_bracket_interp = False
+  for loc, txt in raw_items:
+    t = txt.strip()
+    if not t:
+      continue
+    if _SUBBARAU_STOP_RE.match(t):
+      runs[-1].append((loc, t))
+      continue
+    if re.match(r"^\[\s*\d+", t):
+      in_bracket_interp = "]" not in t
+      runs[-1].append((loc, t))
+      continue
+    if in_bracket_interp:
+      if "]" in t:
+        in_bracket_interp = False
+      else:
+        mv_chk = _match_subbarau_vnum(t)
+        if mv_chk and prev_v > 0 and prev_v < mv_chk[0] <= prev_v + 3:
+          in_bracket_interp = False
+    if not in_bracket_interp:
+      mv = _match_subbarau_vnum(t)
+      if mv:
+        v, v_end, _ = mv
+        if v <= 2 and prev_v >= 15 and not _SUBBARAU_ALT_RE.match(t):
+          moved: list[tuple[str, str]] = []
+          if runs[-1] and not _match_subbarau_vnum(runs[-1][-1][1]):
+            prev_txt = runs[-1][-1][1]
+            if len(prev_txt) < 260 and not prev_txt.endswith("-") and not prev_txt.startswith("["):
+              moved.append(runs[-1].pop())
+          runs.append(moved)
+          prev_v = 0
+        prev_v = max(prev_v, v_end)
+    runs[-1].append((loc, t))
+  return [r for r in runs if r]
+
+
+def _parse_one_subbarau_chapter(
+  raw_items: Sequence[tuple[str, str]],
+) -> tuple[str, list[NumberedTranslationEntry]]:
+  """Parse one canonical Subba Rau chapter into ``(synopsis, entries)``."""
+  synopsis_parts: list[str] = []
+  entries: list[list[Any]] = []  # [start_v, end_v, text]
+  alt_by_v: dict[int, list[tuple[str, str]]] = collections.defaultdict(list)
+  in_alt_section = False
+  stop_main = False
+  in_bracket_interp = False
+  pending_pre_v1: list[str] = []
+
+  for _, raw_txt in raw_items:
+    t = clean_indike_en_line(raw_txt)
+    if not t:
+      continue
+    if _SUBBARAU_STOP_RE.match(t):
+      if "VISISHTA" in t.upper():
+        in_alt_section = True
+      stop_main = True
+      continue
+    if stop_main:
+      if "Vijayadhvaja" in t and "commentary" in t.lower():
+        in_alt_section = True
+        continue
+      if in_alt_section:
+        m_alt = _SUBBARAU_ALT_RE.match(t)
+        if m_alt:
+          v_alt = int(m_alt.group(1))
+          tag = "Viśiṣṭādvaita" if m_alt.group(2) == "V" else "Dvaita (Vijayadhvaja)"
+          alt_by_v[v_alt].append((tag, m_alt.group(3).strip()))
+      continue
+
+    # Bracketed Vijayadhvaja interpolated verses (`[1. ... 2. ...]` or `[17-1. ...]`)
+    if re.match(r"^\[\s*\d+(?:-\d+)?\.", t):
+      if entries:
+        entries[-1][2] = f"{entries[-1][2]}\n\n{t}"
+      in_bracket_interp = "]" not in t
+      continue
+    if in_bracket_interp:
+      # Auto-exit if an OCR-dropped `]` is followed by the next expected canonical verse number
+      mv_resume = _match_subbarau_vnum(t)
+      last_v = entries[-1][1] if entries else 0
+      if mv_resume and entries and last_v < mv_resume[0] <= last_v + 4:
+        in_bracket_interp = False
+      else:
+        if entries:
+          entries[-1][2] = f"{entries[-1][2]}\n\n{t}"
+        if "]" in t:
+          in_bracket_interp = False
+        continue
+
+    mv = _match_subbarau_vnum(t)
+    is_num = False
+    if mv and not re.match(r"^\d{3,4}\s+(?:A\.D|B\.C|years)", t):
+      v1, v2, body = mv
+      last_v = entries[-1][1] if entries else 0
+      # Guard against false numeric leads (e.g., footnote/list item or backwards reset)
+      if body and (
+        (not entries and v1 <= 3)
+        or (entries and v1 >= last_v and v1 <= last_v + 20 and v2 >= v1 and v2 <= v1 + 20)
+      ):
+        is_num = True
+        if not entries and pending_pre_v1:
+          if v1 >= 2 and len(pending_pre_v1) >= 2:
+            # First paragraph is chapter synopsis; remaining unnumbered paragraph(s) are verse 1
+            synopsis_parts.append(pending_pre_v1[0])
+            v1_body = ""
+            for seg in pending_pre_v1[1:]:
+              v1_body = _join_ocr_paragraphs(v1_body, seg)
+            entries.append([1, 1, v1_body])
+          else:
+            synopsis_parts.extend(pending_pre_v1)
+          pending_pre_v1.clear()
+        if entries and v1 == entries[-1][0] and v2 == entries[-1][1]:
+          entries[-1][2] = f"{entries[-1][2]}\n\n{body}"
+        else:
+          entries.append([v1, v2, body])
+
+    if not is_num:
+      if not entries:
+        pending_pre_v1.append(t)
+      else:
+        entries[-1][2] = _join_ocr_paragraphs(entries[-1][2], t)
+
+  if not entries and pending_pre_v1:
+    synopsis_parts.extend(pending_pre_v1)
+
+  out_entries: list[NumberedTranslationEntry] = []
+  for v1, v2, body in entries:
+    full_body = body.strip()
+    if v1 in alt_by_v:
+      extras = [f"**{lbl}:** {txt}" for lbl, txt in alt_by_v[v1]]
+      full_body = f"{full_body}\n\n" + "\n\n".join(extras)
+    out_entries.append(NumberedTranslationEntry(start_v=v1, end_v=v2, text=full_body))
+  return "\n\n".join(synopsis_parts).strip(), out_entries
+
+
+def parse_subbarau_chapters(
+  payload: dict[str, Any],
+  *,
+  expected_chapters: set[tuple[int, int]] | None = None,
+) -> dict[tuple[int, int], tuple[str, list[NumberedTranslationEntry]]]:
+  """Parse Subba Rau's Bhāgavata JSON into ``(skandha, ch) -> (synopsis, entries)``.
+
+  Automatically splits scan-merged chapters (such as 1.4+1.5 and 10.47+10.48+10.49)
+  when ``(sk, ch+1)`` is absent in Pramāṇa and present in ``expected_chapters``, and
+  cleanly isolates Vijayadhvaja bracketed/appendix readings.
+  """
+  raw_by_ch: dict[tuple[int, int], list[tuple[str, str]]] = collections.OrderedDict()
+  for p in payload.get("passages") or []:
+    if not isinstance(p, dict):
+      continue
+    t = str(p.get("text") or "").strip()
+    if not t:
+      continue
+    parts = str(p.get("loc") or "").split(".")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+      sk, ch = int(parts[0]), int(parts[1])
+      if sk >= 1:
+        raw_by_ch.setdefault((sk, ch), []).append((str(p["loc"]), t))
+
+  present = set(raw_by_ch.keys())
+  out: dict[tuple[int, int], tuple[str, list[NumberedTranslationEntry]]] = collections.OrderedDict()
+  for (sk, ch), items in raw_by_ch.items():
+    # Only split multi-run chapters when the following chapter key is genuinely missing
+    runs = _split_subbarau_chapter_runs(items)
+    if len(runs) > 1 and (sk, ch + 1) not in present and (
+      expected_chapters is None or (sk, ch + 1) in expected_chapters
+    ):
+      for offset, run in enumerate(runs):
+        target = (sk, ch + offset)
+        if offset > 0 and target in present:
+          break
+        if offset > 0 and expected_chapters is not None and target not in expected_chapters:
+          break
+        out[target] = _parse_one_subbarau_chapter(run)
+    else:
+      out[(sk, ch)] = _parse_one_subbarau_chapter(items)
+  return out
+
+
+_VIJ_COLOPHON_RE = re.compile(
+  r"(?im)^(?:Thus\s+ends\s+the\s+[^\n]*\bchapter\b[^\n]*|Here\s+ends\s+the\s+[^\n]*\bChapter\b[^\n]*)\.?\s*$"
+)
+_VIJ_NOTE_RE = re.compile(r"(?m)^Note\s*:--?\s*(.+)$")
+
+
+def parse_vijnanananda_chapters(
+  payload: dict[str, Any],
+) -> dict[tuple[int, int], list[NumberedTranslationEntry]]:
+  """Parse Swāmi Vijñānānanda's Devī-bhāgavata JSON into ``(sk, ch) -> entries``."""
+  raw_by_ch: dict[tuple[int, int], list[tuple[int, str]]] = collections.OrderedDict()
+  for p in payload.get("passages") or []:
+    if not isinstance(p, dict):
+      continue
+    t = str(p.get("text") or "").strip()
+    if not t:
+      continue
+    parts = str(p.get("loc") or "").split(".")
+    if len(parts) >= 3 and parts[0].isdigit() and parts[1].isdigit() and parts[2].isdigit():
+      raw_by_ch.setdefault((int(parts[0]), int(parts[1])), []).append((int(parts[2]), t))
+
+  out: dict[tuple[int, int], list[NumberedTranslationEntry]] = collections.OrderedDict()
+  for key, items in raw_by_ch.items():
+    items.sort(key=lambda x: x[0])
+    entries: list[NumberedTranslationEntry] = []
+    for idx, (sv, raw_t) in enumerate(items):
+      cleaned = _VIJ_COLOPHON_RE.sub("", raw_t).strip()
+      lines_out: list[str] = []
+      for ln in cleaned.splitlines():
+        s = clean_indike_en_line(ln)
+        if not s:
+          continue
+        m_n = _VIJ_NOTE_RE.match(s)
+        if m_n:
+          lines_out.append(f"\n> *Note:* {m_n.group(1).strip()}")
+        else:
+          lines_out.append(s)
+      body = "\n\n".join(x.strip() for x in lines_out if x.strip()).strip()
+      if not body:
+        continue
+      ev = items[idx + 1][0] - 1 if idx + 1 < len(items) and items[idx + 1][0] > sv else sv
+      entries.append(NumberedTranslationEntry(start_v=sv, end_v=max(sv, ev), text=body))
+    if entries:
+      out[key] = entries
+  return out
+
+
+_TALUQDAR_END_VNUM_RE = re.compile(r"[—–-]\s*(\d{1,3})(?:\s*[-–—]\s*(\d{1,3}))?\.?\s*$")
+_TALUQDAR_NOTE_RE = re.compile(r"^(?:Note\s*[.—–:-]|Compare\s*[.—–:-])", re.I)
+
+
+def parse_taluqdar_chapters(
+  payload: dict[str, Any],
+) -> dict[int, list[NumberedTranslationEntry]]:
+  """Parse A Taluqdar of Oudh's Matsya Purāṇa JSON into ``ch -> entries`` with notes folded."""
+  raw_by_ch: dict[int, list[str]] = collections.OrderedDict()
+  for p in payload.get("passages") or []:
+    if not isinstance(p, dict):
+      continue
+    t = str(p.get("text") or "").strip()
+    if not t:
+      continue
+    ch_str = str(p.get("loc") or "").split(".")[0]
+    if ch_str.isdigit():
+      raw_by_ch.setdefault(int(ch_str), []).append(t)
+
+  out: dict[int, list[NumberedTranslationEntry]] = collections.OrderedDict()
+  for ch, texts in raw_by_ch.items():
+    entries: list[list[Any]] = []  # [start_v, end_v, prose, notes_list]
+    prev_end = 0
+    pending_prose: list[str] = []
+    for raw_t in texts:
+      t = clean_indike_en_line(raw_t)
+      if not t:
+        continue
+      m_end = _TALUQDAR_END_VNUM_RE.search(t)
+      if m_end and not _TALUQDAR_NOTE_RE.match(t):
+        n1 = int(m_end.group(1))
+        n2 = int(m_end.group(2)) if m_end.group(2) else n1
+        end_v = max(n1, n2)
+        # Stop cleanly on an obvious chapter reset (merged trailing chapter)
+        if end_v <= 2 and prev_end >= 12:
+          break
+        if m_end.group(2):
+          start_v = min(n1, n2)
+        elif prev_end < end_v <= prev_end + 30:
+          start_v = prev_end + 1
+        else:
+          start_v = end_v
+        body_seg = t[: m_end.start()].rstrip(" —–-")
+        if pending_prose:
+          body_seg = "\n\n".join([*pending_prose, body_seg]).strip()
+          pending_prose.clear()
+        if body_seg:
+          entries.append([start_v, end_v, body_seg, []])
+          prev_end = max(prev_end, end_v)
+      elif _TALUQDAR_NOTE_RE.match(t) or (entries and not pending_prose and len(t) < 280 and not t.endswith(":")):
+        if entries:
+          note_body = re.sub(r"^Note\s*[.—–:-]+\s*", "", t, flags=re.I).strip()
+          entries[-1][3].append(note_body)
+        else:
+          pending_prose.append(t)
+      else:
+        # Unnumbered prose between verses (either note continuation or multi-paragraph verse)
+        if entries and entries[-1][3]:
+          entries[-1][3].append(t)
+        else:
+          pending_prose.append(t)
+
+    built: list[NumberedTranslationEntry] = []
+    for sv, ev, prose, nlist in entries:
+      full = prose
+      if nlist:
+        note_md = "\n\n".join(f"> *Note:* {n}" if idx == 0 else f"> {n}" for idx, n in enumerate(nlist))
+        full = f"{full}\n\n{note_md}"
+      built.append(NumberedTranslationEntry(start_v=sv, end_v=ev, text=full))
+    if built:
+      out[ch] = built
+  return out
+
+
+def align_numbered_translations_to_mula_blocks(
+  local_mulas: Sequence[str],
+  entries: Sequence[NumberedTranslationEntry],
+  *,
+  open_last_range: bool = False,
+) -> tuple[list[str], list[str], dict[str, int]]:
+  """Align verse-numbered human translation entries to local ``मूलम्`` blocks.
+
+  Returns ``(bodies_per_mula, range_labels_per_mula, stats)`` where ``range_labels[i]``
+  is e.g. ``"4–5"`` when the translation on block ``i`` spans multiple local verses.
+  """
+  m_len = len(local_mulas)
+  out_bodies: list[list[str]] = [[] for _ in range(m_len)]
+  out_ranges: list[tuple[int, int] | None] = [None] * m_len
+  mula_vnums = extract_mula_verse_numbers(local_mulas)
+  max_local_v = max((vr[1] for vr in mula_vnums if vr is not None), default=0)
+
+  # Map verse number -> local block index (monotonic first occurrence)
+  v_to_idx: dict[int, int] = {}
+  for idx, vr in enumerate(mula_vnums):
+    if vr is None:
+      continue
+    for v in range(vr[0], vr[1] + 1):
+      v_to_idx.setdefault(v, idx)
+
+  matched_entries = 0
+  unmatched_entries = 0
+  last_idx = -1
+
+  for e_idx, entry in enumerate(entries):
+    sv = entry.start_v
+    ev = entry.end_v
+    if open_last_range and e_idx == len(entries) - 1 and max_local_v > ev:
+      ev = max_local_v
+    target_idx = v_to_idx.get(sv)
+    if target_idx is None:
+      # Try ±1 verse tolerance if strictly monotonic
+      for cand_v in (sv + 1, sv - 1):
+        cand_i = v_to_idx.get(cand_v)
+        if cand_i is not None and cand_i >= last_idx:
+          target_idx = cand_i
+          break
+    if target_idx is None or target_idx < last_idx:
+      unmatched_entries += 1
+      continue
+    last_idx = target_idx
+    matched_entries += 1
+    out_bodies[target_idx].append(entry.rendered_markdown())
+    if out_ranges[target_idx] is None:
+      out_ranges[target_idx] = (sv, ev)
+    else:
+      prev_s, prev_e = out_ranges[target_idx]
+      out_ranges[target_idx] = (min(prev_s, sv), max(prev_e, ev))
+
+  final_bodies: list[str] = []
+  final_labels: list[str] = []
+  for idx in range(m_len):
+    if not out_bodies[idx]:
+      final_bodies.append("")
+      final_labels.append("")
+      continue
+    final_bodies.append("\n\n".join(out_bodies[idx]).strip())
+    vr = mula_vnums[idx]
+    rng = out_ranges[idx]
+    # Only annotate `(vv. a–b)` when the translation covers a wider range than this single local block
+    if rng is not None and rng[1] > rng[0] and (vr is None or rng[1] > vr[1] or rng[0] < vr[0]):
+      final_labels.append(f"{rng[0]}–{rng[1]}")
+    else:
+      final_labels.append("")
+
+  inserted_slots = sum(1 for b in final_bodies if b)
+  return final_bodies, final_labels, {
+    "local_blocks": m_len,
+    "source_entries": len(entries),
+    "matched_entries": matched_entries,
+    "unmatched_entries": unmatched_entries,
+    "inserted_slots": inserted_slots,
+  }
+
+
+def _build_idf_grams(texts: Sequence[str], *, k: int = 6) -> tuple[list[set[str]], dict[str, float], list[float]]:
+  import math
+
+  gram_sets = [_char_ngrams(_norm_sanskrit_skeleton(t), k=k) for t in texts]
+  df: collections.Counter[str] = collections.Counter()
+  for gs in gram_sets:
+    for g in gs:
+      df[g] += 1
+  n_docs = max(1, len(texts))
+  idf = {g: math.log((n_docs + 1.0) / (c + 0.5)) for g, c in df.items()}
+  norms = [math.sqrt(sum(idf[g] ** 2 for g in gs)) or 1.0 for gs in gram_sets]
+  return gram_sets, idf, norms
+
+
+def map_commentary_chapters_monotonic(
+  commentary_groups: Sequence[tuple[str, Sequence[tuple[str, str]]]],
+  local_chapters: Sequence[tuple[Any, str]],
+  *,
+  min_cos: float = 0.055,
+  max_merge: int = 3,
+) -> tuple[dict[Any, list[tuple[str, str]]], list[tuple[str, Any, float]]]:
+  """Monotonically align Pramāṇa commentary chapter groups to ordered local chapters via IDF 6-gram cosine.
+
+  Allows ``1:1`` matches, ``m:1`` merges of consecutive OCR-split commentary chapters
+  (up to ``max_merge``), and clean skips of noise/frontmatter groups below ``min_cos``.
+  """
+  import math
+
+  g_len = len(commentary_groups)
+  c_len = len(local_chapters)
+  if g_len == 0 or c_len == 0:
+    return {}, []
+
+  local_grams, idf, local_norms = _build_idf_grams([txt for _, txt in local_chapters], k=6)
+  max_df = max(20, int(0.35 * c_len)) if c_len >= 30 else c_len + 1
+  df_counts: collections.Counter[str] = collections.Counter()
+  for gs in local_grams:
+    for g_tok in gs:
+      df_counts[g_tok] += 1
+  idf_sq = {x: w * w for x, w in idf.items() if df_counts[x] <= max_df}
+  postings: dict[str, list[int]] = collections.defaultdict(list)
+  for c_idx, gs in enumerate(local_grams):
+    for g_tok in gs:
+      if g_tok in idf_sq:
+        postings[g_tok].append(c_idx)
+  # Recompute filtered local norms
+  filt_norms = [
+    math.sqrt(sum(idf_sq[x] for x in gs if x in idf_sq)) or 1.0 for gs in local_grams
+  ]
+
+  group_grams = [
+    _char_ngrams(_norm_sanskrit_skeleton(" ".join(t for _, t in entries)), k=6)
+    for _, entries in commentary_groups
+  ]
+
+  def _cos_all(gset: set[str]) -> list[float]:
+    if not gset:
+      return [0.0] * c_len
+    gn_sq = 0.0
+    dots: dict[int, float] = collections.defaultdict(float)
+    for tok in gset:
+      w2 = idf_sq.get(tok)
+      if w2 is None:
+        continue
+      gn_sq += w2
+      for c_idx in postings[tok]:
+        dots[c_idx] += w2
+    if gn_sq <= 0.0:
+      return [0.0] * c_len
+    gn = math.sqrt(gn_sq)
+    row = [0.0] * c_len
+    for c_idx, dot in dots.items():
+      row[c_idx] = dot / (gn * filt_norms[c_idx])
+    return row
+
+  def _cos(gset: set[str], c_idx: int) -> float:
+    if not gset:
+      return 0.0
+    inter = gset & local_grams[c_idx]
+    if not inter:
+      return 0.0
+    gn = math.sqrt(sum(idf_sq.get(x, 0.0) for x in gset)) or 1.0
+    dot = sum(idf_sq.get(x, 0.0) for x in inter)
+    return dot / (gn * filt_norms[c_idx])
+
+  sim = [_cos_all(group_grams[g]) for g in range(g_len)]
+  # Only allow multi-group merges on the top candidate chapters per group (prevents O(G*C*|grams|) blowup)
+  row_top: list[set[int]] = []
+  for g in range(g_len):
+    ranked = sorted(range(c_len), key=lambda c: sim[g][c], reverse=True)
+    row_top.append(set(ranked[:6]))
+
+  neg = -1e9
+  dp = [[neg] * (c_len + 1) for _ in range(g_len + 1)]
+  back: list[list[tuple[int, int, str] | None]] = [[None] * (c_len + 1) for _ in range(g_len + 1)]
+  dp[0][0] = 0.0
+
+  for g in range(g_len + 1):
+    for c in range(c_len + 1):
+      cur = dp[g][c]
+      if cur <= neg / 2:
+        continue
+      # Skip local chapter for free (essential for subset commentaries covering 1 Skandha)
+      if c < c_len and cur > dp[g][c + 1]:
+        dp[g][c + 1] = cur
+        back[g][c + 1] = (g, c, "skip_C")
+      # Skip Pramāṇa group at cost `min_cos` so noise/frontmatter groups are rejected
+      if g < g_len:
+        v = cur - min_cos
+        if v > dp[g + 1][c]:
+          dp[g + 1][c] = v
+          back[g + 1][c] = (g, c, "skip_G")
+      # Match 1..max_merge consecutive Pramāṇa groups to local chapter `c`
+      if g < g_len and c < c_len:
+        sc1 = sim[g][c]
+        if sc1 >= min_cos:
+          v = cur + sc1
+          if v > dp[g + 1][c + 1]:
+            dp[g + 1][c + 1] = v
+            back[g + 1][c + 1] = (g, c, "match")
+        if sc1 >= min_cos * 0.65 and c in row_top[g]:
+          acc_g = set(group_grams[g])
+          for m_cnt in range(2, min(max_merge, g_len - g) + 1):
+            sc_next = sim[g + m_cnt - 1][c]
+            if sc_next < min_cos * 0.55 or c not in row_top[g + m_cnt - 1]:
+              break
+            acc_g |= group_grams[g + m_cnt - 1]
+            sc_comb = _cos(acc_g, c)
+            # Reward slightly better than skipping individual fragments when combined fits well
+            v = cur + sc_comb + 0.15 * sc_next
+            if sc_comb >= min_cos and v > dp[g + m_cnt][c + 1]:
+              dp[g + m_cnt][c + 1] = v
+              back[g + m_cnt][c + 1] = (g, c, "match")
+
+  mapped: dict[Any, list[tuple[str, str]]] = collections.OrderedDict()
+  trace: list[tuple[str, Any, float]] = []
+  cg, cc = g_len, c_len
+  raw_steps: list[tuple[int, int, int]] = []
+  while cg > 0 or cc > 0:
+    step = back[cg][cc]
+    assert step is not None
+    pg, pc, op = step
+    if op == "match":
+      raw_steps.append((pg, cg, pc))
+    cg, cc = pg, pc
+  raw_steps.reverse()
+
+  for pg, cg, pc in raw_steps:
+    local_key = local_chapters[pc][0]
+    merged_entries: list[tuple[str, str]] = []
+    for g_idx in range(pg, cg):
+      gid, entries = commentary_groups[g_idx]
+      merged_entries.extend(entries)
+      trace.append((gid, local_key, round(sim[g_idx][pc], 4)))
+    mapped[local_key] = merged_entries
+
+  return mapped, trace
+
+
+_COMM_LEAD_SPLIT_RE = re.compile(r"\biti\b|\|\||\|", re.I)
+_COMM_TRAILING_VNUM_RE = re.compile(r"\|\|\s*(\d{1,3})(?:\s*[-–—]\s*\d{1,3})?\s*\|\|")
+
+
+def _commentary_vnum_hint(loc: str, text: str) -> int | None:
+  parts = loc.split(".")
+  if parts and parts[-1].isdigit():
+    return int(parts[-1])
+  m = _COMM_TRAILING_VNUM_RE.search(text)
+  if m:
+    return int(m.group(1))
+  return None
+
+
+def align_sanskrit_commentary_to_mula_blocks(
+  local_mulas: Sequence[str],
+  commentary_entries: Sequence[tuple[str, str]],
+  *,
+  min_score: float = 0.12,
+  strip_prefix_re: str | None = None,
+) -> tuple[list[str], dict[str, int]]:
+  """Align Pramāṇa IAST Sanskrit commentary entries to local ``मूलम्`` blocks via pratīka + IDF monotonic DP.
+
+  Combines opening-pratīka overlap (high weight), full-entry IDF 5-gram coverage of the
+  target ``मूलम्`` block, and a gentle verse-number proximity tie-breaker (only active when
+  genuine Sanskrit overlap is present). Returns ``(devanagari_bodies_per_mula, stats)``.
+  """
+  m_len = len(local_mulas)
+  n_len = len(commentary_entries)
+  if m_len == 0 or n_len == 0:
+    return [""] * m_len, {
+      "local_blocks": m_len,
+      "source_entries": n_len,
+      "matched_entries": 0,
+      "unmatched_entries": n_len,
+      "inserted_slots": 0,
+    }
+
+  mula_g5, idf5, _ = _build_idf_grams(local_mulas, k=5)
+  mula_g4, idf4, _ = _build_idf_grams(local_mulas, k=4)
+  mula_w5 = [sum(idf5[g] for g in gs) or 1.0 for gs in mula_g5]
+  mula_vnums = extract_mula_verse_numbers(local_mulas)
+  mula_v = [vr[0] if vr is not None else (i + 1) for i, vr in enumerate(mula_vnums)]
+
+  scores = [[0.0] * n_len for _ in range(m_len)]
+  for j, (loc, raw_txt) in enumerate(commentary_entries):
+    cleaned_raw = re.sub(strip_prefix_re, "", raw_txt).strip() if strip_prefix_re else raw_txt
+    skel = _norm_sanskrit_skeleton(cleaned_raw)
+    if len(skel) < 4:
+      continue
+    # Opening pratīka: text before first `iti` / `|` / `||`, capped to 75 normalized chars
+    lead_raw = _COMM_LEAD_SPLIT_RE.split(cleaned_raw, maxsplit=1)[0]
+    lead_skel = _norm_sanskrit_skeleton(lead_raw)[:75]
+    if len(lead_skel) < 6:
+      lead_skel = skel[:65]
+    lead_g4 = _char_ngrams(lead_skel, k=4)
+    lead_w = sum(idf4.get(g, 0.3) for g in lead_g4) or 1.0
+    full_g5 = _char_ngrams(skel, k=5)
+    v_hint = _commentary_vnum_hint(loc, cleaned_raw)
+
+    for i in range(m_len):
+      inter_lead = lead_g4 & mula_g4[i]
+      lead_cov = sum(idf4[g] for g in inter_lead) / lead_w if inter_lead else 0.0
+      inter_full = full_g5 & mula_g5[i]
+      full_cov = sum(idf5[g] for g in inter_full) / mula_w5[i] if inter_full else 0.0
+      base = 0.55 * lead_cov + 0.45 * full_cov
+      if base >= 0.06 and v_hint is not None:
+        dist = abs(v_hint - mula_v[i])
+        if dist <= 6:
+          base += 0.06 * (1.0 - dist / 6.0)
+      scores[i][j] = base
+
+  neg = -1e9
+  dp = [[neg] * (n_len + 1) for _ in range(m_len + 1)]
+  back: list[list[tuple[int, int, str] | None]] = [[None] * (n_len + 1) for _ in range(m_len + 1)]
+  dp[0][0] = 0.0
+
+  for i in range(m_len + 1):
+    for j in range(n_len + 1):
+      cur = dp[i][j]
+      if cur <= neg / 2:
+        continue
+      # Skip uncommented local verse for free
+      if i < m_len and cur > dp[i + 1][j]:
+        dp[i + 1][j] = cur
+        back[i + 1][j] = (i, j, "skip_L")
+      # Skip unmatched commentary entry at cost `min_score`
+      if j < n_len:
+        v = cur - min_score
+        if v > dp[i][j + 1]:
+          dp[i][j + 1] = v
+          back[i][j + 1] = (i, j, "skip_C")
+      # Match 1..4 consecutive commentary entries onto local verse `i`
+      if i < m_len and j < n_len:
+        sc = scores[i][j]
+        if sc >= min_score:
+          v = cur + sc
+          if v > dp[i + 1][j + 1]:
+            dp[i + 1][j + 1] = v
+            back[i + 1][j + 1] = (i, j, "match")
+          acc = sc
+          for k_cnt in range(2, min(5, n_len - j + 1)):
+            sc_k = scores[i][j + k_cnt - 1]
+            if sc_k < min_score * 0.70:
+              break
+            acc += sc_k
+            v = cur + acc
+            if v > dp[i + 1][j + k_cnt]:
+              dp[i + 1][j + k_cnt] = v
+              back[i + 1][j + k_cnt] = (i, j, "match")
+
+  assigned: list[list[str]] = [[] for _ in range(m_len)]
+  matched_entries = 0
+  ci, cj = m_len, n_len
+  raw_matches: list[tuple[int, int, int]] = []
+  while ci > 0 or cj > 0:
+    step = back[ci][cj]
+    assert step is not None
+    pi, pj, op = step
+    if op == "match":
+      raw_matches.append((pi, pj, cj))
+    ci, cj = pi, pj
+  raw_matches.reverse()
+
+  for l_idx, j_start, j_end in raw_matches:
+    for j in range(j_start, j_end):
+      deva = transliterate_indike_sa_to_devanagari(
+        commentary_entries[j][1], strip_prefix_re=strip_prefix_re
+      )
+      if deva:
+        assigned[l_idx].append(deva)
+        matched_entries += 1
+
+  out = ["\n\n".join(parts).strip() if parts else "" for parts in assigned]
+  inserted_slots = sum(1 for x in out if x)
+  return out, {
+    "local_blocks": m_len,
+    "source_entries": n_len,
+    "matched_entries": matched_entries,
+    "unmatched_entries": n_len - matched_entries,
+    "inserted_slots": inserted_slots,
+  }
+
+
+def insert_commentary_or_translation_blocks(
+  md_text: str,
+  block_bodies: Sequence[str],
+  *,
+  summary_title: str,
+  position: str = "above_mula",
+  mula_title_pattern: str = r"^मूलम्$",
+  range_labels: Sequence[str] | None = None,
+  prefer_before_summary: str | None = GEMINI_SUMMARY_TITLE,
+  wrap_sarvash_tikah: bool = True,
+) -> tuple[str, int]:
+  """Idempotently insert/update translation or commentary blocks relative to ``मूलम्``.
+
+  - ``position="above_mula"`` inserts directly above ``मूलम्`` (or before
+    ``prefer_before_summary`` when that block sits immediately above ``मूलम्``).
+  - ``position="below_mula"`` inserts at the end of the enclosing ``सर्वाष् टीकाः``
+    block (or directly below ``मूलम्`` if unwrapped).
+  """
+  from doc_curation.md.content_processor.commentary import helper as commentary_helper
+  from doc_curation.md.content_processor.details import common as details_common
+
+  mula_blocks = details_common.parse_details(
+    md_text,
+    title_pattern=mula_title_pattern,
+    skip_js_includes=True,
+    recursive=True,
+    require_summary=True,
+  )
+  if not mula_blocks:
+    return md_text, 0
+
+  sarva_blocks = details_common.parse_details(
+    md_text,
+    title_pattern=r"^सर्वाष् टीकाः$",
+    skip_js_includes=True,
+    recursive=False,
+    require_summary=True,
+  )
+  existing_same = details_common.parse_details(
+    md_text,
+    title_pattern=rf"^{re.escape(summary_title)}(?:\s*\(vv\.\s*[^)]+\))?$",
+    skip_js_includes=True,
+    recursive=True,
+    require_summary=True,
+  )
+  prefer_blocks = (
+    details_common.parse_details(
+      md_text,
+      title_pattern=rf"^{re.escape(prefer_before_summary)}$",
+      skip_js_includes=True,
+      recursive=True,
+      require_summary=True,
+    )
+    if prefer_before_summary and position == "above_mula"
+    else []
+  )
+  prefer_by_end = {b.end: b for b in prefer_blocks}
+
+  def _owning_sarva(blk: Any) -> Any | None:
+    for sb in sarva_blocks:
+      if sb.start < blk.start and blk.end < sb.end:
+        return sb
+    return None
+
+  edits: list[tuple[int, int, str]] = []
+  inserted = 0
+  any_unwrapped = False
+  n_pairs = min(len(mula_blocks), len(block_bodies))
+  for idx in range(n_pairs):
+    body = (block_bodies[idx] or "").strip()
+    if not body:
+      continue
+    mula_blk = mula_blocks[idx]
+    rlabel = range_labels[idx] if (range_labels and idx < len(range_labels)) else ""
+    full_title = f"{summary_title} (vv. {rlabel})" if rlabel else summary_title
+    new_block = format_translation_details_block(body, summary_title=full_title)
+    owner = _owning_sarva(mula_blk)
+    if owner is None:
+      any_unwrapped = True
+
+    # Idempotent update if a matching block already exists in this cluster
+    existing_hit = None
+    if owner is not None:
+      for eb in existing_same:
+        if owner.start < eb.start and eb.end < owner.end:
+          existing_hit = eb
+          break
+    else:
+      # Check immediately before or after mula_blk
+      prev_ws = mula_blk.start
+      while prev_ws > 0 and md_text[prev_ws - 1] in " \t\r\n":
+        prev_ws -= 1
+      next_ws = mula_blk.end
+      while next_ws < len(md_text) and md_text[next_ws] in " \t\r\n":
+        next_ws += 1
+      for eb in existing_same:
+        if eb.end == prev_ws or eb.start == next_ws:
+          existing_hit = eb
+          break
+
+    if existing_hit is not None:
+      edits.append((existing_hit.start, existing_hit.end, new_block))
+      inserted += 1
+      continue
+
+    if position == "above_mula":
+      anchor = mula_blk.start
+      # Place human translation ahead of machine translation (`Gemini 3.8 Flash`) if directly above
+      prev_ws = anchor
+      while prev_ws > 0 and md_text[prev_ws - 1] in " \t\r\n":
+        prev_ws -= 1
+      prev_pref = prefer_by_end.get(prev_ws)
+      if prev_pref is not None and (owner is None or prev_pref.start > owner.start):
+        anchor = prev_pref.start
+      edits.append((anchor, anchor, f"{new_block}\n\n"))
+      inserted += 1
+    elif position == "below_mula":
+      if owner is not None:
+        close_tag = "</details>"
+        close_pos = owner.end - len(close_tag)
+        trim_pos = close_pos
+        while trim_pos > owner.start and md_text[trim_pos - 1] in " \t\r\n":
+          trim_pos -= 1
+        edits.append((trim_pos, close_pos, f"\n\n{new_block}\n"))
+      else:
+        edits.append((mula_blk.end, mula_blk.end, f"\n\n{new_block}"))
+      inserted += 1
+    else:
+      raise ValueError(f"Unsupported position: {position!r}")
+
+  if not edits:
+    return md_text, 0
+
+  updated = md_text
+  for s, e, repl in sorted(edits, key=lambda x: x[0], reverse=True):
+    updated = f"{updated[:s]}{repl}{updated[e:]}"
+
+  if wrap_sarvash_tikah and any_unwrapped:
+    updated = commentary_helper.wrap_vedic_details(updated)
+
+  updated = _LEADING_DETAILS_INDENT_RE.sub("", updated)
+  return updated, inserted
+
+
+def append_attribution_to_index(
+  index_path: str | Path,
+  payload: dict[str, Any],
+  *,
+  summary_prefix: str,
+  fallback_edition: str = "",
+) -> bool:
+  """Idempotently append a collapsible Pramāṇa attribution block to ``_index.md``."""
+  idx_p = Path(index_path)
+  if not idx_p.is_file():
+    return False
+  idx_txt = idx_p.read_text(encoding="utf-8")
+  marker = f"{summary_prefix} - विस्तारः"
+  if marker in idx_txt:
+    return False
+  attr_block = format_attribution_details(
+    payload, summary_prefix=summary_prefix, fallback_edition=fallback_edition
+  )
+  idx_p.write_text(f"{idx_txt.rstrip()}\n\n{attr_block}\n", encoding="utf-8")
+  return True
+
