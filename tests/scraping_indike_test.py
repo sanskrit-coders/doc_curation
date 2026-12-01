@@ -690,5 +690,109 @@ def test_sanskrit_commentary_chapter_and_verse_alignment():
   assert ins2 == 1 and out2 == out
 
 
+def test_prose_verse_aligner_and_note_binding():
+  # 1. Cross-edition Indological token normalization (19th-c. Wilson/Dutt vs modern IAST)
+  t_old = indike.normalize_indic_english_tokens("Puńd́aríkáksha Víswabhávana Pāraçara Vishńu")
+  t_new = indike.normalize_indic_english_tokens("Puṇḍarīkākṣa Viśvabhāvana Parāśara Viṣṇu")
+  assert t_old == t_new
+
+  # 2. Paired note parsing (Pargiter/Dutt style `[1]:` + body) + synopsis extraction
+  parg_payload = {
+    "passages": [
+      {"loc": "1.p1", "kind": "prose", "text": "Jaimini questions Markandeya about the Mahabharata."},
+      {"loc": "1.p2", "kind": "prose", "text": "Having adored Narayana and Sarasvati, let him utter victory."},
+      {
+        "loc": "1.p3",
+        "kind": "prose",
+        "text": "Jaimini spoke: Sir, the high-souled Vyasa related the Mahabharata. Markandeya, devoid of eighteen[1] defects, spoke.",
+      },
+      {"loc": "1.p4", "kind": "prose", "text": "Markandeya spoke: The time for my religious rites has arrived."},
+      {"loc": "1.p4.n1", "kind": "note", "text": "[1]:"},
+      {"loc": "1.p4.n2", "kind": "note", "text": "The eighteen defects are palpitation, fear, etc."},
+    ]
+  }
+  parsed = indike.parse_prose_chapters_with_notes(
+    parg_payload,
+    chapter_key_fn=lambda loc: int(loc.split(".")[0]) if loc.split(".")[0].isdigit() else None,
+    work_tag="parg",
+    synopsis_first_para=True,
+  )
+  syn, passages = parsed[1]
+  assert "Jaimini questions Markandeya" in syn
+  assert len(passages) == 3
+  assert "[^parg_1_n1]" in passages[1].prose
+
+  # 3. Verse alignment against reference English + Sanskrit मूलम् (with footnote bound to exact verse!)
+  local_mulas = [
+    "नारायणं नमस्कृत्य नरं चैव नरोत्तमम् । देवीं सरस्वतीं व्यासं ततो जयमुदीरयेत् ॥ १ ॥",
+    "जैमिनिरुवाच । भगवन् व्यासेन कथितं महाभारतमाख्यानम् ॥ २ ॥",
+    "अष्टादशदोषरहितो मार्कण्डेयो महामुनिः ॥ ३ ॥",
+    "मार्कण्डेय उवाच । प्राप्ता मे धर्मक्रियावेला ॥ ४ ॥",
+  ]
+  local_ref_en = [
+    "Having bowed to Nārāyaṇa, Nara, Sarasvatī, and Vyāsa, let one utter victory.",
+    "Jaimini said: Lord, Vyāsa narrated the Mahābhārata.",
+    "Mārkaṇḍeya, the great sage devoid of the eighteen defects,",
+    "Mārkaṇḍeya said: The time for my religious duties has come.",
+  ]
+  bodies, labels, st = indike.align_prose_translation_to_verses(
+    local_mulas, passages, local_ref_en=local_ref_en
+  )
+  assert st["inserted_slots"] == 4
+  assert st["notes_bound"] == 1
+  assert "Narayana and Sarasvati" in bodies[0]
+  assert "Jaimini spoke:" in bodies[1] and "Mahabharata" in bodies[1]
+  assert "eighteen[^parg_1_n1] defects" in bodies[2]
+  assert "[^parg_1_n1]: The eighteen defects are palpitation, fear, etc." in bodies[2]
+  assert "Markandeya spoke:" in bodies[3] and "religious rites" in bodies[3]
+
+  # 4. Parent-keyed notes (Wilson style `1.1.2.n1`) + condensed prose range label `(vv. 1–2)`
+  wil_payload = {
+    "passages": [
+      {"loc": "1.1.1", "kind": "prose", "text": "Glory to Puńd́aríkáksha and Víswabhávana."},
+      {"loc": "1.1.1.n1", "kind": "note", "text": "Appellations of Vishnu."},
+      {"loc": "1.1.2", "kind": "prose", "text": "Maitreya bowed to Parāśara and asked about creation."},
+    ]
+  }
+  wil_parsed = indike.parse_prose_chapters_with_notes(
+    wil_payload,
+    chapter_key_fn=lambda loc: ".".join(loc.split(".")[:2]),
+    work_tag="wil",
+  )
+  w_mulas = [
+    "जय पुण्डरीकाक्ष ॥ १ ॥",
+    "विश्वभावन नमस्ते ॥ २ ॥",
+    "सृष्टिविषये मैत्रेयः पराशरमपृच्छत् ॥ ३ ॥",
+  ]
+  w_refs = [
+    "Victory to Puṇḍarīkākṣa.",
+    "Salutation to Viśvabhāvana.",
+    "Maitreya asked Parāśara concerning creation.",
+  ]
+  wb, wl, wst = indike.align_prose_translation_to_verses(
+    w_mulas, wil_parsed["1.1"][1], local_ref_en=w_refs
+  )
+  assert wst["notes_bound"] == 1
+  assert "[^wil_1_1_1_n1]: Appellations of Vishnu." in wb[0]
+  assert wl[0] == "1–2"
+  assert "Maitreya bowed" in wb[2]
+
+  # 5. Monotonic English chapter mapper (handles shifted numbering cleanly)
+  mapped, _ = indike.map_english_chapters_monotonic(
+    [
+      (1, "Garuda invoked Vishnu and Rishis questioned Suta about cosmology."),
+      (2, "Extra apocryphal chapter absent locally about astronomy charts."),
+      (3, "Worship of Narayana with lotus flowers and sacred mantras."),
+    ],
+    [
+      (1, "Suta answered the sages on Garuda and Vishnu cosmology."),
+      (2, "Rules for worshipping Narayana with sacred mantras and lotus flowers."),
+    ],
+    min_cos=0.05,
+  )
+  assert mapped == {1: [1], 2: [3]}
+
+
+
 
 

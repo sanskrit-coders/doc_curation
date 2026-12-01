@@ -40,6 +40,10 @@ updated_md, stats = indike.interleave_indike_translation_into_markdown(
 attr_block = indike.format_attribution_details(en_payload, summary_prefix=indike.GEMINI_SUMMARY_TITLE)
 ```
   For Sacred-Texts / SBE scholarly translations with embedded footnotes (`~en-jolly` etc.), also see `indike.extract_jolly_passages` and `doc_curation_projects/smRti/jolly_indike.py`.
+  For **human translations and Sanskrit commentaries** from Pramāṇa (`~en-<author>` and `!...`, without `~en-mt`), reuse the dedicated helpers in `doc_curation.scraping.misc_sites.indike`:
+  - **Verse-numbered human translations:** `parse_subbarau_chapters`, `parse_vijnanananda_chapters`, `parse_taluqdar_chapters` + `align_numbered_translations_to_mula_blocks` + `insert_commentary_or_translation_blocks(..., position="above_mula", range_labels=labels)` (places human translation ahead of `Gemini 3.8 Flash` when present and annotates multi-verse spans as `(vv. a–b)`).
+  - **Unnumbered English prose translations (with footnotes):** `parse_prose_chapters_with_notes` + `map_english_chapters_monotonic` + `align_prose_translation_to_verses(local_mulas, passages, local_ref_en=...)` (Monotonic Viterbi DP combining normalized Indic-English IDF overlap against existing per-verse English, direct Sanskrit anchors, speaker cues, and near-use footnote binding).
+  - **Sanskrit commentaries (`!...`):** `map_commentary_chapters_monotonic` (inverted-index IDF 6-gram cosine DP) + `align_sanskrit_commentary_to_mula_blocks` (opening-pratīka + IDF 5-gram monotonic DP with Devanagari transliteration) + `insert_commentary_or_translation_blocks(..., position="below_mula")` (or direct append to `static/.../sarvASh_TIkAH/` files followed by `include.transformer.surgical_prefill_transitive`), plus `append_attribution_to_index` for `_index.md`.
 - **Local DP aligners vs. `Qwen3-14B` LoRA (`doc_curation/llm/proofreader/README.md`):** Use the zero-GPU local DP aligners by default — `interleave_source_into_markdown(..., backend=None)` (`99.1%` segment-to-core & `100.0%` role in `<3 ms`/segment via Sandhi/Pratīka Viterbi DP) for Sanskrit commentaries, and `translation_matcher.insert_translation_details(..., backend=None)` (`100%` partition validity & `72.4%` span word-F1 in `~34 ms`/batch via Bilingual Monotonic DP) for instant zero-GPU plain-translation alignment; when specifically requested (or when free/idiomatic translations lack lexical anchors), `backend=ProofreaderBackend(...)` reaches `94.4%` span word-F1 (`0.77` words MAE, `68.8%` all-boundaries-exact) on `translation_matcher` and `100.0%` role / `93.8%` cutoff on `commentary_interleaver`.
 
 
@@ -93,6 +97,33 @@ interleaver.interleave_TIkA_below_mUla(dest_file, commentary_file, tika_title="�
 interleaver.verify_sentence_order(dest_file, commentary_file, tika_title="भट्टभास्कर-टीका")
 ```
 Both file arguments are **file paths (str)**, not `MdFile` objects; `tika_title` defaults to `"टीका"` across `interleave_TIkA_below_mUla`, `verify_sentence_order`, `remove_commentary_blocks`, and `realign_TIkA_below_mUla`.
+
+3. **Multi-source `sarva-prastutiH` consolidation (`doc_curation.md.content_processor.commentary.sarva_merger`):**
+   When consolidating multiple commentary / translation editions (e.g. Purāṇa/Śāstra multi-author bold-mūla editions, unlabelled interleaved mūla+ṭīkā files, or English/vernacular lecture transcripts with backward class recaps) into a `विश्वास-प्रस्तुतिः` host tree wrapped in `सर्वाष् टीकाः` / `सर्वा अवतारिकाः`:
+
+```python
+from doc_curation.md.content_processor.commentary import sarva_merger
+
+fm, tokens, clusters = sarva_merger.parse_host_clusters(host_md)
+parsed = sarva_merger.parse_bold_mula_multi_commentator(src_md, header_handlers)
+assert not parsed.unhandled_lines  # audit 100% of commentary lines before merging
+idxs, scores = sarva_merger.align_items_dp(parsed.items_by_author["श्रीधरः"], clusters)
+# Also available: parse_wrapped_host_clusters + insert_commentaries_into_wrapped_host
+# (non-destructive merge into already-wrapped सर्वाष् टीकाः hosts, with optional
+# idempotent sampradāya subgroup wrapping via group_details_in_wrapper_body /
+# subgroup_classifier + subgroup_order), parse_verse_delimited_multi_commentator
+# (॥ SK.CH.V ॥ multi-chapter/author editions), parse_bbt_verse_markdown
+# (## Text N + ### Synonyms/Translation/Purport), parse_interleaved_mula_commentary,
+# parse_shloka_header_lecture, align_lecture_runs_dp, and reconcile_commentary_sources.
+merged = sarva_merger.assemble_and_wrap_chapter(
+    fm, tokens, [("श्रीधरः", by_cluster)], mula_summary="मूलम् (गोरक्षपुरम्)",
+)
+report = sarva_merger.verify_merged_markdown(
+    merged, orig_host_md=host_md, expected_mula_summary="मूलम् (गोरक्षपुरम्)",
+)
+assert report.ok
+```
+   See `doc_curation_projects/puraaNa/viShNu_puraaNam/sarva_prastuti.py` (unwrapped host) and `doc_curation_projects/puraaNa/bhaagavatam/sarva_prastuti.py` (already-wrapped host + verse-delimited multi-commentator source) for full drivers.
 
 #### Plain translation streams - alignment engine
 When placing a plain English/vernacular translation stream above `<details><summary>मूलम्</summary>` (and below `विश्वास-प्रस्तुतिः`) with **zero retyping**, use `doc_curation.llm.translation_matcher.insert_translation_details`. With `generate_fn=None` (default when `backend=None`), it runs the fast local bilingual Monotonic DP aligner (`doc_curation.llm.proofreader.translation_aligner.local_translation_generate_fn` — discourse-pivot, sūtra-number, technical-lexicon, and IAST→SLP1 stem anchors at `~34 ms/batch` with `100%` partition validity):

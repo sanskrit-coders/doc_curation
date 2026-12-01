@@ -2349,3 +2349,605 @@ def append_attribution_to_index(
   idx_p.write_text(f"{idx_txt.rstrip()}\n\n{attr_block}\n", encoding="utf-8")
   return True
 
+
+# ---------------------------------------------------------------------------
+# Unnumbered English prose translations -> verse alignment (English+Sanskrit DP)
+# ---------------------------------------------------------------------------
+
+_EN_STOPWORDS = frozenset({
+  "a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "at", "by", "for",
+  "with", "from", "into", "unto", "upon", "about", "that", "this", "these", "those",
+  "which", "who", "whom", "whose", "what", "when", "where", "while", "then", "thus",
+  "therefore", "there", "here", "his", "her", "its", "their", "our", "your", "thy",
+  "my", "he", "she", "it", "they", "we", "you", "thou", "thee", "him", "them", "us",
+  "me", "is", "are", "was", "were", "be", "been", "being", "am", "art", "hast",
+  "hath", "has", "have", "had", "do", "does", "did", "doth", "dost", "shall", "shalt",
+  "will", "wilt", "would", "should", "may", "might", "can", "could", "must", "not",
+  "no", "nor", "all", "every", "each", "some", "any", "such", "as", "so", "than",
+  "too", "very", "also", "even", "now", "again", "after", "before", "over", "under",
+  "between", "through", "out", "up", "down", "off", "one", "two", "said", "spoke",
+  "replied", "asked", "answered", "addressed", "having", "o", "oh", "ye",
+})
+
+_SENT_ABBREV_RE = re.compile(
+  r"(?:\b(?:Dr|Prof|Mr|Mrs|Ms|Rev|St|Vol|Chap|Ch|Sec|No|Nos|vs|vv|v|pp|p|cf|etc|viz|i\.e|e\.g|A\.D|B\.C|Bk|Pt|Ed|tr|trans|fn|Note|Lit|Fig)|(?:\b[A-Z]))\.$"
+)
+_EN_SPEAKER_LEAD_RE = re.compile(
+  r"^\s*(?:\(\s*)?([A-Za-zÀ-ỹāīūṛṝḷēōṃḥṅñṭḍṇśṣç'\-\s]{2,42}?)\s+"
+  r"(?:said|spoke|replied|asked|exclaimed|continued|answered|addressed|observed)\s*[:.,—–\-\)\"“]+",
+  re.I,
+)
+_SA_SPEAKER_LEAD_RE = re.compile(
+  r"^\s*(?:॥\s*)?(?:\(\s*)?([^\n।॥]{2,45}?)\s*"
+  r"(?:उवाच|ोवाच|्युवाच|रुवाच|नुवाच|उषाच|ऊचुः|उचुः|्यूचुः|ऊचतुः|वूचतुः)",
+)
+
+
+def normalize_indic_english_tokens(text: str) -> list[str]:
+  """Normalize English + Indological transliteration tokens for cross-edition matching.
+
+  Folds 19th-century orthography (``Puńd́aríkáksha``, ``Pāraçara``, ``Vishńu``, ``Víswabhávana``)
+  and modern IAST/English (``Puṇḍarīkākṣa``, ``Parāśara``, ``Viṣṇu``, ``Viśvabhāvana``) to
+  identical stems.
+  """
+  import unicodedata
+
+  # Strip Markdown footnote refs/defs before tokenizing; map 19th-c. `ç` (= ś) before NFKD
+  s = re.sub(r"\[\^[^\]]+\]", " ", text or "").replace("ç", "s").replace("Ç", "s")
+  s = unicodedata.normalize("NFKD", s)
+  s = "".join(ch for ch in s if not unicodedata.combining(ch)).lower()
+  tokens: list[str] = []
+  for raw in re.findall(r"[a-z]{3,}", s):
+    if raw in _EN_STOPWORDS:
+      continue
+    w = raw
+    # Fold Indological consonant/vowel spelling variants
+    w = w.replace("ksh", "ks").replace("x", "ks").replace("sh", "s").replace("ch", "c")
+    w = w.replace("ee", "i").replace("oo", "u").replace("w", "v").replace("ph", "f")
+    w = w.replace("bh", "b").replace("dh", "d").replace("gh", "g").replace("jh", "j")
+    w = w.replace("kh", "k").replace("th", "t")
+    w = re.sub(r"(.)\1+", r"\1", w)
+    # Light English suffix stripping
+    for suf in ("ingly", "ation", "ment", "ness", "ing", "ied", "ed", "es", "ly", "s"):
+      if len(w) > len(suf) + 3 and w.endswith(suf):
+        w = w[: -len(suf)]
+        break
+    if len(w) >= 3 and w not in _EN_STOPWORDS:
+      tokens.append(w)
+  return tokens
+
+
+def _extract_speaker_stem(text: str, *, is_sanskrit: bool) -> str:
+  if is_sanskrit:
+    m = _SA_SPEAKER_LEAD_RE.search((text or "").splitlines()[0] if (text or "").splitlines() else "")
+    if not m:
+      return ""
+    raw = m.group(1).strip()
+    skel = _norm_sanskrit_skeleton(raw)
+    # Drop common honorific prefixes like `sri`, `bhagavan`
+    for pref in ("sri", "vagavan", "vragavan", "deva", "muni"):
+      if skel.startswith(pref) and len(skel) > len(pref) + 3:
+        skel = skel[len(pref) :]
+    return skel[-10:] if len(skel) > 10 else skel
+  m = _EN_SPEAKER_LEAD_RE.match(text or "")
+  if not m:
+    return ""
+  toks = normalize_indic_english_tokens(m.group(1))
+  toks = [t for t in toks if t not in {"sri", "lord", "sage", "muni", "rishi", "risi", "king", "divine", "great", "blessed", "holy", "glorious"}]
+  return toks[-1] if toks else ""
+
+
+def split_english_prose_sentences(text: str) -> list[str]:
+  """Split English prose into sentences without breaking abbreviations, speaker headers, or footnotes."""
+  s = re.sub(r"[ \t]+", " ", (text or "").strip())
+  if not s:
+    return []
+  # Split on sentence-ending punctuation (+ optional closing quote + optional `[^fn]` markers)
+  # followed by whitespace and a likely sentence start.
+  parts: list[str] = []
+  start = 0
+  pat = re.compile(
+    r'([.!?]+(?:["”’\'\)\]]*)(?:\s*\[\^[^\]]+\])*)\s+(?=(?:["“‘\'\(\[]*[A-Z]|\[?\^))'
+  )
+  for m in pat.finditer(s):
+    cand = s[start : m.end(1)].strip()
+    # Don't split after known abbreviations (`Dr.`, `Vol.`, `etc.`, `F.`)
+    base_before_fn = re.sub(r'(?:["”’\'\)\]]|\s*\[\^[^\]]+\])+$', "", cand)
+    if _SENT_ABBREV_RE.search(base_before_fn):
+      continue
+    # Don't strand a tiny speaker lead (`(Jaimini spoke.)`) alone
+    if len(cand) < 42 and _EN_SPEAKER_LEAD_RE.match(cand) and not re.search(r'["“]', cand):
+      continue
+    parts.append(cand)
+    start = m.end()
+  tail = s[start:].strip()
+  if tail:
+    parts.append(tail)
+  # Merge any accidentally tiny trailing fragment (`<15` chars without verb) onto previous
+  merged: list[str] = []
+  for p in parts:
+    if merged and len(p) < 18 and not re.search(r"[A-Za-z]{4,}", p):
+      merged[-1] = f"{merged[-1]} {p}"
+    else:
+      merged.append(p)
+  return merged or [s]
+
+
+_PAIRED_NOTE_HDR_RE = re.compile(r"^\[(\d+)\]\s*:?\s*$")
+_INLINE_BRACKET_NOTE_RE = re.compile(r"\[(\d{1,3})\]")
+
+
+def parse_prose_chapters_with_notes(
+  payload: dict[str, Any],
+  *,
+  chapter_key_fn: Callable[[str], Any | None],
+  work_tag: str = "en",
+  synopsis_first_para: bool = False,
+) -> dict[Any, tuple[str, list[IndikePassage]]]:
+  """Group Pramāṇa unnumbered English prose passages + notes by chapter key.
+
+  Supports BOTH parent-keyed footnotes (e.g. Wilson ``1.1.3.n1`` → ``1.1.3``) and
+  chapter-grouped numbered note pairs (e.g. Pargiter / Garuḍa Dutt ``[1]:`` + note body
+  referenced via inline ``[1]`` markers). Returns ``ch_key -> (synopsis, passages)``.
+  """
+  raw_entries = payload.get("passages") or []
+  prose_by_ch: dict[Any, list[tuple[str, str, str]]] = collections.OrderedDict()
+  parent_notes: dict[str, list[tuple[str, str]]] = collections.defaultdict(list)
+  paired_notes_by_ch: dict[Any, dict[str, str]] = collections.defaultdict(dict)
+  pending_note_num: dict[Any, str | None] = collections.defaultdict(lambda: None)
+
+  prose_locs: set[str] = set()
+  for entry in raw_entries:
+    if not isinstance(entry, dict):
+      continue
+    loc = str(entry.get("loc") or "").strip()
+    kind = str(entry.get("kind") or "").strip()
+    txt = str(entry.get("text") or "").strip()
+    if not loc or not txt:
+      continue
+    ck = chapter_key_fn(loc)
+    if ck is None:
+      continue
+    if kind == "note":
+      # Check paired `[K]:` header + following note body (Pargiter / Garuda Dutt style)
+      m_hdr = _PAIRED_NOTE_HDR_RE.match(txt)
+      if m_hdr:
+        pending_note_num[ck] = m_hdr.group(1)
+        continue
+      if pending_note_num[ck] is not None:
+        n_num = pending_note_num[ck]
+        pending_note_num[ck] = None
+        cleaned_n = " ".join(clean_indike_en_line(ln) for ln in txt.splitlines() if ln.strip())
+        if cleaned_n:
+          paired_notes_by_ch[ck][n_num] = cleaned_n
+        continue
+      # Otherwise parent-keyed note (`1.1.3.n1` -> parent `1.1.3`, Wilson style)
+      cleaned_n = " ".join(clean_indike_en_line(ln) for ln in txt.splitlines() if ln.strip())
+      if cleaned_n and ".n" in loc:
+        parent_loc = loc.rsplit(".n", 1)[0]
+        nid = _sanitize_note_id(f"{work_tag}_{loc}")
+        parent_notes[parent_loc].append((nid, cleaned_n))
+      continue
+    if kind in ("chapter", "section"):
+      continue
+    prose_locs.add(loc)
+    cleaned_p = "\n".join(clean_indike_en_line(ln) for ln in txt.splitlines() if ln.strip())
+    if cleaned_p:
+      prose_by_ch.setdefault(ck, []).append((loc, kind or "prose", cleaned_p))
+
+  out: dict[Any, tuple[str, list[IndikePassage]]] = collections.OrderedDict()
+  for ck, items in prose_by_ch.items():
+    ch_tag = _sanitize_note_id(str(ck))
+    note_map = paired_notes_by_ch.get(ck, {})
+    synopsis = ""
+    start_idx = 0
+    if synopsis_first_para and len(items) >= 2:
+      # Treat short unquoted first paragraph before the opening invocation/speech as synopsis
+      cand = items[0][2]
+      if len(cand) < 900 and "“" not in cand and not _EN_SPEAKER_LEAD_RE.match(cand):
+        synopsis = cand
+        start_idx = 1
+
+    built: list[IndikePassage] = []
+    for loc, kind, raw_p in items[start_idx:]:
+      attached: list[tuple[str, str]] = []
+      seen_ids: set[str] = set()
+
+      def _sub_inline(match: re.Match[str]) -> str:
+        num = match.group(1)
+        if num in note_map:
+          nid = _sanitize_note_id(f"{work_tag}_{ch_tag}_n{num}")
+          if nid not in seen_ids:
+            seen_ids.add(nid)
+            attached.append((nid, note_map[num]))
+          return f"[^{nid}]"
+        return match.group(0)
+
+      prose_txt = _INLINE_BRACKET_NOTE_RE.sub(_sub_inline, raw_p) if note_map else raw_p
+      if loc in parent_notes:
+        p_notes = parent_notes[loc]
+        markers = " ".join(f"[^{nid}]" for nid, _ in p_notes)
+        prose_txt = f"{prose_txt} {markers}".strip()
+        attached.extend(p_notes)
+
+      built.append(
+        IndikePassage(
+          loc=loc,
+          section=str(ck),
+          kind=kind,
+          prose=prose_txt,
+          notes=tuple(attached),
+        )
+      )
+    if built or synopsis:
+      out[ck] = (synopsis, built)
+  return out
+
+
+def map_english_chapters_monotonic(
+  prose_chapters: Sequence[tuple[Any, str]],
+  local_ref_chapters: Sequence[tuple[Any, str]],
+  *,
+  min_cos: float = 0.06,
+  max_merge: int = 3,
+) -> tuple[dict[Any, list[Any]], list[tuple[Any, Any, float]]]:
+  """Monotonically align English prose chapters to local English-reference chapters via IDF cosine.
+
+  Returns ``(local_key -> [source_ch_keys], trace)`` supporting ``1:1``, ``m:1`` merges,
+  and skips when chapter numbering diverges across recensions (e.g. Garuḍa Dutt 248 chs
+  vs. Mādhva Ācāra-kāṇḍa 240 chs).
+  """
+  import math
+
+  g_len = len(prose_chapters)
+  c_len = len(local_ref_chapters)
+  if g_len == 0 or c_len == 0:
+    return {}, []
+
+  local_toks = [set(normalize_indic_english_tokens(txt)) for _, txt in local_ref_chapters]
+  df: collections.Counter[str] = collections.Counter()
+  for ts in local_toks:
+    for t in ts:
+      df[t] += 1
+  max_df = max(15, int(0.45 * c_len)) if c_len >= 25 else c_len + 1
+  idf_sq = {
+    t: math.log((c_len + 1.0) / (cnt + 0.5)) ** 2
+    for t, cnt in df.items()
+    if cnt <= max_df
+  }
+  postings: dict[str, list[int]] = collections.defaultdict(list)
+  for c_idx, ts in enumerate(local_toks):
+    for t in ts:
+      if t in idf_sq:
+        postings[t].append(c_idx)
+  local_norms = [math.sqrt(sum(idf_sq[t] for t in ts if t in idf_sq)) or 1.0 for ts in local_toks]
+
+  group_toks = [set(normalize_indic_english_tokens(txt)) for _, txt in prose_chapters]
+
+  def _cos_all(tset: set[str]) -> list[float]:
+    if not tset:
+      return [0.0] * c_len
+    gn_sq = 0.0
+    dots: dict[int, float] = collections.defaultdict(float)
+    for tok in tset:
+      w2 = idf_sq.get(tok)
+      if w2 is None:
+        continue
+      gn_sq += w2
+      for c_idx in postings[tok]:
+        dots[c_idx] += w2
+    if gn_sq <= 0.0:
+      return [0.0] * c_len
+    gn = math.sqrt(gn_sq)
+    row = [0.0] * c_len
+    for c_idx, dot in dots.items():
+      row[c_idx] = dot / (gn * local_norms[c_idx])
+    return row
+
+  def _cos(tset: set[str], c_idx: int) -> float:
+    inter = tset & local_toks[c_idx]
+    if not inter:
+      return 0.0
+    gn = math.sqrt(sum(idf_sq.get(x, 0.0) for x in tset)) or 1.0
+    dot = sum(idf_sq.get(x, 0.0) for x in inter)
+    return dot / (gn * local_norms[c_idx])
+
+  sim = [_cos_all(group_toks[g]) for g in range(g_len)]
+  row_top = [set(sorted(range(c_len), key=lambda c: sim[g][c], reverse=True)[:6]) for g in range(g_len)]
+
+  neg = -1e9
+  dp = [[neg] * (c_len + 1) for _ in range(g_len + 1)]
+  back: list[list[tuple[int, int, str] | None]] = [[None] * (c_len + 1) for _ in range(g_len + 1)]
+  dp[0][0] = 0.0
+
+  for g in range(g_len + 1):
+    for c in range(c_len + 1):
+      cur = dp[g][c]
+      if cur <= neg / 2:
+        continue
+      if c < c_len and cur > dp[g][c + 1]:
+        dp[g][c + 1] = cur
+        back[g][c + 1] = (g, c, "skip_C")
+      if g < g_len:
+        v = cur - min_cos
+        if v > dp[g + 1][c]:
+          dp[g + 1][c] = v
+          back[g + 1][c] = (g, c, "skip_G")
+      if g < g_len and c < c_len:
+        sc1 = sim[g][c]
+        if sc1 >= min_cos:
+          v = cur + sc1
+          if v > dp[g + 1][c + 1]:
+            dp[g + 1][c + 1] = v
+            back[g + 1][c + 1] = (g, c, "match")
+        if sc1 >= min_cos * 0.65 and c in row_top[g]:
+          acc = set(group_toks[g])
+          for m_cnt in range(2, min(max_merge, g_len - g) + 1):
+            sc_next = sim[g + m_cnt - 1][c]
+            if sc_next < min_cos * 0.55 or c not in row_top[g + m_cnt - 1]:
+              break
+            acc |= group_toks[g + m_cnt - 1]
+            sc_comb = _cos(acc, c)
+            v = cur + sc_comb + 0.15 * sc_next
+            if sc_comb >= min_cos and v > dp[g + m_cnt][c + 1]:
+              dp[g + m_cnt][c + 1] = v
+              back[g + m_cnt][c + 1] = (g, c, "match")
+
+  mapped: dict[Any, list[Any]] = collections.OrderedDict()
+  trace: list[tuple[Any, Any, float]] = []
+  cg, cc = g_len, c_len
+  steps: list[tuple[int, int, int]] = []
+  while cg > 0 or cc > 0:
+    step = back[cg][cc]
+    assert step is not None
+    pg, pc, op = step
+    if op == "match":
+      steps.append((pg, cg, pc))
+    cg, cc = pg, pc
+  steps.reverse()
+
+  for pg, cg, pc in steps:
+    lk = local_ref_chapters[pc][0]
+    src_keys: list[Any] = []
+    for g_idx in range(pg, cg):
+      sk = prose_chapters[g_idx][0]
+      src_keys.append(sk)
+      trace.append((sk, lk, round(sim[g_idx][pc], 4)))
+    mapped[lk] = src_keys
+  return mapped, trace
+
+
+def align_prose_translation_to_verses(
+  local_mulas: Sequence[str],
+  prose_passages: Sequence[IndikePassage],
+  *,
+  local_ref_en: Sequence[str] | None = None,
+) -> tuple[list[str], list[str], dict[str, int]]:
+  """Verse-align unnumbered English prose passages to local ``मूलम्`` blocks via Monotonic Viterbi DP.
+
+  Combines chapter-IDF English overlap against existing per-verse English reference
+  (``Gemini 3.8 Flash`` / ``AN Narasimhan``) when available, direct Sanskrit proper-noun /
+  stem anchors against ``local_mulas``, speaker-introducer anchors, and monotonic flow.
+  Preserves 100% of prose sentences and binds scoped footnotes near use inside each
+  owning verse block. Annotates ``range_labels`` (``a–b``) when condensed prose spans
+  multiple local verses.
+  """
+  import math
+
+  v_len = len(local_mulas)
+  if v_len == 0 or not prose_passages:
+    return [""] * v_len, [""] * v_len, {
+      "local_blocks": v_len,
+      "sentences": 0,
+      "inserted_slots": 0,
+      "notes_bound": 0,
+    }
+
+  # 1. Split passages into ordered sentence units carrying their scoped note definitions
+  units: list[tuple[int, str, list[tuple[str, str]]]] = []  # (para_idx, sent_text, notes)
+  for p_idx, pas in enumerate(prose_passages):
+    sents = split_english_prose_sentences(pas.prose)
+    if not sents:
+      continue
+    note_lookup = dict(pas.notes)
+    used_nids: set[str] = set()
+    sent_notes_list: list[list[tuple[str, str]]] = []
+    for st in sents:
+      refs = re.findall(r"\[\^([^\]]+)\]", st)
+      sn = [(nid, note_lookup[nid]) for nid in refs if nid in note_lookup]
+      for nid, _ in sn:
+        used_nids.add(nid)
+      sent_notes_list.append(sn)
+    # Attach any unreferenced passage-level notes cleanly onto the last sentence of the paragraph
+    for nid, nbody in pas.notes:
+      if nid not in used_nids:
+        sent_notes_list[-1].append((nid, nbody))
+    for st, sn in zip(sents, sent_notes_list):
+      units.append((p_idx, st, sn))
+
+  s_len = len(units)
+  if s_len == 0:
+    return [""] * v_len, [""] * v_len, {
+      "local_blocks": v_len,
+      "sentences": 0,
+      "inserted_slots": 0,
+      "notes_bound": 0,
+    }
+
+  # 2. Build chapter-IDF features for local verses (English ref + Sanskrit skeleton + speaker)
+  ref_en = list(local_ref_en) if local_ref_en is not None else [""] * v_len
+  if len(ref_en) < v_len:
+    ref_en.extend([""] * (v_len - len(ref_en)))
+
+  v_en_toks = [set(normalize_indic_english_tokens(r)) for r in ref_en]
+  en_df: collections.Counter[str] = collections.Counter()
+  for ts in v_en_toks:
+    for t in ts:
+      en_df[t] += 1
+  en_idf = {t: math.log((v_len + 1.0) / (c + 0.5)) for t, c in en_df.items()}
+  v_en_norm = [math.sqrt(sum(en_idf[t] ** 2 for t in ts)) or 1.0 for ts in v_en_toks]
+
+  v_sa_grams = [_char_ngrams(_norm_sanskrit_skeleton(mu), k=4) for mu in local_mulas]
+  v_speakers = [
+    _extract_speaker_stem(mu, is_sanskrit=True) or _extract_speaker_stem(ref_en[i], is_sanskrit=False)
+    for i, mu in enumerate(local_mulas)
+  ]
+
+  # Cumulative character fractions for gentle monotonic position prior
+  total_chars = sum(len(u[1]) for u in units) or 1
+  cum = 0
+  sent_pos: list[float] = []
+  for _, st, _ in units:
+    sent_pos.append((cum + 0.5 * len(st)) / total_chars)
+    cum += len(st)
+
+  # 3. Compute sentence-to-verse similarity matrix `score[s][v]` (and pure lexical signal `lex[s][v]`)
+  score = [[0.0] * v_len for _ in range(s_len)]
+  lex_score = [[0.0] * v_len for _ in range(s_len)]
+  for s_idx, (_, st, _) in enumerate(units):
+    s_toks = set(normalize_indic_english_tokens(st))
+    s_en_norm = math.sqrt(sum(en_idf.get(t, 0.5) ** 2 for t in s_toks)) or 1.0
+    # Indic proper-noun / stem 4-grams from sentence for direct Sanskrit fallback
+    s_sa_grams: set[str] = set()
+    for t in s_toks:
+      if len(t) >= 4:
+        s_sa_grams |= _char_ngrams(t, k=4)
+    s_spk = _extract_speaker_stem(st, is_sanskrit=False)
+    s_frac = sent_pos[s_idx]
+
+    for v_idx in range(v_len):
+      # (a) English reference IDF cosine
+      en_cos = 0.0
+      if s_toks and v_en_toks[v_idx]:
+        inter = s_toks & v_en_toks[v_idx]
+        if inter:
+          dot = sum(en_idf[t] ** 2 for t in inter)
+          en_cos = dot / (s_en_norm * v_en_norm[v_idx])
+      # (b) Direct Sanskrit 4-gram anchor
+      sa_sim = 0.0
+      if s_sa_grams and v_sa_grams[v_idx]:
+        inter_sa = len(s_sa_grams & v_sa_grams[v_idx])
+        if inter_sa:
+          sa_sim = inter_sa / max(1, len(s_sa_grams))
+      # (c) Speaker match bonus / mismatch penalty
+      spk_adj = 0.0
+      if s_spk and v_speakers[v_idx]:
+        if s_spk[:4] in v_speakers[v_idx] or v_speakers[v_idx][:4] in s_spk:
+          spk_adj = 0.35
+        else:
+          spk_adj = -0.12
+      # (d) Gentle monotonic position prior (small tie-breaker; never overrides a lexical anchor)
+      v_frac = (v_idx + 0.5) / v_len
+      pos_prior = 0.04 * max(0.0, 1.0 - abs(v_frac - s_frac) / 0.25)
+
+      has_ref = bool(v_en_toks[v_idx])
+      lex = (2.0 * en_cos + 0.6 * sa_sim) if has_ref else (2.0 * sa_sim)
+      lex_score[s_idx][v_idx] = lex
+      score[s_idx][v_idx] = lex + spk_adj + pos_prior
+
+  # 4. Monotonic Viterbi DP assigning every sentence `s` to verse `v(s)` (`v(0) <= ... <= v(S-1)`)
+  neg = -1e9
+  dp = [[neg] * v_len for _ in range(s_len)]
+  back = [[-1] * v_len for _ in range(s_len)]
+  for v in range(v_len):
+    # Encourage starting near the beginning of the chapter
+    dp[0][v] = score[0][v] - 0.025 * v
+
+  # Allow staying on same verse, stepping +1 freely when supported by lexical match, or skipping smoothly
+  ratio = v_len / max(1, s_len)
+  skip_pen = 0.012 if ratio > 1.4 else 0.022
+  stay_pen = 0.008 if ratio >= 0.85 else 0.004
+
+  for s_idx in range(1, s_len):
+    for v in range(v_len):
+      best_val = neg
+      best_prev = -1
+      # Only need to inspect `pv` within reasonable jump window (up to max(28, 5*ratio))
+      min_pv = max(0, v - max(28, int(5 * ratio)))
+      for pv in range(min_pv, v + 1):
+        prev_val = dp[s_idx - 1][pv]
+        if prev_val <= neg / 2:
+          continue
+        if pv == v:
+          trans = -stay_pen
+        elif v == pv + 1:
+          # Avoid drifting forward blindly through extra preface/invocation sentences with zero lexical overlap
+          trans = -0.018 if lex_score[s_idx][v] < 0.02 else 0.0
+        else:
+          trans = -skip_pen * (v - pv - 1)
+        cand = prev_val + trans
+        if cand > best_val:
+          best_val = cand
+          best_prev = pv
+      dp[s_idx][v] = best_val + score[s_idx][v]
+      back[s_idx][v] = best_prev
+
+  # Backtrack from best ending verse (with gentle preference for reaching near the chapter end)
+  best_end_v = max(range(v_len), key=lambda v: dp[s_len - 1][v] - 0.008 * (v_len - 1 - v))
+  assign = [0] * s_len
+  cur_v = best_end_v
+  for s_idx in range(s_len - 1, -1, -1):
+    assign[s_idx] = cur_v
+    cur_v = back[s_idx][cur_v]
+
+  # 5. Reassemble per-verse prose + bind scoped footnotes near use + annotate multi-verse ranges
+  grouped: list[list[tuple[int, str, list[tuple[str, str]]]]] = [[] for _ in range(v_len)]
+  for s_idx, v_idx in enumerate(assign):
+    grouped[v_idx].append(units[s_idx])
+
+  mula_vnums = extract_mula_verse_numbers(local_mulas)
+  assigned_vs = [v for v in range(v_len) if grouped[v]]
+  next_assigned: dict[int, int] = {}
+  for idx_a, v in enumerate(assigned_vs):
+    next_assigned[v] = assigned_vs[idx_a + 1] if idx_a + 1 < len(assigned_vs) else v_len
+
+  bodies = [""] * v_len
+  labels = [""] * v_len
+  notes_bound = 0
+  for v in assigned_vs:
+    items = grouped[v]
+    # Rejoin sentences from same original paragraph with space, different paragraphs with `\n\n`
+    paras: list[str] = []
+    cur_para_id: int | None = None
+    cur_sents: list[str] = []
+    notes_seen: set[str] = set()
+    v_notes: list[tuple[str, str]] = []
+    for p_id, st, sn in items:
+      if cur_para_id is not None and p_id != cur_para_id:
+        paras.append(" ".join(cur_sents))
+        cur_sents = [st]
+      else:
+        cur_sents.append(st)
+      cur_para_id = p_id
+      for nid, nbody in sn:
+        if nid not in notes_seen:
+          notes_seen.add(nid)
+          v_notes.append((nid, nbody))
+    if cur_sents:
+      paras.append(" ".join(cur_sents))
+    prose_md = "\n\n".join(paras).strip()
+    if v_notes:
+      defs_txt = "\n\n".join(f"[^{nid}]: {nb}" for nid, nb in v_notes)
+      prose_md = footnote_helper.define_footnotes_near_use(
+        f"{prose_md}\n\n{defs_txt}", preserve_ids=True
+      ).strip()
+      notes_bound += len(v_notes)
+    bodies[v] = prose_md
+
+    # Annotate `(vv. a–b)` when condensed prose spans beyond verse `v` to `next_v - 1`
+    nxt_v = next_assigned[v]
+    if nxt_v > v + 1 and ratio > 1.25:
+      start_vn = mula_vnums[v][0] if mula_vnums[v] is not None else (v + 1)
+      end_blk = nxt_v - 1
+      end_vn = mula_vnums[end_blk][1] if mula_vnums[end_blk] is not None else (end_blk + 1)
+      if end_vn > start_vn:
+        labels[v] = f"{start_vn}–{end_vn}"
+
+  return bodies, labels, {
+    "local_blocks": v_len,
+    "sentences": s_len,
+    "inserted_slots": len(assigned_vs),
+    "notes_bound": notes_bound,
+  }
+
+
