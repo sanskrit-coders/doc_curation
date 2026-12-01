@@ -87,3 +87,25 @@ def test_resolve_suggestions():
     assert fixer.resolve_suggestions(raw) == "अत्र अग्नये देवम् [[??]] कथ्यते।"
     assert fixer.resolve_suggestions("अत्र [[P12]] देवम् ।") == "अत्र देवम् ।"
     assert fixer.resolve_suggestions("[[P45]]\nपाठः [[k|ख]]।", strip_page_markers=False) == "[[P45]]\nपाठः ख।"
+
+
+def test_fix_grantha_spaces():
+    assert fixer.fix_grantha_spaces("अभिरता श्चातुर्वर्ण्य") == "अभिरताश् चातुर्वर्ण्य"
+    assert fixer.fix_grantha_spaces("लालिताङ्घ्रि र्मम योनिभूतः") == "लालिताङ्घ्रिर् मम योनिभूतः"
+    assert fixer.fix_grantha_spaces("सेवका स्सेवया मम") == "सेवकास् सेवया मम"
+    assert fixer.fix_grantha_spaces("गतिर्नासी न्न ज्ञानं") == "गतिर्नासीन् न ज्ञानं"
+    assert fixer.fix_grantha_spaces("कुतोयस्मा त्सर्व") == "कुतोयस्मात् सर्व"
+    assert fixer.fix_grantha_spaces("नमःकुर्या न्मन्त्रो") == "नमःकुर्यान् मन्त्रो"
+    # Valid word-initial clusters like द्व / त्सरु / श्चोत are not shifted
+    assert fixer.fix_grantha_spaces("अपि द्वेधा च त्सरुः श्चोतति") == "अपि द्वेधा च त्सरुः श्चोतति"
+    # Preserves [[OLD| side verbatim
+    assert fixer.fix_grantha_spaces("[[अभिरता श्च|अभिरता श्च]]") == "[[अभिरता श्च|अभिरताश् च]]"
+
+
+def test_normalize_south_indian_devanagari():
+    raw = "श्रिया च नीळया सेवका स्सेवया निरय-वर्द्धनः [[कळेभरम्|कळेबरम्]] [[P12]]"
+    expected = "श्रिया च नीलया सेवकास् सेवया निरय-वर्धनः [[कळेभरम्|कलेबरम्]] [[P12]]"
+    assert fixer.normalize_south_indian_devanagari(raw) == expected
+    # Preserve Vedic ळ when normalize_lla=False
+    assert fixer.normalize_south_indian_devanagari("अग्निमीळे र्मम", normalize_lla=False) == "अग्निमीळेर् मम"
+

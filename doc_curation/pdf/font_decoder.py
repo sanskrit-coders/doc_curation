@@ -1,0 +1,1154 @@
+"""PDF-level font-aware text extraction delegating decoding to ``indic_transliteration.font_converter``.
+
+Pure font/script decoders live in :mod:`indic_transliteration.font_converter`:
+- :mod:`indic_transliteration.font_converter.opentype_devanagari` (OpenType GSUB PUA
+  inversion & visual Devanagari reordering, e.g. ``Sanskrit2003``).
+- :mod:`indic_transliteration.font_converter.tamil` (TAM / ``SaiIndira`` and ``e-Grantamil``).
+- :mod:`indic_transliteration.font_converter.krutidev2unicode` (``Kruti Dev``).
+
+This module provides the PDF-specific layer:
+- Reading embedded ``e-Grantamil`` ``ToUnicode`` + ``FontFile2`` ``post`` glyph names.
+- Detecting hidden non-empty TrueType glyphs mapped to ``U+0020`` (space) in PDF
+  ``ToUnicode`` CMaps (common in ``Mangal`` / ``Latha`` subsets).
+- Span-level extraction with zero-width space stripping and same-``y`` row merging
+  (:class:`PdfFontExtractor`, :func:`merge_same_y_lines`, :func:`extract_pdf_text`).
+
+All optional PDF/font dependencies (``pymupdf``, ``pikepdf``, ``fontTools``) are
+imported lazily inside functions.
+"""
+
+from __future__ import annotations
+
+import io
+import logging
+import re
+from dataclasses import dataclass, field
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
+
+from indic_transliteration.font_converter.dv_tt import (
+  DV_TT_FONT_FAMILIES,
+  DvTtConverter,
+  DvTtSurekhConverter,
+  SD_TT_CHAR_MAP,
+  SD_TT_FONT_FAMILIES,
+  decode_dv_tt,
+  decode_sd_tt,
+)
+from indic_transliteration.font_converter.opentype_devanagari import (
+  OpenTypeDevanagariConverter,
+  _REPH_SENTINEL,
+  _VATTU_SENTINEL,
+  build_opentype_devanagari_gid_map,
+  build_opentype_devanagari_glyph_map,
+  build_opentype_devanagari_pua_map,
+  decode_devanagari_visual,
+  find_system_font,
+  flattened_glyf_signature,
+  normalize_font_family,
+  strip_subset_prefix,
+)
+from indic_transliteration.font_converter.shree_dev7 import (
+  SHREE_DEV7_FONT_FAMILIES,
+  ShreeDev7Converter,
+  decode_shree_dev7,
+)
+from indic_transliteration.font_converter.tamil import (
+  EGRANTAMIL_GLYPH_NAME_MAP,
+  EGrantamilConverter,
+  LATHA_GLYPH_NAME_MAP,
+  NIRMALA_TAMIL_GLYPH_MAP,
+  TAM_CHAR_MAP,
+  TAM_FONT_FAMILIES,
+  TamConverter,
+  decode_egrantamil,
+  decode_latha_glyph_name,
+  decode_tam_tamil,
+  reorder_tamil_visual,
+)
+
+logger = logging.getLogger(__name__)
+
+# Known KrutiDev font family substrings (case-insensitive).
+KRUTIDEV_FONT_FAMILIES = ("krutidev", "kruti dev", "kruti_dev", "kruti-dev")
+
+
+def build_egrantamil_map_from_pdf(pdf_path: str) -> Dict[str, str]:
+  """Build a ``{char: decoded_str}`` map for embedded ``e-Grantamil`` fonts in a PDF."""
+  import pikepdf
+  from fontTools.ttLib import TTFont
+
+  char_map: Dict[str, str] = {}
+  with pikepdf.open(pdf_path) as pdf:
+    seen = set()
+    for page in pdf.pages:
+      res = page.get("/Resources")
+      if not res or "/Font" not in res:
+        continue
+      for _, fref in res["/Font"].items():
+        oid = fref.objgen
+        if oid in seen:
+          continue
+        seen.add(oid)
+        bf = str(fref.get("/BaseFont", ""))
+        if "grantamil" not in bf.lower():
+          continue
+        tu = fref.get("/ToUnicode")
+        fd = fref.get("/FontDescriptor")
+        ff2 = fd.get("/FontFile2") if fd is not None else None
+        if tu is None or ff2 is None:
+          continue
+        gnames = TTFont(io.BytesIO(bytes(ff2.read_bytes()))).getGlyphOrder()
+        raw = bytes(tu.read_bytes()).decode("latin1", errors="replace")
+        for blk in re.findall(r"beginbfchar(.*?)endbfchar", raw, re.S):
+          for src_hex, dst_hex in re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", blk):
+            cp = int(dst_hex, 16)
+            gid = int(src_hex, 16) - 0x20 + 2
+            if 0 <= gid < len(gnames):
+              gn = gnames[gid]
+              if gn in EGRANTAMIL_GLYPH_NAME_MAP:
+                char_map[chr(cp)] = EGRANTAMIL_GLYPH_NAME_MAP[gn]
+  return char_map
+
+
+@dataclass(frozen=True)
+class HiddenGlyphInfo:
+  """A non-empty embedded glyph whose PDF ``ToUnicode`` CMap maps it to space."""
+  obj_id: Tuple[int, int]
+  base_font: str
+  char_code_hex: str
+  gid: int
+  glyph_name: str
+  num_contours: int
+
+
+def detect_hidden_space_glyphs(pdf_path: str) -> List[HiddenGlyphInfo]:
+  """Find embedded TrueType glyphs that have non-empty outlines but map to ``U+0020``."""
+  import pikepdf
+  from fontTools.ttLib import TTFont
+
+  findings: List[HiddenGlyphInfo] = []
+  with pikepdf.open(pdf_path) as pdf:
+    seen = set()
+    for page in pdf.pages:
+      res = page.get("/Resources")
+      if not res or "/Font" not in res:
+        continue
+      for _, fref in res["/Font"].items():
+        oid = fref.objgen
+        if oid in seen:
+          continue
+        seen.add(oid)
+        tu = fref.get("/ToUnicode")
+        fd = fref.get("/FontDescriptor")
+        ff2 = fd.get("/FontFile2") if fd is not None else None
+        if tu is None or ff2 is None:
+          continue
+        bf = str(fref.get("/BaseFont", ""))
+        tt = TTFont(io.BytesIO(bytes(ff2.read_bytes())))
+        gnames = tt.getGlyphOrder()
+        glyf = tt["glyf"] if "glyf" in tt else None
+        if glyf is None:
+          continue
+        raw = bytes(tu.read_bytes()).decode("latin1", errors="replace")
+        for blk in re.findall(r"beginbfchar(.*?)endbfchar", raw, re.S):
+          for src_hex, dst_hex in re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", blk):
+            cp = int(dst_hex, 16)
+            if cp != 0x0020:
+              continue
+            gid = int(src_hex, 16) - 0x20 + 2
+            if not (0 <= gid < len(gnames)):
+              continue
+            gn = gnames[gid]
+            glyph = glyf[gn] if gn in glyf else None
+            n_contours = getattr(glyph, "numberOfContours", 0) if glyph is not None else 0
+            if n_contours != 0:
+              findings.append(HiddenGlyphInfo(
+                obj_id=oid,
+                base_font=bf,
+                char_code_hex=src_hex,
+                gid=gid,
+                glyph_name=gn,
+                num_contours=n_contours,
+              ))
+  return findings
+
+
+@dataclass
+class ExtractedSpan:
+  font: str
+  size: float
+  flags: int
+  text: str
+  bbox: Tuple[float, float, float, float]
+
+  @property
+  def is_bold(self) -> bool:
+    return bool(self.flags & 16) or "bold" in self.font.lower()
+
+
+@dataclass
+class ExtractedLine:
+  text: str
+  bbox: Tuple[float, float, float, float]
+  spans: List[ExtractedSpan] = field(default_factory=list)
+
+  @property
+  def primary_font(self) -> str:
+    if not self.spans:
+      return ""
+    return max(self.spans, key=lambda s: len(s.text.strip())).font
+
+  @property
+  def max_size(self) -> float:
+    return max((s.size for s in self.spans), default=0.0)
+
+  @property
+  def is_bold(self) -> bool:
+    non_empty = [s for s in self.spans if s.text.strip()]
+    return bool(non_empty) and all(s.is_bold for s in non_empty)
+
+
+def merge_same_y_lines(
+  lines: Sequence[ExtractedLine],
+  y_tolerance: float = 3.0,
+) -> List[ExtractedLine]:
+  """Merge :class:`ExtractedLine` items that lie on the same visual text row."""
+  if not lines:
+    return []
+  rows: List[List[ExtractedLine]] = []
+  for ln in lines:
+    if not ln.text.strip():
+      continue
+    y_mid = 0.5 * (ln.bbox[1] + ln.bbox[3])
+    placed = False
+    for row in rows:
+      ref_y = 0.5 * (row[0].bbox[1] + row[0].bbox[3])
+      if abs(y_mid - ref_y) <= y_tolerance:
+        row.append(ln)
+        placed = True
+        break
+    if not placed:
+      rows.append([ln])
+
+  rows.sort(key=lambda r: min(x.bbox[1] for x in r))
+  merged: List[ExtractedLine] = []
+  for row in rows:
+    row.sort(key=lambda x: x.bbox[0])
+    spans: List[ExtractedSpan] = []
+    parts: List[str] = []
+    for idx, ln in enumerate(row):
+      if idx > 0:
+        prev = row[idx - 1]
+        gap = ln.bbox[0] - prev.bbox[2]
+        if gap > 1.0 and not parts[-1].endswith(" ") and not ln.text.startswith(" "):
+          parts.append(" ")
+      parts.append(ln.text)
+      spans.extend(ln.spans)
+    bbox = (
+      min(x.bbox[0] for x in row),
+      min(x.bbox[1] for x in row),
+      max(x.bbox[2] for x in row),
+      max(x.bbox[3] for x in row),
+    )
+    merged.append(ExtractedLine(text="".join(parts), bbox=bbox, spans=spans))
+  return merged
+
+
+class PdfFontExtractor:
+  """Font-aware PDF text extractor dispatching spans to ``indic_transliteration.font_converter``."""
+
+  def __init__(
+    self,
+    pdf_path: str,
+    font_paths: Optional[Dict[str, str]] = None,
+    extra_font_dirs: Sequence[str] = (),
+    strip_zero_width_spaces: bool = True,
+    merge_same_y_tolerance: Optional[float] = None,
+    min_char_gap_space: Optional[float] = None,
+    custom_span_decoder: Optional[Callable[[int, str, str], Optional[str]]] = None,
+  ):
+    self.pdf_path = str(pdf_path)
+    self.extra_font_dirs = tuple(extra_font_dirs)
+    self.strip_zero_width_spaces = strip_zero_width_spaces
+    self.merge_same_y_tolerance = merge_same_y_tolerance
+    self.min_char_gap_space = min_char_gap_space
+    self.custom_span_decoder = custom_span_decoder
+    self._pua_maps: Dict[str, Dict[str, str]] = {}
+    self._explicit_font_paths: Dict[str, str] = {
+      normalize_font_family(k).lower(): v for k, v in (font_paths or {}).items()
+    }
+    self._egrantamil_map: Optional[Dict[str, str]] = None
+    self._checked_fonts: set = set()
+
+  def _get_pua_map(self, font_name: str) -> Optional[Dict[str, str]]:
+    fam = normalize_font_family(font_name).lower()
+    if fam in self._pua_maps:
+      return self._pua_maps[fam]
+    if fam in self._checked_fonts:
+      return None
+    self._checked_fonts.add(fam)
+
+    fpath = self._explicit_font_paths.get(fam) or find_system_font(font_name, self.extra_font_dirs)
+    if not fpath:
+      return None
+    try:
+      pmap = build_opentype_devanagari_pua_map(fpath)
+      if pmap:
+        self._pua_maps[fam] = pmap
+        logger.info("Loaded OpenType Devanagari PUA map (%d glyphs) for %s from %s",
+                    len(pmap), font_name, fpath)
+        return pmap
+    except Exception as exc:
+      logger.warning("Failed to build OpenType PUA map for %s (%s): %s", font_name, fpath, exc)
+    return None
+
+  def _get_egrantamil_map(self) -> Dict[str, str]:
+    if self._egrantamil_map is None:
+      self._egrantamil_map = build_egrantamil_map_from_pdf(self.pdf_path)
+    return self._egrantamil_map
+
+  @staticmethod
+  def _is_tam_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in TAM_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_egrantamil_font(font_name: str) -> bool:
+    return "grantamil" in strip_subset_prefix(font_name).lower()
+
+  @staticmethod
+  def _is_krutidev_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in KRUTIDEV_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_dv_tt_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in DV_TT_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_sd_tt_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in SD_TT_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_shree_dev7_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in SHREE_DEV7_FONT_FAMILIES)
+
+  def _is_combining_or_reph(self, ch: str, pmap: Optional[Dict[str, str]]) -> bool:
+    cp = ord(ch)
+    # Note: U+093F (short-i matra) sits visually BEFORE its syllable in OpenType
+    # PDF streams, so a horizontal gap before U+093F IS a real word space!
+    if cp == 0x093F:
+      return False
+    if (0x0900 <= cp <= 0x0903) or (0x093C <= cp <= 0x094D) or (0x0951 <= cp <= 0x0954) or cp in (0x0962, 0x0963):
+      return True
+    if pmap and ch in pmap:
+      val = pmap[ch]
+      if _REPH_SENTINEL in val or _VATTU_SENTINEL in val:
+        return True
+      if len(val) == 1 and ord(val) != 0x093F and (0x093C <= ord(val) <= 0x094D or 0x0900 <= ord(val) <= 0x0903):
+        return True
+    return False
+
+  def _extract_span_raw_text(self, span: dict, font_name: str = "") -> str:
+    chars = span.get("chars")
+    if not chars:
+      return span.get("text", "")
+    if not self.strip_zero_width_spaces and self.min_char_gap_space is None:
+      return "".join(c["c"] for c in chars)
+    pmap = self._get_pua_map(font_name) if (self.min_char_gap_space is not None and font_name) else None
+    out = []
+    n = len(chars)
+    for i, c in enumerate(chars):
+      ch = c["c"]
+      if (
+        self.strip_zero_width_spaces
+        and ch == " "
+        and i + 1 < n
+        and abs(c["bbox"][0] - chars[i + 1]["bbox"][0]) < 0.5
+      ):
+        continue
+      if (
+        self.min_char_gap_space is not None
+        and out
+        and out[-1] != " "
+        and ch != " "
+        and i > 0
+      ):
+        gap = c["bbox"][0] - chars[i - 1]["bbox"][2]
+        if gap >= self.min_char_gap_space and not self._is_combining_or_reph(ch, pmap):
+          out.append(" ")
+      out.append(ch)
+    return "".join(out)
+
+  def decode_span_text(self, page_num: int, font_name: str, text: str) -> str:
+    """Decode a single span's raw extracted text according to its font."""
+    if not text:
+      return text
+    if self.custom_span_decoder is not None:
+      override = self.custom_span_decoder(page_num, font_name, text)
+      if override is not None:
+        return override
+
+    if self._is_krutidev_font(font_name):
+      from indic_transliteration.font_converter.krutidev2unicode import kru2uni
+      res = kru2uni(text)
+      return res.decode("utf-8") if isinstance(res, bytes) else res
+    if self._is_dv_tt_font(font_name):
+      return decode_dv_tt(text, vedic=("vedic" in font_name.lower()))
+    if self._is_sd_tt_font(font_name):
+      return decode_sd_tt(text)
+    if self._is_shree_dev7_font(font_name):
+      return decode_shree_dev7(text)
+    if self._is_tam_font(font_name):
+      return decode_tam_tamil(text)
+    if self._is_egrantamil_font(font_name):
+      return decode_egrantamil(text, self._get_egrantamil_map())
+
+    has_pua = any(0xE000 <= ord(ch) <= 0xF8FF for ch in text)
+    has_deva = any(0x0900 <= ord(ch) <= 0x097F for ch in text)
+    if has_pua or has_deva:
+      pmap = self._get_pua_map(font_name) if has_pua else None
+      if pmap or has_deva:
+        return decode_devanagari_visual(text, pmap)
+    return text
+
+  def extract_page_lines(self, doc, page_index: int) -> List[ExtractedLine]:
+    """Extract decoded :class:`ExtractedLine` objects from a 0-based ``pymupdf`` page."""
+    page = doc[page_index]
+    page_num = page_index + 1
+    raw = page.get_text("rawdict")
+    lines: List[ExtractedLine] = []
+    for block in raw.get("blocks", []):
+      if block.get("type", 0) != 0:
+        continue
+      for line in block.get("lines", []):
+        spans_out: List[ExtractedSpan] = []
+        pieces: List[str] = []
+        raw_spans = line.get("spans", [])
+        idx = 0
+        while idx < len(raw_spans):
+          s = raw_spans[idx]
+          font = s.get("font", "")
+          size = float(s.get("size", 0.0))
+          flags = int(s.get("flags", 0))
+          bbox = tuple(s.get("bbox", (0.0, 0.0, 0.0, 0.0)))
+          raw_txt = self._extract_span_raw_text(s, font)
+          is_dv_group = self._is_dv_tt_font(font) or self._is_sd_tt_font(font)
+          if self._is_sd_tt_font(font):
+            raw_txt = decode_sd_tt(raw_txt)
+          j = idx + 1
+          while j < len(raw_spans):
+            nxt = raw_spans[j]
+            nxt_font = nxt.get("font", "")
+            same_style = (
+              nxt_font == font
+              and int(nxt.get("flags", 0)) == flags
+              and abs(float(nxt.get("size", 0.0)) - size) < 0.2
+            )
+            # Merge adjacent DV-TT and supplemental SD-TT spans on the same baseline
+            # so cross-span short-i ('Ê') and aa-matra ('É') combine with SD-TT conjuncts.
+            dv_sd_pair = (
+              is_dv_group
+              and (self._is_dv_tt_font(nxt_font) or self._is_sd_tt_font(nxt_font))
+              and abs(float(nxt.get("size", 0.0)) - size) < 1.5
+            )
+            if same_style or dv_sd_pair:
+              nxt_txt = self._extract_span_raw_text(nxt, nxt_font)
+              nb = nxt.get("bbox", bbox)
+              if (
+                self.min_char_gap_space is not None
+                and raw_txt
+                and not raw_txt.endswith(" ")
+                and nxt_txt
+                and not nxt_txt.startswith(" ")
+                and (nb[0] - bbox[2]) >= self.min_char_gap_space
+              ):
+                raw_txt += " "
+              if self._is_sd_tt_font(nxt_font):
+                nxt_txt = decode_sd_tt(nxt_txt)
+              elif self._is_sd_tt_font(font) and self._is_dv_tt_font(nxt_font):
+                font = nxt_font
+              raw_txt += nxt_txt
+              bbox = (min(bbox[0], nb[0]), min(bbox[1], nb[1]),
+                      max(bbox[2], nb[2]), max(bbox[3], nb[3]))
+              j += 1
+            else:
+              break
+          decoded = self.decode_span_text(page_num, font, raw_txt)
+          spans_out.append(ExtractedSpan(font=font, size=size, flags=flags,
+                                         text=decoded, bbox=bbox))
+          pieces.append(decoded)
+          idx = j
+        line_text = "".join(pieces)
+        lines.append(ExtractedLine(
+          text=line_text,
+          bbox=tuple(line.get("bbox", (0.0, 0.0, 0.0, 0.0))),
+          spans=spans_out,
+        ))
+    if self.merge_same_y_tolerance is not None:
+      lines = merge_same_y_lines(lines, y_tolerance=self.merge_same_y_tolerance)
+    return lines
+
+  def extract_pages(
+    self,
+    start_page: int = 1,
+    end_page: Optional[int] = None,
+  ) -> List[Tuple[int, List[ExtractedLine]]]:
+    """Extract decoded lines for 1-based page range ``[start_page, end_page]``."""
+    import pymupdf
+
+    results: List[Tuple[int, List[ExtractedLine]]] = []
+    with pymupdf.open(self.pdf_path) as doc:
+      total = len(doc)
+      last = total if end_page is None else min(end_page, total)
+      for p in range(max(1, start_page), last + 1):
+        results.append((p, self.extract_page_lines(doc, p - 1)))
+    return results
+
+  def extract_text(
+    self,
+    start_page: int = 1,
+    end_page: Optional[int] = None,
+    page_separator: str = "\n\n",
+  ) -> str:
+    """Extract full decoded text across a 1-based page range."""
+    pages = self.extract_pages(start_page=start_page, end_page=end_page)
+    page_texts = [
+      "\n".join(line.text.rstrip() for line in lines)
+      for _, lines in pages
+    ]
+    return page_separator.join(page_texts)
+
+
+def extract_pdf_text(
+  pdf_path: str,
+  start_page: int = 1,
+  end_page: Optional[int] = None,
+  font_paths: Optional[Dict[str, str]] = None,
+  extra_font_dirs: Sequence[str] = (),
+  strip_zero_width_spaces: bool = True,
+  merge_same_y_tolerance: Optional[float] = None,
+  min_char_gap_space: Optional[float] = None,
+  custom_span_decoder: Optional[Callable[[int, str, str], Optional[str]]] = None,
+) -> str:
+  """Convenience wrapper to extract decoded text from a PDF without OCR."""
+  extractor = PdfFontExtractor(
+    pdf_path=pdf_path,
+    font_paths=font_paths,
+    extra_font_dirs=extra_font_dirs,
+    strip_zero_width_spaces=strip_zero_width_spaces,
+    merge_same_y_tolerance=merge_same_y_tolerance,
+    min_char_gap_space=min_char_gap_space,
+    custom_span_decoder=custom_span_decoder,
+  )
+  return extractor.extract_text(start_page=start_page, end_page=end_page)
+
+
+_ADOBE_BASIC_GLYPHS: Dict[str, str] = {
+  "space": " ", "period": ".", "comma": ",", "colon": ":", "semicolon": ";",
+  "hyphen": "-", "endash": "–", "emdash": "—", "parenleft": "(", "parenright": ")",
+  "bracketleft": "[", "bracketright": "]", "slash": "/", "question": "?",
+  "exclam": "!", "ampersand": "&", "plus": "+", "bar": "|", "underscore": "_",
+  "quotedblleft": "“", "quotedblright": "”", "quoteleft": "‘", "quoteright": "’",
+  "ellipsis": "…", "bullet": "•",
+  "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+  "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+  "u0964": "।", "u0965": "॥",
+}
+
+_WIN1252_EXTRA: Dict[int, str] = {
+  0x91: "‘", 0x92: "’", 0x93: "“", 0x94: "”", 0x96: "–", 0x97: "—",
+}
+
+
+def _decode_utf16be_hex(hex_str: str) -> str:
+  raw = bytes.fromhex(hex_str)
+  if len(raw) % 2 == 1:
+    raw = b"\x00" + raw
+  return raw.decode("utf-16-be", errors="replace")
+
+
+def _parse_tounicode_cmap(tu_str: str) -> Dict[int, str]:
+  mp: Dict[int, str] = {}
+  for blk in re.findall(r"beginbfchar(.*?)endbfchar", tu_str, re.S):
+    for src, dst in re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", blk):
+      mp[int(src, 16)] = _decode_utf16be_hex(dst)
+  for blk in re.findall(r"beginbfrange(.*?)endbfrange", tu_str, re.S):
+    # Array form: <lo> <hi> [<d0> <d1> ...]
+    for lo_s, hi_s, arr_s in re.findall(
+      r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*\[(.*?)\]", blk, re.S
+    ):
+      lo, hi = int(lo_s, 16), int(hi_s, 16)
+      dsts = re.findall(r"<([0-9A-Fa-f]+)>", arr_s)
+      for idx, dst_hex in enumerate(dsts):
+        if lo + idx <= hi:
+          mp[lo + idx] = _decode_utf16be_hex(dst_hex)
+    # Strip array-form ranges before scanning scalar-form ranges
+    blk_scalar = re.sub(
+      r"<[0-9A-Fa-f]+>\s*<[0-9A-Fa-f]+>\s*\[.*?\]", "", blk, flags=re.S
+    )
+    # Scalar range form: <lo> <hi> <dst> (increments the last UTF-16 code unit)
+    for lo_s, hi_s, dst_s in re.findall(
+      r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", blk_scalar
+    ):
+      lo, hi = int(lo_s, 16), int(hi_s, 16)
+      prefix_str = _decode_utf16be_hex(dst_s[:-4]) if len(dst_s) > 4 else ""
+      last_u = int(dst_s[-4:], 16)
+      for c in range(lo, hi + 1):
+        cp = last_u + (c - lo)
+        if 0 <= cp <= 0x10FFFF:
+          mp[c] = prefix_str + chr(cp)
+  return mp
+
+
+def _parse_encoding_differences(enc_obj_str: str) -> Dict[int, str]:
+  code_to_diff: Dict[int, str] = {}
+  m = re.search(r"/Differences\s*\[(.*?)\]", enc_obj_str, re.S)
+  if not m:
+    return code_to_diff
+  cur = 0
+  for tok in re.findall(r"\d+|/[A-Za-z0-9_.\-]+", m.group(1)):
+    if tok.startswith("/"):
+      code_to_diff[cur] = tok[1:]
+      cur += 1
+    else:
+      cur = int(tok)
+  return code_to_diff
+
+
+@dataclass
+class ContentStreamSpan:
+  """A decoded text run extracted directly from a PDF page content stream."""
+  y: float
+  x: float
+  size: float
+  script: str
+  text: str
+  x_end: float = 0.0
+  is_bold: bool = False
+  is_superscript: bool = False
+  font_name: str = ""
+
+
+@dataclass
+class ContentStreamLine:
+  """A visually grouped text row from :class:`PdfContentStreamExtractor`."""
+  y: float
+  spans: List[ContentStreamSpan] = field(default_factory=list)
+  text: str = ""
+
+  @property
+  def max_size(self) -> float:
+    return max((s.size for s in self.spans), default=0.0)
+
+  @property
+  def is_bold(self) -> bool:
+    non_empty = [s for s in self.spans if s.text.strip()]
+    return bool(non_empty) and all(s.is_bold for s in non_empty)
+
+
+class PdfContentStreamExtractor:
+  """Content-stream PDF extractor for anonymized TrueType subsets (``TTxxxxt00``).
+
+  Decodes PDFs generated by Adobe Distiller / MS Word where embedded TrueType fonts
+  were renamed to anonymous ``TTxxxxt00`` subsets and their ``ToUnicode`` CMaps were
+  stripped or corrupted, while preserving original ``glyf`` vector outlines and
+  ``/Encoding /Differences`` glyph names:
+
+  - **Devanāgarī subsets** (e.g. ``Sanskrit2003``): matched bit-for-bit via flattened
+    ``glyf`` vector outlines + ``GSUB`` inversion from reference system fonts.
+  - **Latha Tamil subsets** (433 glyphs, ``upem=2048``, ``desc=-1352``): decoded via
+    :func:`decode_latha_glyph_name` + :func:`reorder_tamil_visual`.
+  - **Nirmala UI Tamil subsets** (4658 glyphs, ``upem=2048``, ``asc=2210``): decoded
+    via ``ToUnicode`` + cross-xref ``/gNNNN`` pooling + :data:`NIRMALA_TAMIL_GLYPH_MAP`
+    + :func:`reorder_tamil_visual`.
+  - **Fake-bold overprinting** (identical text drawn multiple times within ~1.5 pt)
+    is deduplicated and flagged ``is_bold=True``.
+  """
+
+  def __init__(
+    self,
+    pdf_path: str,
+    devanagari_reference_fonts: Sequence[str] = ("Sanskrit2003",),
+    extra_font_dirs: Sequence[str] = (),
+    y_tolerance: float = 4.0,
+    dedup_fake_bold: bool = True,
+  ):
+    self.pdf_path = str(pdf_path)
+    self.devanagari_reference_fonts = tuple(devanagari_reference_fonts)
+    self.extra_font_dirs = tuple(extra_font_dirs)
+    self.y_tolerance = y_tolerance
+    self.dedup_fake_bold = dedup_fake_bold
+
+    self._deva_g2u: Dict[str, str] = {}
+    self._deva_sig2u: Dict[Tuple, str] = {}
+    self._deva_refs_loaded = False
+    self._xref_decoders: Dict[int, Tuple[str, Dict[int, str], str, Dict[int, float], bool]] = {}
+    self._nirmala_g2u: Dict[str, str] = dict(NIRMALA_TAMIL_GLYPH_MAP)
+    self._scanned_xrefs = False
+
+  def _load_deva_refs(self) -> None:
+    if self._deva_refs_loaded:
+      return
+    self._deva_refs_loaded = True
+    for ref in self.devanagari_reference_fonts:
+      fpath = ref if re.search(r"\.[ot]tf$", ref, re.I) else find_system_font(ref, self.extra_font_dirs)
+      if not fpath:
+        continue
+      g2u, sig2u = build_opentype_devanagari_glyph_map(fpath)
+      for k, v in g2u.items():
+        self._deva_g2u.setdefault(k, v)
+      for k, v in sig2u.items():
+        self._deva_sig2u.setdefault(k, v)
+
+  @staticmethod
+  def _parse_widths(obj_str: str) -> Dict[int, float]:
+    m_fc = re.search(r"/FirstChar\s+(\d+)", obj_str)
+    m_w = re.search(r"/Widths\s*\[(.*?)\]", obj_str, re.S)
+    if not (m_fc and m_w):
+      return {}
+    fc = int(m_fc.group(1))
+    vals = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", m_w.group(1))]
+    return {fc + i: w for i, w in enumerate(vals)}
+
+  def _init_xref_maps(self, doc) -> None:
+    if self._scanned_xrefs:
+      return
+    self._scanned_xrefs = True
+    from fontTools.ttLib import TTFont
+
+    self._load_deva_refs()
+    raw_info: Dict[int, Tuple[str, Dict[int, str], Dict[int, str], Optional[TTFont], Tuple[int, int, int, int], Dict[int, float], bool]] = {}
+    pooled_type0_cmaps: Dict[Tuple[int, int, int, int], Dict[int, str]] = {}
+    for page in doc:
+      for f in page.get_fonts(full=True):
+        xref, bn = f[0], f[3]
+        if xref in raw_info:
+          continue
+        obj = doc.xref_object(xref)
+        is_type0_id = ("/Subtype /Type0" in obj and "/Identity-H" in obj)
+        widths = self._parse_widths(obj)
+        c2d: Dict[int, str] = {}
+        m_enc = re.search(r"/Encoding\s+(\d+)\s+0\s+R", obj)
+        if m_enc:
+          c2d = _parse_encoding_differences(doc.xref_object(int(m_enc.group(1))))
+        tu: Dict[int, str] = {}
+        m_tu = re.search(r"/ToUnicode\s+(\d+)\s+0\s+R", obj)
+        if m_tu:
+          tu = _parse_tounicode_cmap(
+            doc.xref_stream(int(m_tu.group(1))).decode("latin1", errors="replace")
+          )
+        tt_p = None
+        metrics = (0, 0, 0, 0)
+        try:
+          _, fext, _, content = doc.extract_font(xref)
+          if content and fext in ("ttf", "otf"):
+            tt_p = TTFont(io.BytesIO(content))
+            metrics = (
+              tt_p["maxp"].numGlyphs,
+              tt_p["head"].unitsPerEm,
+              tt_p["hhea"].ascent,
+              tt_p["hhea"].descent,
+            )
+        except Exception:
+          pass
+        # Pool Nirmala UI /gNNNN -> Unicode across xrefs (4658 glyphs, upem=2048, asc=2210)
+        if metrics[:3] == (4658, 2048, 2210):
+          for c, dn in c2d.items():
+            if c in tu:
+              self._nirmala_g2u[dn] = tu[c]
+        # Pool embedded cmap gid -> char across sibling Type0/Identity-H subsets
+        if is_type0_id and tt_p is not None and "GSUB" in tt_p:
+          gorder = tt_p.getGlyphOrder()
+          gn2gid = {gn: gid for gid, gn in enumerate(gorder)}
+          pool = pooled_type0_cmaps.setdefault(metrics, {})
+          for cp, gn in (tt_p.getBestCmap() or {}).items():
+            if 0xE000 <= cp <= 0xF8FF:
+              continue
+            gid = gn2gid.get(gn)
+            if gid is not None and (gid not in pool or (0x0900 <= cp <= 0x097F)):
+              pool[gid] = chr(cp)
+        raw_info[xref] = (bn, c2d, tu, tt_p, metrics, widths, is_type0_id)
+
+    for xref, (bn, c2d, tu, tt_p, metrics, widths, is_type0_id) in raw_info.items():
+      ng, upem, asc, desc = metrics
+      # 0. Type0 /Identity-H OpenType Devanagari with embedded GSUB (bypasses corrupted ToUnicode)
+      if is_type0_id and tt_p is not None and "GSUB" in tt_p:
+        gid_map = build_opentype_devanagari_gid_map(
+          tt_p, extra_gid_map=pooled_type0_cmaps.get(metrics)
+        )
+        has_deva = any(
+          0x0900 <= ord(ch) <= 0x097F for val in gid_map.values() for ch in val
+        )
+        if has_deva:
+          for c, v in tu.items():
+            gid_map.setdefault(c, v)
+          self._xref_decoders[xref] = ("deva", gid_map, bn, widths, True)
+          continue
+
+      # 1. Detect Latha Tamil by /Differences glyph names or (433, 2048, 2048, -1352) metrics
+      is_latha = (
+        metrics == (433, 2048, 2048, -1352)
+        or any(dn.startswith(("uni0B", "tm_")) for dn in c2d.values())
+      ) and not any(dn.startswith("g29") or dn.startswith("g30") for dn in c2d.values())
+      if is_latha and c2d:
+        mp: Dict[int, str] = {}
+        for c, dn in c2d.items():
+          if dn in _ADOBE_BASIC_GLYPHS:
+            mp[c] = _ADOBE_BASIC_GLYPHS[dn]
+          elif len(dn) == 1 and dn.isascii():
+            mp[c] = dn
+          else:
+            dec = decode_latha_glyph_name(dn)
+            if dec is not None:
+              mp[c] = dec
+            elif c in tu:
+              mp[c] = tu[c]
+        self._xref_decoders[xref] = ("tamil", mp, bn, widths, False)
+        continue
+
+      # 2. Detect Nirmala UI Tamil (4658, 2048, 2210, -514)
+      if metrics[:3] == (4658, 2048, 2210):
+        mp = dict(tu)
+        for c, dn in c2d.items():
+          if c not in mp:
+            if dn in self._nirmala_g2u:
+              mp[c] = self._nirmala_g2u[dn]
+            elif dn in _ADOBE_BASIC_GLYPHS:
+              mp[c] = _ADOBE_BASIC_GLYPHS[dn]
+            elif len(dn) == 1 and dn.isascii():
+              mp[c] = dn
+            elif re.fullmatch(r"uni[0-9A-Fa-f]{4}", dn):
+              mp[c] = chr(int(dn[3:], 16))
+        has_tamil = any(
+          0x0B80 <= ord(ch) <= 0x0BFF for val in mp.values() for ch in val
+        )
+        self._xref_decoders[xref] = ("tamil" if has_tamil else "other", mp, bn, widths, is_type0_id)
+        continue
+
+      # 3. Detect OpenType Devanagari subset via flattened glyf outline matching
+      if tt_p is not None and c2d and self._deva_sig2u:
+        pdf_cmap: Dict[int, str] = {}
+        if "cmap" in tt_p:
+          for t in tt_p["cmap"].tables:
+            if t.platformID == 3 and t.platEncID == 0:
+              for k, v in t.cmap.items():
+                pdf_cmap[k & 0xFF] = v
+            elif t.platformID == 1 and t.platEncID == 0 and not pdf_cmap:
+              pdf_cmap.update(t.cmap)
+        outline_hits = 0
+        non_basic = 0
+        tentative: Dict[int, str] = {}
+        for c, dn in c2d.items():
+          if dn in _ADOBE_BASIC_GLYPHS:
+            tentative[c] = _ADOBE_BASIC_GLYPHS[dn]
+            continue
+          non_basic += 1
+          p_gn = pdf_cmap.get(c)
+          u = None
+          if p_gn:
+            sig = flattened_glyf_signature(tt_p, p_gn)
+            if sig is not None and sig in self._deva_sig2u:
+              u = self._deva_sig2u[sig]
+              outline_hits += 1
+          if u is None and dn in self._deva_g2u:
+            u = self._deva_g2u[dn]
+          if u is not None:
+            tentative[c] = u
+        if non_basic > 0 and (outline_hits / non_basic >= 0.35 or (outline_hits >= 5 and len(tentative) == len(c2d))):
+          self._xref_decoders[xref] = ("deva", tentative, bn, widths, False)
+          continue
+
+      # 4. Generic ToUnicode / WinAnsi / ASCII font
+      mp = dict(tu)
+      for c, dn in c2d.items():
+        if c not in mp:
+          if dn in _ADOBE_BASIC_GLYPHS:
+            mp[c] = _ADOBE_BASIC_GLYPHS[dn]
+          elif len(dn) == 1 and dn.isascii():
+            mp[c] = dn
+          elif re.fullmatch(r"uni[0-9A-Fa-f]{4}", dn):
+            mp[c] = chr(int(dn[3:], 16))
+      self._xref_decoders[xref] = ("other", mp, bn, widths, is_type0_id)
+
+  def _dedup_overprints(self, spans: List[ContentStreamSpan]) -> List[ContentStreamSpan]:
+    if not self.dedup_fake_bold or len(spans) < 2:
+      return spans
+    out: List[ContentStreamSpan] = []
+    for sp in spans:
+      sp_norm = sp.text.strip()
+      if not sp_norm:
+        # Skip duplicate whitespace-only overprint spans at the same position
+        if out and not out[-1].text.strip() and abs(out[-1].y - sp.y) <= 1.8 and abs(out[-1].x - sp.x) <= 2.0:
+          continue
+        out.append(sp)
+        continue
+      # Effective start x of the first non-whitespace glyph (approximate leading spaces)
+      lead_ws = len(sp.text) - len(sp.text.lstrip(" "))
+      sp_x_text = sp.x + lead_ws * (sp.size * 0.25)
+      dup = False
+      for prev in reversed(out[-12:]):
+        prev_norm = prev.text.strip()
+        if not prev_norm or prev.script != sp.script or abs(prev.y - sp.y) > 1.8:
+          continue
+        prev_lead_ws = len(prev.text) - len(prev.text.lstrip(" "))
+        prev_x_text = prev.x + prev_lead_ws * (prev.size * 0.25)
+        same_start = abs(sp_x_text - prev_x_text) <= 2.5 or abs(sp.x - prev.x) <= 2.0
+        same_end = abs(sp.x_end - prev.x_end) <= 2.0
+        # Case 1: exact same text overprinted at the same coordinates
+        if prev_norm == sp_norm and (same_start or same_end):
+          prev.is_bold = True
+          if sp.text.endswith(" ") and not prev.text.endswith(" "):
+            prev.text += " "
+          dup = True
+          break
+        # Case 2: final fake-bold pass repeats `prev_norm` and immediately continues with new text
+        # (e.g. 'सप्त' overprinted 3x, then 4th pass emits 'सप्तदशस्सग' in one run).
+        if (
+          same_start
+          and len(sp_norm) > len(prev_norm)
+          and sp_norm.startswith(prev_norm)
+          and prev.x_end < sp.x_end - 1.0
+        ):
+          prev.is_bold = True
+          # Strip the overprinted prefix and advance sp.x to the continuation start
+          idx_after = sp.text.find(prev_norm) + len(prev_norm)
+          sp = ContentStreamSpan(
+            y=sp.y, x=prev.x_end, x_end=sp.x_end,
+            size=sp.size, script=sp.script, text=sp.text[idx_after:],
+            is_bold=True, font_name=sp.font_name, is_superscript=sp.is_superscript,
+          )
+          sp_norm = sp.text.strip()
+          sp_x_text = sp.x
+          if not sp_norm:
+            dup = True
+            break
+      if not dup:
+        out.append(sp)
+    return out
+
+  def _finalize_line_spans(
+    self,
+    raw_spans: List[ContentStreamSpan],
+    format_superscript: Optional[Callable[[str], str]] = None,
+  ) -> str:
+    pieces: List[str] = []
+    i = 0
+    n = len(raw_spans)
+    while i < n:
+      sp = raw_spans[i]
+      if sp.is_superscript:
+        txt = sp.text.strip()
+        if txt:
+          pieces.append(format_superscript(txt) if format_superscript else txt)
+        i += 1
+        continue
+      st = sp.script
+      buf = sp.text
+      while i + 1 < n and not raw_spans[i + 1].is_superscript and raw_spans[i + 1].script == st:
+        i += 1
+        buf += raw_spans[i].text
+      if st == "deva":
+        buf = decode_devanagari_visual(buf)
+      elif st == "tamil":
+        buf = reorder_tamil_visual(buf)
+      pieces.append(buf)
+      i += 1
+    return "".join(pieces)
+
+  def extract_pages(
+    self,
+    start_page: int = 1,
+    end_page: Optional[int] = None,
+    format_superscript: Optional[Callable[[str], str]] = None,
+  ) -> List[Tuple[int, List[ContentStreamLine]]]:
+    """Extract decoded :class:`ContentStreamLine` objects for 1-based page range."""
+    from decimal import Decimal
+    import pikepdf
+    import pymupdf
+
+    results: List[Tuple[int, List[ContentStreamLine]]] = []
+    with pymupdf.open(self.pdf_path) as doc, pikepdf.open(self.pdf_path) as pk:
+      self._init_xref_maps(doc)
+      total = len(doc)
+      last = total if end_page is None else min(end_page, total)
+      for pnum in range(max(1, start_page), last + 1):
+        p_fitz = doc[pnum - 1]
+        res_fonts = {f[4]: f[0] for f in p_fitz.get_fonts(full=True)}
+        p_pk = pk.pages[pnum - 1]
+        cur_xref: Optional[int] = None
+        cur_fs = 12.0
+        tm_scale = 1.0
+        lm_x = lm_y = tm_x = tl = 0.0
+        raw_spans: List[ContentStreamSpan] = []
+
+        for operands, operator in pikepdf.parse_content_stream(p_pk):
+          op = str(operator)
+          if op == "BT":
+            lm_x = lm_y = tm_x = 0.0
+            tm_scale = 1.0
+          elif op == "Tf":
+            cur_xref = res_fonts.get(str(operands[0]).lstrip("/"))
+            cur_fs = float(operands[1])
+          elif op == "TL":
+            tl = float(operands[0])
+          elif op == "Tm":
+            tm_scale = abs(float(operands[0])) or 1.0
+            lm_x, lm_y = float(operands[4]), float(operands[5])
+            tm_x = lm_x
+          elif op == "Td":
+            lm_x += float(operands[0]) * tm_scale
+            lm_y += float(operands[1]) * tm_scale
+            tm_x = lm_x
+          elif op == "TD":
+            tl = -float(operands[1])
+            lm_x += float(operands[0]) * tm_scale
+            lm_y += float(operands[1]) * tm_scale
+            tm_x = lm_x
+          elif op == "T*":
+            lm_y -= tl * tm_scale
+            tm_x = lm_x
+          elif op in ("Tj", "TJ", "'", '"'):
+            if op in ("'", '"'):
+              lm_y -= tl * tm_scale
+              tm_x = lm_x
+            if cur_xref is None or cur_xref not in self._xref_decoders:
+              continue
+            st, mp, bn, widths, is_two_byte = self._xref_decoders[cur_xref]
+            eff_fs = round(cur_fs * tm_scale, 1)
+            is_bold = "bold" in bn.lower()
+            items = list(operands[0]) if op == "TJ" else [operands[-1]]
+            # Track exact horizontal cursor inside TJ so leftward overprint back-jumps
+            # (positive kern > 500 in TJ) split into separate sub-spans for fake-bold dedup.
+            seg_x = tm_x
+            buf: List[str] = []
+
+            def _flush_seg():
+              nonlocal seg_x
+              if buf:
+                raw_spans.append(ContentStreamSpan(
+                  y=round(lm_y, 2), x=round(seg_x, 2), x_end=round(tm_x, 2),
+                  size=eff_fs, script=st, text="".join(buf),
+                  is_bold=is_bold, font_name=bn,
+                ))
+                buf.clear()
+
+            for it in items:
+              if isinstance(it, pikepdf.String):
+                raw_bytes = bytes(it)
+                if is_two_byte:
+                  for k in range(0, len(raw_bytes) - 1, 2):
+                    cid = (raw_bytes[k] << 8) | raw_bytes[k + 1]
+                    if cid in mp:
+                      buf.append(mp[cid])
+                    tm_x += (widths.get(cid, 500.0) / 1000.0) * eff_fs
+                else:
+                  for b in raw_bytes:
+                    if b in mp:
+                      buf.append(mp[b])
+                    elif b in _WIN1252_EXTRA:
+                      buf.append(_WIN1252_EXTRA[b])
+                    elif 32 <= b <= 126:
+                      buf.append(chr(b))
+                    tm_x += (widths.get(b, 500.0) / 1000.0) * eff_fs
+              elif isinstance(it, (int, float, Decimal)):
+                adj = float(it)
+                if adj > 500.0 and buf:
+                  _flush_seg()
+                  tm_x -= (adj / 1000.0) * eff_fs
+                  seg_x = tm_x
+                else:
+                  tm_x -= (adj / 1000.0) * eff_fs
+            _flush_seg()
+
+        raw_spans = self._dedup_overprints(raw_spans)
+        # Group spans into visual rows while attaching raised superscript numbers
+        # (+3..+9 pt above current body line, smaller font) onto the same line.
+        rows: List[Tuple[float, List[ContentStreamSpan]]] = []
+        for idx, sp in enumerate(raw_spans):
+          if not rows:
+            rows.append((sp.y, [sp]))
+            continue
+          prev_y, prev_sps = rows[-1]
+          prev_max_fs = max(s.size for s in prev_sps)
+          dy = sp.y - prev_y
+          # Case A: inline superscript number raised above current body row
+          if (
+            3.0 <= dy <= 9.0
+            and sp.size <= prev_max_fs - 2.5
+            and sp.text.strip().isdigit()
+          ):
+            sp.is_superscript = True
+            prev_sps.append(sp)
+            continue
+          # Case B: footnote number (smaller, raised) emitted just BEFORE its footnote body row
+          if (
+            len(prev_sps) == 1
+            and prev_sps[0].size <= 7.5
+            and prev_sps[0].text.strip().isdigit()
+            and -7.5 <= dy <= -3.0
+            and sp.size >= prev_sps[0].size + 2.0
+          ):
+            prev_sps[0].is_superscript = True
+            rows[-1] = (sp.y, prev_sps + [sp])
+            continue
+          if abs(dy) <= self.y_tolerance:
+            prev_sps.append(sp)
+          else:
+            rows.append((sp.y, [sp]))
+
+        lines_out: List[ContentStreamLine] = []
+        for y, sps in rows:
+          text = self._finalize_line_spans(sps, format_superscript=format_superscript)
+          lines_out.append(ContentStreamLine(y=y, spans=sps, text=text))
+        results.append((pnum, lines_out))
+    return results
+
+
+__all__ = [
+  "ContentStreamLine",
+  "ContentStreamSpan",
+  "DV_TT_FONT_FAMILIES",
+  "DvTtConverter",
+  "DvTtSurekhConverter",
+  "EGRANTAMIL_GLYPH_NAME_MAP",
+  "EGrantamilConverter",
+  "ExtractedLine",
+  "ExtractedSpan",
+  "HiddenGlyphInfo",
+  "KRUTIDEV_FONT_FAMILIES",
+  "LATHA_GLYPH_NAME_MAP",
+  "NIRMALA_TAMIL_GLYPH_MAP",
+  "OpenTypeDevanagariConverter",
+  "PdfContentStreamExtractor",
+  "PdfFontExtractor",
+  "SD_TT_CHAR_MAP",
+  "SD_TT_FONT_FAMILIES",
+  "SHREE_DEV7_FONT_FAMILIES",
+  "ShreeDev7Converter",
+  "TAM_CHAR_MAP",
+  "TAM_FONT_FAMILIES",
+  "TamConverter",
+  "build_egrantamil_map_from_pdf",
+  "build_opentype_devanagari_gid_map",
+  "build_opentype_devanagari_glyph_map",
+  "build_opentype_devanagari_pua_map",
+  "decode_devanagari_visual",
+  "decode_dv_tt",
+  "decode_egrantamil",
+  "decode_latha_glyph_name",
+  "decode_sd_tt",
+  "decode_shree_dev7",
+  "decode_tam_tamil",
+  "detect_hidden_space_glyphs",
+  "extract_pdf_text",
+  "find_system_font",
+  "flattened_glyf_signature",
+  "merge_same_y_lines",
+  "normalize_font_family",
+  "reorder_tamil_visual",
+  "strip_subset_prefix",
+]

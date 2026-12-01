@@ -1,0 +1,259 @@
+"""Unit and integration tests for doc_curation.pdf.font_decoder."""
+
+import os
+
+import pytest
+
+from doc_curation.pdf.font_decoder import (
+  ExtractedLine,
+  ExtractedSpan,
+  PdfContentStreamExtractor,
+  PdfFontExtractor,
+  _REPH_SENTINEL,
+  _VATTU_SENTINEL,
+  build_opentype_devanagari_pua_map,
+  decode_devanagari_visual,
+  decode_egrantamil,
+  decode_latha_glyph_name,
+  decode_tam_tamil,
+  detect_hidden_space_glyphs,
+  find_system_font,
+  merge_same_y_lines,
+  normalize_font_family,
+  reorder_tamil_visual,
+  strip_subset_prefix,
+)
+
+SANSKRIT2003_PATH = "/usr/share/fonts/sanskrit-fonts/ttf-devanagari/Sanskrit2003.ttf"
+SAMPLE_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/pAncharAtram/bRhad-brahma-saMhitA.pdf"
+LAKSHMI_PDF = "/media/vvasuki/vData/text/granthasangrahaH/kAvyam/shrIvaiShNavakRtam/done/Lakshmikavyam_Thesis_Merged.pdf"
+VIJAYOLLASA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/shrIvaiShNavaH/mahAchAryaH/vijayollAsaH.pdf"
+ADVAITA_VIDYA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/shrIvaiShNavaH/mahAchAryaH/advaita-vidyA-vijayaH.pdf"
+AVATARA_2_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/vallabhAdi/puruShottamaH_avatAra-vAdAvalI/2.pdf"
+GITA_SOPANA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/brAhmaH/sachchidAnandendraH/sa/gItA-shAstropadesha-sopAna-panktiH.pdf"
+SAMPAT_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/shrIvaiShNavaH/ss-sampat-kumAraH_shrI-nAthamuniH-aShTAxara-mantrash-cha.pdf"
+BHARGAVA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/rAmAnandinaH/rAmabhadraH/bhArgava-rAghavIyam.pdf"
+
+
+def test_font_name_normalization():
+  assert strip_subset_prefix("BCLJQA+Sanskrit2003") == "Sanskrit2003"
+  assert strip_subset_prefix("Sanskrit2003") == "Sanskrit2003"
+  assert normalize_font_family("BCLJQW+Sanskrit2003,Bold") == "Sanskrit2003"
+  assert normalize_font_family("BCLJRD+Sanskrit2003,BoldItalic") == "Sanskrit2003"
+  assert normalize_font_family("BCLJQS+SaiIndira,Bold") == "SaiIndira"
+
+
+def test_decode_devanagari_visual_reordering():
+  pua_map = {
+    "\ue397": "श्र",
+    "\ue0aa": "ञ्च",
+    "\ue389": "त्र",
+    "\ue303": _REPH_SENTINEL,
+    "\ue301": _REPH_SENTINEL + "ं",
+    "\ue45a": "े" + _REPH_SENTINEL,
+    "\ue46c": "े" + _REPH_SENTINEL + "ं",
+    "\ue2fb": _REPH_SENTINEL,
+    "\ue2fc": _REPH_SENTINEL + "ं",
+    "\ue302": _VATTU_SENTINEL,
+    "\ue14a": "द्ब्र",
+    "\ue289": "ह्म",
+    "\ue24e": "ष्ट",
+    "\ue122": "त्स",
+    "\ue38b": "द्र",
+    "\ue44c": "दू",
+  }
+  assert decode_devanagari_visual("\ue397ीपा\ue0aaरा\ue389े", pua_map) == "श्रीपाञ्चरात्रे"
+  assert decode_devanagari_visual("बृह\ue14a\ue289संिहता", pua_map) == "बृहद्ब्रह्मसंहिता"
+  assert decode_devanagari_visual("धम\ue301 धम\ue303िवदां", pua_map) == "धर्मं धर्मविदां"
+  # Combined i-matra + post-cluster repha (Uniscribe style)
+  assert decode_devanagari_visual("किह\ue2fbिचत्", pua_map) == "कर्हिचित्"
+  assert decode_devanagari_visual("या\ue122ाि\ue24e\ue2fc", pua_map) == "यात्सार्ष्टिं"
+  # Combined vowel + repha + anusvara
+  assert decode_devanagari_visual("सव\ue46cि\ue38bय", pua_map) == "सर्वेंद्रिय"
+  assert decode_devanagari_visual("मूत\ue45aः", pua_map) == "मूर्तेः"
+  assert decode_devanagari_visual("मुिनशा\ue44c\ue303ल", pua_map) == "मुनिशार्दूल"
+  # Combined pre-base i-matra + repha (HarfBuzz rzi style) and consecutive i-matras
+  assert decode_devanagari_visual(f"अ\u093f{_REPH_SENTINEL}पत", None) == "अर्पित"
+  assert decode_devanagari_visual(f"ि{_REPH_SENTINEL}ंषत", None) == "र्षिंत"
+  assert decode_devanagari_visual("िविवधं", None) == "विविधं"
+  assert decode_devanagari_visual("िविहतािन", None) == "विहितानि"
+  # Standalone vattu
+  assert decode_devanagari_visual("ट\ue302", pua_map) == "ट्र"
+
+
+def test_decode_tam_tamil():
+  assert decode_tam_tamil("‚ À¡ïºÃ¡òÃ ¬¸Á") == "ஸ்ரீ பாஞ்சராத்ர ஆகம"
+  assert decode_tam_tamil("‚Á§¾Ã¡Á¡Ûƒ¡Â ¿Á:") == "ஸ்ரீமதேராமானுஜாய நம:"
+  assert decode_tam_tamil("ÓýÛ¨Ã") == "முன்னுரை"
+  assert decode_tam_tamil("«ÕÇ¢î ¦ºö¾ÀÊ") == "அருளிச் செய்தபடி"
+  # Special TAM ா+ி -> ரி and ா+ீ -> ரீ, plus circumfix ொ/ோ/ௌ and 0xFE இ
+  assert decode_tam_tamil("À¡¢ÁÇõ") == "பரிமளம்"
+  assert decode_tam_tamil("Àò¡£¿¡Ã¡Â½") == "பத்ரீநாராயண"
+  assert decode_tam_tamil("¦¸ª„£¾¸¢") == "கௌஷீதகி"
+  assert decode_tam_tamil("þÕìÌõ") == "இருக்கும்"
+  assert decode_tam_tamil("®§Ã¡Î") == "ஈரோடு"
+  assert decode_tam_tamil("§¾ÃÆóà÷") == "தேரழந்தூர்"
+
+
+def test_reorder_tamil_visual_and_egrantamil():
+  assert reorder_tamil_visual("ேதா") == "தோ"
+  assert reorder_tamil_visual("ைவ") == "வை"
+  assert reorder_tamil_visual("ெகா") == "கொ"
+  assert reorder_tamil_visual("ெகௗ") == "கௌ"
+  emap = {"\ue16c": "ஷி", "\ue0e4": "ர்", "\ue131": "பு", "\ue0ea": "ஶ்", "\ue0de": "ப்"}
+  assert decode_egrantamil("\ue16c\ue0e4\ue131வாசக\ue0eaஶ\ue0deேதா", emap) == "ஷிர்புவாசகஶ்ஶப்தோ"
+
+
+def test_merge_same_y_lines():
+  s1 = ExtractedSpan("F", 12.0, 0, "श्रीः", (72.0, 100.0, 95.0, 112.0))
+  s2 = ExtractedSpan("F", 12.0, 0, "नमः", (110.0, 100.5, 140.0, 112.5))
+  s3 = ExtractedSpan("F", 12.0, 0, "द्वितीयम्", (72.0, 130.0, 120.0, 142.0))
+  l1 = ExtractedLine("श्रीः", s1.bbox, [s1])
+  l2 = ExtractedLine("नमः", s2.bbox, [s2])
+  l3 = ExtractedLine("द्वितीयम्", s3.bbox, [s3])
+  merged = merge_same_y_lines([l2, l3, l1], y_tolerance=3.0)
+  assert [m.text for m in merged] == ["श्रीः नमः", "द्वितीयम्"]
+
+
+@pytest.mark.skipif(not os.path.exists(SANSKRIT2003_PATH), reason="Sanskrit2003.ttf not installed")
+def test_build_opentype_devanagari_pua_map_sanskrit2003():
+  pytest.importorskip("fontTools")
+  assert find_system_font("BCLJQA+Sanskrit2003") == SANSKRIT2003_PATH
+  pmap = build_opentype_devanagari_pua_map(SANSKRIT2003_PATH)
+  assert len(pmap) > 1000
+  assert pmap["\ue397"] == "श्र"
+  assert pmap["\ue0aa"] == "ञ्च"
+  assert pmap["\ue389"] == "त्र"
+  assert pmap["\ue303"] == _REPH_SENTINEL
+  assert pmap["\ue301"] == _REPH_SENTINEL + "ं"
+  assert decode_devanagari_visual("\ue397ीपा\ue0aaरा\ue389े", pmap) == "श्रीपाञ्चरात्रे"
+
+
+@pytest.mark.skipif(
+  not (os.path.exists(SANSKRIT2003_PATH) and os.path.exists(SAMPLE_PDF)),
+  reason="Local Sanskrit2003.ttf or sample bRhad-brahma-saMhitA.pdf unavailable",
+)
+def test_extract_bRhad_brahma_saMhitA_sample_pages():
+  pytest.importorskip("pymupdf")
+  pytest.importorskip("pikepdf")
+  ext = PdfFontExtractor(SAMPLE_PDF, merge_same_y_tolerance=3.0)
+  p5 = ext.extract_text(start_page=5, end_page=5)
+  assert "முன்னுரை" in p5
+  assert "ஸ்ரீபாஞ்சராத்ர" in p5
+  p15 = ext.extract_text(start_page=15, end_page=15)
+  assert "प्रथमोऽध्यायः" in p15
+  assert "ज्ञानानन्दस्वरूपाय कल्याणगुणराशये।" in p15
+  p20 = ext.extract_text(start_page=20, end_page=20)
+  assert "भविष्यसि कर्हिचित्।" in p20
+  assert "धर्मं धर्मविदांश्रेष्ठ" in p20
+  # Verify zero PUA leftovers on body pages 15..20
+  body_sample = ext.extract_text(start_page=15, end_page=20)
+  assert not any(0xE000 <= ord(c) <= 0xF8FF for c in body_sample)
+  # Verify hidden space glyph detection catches Mangal / Latha
+  hidden = detect_hidden_space_glyphs(SAMPLE_PDF)
+  assert any("Mangal" in h.base_font for h in hidden)
+
+
+@pytest.mark.skipif(
+  not (os.path.exists(SANSKRIT2003_PATH) and os.path.exists(LAKSHMI_PDF)),
+  reason="Local Sanskrit2003.ttf or Lakshmikavyam_Thesis_Merged.pdf unavailable",
+)
+def test_content_stream_extractor_lakshmikavyam():
+  pytest.importorskip("pymupdf")
+  pytest.importorskip("pikepdf")
+  ext = PdfContentStreamExtractor(LAKSHMI_PDF)
+  p15 = "\n".join(ln.text for _, lns in ext.extract_pages(15, 15) for ln in lns)
+  assert "நுண்ஆய்வுத்தொகுப்பு" in p15
+  assert "லக்ஷ்மீ" in p15
+  p16_pages = ext.extract_pages(16, 16, format_superscript=lambda s: f"[^{s}]")
+  p16 = "\n".join(ln.text for _, lns in p16_pages for ln in lns)
+  assert "अथ" in p16 and "प्रथमस्सर्गः" in p16
+  assert "अथअथ" not in p16  # fake-bold overprinting deduplicated
+  assert "रङ्गेशयादर्शसुपर्णदारान् रुद्रां सुकीर्तिं च[^1] विभावयामः||" in p16
+  assert "[^1]सुकीर्तिञ्च" in p16 or "[^1] सुकीर्तिञ्च" in p16
+  p42 = "\n".join(ln.text for _, lns in ext.extract_pages(42, 42) for ln in lns)
+  assert "चतुर्थस्सर्गः" in p42 and "चचचतुर्थ" not in p42
+  p154 = "\n".join(ln.text for _, lns in ext.extract_pages(154, 154) for ln in lns)
+  assert "सप्तदशस्सर्गः" in p154 and "सप्तसप्तदश" not in p154
+  p251 = "\n".join(ln.text for _, lns in ext.extract_pages(251, 251) for ln in lns)
+  assert "काञ्चीपुरीशः कमलप्रसूतेरुल्लासवानुत्तरवेदिमध्यात्|" in p251
+  assert "பண்டரிபுரியில்" in p251
+
+
+@pytest.mark.skipif(
+  not (os.path.exists(VIJAYOLLASA_PDF) and os.path.exists(ADVAITA_VIDYA_PDF)),
+  reason="Local DV-TTSurekh sample PDFs unavailable",
+)
+def test_extract_dv_tt_and_sd_tt_pdfs():
+  pytest.importorskip("pymupdf")
+  v_ext = PdfFontExtractor(VIJAYOLLASA_PDF)
+  p11 = v_ext.extract_text(start_page=11, end_page=11)
+  assert "श्रीपाञ्चरात्रागमस्य" in p11
+  assert "श्रीपाराशर्यबादरायणवेदव्यासेन" in p11
+  p60 = v_ext.extract_text(start_page=60, end_page=60)
+  assert "अवतीर्णोंशभागेन" in p60
+
+  # Verify cross-span DV-TTSurekh + SD-TTSurekh conjuncts on advaita-vidyA-vijayaH p. 45
+  a_ext = PdfFontExtractor(ADVAITA_VIDYA_PDF)
+  p45 = a_ext.extract_text(start_page=45, end_page=45)
+  assert "कथञ्चित्" in p45
+  assert "विशिष्ट" in p45
+  assert "सुषुप्त्युत्क्रान्त्यो" in p45
+  assert "परिष्वञ्जकः" in p45
+  assert "राद्धान्तस्तु" in p45
+
+
+@pytest.mark.skipif(
+  not (os.path.exists(AVATARA_2_PDF) and os.path.exists(GITA_SOPANA_PDF)),
+  reason="Local SHREE-DEV7 sample PDFs unavailable",
+)
+def test_extract_shree_dev7_pdfs():
+  pytest.importorskip("pymupdf")
+  a_ext = PdfFontExtractor(AVATARA_2_PDF)
+  p1 = a_ext.extract_text(start_page=1, end_page=1)
+  assert "गोस्वामि-श्रीपुरुषोत्तम-ग्रन्थमालायां" in p1
+  g_ext = PdfFontExtractor(GITA_SOPANA_PDF)
+  p1_g = g_ext.extract_text(start_page=1, end_page=1)
+  assert "गीताशास्त्रोपदेशसोपानपङ्क्तिः" in p1_g
+  p6_g = g_ext.extract_text(start_page=6, end_page=6)
+  assert "यत्किञ्चित्" in p6_g
+  p119_g = g_ext.extract_text(start_page=119, end_page=119)
+  assert "तेजोंऽशसंभवम्" in p119_g
+
+
+@pytest.mark.skipif(
+  not os.path.exists(SAMPAT_PDF),
+  reason="Local Nirmala UI Type0 sample PDF unavailable",
+)
+def test_content_stream_extractor_type0_nirmala_gsub():
+  pytest.importorskip("pymupdf")
+  pytest.importorskip("pikepdf")
+  pytest.importorskip("fontTools")
+  ext = PdfContentStreamExtractor(SAMPAT_PDF, dedup_fake_bold=False)
+  p2 = "\n".join(ln.text for _, lns in ext.extract_pages(2, 2) for ln in lns)
+  assert "अष्टाक्षरस्वरूपेण मुखेषु परिवर्तते ॥ इति" in p2
+  assert "देवदानवगन्धर्व सिद्धविद्याधरादयः" in p2
+  assert "प्रणमन्ति महात्मानं अष्टाक्षरविदं नरम्" in p2
+  assert "किञ्चित्" in p2
+  p3 = "\n".join(ln.text for _, lns in ext.extract_pages(3, 3) for ln in lns)
+  assert "केवलं कर्म-ज्ञानम् भक्तिर्वा अवैदान्तिकानां अप्यस्ति" in p3
+
+
+@pytest.mark.skipif(
+  not (os.path.exists(SANSKRIT2003_PATH) and os.path.exists(BHARGAVA_PDF)),
+  reason="Local Sanskrit2003.ttf or bhArgava-rAghavIyam.pdf unavailable",
+)
+def test_extract_bhargava_raghaviyam_min_char_gap_space():
+  pytest.importorskip("pymupdf")
+  ext = PdfFontExtractor(BHARGAVA_PDF, merge_same_y_tolerance=3.0, min_char_gap_space=2.0)
+  p10 = ext.extract_text(start_page=10, end_page=10)
+  assert "सीतारामयशोमञ्जुमुक्तामोदमुदं मुदे" in p10
+  assert "रामौ गायन् स्मरन् रामौ रामभद्राह्वयो मुदा" in p10
+  assert not any(0xE000 <= ord(c) <= 0xF8FF for c in p10)
+  p189 = ext.extract_text(start_page=189, end_page=189)
+  assert "कविसार्वभौमानां विद्वत्कुलचक्रवर्तिनां" in p189
+  assert "जगद्गुरुश्रीरामभद्राचार्याणां चित्रकूटस्थ" in p189
+
+
+
+

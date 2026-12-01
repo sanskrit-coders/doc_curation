@@ -9,6 +9,7 @@ kraken[pdf]
 pypdf>=4
 pymupdf
 pikepdf
+fonttools
 pdf2image
 img2pdf
 lxml

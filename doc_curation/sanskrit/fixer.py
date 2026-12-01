@@ -370,3 +370,86 @@ def resolve_suggestions(text: str, *, strip_page_markers: bool = True) -> str:
 
   return regex.sub(SUGGESTION_PATTERN, _pick, s)
 
+
+_GRANTHA_REPHA_SPACE_RE = regex.compile(
+  r"(?<=[\u0905-\u094c\u0902\u093d]) र्(?=[\u0915-\u0939])"
+)
+_GRANTHA_CLUSTER_SPACE_RE = regex.compile(
+  r"(?<=[\u0905-\u094c\u0902\u093d]) "
+  r"(च्(?=च|छ)|ज्(?=ज)|ट्(?=ट)|ड्(?=ड)|"
+  r"त्(?=त|थ|क|प|त्व|स्म|स्व|स(?!रु))|"
+  r"द्(?=द|ध|ब|भ|ग|घ|म)|न्(?=न|म|त|द|ल)|"
+  r"प्(?=प)|ब्(?=ब)|म्(?=म|प|ब)|ल्(?=ल)|क्(?=क)|ग्(?=ग)|"
+  r"श्(?=च(?![ो]|्यो))|स्(?=स)|ङ्(?=क|ग|म)|ञ्(?=च|ज)|ण्(?=ट|ड|म))"
+)
+_SOUTH_INDIAN_PROTECT_RE = regex.compile(
+  r"\+\+\+.*?\+\+\+|\[\[[^|\n\]]+\||\[\[P[^\]]+\]\]|\[\^[^\]\n]+\]|https?://\S+|<[^>]+>",
+  flags=regex.DOTALL,
+)
+
+
+def fix_grantha_spaces(text: str) -> str:
+  """Shift Grantha/Telugu-style spaces placed before a sandhi coda back to the word boundary.
+
+  In South-Indian (Grantha/Telugu/Malayalam) Devanāgarī editions, a word-final
+  consonant assimilated onto the next word's onset is often printed after the space
+  (e.g. ``अभिरता श्चातुर्वर्ण्य``, ``लालिताङ्घ्रि र्मम``, ``सेवका स्सेवया``).
+  Preserves ``+++(...)+++``, ``[[OLD|`` suggestion prefixes, ``[[Pnnn]]``, footnotes,
+  URLs, and HTML tags verbatim.
+  """
+  if not text:
+    return text
+  masks: dict[str, str] = {}
+
+  def _mask(m: regex.Match) -> str:
+    k = f"§§SI{len(masks)}§§"
+    masks[k] = m.group(0)
+    return k
+
+  s = _SOUTH_INDIAN_PROTECT_RE.sub(_mask, text)
+  s = _GRANTHA_REPHA_SPACE_RE.sub("र् ", s)
+  s = _GRANTHA_CLUSTER_SPACE_RE.sub(r"\1 ", s)
+  for k, v in masks.items():
+    s = s.replace(k, v)
+  return s
+
+
+def normalize_south_indian_devanagari(
+  text: str,
+  *,
+  normalize_lla: bool = True,
+  fix_grantha_coda_spaces: bool = True,
+  normalize_repha_duplication: bool = True,
+) -> str:
+  """Normalize South-Indian Devanāgarī orthographic conventions in classical Sanskrit.
+
+  1. Converts classical South-Indian ``ळ`` to ``ल`` (set ``normalize_lla=False`` for
+     Ṛgvedic texts where intervocalic ``ळ`` is phonological).
+  2. Fixes Grantha-style spaces placed before a sandhi coda (via :func:`fix_grantha_spaces`).
+  3. Simplifies doubled consonants after repha (e.g. ``र्द्ध`` -> ``र्ध``, ``सर्व्व`` -> ``सर्व``).
+
+  Preserves ``+++(...)+++``, ``[[OLD|`` prefixes, ``[[Pnnn]]``, footnotes, URLs,
+  and HTML tags verbatim.
+  """
+  if not text:
+    return text
+  masks: dict[str, str] = {}
+
+  def _mask(m: regex.Match) -> str:
+    k = f"§§SI{len(masks)}§§"
+    masks[k] = m.group(0)
+    return k
+
+  s = _SOUTH_INDIAN_PROTECT_RE.sub(_mask, text)
+  if normalize_lla:
+    s = s.replace("ळ", "ल")
+  if normalize_repha_duplication:
+    s = fix_repha_duplication(s)
+  if fix_grantha_coda_spaces:
+    s = _GRANTHA_REPHA_SPACE_RE.sub("र् ", s)
+    s = _GRANTHA_CLUSTER_SPACE_RE.sub(r"\1 ", s)
+  for k, v in masks.items():
+    s = s.replace(k, v)
+  return s
+
+
