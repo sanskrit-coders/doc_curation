@@ -757,7 +757,7 @@ def format_jolly_attribution(payload: dict[str, Any], *, fallback_edition: str =
 
 
 _INDIKE_SA_COLOPHON_RE = re.compile(
-  r"^(?:\.\.\s*)?(?:iti\s+.*(?:adhyāya|samāpt|purāṇ)|ityanukramaṇikā|samāptam|samāptaṃ)",
+  r"^(?:\.\.\s*)?(?:it[iy]\s+[^\n]*(?:adhyāy|aghyāy|mahāpurāṇe|purāṇe|samāpt(?:a[mṃḥā]?|iḥ))|ityanukramaṇikā|samāptam|samāptaṃ)",
   re.I,
 )
 _SPURIOUS_EN_COLOPHON_RE = re.compile(
@@ -775,23 +775,36 @@ _EN_TRAILING_SPEAKER_RE = re.compile(
 )
 
 
+def _chapter_key_for_parts(parts: Sequence[str], chapter_depth: int) -> str:
+  if chapter_depth <= 1:
+    return parts[0]
+  if len(parts) >= chapter_depth and all(not seg.startswith("p") for seg in parts[:chapter_depth]):
+    return ".".join(parts[:chapter_depth])
+  return parts[0]
+
+
 def group_indike_bilingual_chapters(
   sa_payload: dict[str, Any],
   en_payload: dict[str, Any],
   *,
+  chapter_depth: int = 1,
   skip_colophons: bool = True,
+  skip_notes: bool = True,
   skip_nested_duplicate_chapters: bool = True,
 ) -> dict[str, list[tuple[str, str, str]]]:
-  """Pair Sanskrit and translation ``/content?format=json`` payloads by top-level chapter.
+  """Pair Sanskrit and translation ``/content?format=json`` payloads by chapter key.
 
-  Returns ``chapter_key -> [(loc, sa_text, en_text), ...]``, dropping colophon entries,
-  duplicate nested sub-chapters (e.g. ``97.98.*`` when ``98`` is its own top-level chapter),
-  and spurious trailing ``Thus ends the ... chapter`` lines absent from the Sanskrit source.
+  Use ``chapter_depth=1`` for flat chaptered works (``ch.verse``, e.g. Varāha/Agni)
+  and ``chapter_depth=2`` for multi-part/khaṇḍa works (``part.ch.verse``, e.g.
+  Kūrma/Vāyu/Brahmāṇḍa/Padma). Returns ``chapter_key -> [(loc, sa_text, en_text), ...]``,
+  dropping colophon entries, apparatus notes (``kind == "note"``), duplicate nested
+  sub-chapters (e.g. ``97.98.*`` when ``98`` is its own chapter), and spurious trailing
+  ``Thus ends the ... chapter`` lines absent from the Sanskrit source.
   """
   sa_passages = sa_payload.get("passages") or []
   en_passages = en_payload.get("passages") or []
-  all_top_chs = {
-    str(p.get("loc") or "").split(".", 1)[0]
+  all_chs = {
+    _chapter_key_for_parts(str(p.get("loc") or "").split("."), chapter_depth)
     for p in sa_passages
     if isinstance(p, dict) and p.get("loc")
   }
@@ -809,10 +822,19 @@ def group_indike_bilingual_chapters(
     raw_sa = p.get("text")
     if not loc or raw_sa is None:
       continue
-    parts = loc.split(".")
-    ch = parts[0]
-    if skip_nested_duplicate_chapters and len(parts) >= 3 and parts[1] in all_top_chs and parts[1] != ch:
+    if skip_notes and p.get("kind") == "note":
       continue
+    parts = loc.split(".")
+    ch = _chapter_key_for_parts(parts, chapter_depth)
+    if skip_nested_duplicate_chapters and len(parts) >= chapter_depth + 2:
+      if not parts[chapter_depth + 1].startswith("p"):
+        nested_ch = (
+          parts[1]
+          if chapter_depth == 1
+          else ".".join([*parts[: chapter_depth - 1], parts[chapter_depth]])
+        )
+        if nested_ch in all_chs and nested_ch != ch:
+          continue
     sa_txt = str(raw_sa).strip()
     if not sa_txt:
       continue

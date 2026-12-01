@@ -392,3 +392,49 @@ def test_interleave_indike_translation_bilingual_dp_and_wrap():
   assert "<details><summary>Gemini 3.8 Flash - विस्तारः (द्रष्टुं नोद्यम्)</summary>" in attr
   assert "in.purana.varaha~en-mt" in attr
 
+
+def test_group_indike_bilingual_chapters_multipart_and_notes():
+  # 1. Multi-part (chapter_depth=2): `1.2.1` must not be mistaken for a nested duplicate chapter,
+  #    while real verses containing `purāṇasya` or `samāptiṣu` stay kept and colophons are dropped.
+  sa_multi = {
+    "passages": [
+      {"loc": "1.1.1", "kind": "verse", "text": "iti kṛtyasamuddeśaḥ purāṇasyopavarṇitaḥ"},
+      {"loc": "1.1.2.p1", "kind": "prose", "text": "iti śrīkūrmapurāṇe pūrvavibhāge prathamo'dhyāyaḥ"},
+      {"loc": "1.2.1", "kind": "verse", "text": "namaskṛtyāprameyāya viṣṇave kūrmarūpiṇe"},
+      {"loc": "2.1.1", "kind": "verse", "text": "uttare bhāge prathamo mantraḥ"},
+    ]
+  }
+  en_multi = {
+    "passages": [
+      {"loc": "1.1.1", "kind": "verse", "text": "Thus the summary of the Purana is described."},
+      {"loc": "1.1.2.p1", "kind": "prose", "text": "Thus ends chapter 1."},
+      {"loc": "1.2.1", "kind": "verse", "text": "Bowing to Visnu in tortoise form."},
+      {"loc": "2.1.1", "kind": "verse", "text": "First verse of part two."},
+    ]
+  }
+  grouped = indike.group_indike_bilingual_chapters(sa_multi, en_multi, chapter_depth=2)
+  assert list(grouped.keys()) == ["1.1", "1.2", "2.1"]
+  assert [loc for loc, _, _ in grouped["1.1"]] == ["1.1.1"]
+  assert [loc for loc, _, _ in grouped["1.2"]] == ["1.2.1"]
+
+  # 2. Flat (chapter_depth=1): apparatus `note` skipped, `p`-subpart prose kept, real verse with `samāptiṣu` kept.
+  sa_flat = {
+    "passages": [
+      {"loc": "1.1", "kind": "verse", "text": "iti hetau prakaraṇe prakāśādisamāptiṣu"},
+      {"loc": "1.2.p1", "kind": "prose", "text": "prose sub-passage inside chapter 1 verse 2"},
+      {"loc": "1.2.p2", "kind": "note", "text": "1 lakṣmīmiti gha pāṭhaḥ"},
+      {"loc": "2.1", "kind": "verse", "text": "chapter two verse one"},
+    ]
+  }
+  en_flat = {
+    "passages": [
+      {"loc": "1.1", "kind": "verse", "text": "Thus in cause, topic, and completions."},
+      {"loc": "1.2.p1", "kind": "prose", "text": "Prose sub-passage translation."},
+      {"loc": "1.2.p2", "kind": "note", "text": "Variant reading note."},
+      {"loc": "2.1", "kind": "verse", "text": "Chapter two verse one translation."},
+    ]
+  }
+  flat = indike.group_indike_bilingual_chapters(sa_flat, en_flat, chapter_depth=1)
+  assert [loc for loc, _, _ in flat["1"]] == ["1.1", "1.2.p1"]
+
+
