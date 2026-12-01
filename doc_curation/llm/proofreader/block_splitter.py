@@ -26,15 +26,28 @@ from doc_curation.sanskrit.hyphenator import hyphene
 from .backend import ProofreaderBackend, proofread_text
 
 _ANNO_RE = regex.compile(r"\+\+\+\((.*?)\)\+\+\+", flags=regex.DOTALL)
-_PURE_REF_RE = regex.compile(r"^[\s०-९0-9।॥.\-–—()\[\],]+$")
+_PURE_REF_RE = regex.compile(r"^(?:[\u0905-\u0939]\.\s*)?[\s०-९0-9।॥.\-–—()\[\],]+$")
 _TRAIL_NUM_REF_RE = regex.compile(r"^[\(\[][०-९0-9.\-\s]+[\)\]]$")
+_GRETIL_PADA_HALF_RE = regex.compile(
+  r"॥\s*॥\s*[०-९0-9,।\.]+(?:अब्|ab)[।॥]?\s*$"
+)
+_GRETIL_PADA_CLOSE_RE = regex.compile(
+  r"॥\s*॥\s*[०-९0-9,।\.]+(?:च्द्|एफ़|एफ्|एf|cd|ef)[।॥]?\s*$"
+)
+_GRETIL_PADA_TAG_RE = regex.compile(
+  r"॥\s*॥\s*[०-९0-9,।\.]+(?:अब्|च्द्|एफ़|एफ्|एf|ab|cd|ef)[।॥]?"
+)
 _ENDS_DOUBLE_DANDA_RE = regex.compile(
-  r"(?:॥[\s०-९0-9()\[\].।॥\-–—ॐ]*|[०-९0-9]+॥(?:\s*ॐ\s*॥)?)(?:\s*\([^()\n]{1,40}\))?\s*$"
+  r"(?:॥[\s०-९0-9()\[\].।॥\-–—ॐ]*(?:[\u0905-\u0939]\.\s*[०-९0-9]+[\s।॥]*)?"
+  r"|[०-९0-9]+॥(?:\s*ॐ\s*॥)?|"
+  r"॥\s*॥\s*[०-९0-9,।\.]+(?:च्द्|एफ़|एफ्|एf|cd|ef)[।॥]?)"
+  r"(?:\s*\([^()\n]{1,40}\))?\s*$"
 )
 _NUMBERED_DOUBLE_DANDA_RE = regex.compile(
-  r"(?:॥[\s०-९0-9()\[\].।॥\-–—]*[०-९0-9][\s०-९0-9()\[\].।॥\-–—ॐ]*"
-  r"|[।॥][\s०-९0-9()\[\].\-–—]*[०-९0-9][\s०-९0-9()\[\].\-–—]*॥(?:\s*ॐ\s*॥)?"
-  r"|[०-९0-9]+॥(?:\s*ॐ\s*॥)?)"
+  r"(?:॥[\s०-९0-9()\[\].।॥\-–—]*(?:[\u0905-\u0939]\.\s*)?[०-९0-9][\s०-९0-9()\[\].।॥\-–—ॐ]*"
+  r"|[।॥][\s०-९0-9()\[\].\-–—]*(?:[\u0905-\u0939]\.\s*)?[०-९0-9][\s०-९0-9()\[\].\-–—]*॥(?:\s*ॐ\s*॥)?"
+  r"|[०-९0-9]+॥(?:\s*ॐ\s*॥)?"
+  r"|॥\s*॥\s*[०-९0-9,।\.]+(?:च्द्|एफ़|एफ्|एf|cd|ef)[।॥]?)"
   r"(?:\s*\([^()\n]{1,40}\))?\s*$"
 )
 _HEADING_LINE_RE = regex.compile(
@@ -180,6 +193,16 @@ def split_into_danda_segments(text: str) -> list[str]:
     return k
 
   masked = _ANNO_RE.sub(_m, text)
+  # Mask GRETIL pāda-tagged closures (`॥ ॥१,१।१अब्।`, `॥ ॥१,१।१च्द्।`) so their internal
+  # single daṇḍa is never split by `split_to_sentences`, and break chunks after each tag.
+  padas: dict[str, str] = {}
+
+  def _mp(m):
+    k = f"[GPADA_{len(padas)}]"
+    padas[k] = m.group(0)
+    return k
+
+  masked = _GRETIL_PADA_TAG_RE.sub(_mp, masked)
   # Mask decorative line-initial `॥` before Devanagari words (e.g. `॥ श्रीवराह उवाच ॥`)
   # so `split_to_sentences` never glues it onto the preceding line.
   masked = regex.sub(r"(?<=^|\n)([ \t]*)॥(?=[ \t]*[\u0905-\u0939])", r"\1[OPEN_DD]", masked)
@@ -192,9 +215,9 @@ def split_into_danda_segments(text: str) -> list[str]:
     return span
   masked = regex.sub(r"\([^()]*\)", _mask_giant_paren, masked)
   masked = regex.sub(r"(?<=\([०-९0-9]+\)\s*[०-९0-9]+)[ \t]*(?=\n)", " ॥ ", masked)
-  # Break after parenthesized verse closures like `(नरं ... ॥ ८.४३ (१))` at line end
-  # so balanced `(...)` protection in `split_to_sentences` does not swallow the next verse.
-  sub_chunks = regex.split(r"(?<=॥[\s०-९0-9.\(\)]+\))[ \t]*\n+", masked)
+  # Break after parenthesized verse closures like `(नरं ... ॥ ८.४३ (१))` and GRETIL pāda tags at line end
+  # so balanced `(...)` protection or sentence joining in `split_to_sentences` does not swallow the next line.
+  sub_chunks = regex.split(r"(?:(?<=॥[\s०-९0-9.\(\)]+\))|(?<=\[GPADA_\d+\]))[ \t]*\n+", masked)
   raw_segs: list[str] = []
   for sc in sub_chunks:
     if sc.strip():
@@ -202,6 +225,8 @@ def split_into_danda_segments(text: str) -> list[str]:
   restored = []
   for s in raw_segs:
     s = s.replace("[OPEN_DD]", "॥").replace("[OPEN_PAREN]", "(").replace("[CLOSE_PAREN]", ")")
+    for k, v in padas.items():
+      s = s.replace(k, v)
     for k, v in masks.items():
       s = s.replace(k, v)
     restored.append(s)
@@ -348,8 +373,9 @@ def _segment_features(seg: str, *, use_local_hyphenator: bool = True) -> dict:
     and (words[-1].endswith(("yE", "tyE", "zwye", "zwyE")) or words[0] == "aTa")
   )
   seg_s = seg.rstrip()
-  ends_dd = bool(_ENDS_DOUBLE_DANDA_RE.search(seg_s))
-  ends_num_dd = bool(_NUMBERED_DOUBLE_DANDA_RE.search(seg_s))
+  is_gretil_half = bool(_GRETIL_PADA_HALF_RE.search(seg_s))
+  ends_dd = (not is_gretil_half) and bool(_ENDS_DOUBLE_DANDA_RE.search(seg_s))
+  ends_num_dd = (not is_gretil_half) and bool(_NUMBERED_DOUBLE_DANDA_RE.search(seg_s))
   return {
     "words": words,
     "norm_words": norm_words,
@@ -365,7 +391,7 @@ def _segment_features(seg: str, *, use_local_hyphenator: bool = True) -> dict:
     "ends_double_danda": ends_dd,
     "ends_numbered_double_danda": ends_num_dd,
     "ends_unnumbered_double_danda": ends_dd and not ends_num_dd,
-    "ends_single_danda": seg_s.endswith("।"),
+    "ends_single_danda": is_gretil_half or seg_s.endswith("।"),
   }
 
 
@@ -540,6 +566,22 @@ def _apply_test1_metrical(
       merge_after[i + 1] = True
       verse_merge[i + 1] = True
       return i + 2
+    if (
+      run_len == 4
+      and feats[j]["ends_numbered_double_danda"]
+      and all(feats[k]["ends_single_danda"] and not feats[k]["ends_double_danda"] for k in range(i, i + 3))
+      and not any(
+        regex.search(r"[\u0951-\u0954\u1cd0-\u1cff]", segments[k]) or "स्वाहा" in segments[k]
+        for k in range(i, i + 4)
+      )
+    ):
+      ak4 = [_akshara_count(segments[k]) for k in range(i, i + 4)]
+      if (max(ak4) - min(ak4) <= 3) and (min(ak4) >= 17 or (n == 4 and 11 <= min(ak4) <= 15)):
+        # 4-pāda classical-metre stanza (e.g. Śārdūlavikrīḍita / Vasantatilakā / Indravajrā) written one pāda per line
+        for k in range(i, i + 3):
+          merge_after[k] = True
+          verse_merge[k] = True
+        return i + 3
     if run_closed and (run_len % 2 == 0 or (run_len >= 5 and feats[j]["ends_numbered_double_danda"])):
       merge_after[i] = True
       verse_merge[i] = True
@@ -558,8 +600,48 @@ def _group_units_with_flags(
   if len(segments) <= 1:
     return [(segments[0], False)] if segments else []
 
-  feats = [_segment_features(s, use_local_hyphenator=use_local_hyphenator) for s in segments]
   n = len(segments)
+  # Fast-path: a standalone 2-segment unaccented numbered metrical couplet needs no
+  # ONNX hyphenation during Tests 2-5 feature extraction (Test 1 unconditionally pairs it).
+  if (
+    allow_metrical_merge
+    and backend is None
+    and n == 2
+    and not regex.search(r"[\u0951-\u0954\u1cd0-\u1cff]", segments[0] + segments[1])
+    and not _is_speaker_line(segments[0])
+    and not _is_speaker_line(segments[1])
+    and not _NUMBERED_DOUBLE_DANDA_RE.search(segments[0].rstrip())
+    and _NUMBERED_DOUBLE_DANDA_RE.search(segments[1].rstrip())
+    and (segments[0].rstrip().endswith("।") or _GRETIL_PADA_HALF_RE.search(segments[0].rstrip()) or _ENDS_DOUBLE_DANDA_RE.search(segments[0].rstrip()))
+    and _is_metrical_pair(segments[0], segments[1])
+  ):
+    return [(f"{segments[0]}  \n{segments[1]}", True)]
+
+  # Avoid redundant ONNX hyphenation in `_segment_features` for unaccented numbered
+  # metrical couplet halves that Test 1 will deterministically pair and close.
+  skip_feat_hyp = [False] * n
+  if allow_metrical_merge and use_local_hyphenator and backend is None:
+    k = 0
+    while k < n - 1:
+      s0, s1 = segments[k].rstrip(), segments[k + 1].rstrip()
+      if (
+        not regex.search(r"[\u0951-\u0954\u1cd0-\u1cff]", s0 + s1)
+        and not _is_speaker_line(s0)
+        and not _is_speaker_line(s1)
+        and (s0.endswith("।") or _GRETIL_PADA_HALF_RE.search(s0) or (_ENDS_DOUBLE_DANDA_RE.search(s0) and not _NUMBERED_DOUBLE_DANDA_RE.search(s0)))
+        and _NUMBERED_DOUBLE_DANDA_RE.search(s1)
+        and _is_metrical_pair(s0, s1)
+      ):
+        skip_feat_hyp[k] = True
+        skip_feat_hyp[k + 1] = True
+        k += 2
+      else:
+        k += 1
+
+  feats = [
+    _segment_features(s, use_local_hyphenator=(use_local_hyphenator and not skip_feat_hyp[idx]))
+    for idx, s in enumerate(segments)
+  ]
   merge_after = [False] * (n - 1)
   verse_merge = [False] * (n - 1)
 
@@ -859,4 +941,5 @@ def text_to_vipra_mula_blocks(
             f"<details><summary>मूलम्</summary>\n\n{mula_txt}\n</details>"
           )
       out_paras.append("\n\n".join(rendered_parts))
-  return prefix + "".join(out_paras)
+  rendered = prefix + "".join(out_paras)
+  return regex.sub(r"(?m)^[ \t]+(?=</?(?:details|summary)\b)", "", rendered)

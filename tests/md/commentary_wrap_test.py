@@ -371,6 +371,25 @@ def test_add_verse_ids_to_prastuti_ascii_mixed_digits_and_rubrics():
   # Idempotent
   assert add_verse_ids_to_prastuti(out) == out
 
+  # Hyphenated (Narada), letter-prefixed (Markandeya), and GRETIL pada-tagged (Siva) markers
+  extra = (
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "तमादिदेवं चिद्रूपं भजे ॥ १-२ ॥\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "नारायणं नमस्कृत्य व्यासं ततो जयमुदीरयेत् ॥ म.३ ॥\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "धर्मक्षेत्रे महाक्षेत्रे ॥ ॥१,१।१अब्।  \n"
+    "प्रयागे परमे पुण्ये ॥ ॥१,१।१च्द्।\n"
+    "</details>\n"
+  )
+  out_ex = add_verse_ids_to_prastuti(extra)
+  assert "<summary>विश्वास-प्रस्तुतिः - १.२ तमादिदेवम्</summary>" in out_ex
+  assert "<summary>विश्वास-प्रस्तुतिः - म.३ नारायणम्</summary>" in out_ex
+  assert "<summary>विश्वास-प्रस्तुतिः - १.१.१ धर्मक्षेत्रे</summary>" in out_ex
+  assert add_verse_ids_to_prastuti(out_ex) == out_ex
+
 
 
 

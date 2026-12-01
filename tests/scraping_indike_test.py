@@ -438,3 +438,105 @@ def test_group_indike_bilingual_chapters_multipart_and_notes():
   assert [loc for loc, _, _ in flat["1"]] == ["1.1", "1.2.p1"]
 
 
+def test_interleave_indike_work_into_dir_with_bare_split_and_fallback(tmp_path):
+  import re
+  work_dir = tmp_path / "purana"
+  (work_dir / "01").mkdir(parents=True)
+  idx_file = work_dir / "_index.md"
+  idx_file.write_text('+++\ntitle = "+Test"\n+++\n', encoding="utf-8")
+  # Chapter 01/01.md is bare Sanskrit; chapter 01/02.md has a shifted key ("1.2" absent in Pramāṇa,
+  # merged inside "1.1" so khanda 4-gram fallback must recover it!)
+  (work_dir / "01" / "01.md").write_text(
+    "---\ntitle: 01\n\n---\n                 सूत उवाच ।  \n"
+    "नमस्कृत्वाप्रमेयाय विष्णवे कूर्मरूपिणे ।  \n"
+    "पुराणं सम्प्रवक्ष्यामि यदुक्तं विश्वयोनिना ॥ १ ॥\n",
+    encoding="utf-8",
+  )
+  (work_dir / "01" / "02.md").write_text(
+    "---\ntitle: 02\n---\n"
+    "सत्रान्ते सूतमनघं नैमिषीया महर्षयः ।  \n"
+    "पुराणसंहितां पुण्यां पप्रच्छू रोमहर्षणम् ॥ १ ॥\n",
+    encoding="utf-8",
+  )
+
+  sa_payload = {
+    "path": "in.purana.test",
+    "passages": [
+      {
+        "loc": "1.1.1",
+        "kind": "verse",
+        "text": "namaskṛtyāprameyāya viṣṇave kūrmarūpiṇe /\npurāṇaṃ sampravakṣyāmi yaduktaṃ viśvayoninā",
+      },
+      {
+        "loc": "1.1.2",
+        "kind": "verse",
+        "text": "satrānte sūtamanaghaṃ naimiṣīyā maharṣayaḥ /\npurāṇasaṃhitāṃ puṇyāṃ papracchū romaharṣaṇam",
+      },
+    ],
+  }
+  en_payload = {
+    "path": "in.purana.test~en-mt",
+    "url": "https://indike.org/pramana/in.purana.test~en-mt",
+    "sources": [{"edition": "Machine translation by Gemini 3.8 Flash", "license": "CC0 1.0"}],
+    "passages": [
+      {"loc": "1.1.1", "kind": "verse", "text": "Having bowed to Viṣṇu in tortoise form, I proclaim the Purāṇa."},
+      {"loc": "1.1.2", "kind": "verse", "text": "At the end of the session, the sages asked Sūta Romaharṣaṇa."},
+    ],
+  }
+
+  stats = indike.interleave_indike_work_into_dir(
+    "in.purana.test",
+    "in.purana.test~en-mt",
+    work_dir,
+    chapter_key_fn=lambda root, f: f"{int(f.relative_to(root).parts[0])}.{int(f.stem)}",
+    chapter_depth=2,
+    split_bare_files=True,
+    add_verse_ids=True,
+    attribution_index_path=idx_file,
+    sa_payload=sa_payload,
+    en_payload=en_payload,
+  )
+  assert stats["files"] == 2
+  assert stats["split_bare"] == 2
+  assert stats["inserted"] == 2
+  assert stats["fallback_used"] == 1
+  ch1 = (work_dir / "01" / "01.md").read_text(encoding="utf-8")
+  ch2 = (work_dir / "01" / "02.md").read_text(encoding="utf-8")
+  assert "<summary>विश्वास-प्रस्तुतिः - १ " in ch1
+  assert not re.search(r"(?m)^[ \t]+<details", ch1)
+  assert "Having bowed to Viṣṇu in tortoise form" in ch1
+  assert "<summary>सर्वाष् टीकाः</summary>" in ch2
+  assert "the sages asked Sūta Romaharṣaṇa." in ch2
+  assert "Gemini 3.8 Flash - विस्तारः" in idx_file.read_text(encoding="utf-8")
+
+  # Verify fallback_min_coverage rejects spurious cliché matches on absent chapters
+  (work_dir / "01" / "03.md").write_text(
+    "---\ntitle: 03\n\n---\n"
+    "नमस्कृत्वाप्रमेयाय विष्णवे कूर्मरूपिणे ।  \n"
+    "पुराणं सम्प्रवक्ष्यामि यदुक्तं विश्वयोनिना ॥ १ ॥\n\n"
+    "भिन्नं प्रकरणं सर्वम् अत्र नोक्तं क्वचित् पुरा ।  \n"
+    "तस्माद् अन्यत् प्रयोक्तव्यं वचनं मुनिपुङ्गवैः ॥ २ ॥\n\n"
+    "तृतीयोऽयं विशेषो हि नास्ति प्रमाणपुस्तके ।  \n"
+    "अतस्तस्य न दातव्यं भाषान्तरम् असंगतम् ॥ ३ ॥\n\n"
+    "चतुर्थोऽपि तथा ज्ञेयः पृथग्भावसमन्वितः ।  \n"
+    "न हि श्लोकाः समाः सन्ति पुराणान्तरवर्तिनः ॥ ४ ॥\n",
+    encoding="utf-8",
+  )
+  stats_absent = indike.interleave_indike_work_into_dir(
+    "in.purana.test",
+    "in.purana.test~en-mt",
+    work_dir,
+    chapter_key_fn=lambda root, f: f"{int(f.relative_to(root).parts[0])}.{int(f.stem)}",
+    chapter_depth=2,
+    file_filter=lambda root, f: f.name == "03.md",
+    split_bare_files=True,
+    fallback_min_coverage=0.35,
+    sa_payload=sa_payload,
+    en_payload=en_payload,
+  )
+  assert stats_absent["fallback_used"] == 0
+  assert stats_absent["inserted"] == 0
+  assert "<summary>Gemini 3.8 Flash</summary>" not in (work_dir / "01" / "03.md").read_text(encoding="utf-8")
+
+
+

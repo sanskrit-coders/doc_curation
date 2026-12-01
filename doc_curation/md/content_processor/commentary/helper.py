@@ -334,7 +334,7 @@ def wrap_vedic_details(content, *args, **kwargs):
   return wrap_commentaries_in_details(
     content,
     block_name="सर्वाष् टीकाः",
-    exclude=(r"विश्वास-प्रस्तुति", r"^विनियोगसङ्ग्रहः$"),
+    exclude=(r"विश्वास-प्रस्तुति", r"^विनियोगसङ्ग्रहः$", r"^Summary\b"),
     avatarika_block_name="सर्वा अवतारिकाः",
     skip_js_includes=True,
     exclude_open_patterns=(r"^विश्वास-टिप्पनी",),
@@ -467,8 +467,9 @@ def add_verse_ids_to_prastuti(
     return content
 
   verse_num_re = regex.compile(
-    r"(?:॥[ \t]*([०-९0-9](?:[०-९0-9]|[\.:। \t]+(?=[०-९0-9]))*[:?]?)(?:[ \t]*-)?[ \t]*(?:॥|।|$|\([^)\n]*\)|\+\+\+|ॐ)|"
-    r"(?:[।]|[ \t])[ \t]*([०-९0-9](?:[०-९0-9]|[\.:।]+(?=[०-९0-9]))*[:?]?)[ \t]*॥)",
+    r"(?:॥[ \t]*॥[ \t]*([०-९0-9]+(?:[,।\.][०-९0-9]+)*)(?:च्द्|एफ़|एफ्|एf|cd|ef)[।॥]?|"
+    r"॥[ \t]*((?:[\u0905-\u0939]\.[ \t]*)?[०-९0-9](?:[०-९0-9]|[\.:।\- \t]+(?=[०-९0-9]))*[:?]?)(?:[ \t]*-)?[ \t]*(?:॥|।|$|\([^)\n]*\)|\+\+\+|ॐ)|"
+    r"(?:[।]|[ \t])[ \t]*([०-९0-9](?:[०-९0-9]|[\.:।\-]+(?=[०-९0-9]))*[:?]?)[ \t]*॥)",
     flags=regex.MULTILINE,
   )
   preserve_re = (
@@ -508,9 +509,16 @@ def add_verse_ids_to_prastuti(
       if sequential_ids:
         vid = f"{seq_pos_by_span[span_idx] + 1:0{width}d}".translate(_DEV_DIGITS_TRANS)
       else:
-        nums = [a or b for a, b in verse_num_re.findall(body)]
+        nums = [a or b or c for a, b, c in verse_num_re.findall(body)]
         if nums:
-          vid = regex.sub(r"\s+", "", nums[-1]).replace("।", ".").rstrip(".").translate(_DEV_DIGITS_TRANS)
+          vid = (
+            regex.sub(r"\s+", "", nums[-1])
+            .replace("।", ".")
+            .replace(",", ".")
+            .replace("-", ".")
+            .rstrip(".")
+            .translate(_DEV_DIGITS_TRANS)
+          )
           if vid.endswith(":"):
             vid = vid[:-1] + ".१"
       if vid:

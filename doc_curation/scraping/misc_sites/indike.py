@@ -23,7 +23,7 @@ import re
 import time
 import urllib.parse
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Callable, Sequence
 
 import requests
 
@@ -788,23 +788,30 @@ def group_indike_bilingual_chapters(
   en_payload: dict[str, Any],
   *,
   chapter_depth: int = 1,
+  chapter_key_fn: Callable[[Sequence[str]], str] | None = None,
   skip_colophons: bool = True,
   skip_notes: bool = True,
   skip_nested_duplicate_chapters: bool = True,
 ) -> dict[str, list[tuple[str, str, str]]]:
   """Pair Sanskrit and translation ``/content?format=json`` payloads by chapter key.
 
-  Use ``chapter_depth=1`` for flat chaptered works (``ch.verse``, e.g. Varāha/Agni)
-  and ``chapter_depth=2`` for multi-part/khaṇḍa works (``part.ch.verse``, e.g.
-  Kūrma/Vāyu/Brahmāṇḍa/Padma). Returns ``chapter_key -> [(loc, sa_text, en_text), ...]``,
+  Use ``chapter_depth=1`` for flat chaptered works (``ch.verse``, e.g. Varāha/Agni),
+  ``chapter_depth=2`` for multi-part/khaṇḍa works (``part.ch.verse``, e.g.
+  Kūrma/Vāyu/Brahmāṇḍa/Padma), or pass ``chapter_key_fn(parts)`` for mixed-depth
+  hierarchies (e.g. Śiva Purāṇa). Returns ``chapter_key -> [(loc, sa_text, en_text), ...]``,
   dropping colophon entries, apparatus notes (``kind == "note"``), duplicate nested
   sub-chapters (e.g. ``97.98.*`` when ``98`` is its own chapter), and spurious trailing
   ``Thus ends the ... chapter`` lines absent from the Sanskrit source.
   """
   sa_passages = sa_payload.get("passages") or []
   en_passages = en_payload.get("passages") or []
+  key_of = (
+    chapter_key_fn
+    if chapter_key_fn is not None
+    else (lambda parts: _chapter_key_for_parts(parts, chapter_depth))
+  )
   all_chs = {
-    _chapter_key_for_parts(str(p.get("loc") or "").split("."), chapter_depth)
+    key_of(str(p.get("loc") or "").split("."))
     for p in sa_passages
     if isinstance(p, dict) and p.get("loc")
   }
@@ -825,8 +832,8 @@ def group_indike_bilingual_chapters(
     if skip_notes and p.get("kind") == "note":
       continue
     parts = loc.split(".")
-    ch = _chapter_key_for_parts(parts, chapter_depth)
-    if skip_nested_duplicate_chapters and len(parts) >= chapter_depth + 2:
+    ch = key_of(parts)
+    if skip_nested_duplicate_chapters and chapter_key_fn is None and len(parts) >= chapter_depth + 2:
       if not parts[chapter_depth + 1].startswith("p"):
         nested_ch = (
           parts[1]
@@ -1117,3 +1124,231 @@ def interleave_indike_translation_into_markdown(
 
   stats["inserted"] = inserted
   return updated, stats
+
+
+_FRONTMATTER_RE = re.compile(r"^(?:\+\+\+.*?\n\+\+\+|---.*?\n---)[ \t]*\n?", re.S)
+
+
+def _split_bare_markdown_to_vipra_mula(md_text: str) -> str:
+  from doc_curation.llm.proofreader.block_splitter import text_to_vipra_mula_blocks
+
+  m = _FRONTMATTER_RE.match(md_text)
+  fm = m.group(0) if m else ""
+  body = md_text[len(fm) :]
+  if not body.strip():
+    return md_text
+  converted = text_to_vipra_mula_blocks(body)
+  converted = re.sub(r"(?m)^[ \t]+(?=</?(?:details|summary)\b)", "", converted)
+  return f"{fm}{converted}\n" if not converted.endswith("\n") else f"{fm}{converted}"
+
+
+def interleave_indike_work_into_dir(
+  sa_doc_path: str,
+  en_doc_path: str,
+  root_dir: str | Path,
+  *,
+  chapter_key_fn: Callable[[Path, Path], str | None],
+  chapter_depth: int = 1,
+  indike_chapter_key_fn: Callable[[Sequence[str]], str] | None = None,
+  file_filter: Callable[[Path, Path], bool] | None = None,
+  recursive: bool = True,
+  skip_colophons: bool = False,
+  skip_notes: bool = True,
+  khanda_fallback: bool = True,
+  fallback_threshold: float = 0.75,
+  fallback_min_coverage: float = 0.35,
+  fallback_pool_key_fn: Callable[[str], str] | None = None,
+  split_bare_files: bool = False,
+  add_verse_ids: bool = True,
+  summary_title: str = GEMINI_SUMMARY_TITLE,
+  attribution_index_path: str | Path | None = None,
+  wrap_sarvash_tikah: bool = True,
+  is_english: bool = True,
+  cache_dir: str | Path | None = DEFAULT_CACHE_DIR,
+  sa_payload: dict[str, Any] | None = None,
+  en_payload: dict[str, Any] | None = None,
+  dry_run: bool = False,
+) -> dict[str, Any]:
+  """Interleave a Pramāṇa bilingual translation work across a Markdown chapter tree.
+
+  Optionally splits bare Sanskrit chapters via ``text_to_vipra_mula_blocks``, uses
+  4-gram Sanskrit overlap fallback within the same khaṇḍa/section whenever a chapter
+  key is absent or matches below ``fallback_threshold``, adds verse IDs to
+  ``विश्वास-प्रस्तुतिः`` headers, and appends a collapsible attribution block to
+  ``attribution_index_path``.
+  """
+  from doc_curation.md.content_processor.commentary import helper as commentary_helper
+  from doc_curation.md.content_processor.details import common as details_common
+
+  sa_json = sa_payload if sa_payload is not None else fetch_doc_json(sa_doc_path, cache_dir=cache_dir)
+  en_json = en_payload if en_payload is not None else fetch_doc_json(en_doc_path, cache_dir=cache_dir)
+  by_ch = group_indike_bilingual_chapters(
+    sa_json,
+    en_json,
+    chapter_depth=chapter_depth,
+    chapter_key_fn=indike_chapter_key_fn,
+    skip_colophons=skip_colophons,
+    skip_notes=skip_notes,
+  )
+
+  def _default_pool_key(ch_key: str) -> str:
+    return ch_key.rsplit(".", 1)[0] if "." in ch_key else ""
+
+  pool_key_of = fallback_pool_key_fn or _default_pool_key
+  keys_by_pool: dict[str, list[str]] = {}
+  ch_grams: dict[str, set[str]] = {}
+  if khanda_fallback:
+    for ck, items in by_ch.items():
+      keys_by_pool.setdefault(pool_key_of(ck), []).append(ck)
+      g: set[str] = set()
+      for _, sa_txt, _ in items:
+        g |= _char_ngrams(_norm_sanskrit_skeleton(sa_txt))
+      ch_grams[ck] = g
+
+  root = Path(root_dir)
+  candidates = sorted(root.rglob("*.md") if recursive else root.glob("*.md"))
+  mds = [
+    p
+    for p in candidates
+    if p.name != "_index.md" and (file_filter is None or file_filter(root, p))
+  ]
+
+  stats: dict[str, Any] = {
+    "files": 0,
+    "split_bare": 0,
+    "local_blocks": 0,
+    "inserted": 0,
+    "matched_1_to_1": 0,
+    "matched_m_to_1": 0,
+    "matched_1_to_k": 0,
+    "unmatched_local": 0,
+    "unmatched_indike": 0,
+    "fallback_used": 0,
+    "skipped_no_mula": 0,
+    "low_files": [],
+  }
+
+  for f in mds:
+    ch_key = chapter_key_fn(root, f)
+    if ch_key is None:
+      continue
+    src = f.read_text(encoding="utf-8")
+    was_split = False
+    if split_bare_files and "<summary>मूलम्</summary>" not in src:
+      src = _split_bare_markdown_to_vipra_mula(src)
+      if "<summary>मूलम्</summary>" in src:
+        stats["split_bare"] += 1
+        was_split = True
+    if "<summary>मूलम्</summary>" not in src:
+      stats["skipped_no_mula"] += 1
+      stats["low_files"].append((str(f.relative_to(root)), ch_key, "NO_MULA"))
+      continue
+
+    best_out: str | None = None
+    best_st: dict[str, int] | None = None
+    if ch_key in by_ch:
+      best_out, best_st = interleave_indike_translation_into_markdown(
+        src,
+        by_ch[ch_key],
+        summary_title=summary_title,
+        wrap_sarvash_tikah=wrap_sarvash_tikah,
+        is_english=is_english,
+      )
+
+    needs_fb = khanda_fallback and (
+      best_st is None
+      or (best_st["local_blocks"] > 0 and best_st["inserted"] / best_st["local_blocks"] < fallback_threshold)
+    )
+    if needs_fb:
+      mula_blks = details_common.parse_details(
+        src,
+        title_pattern=r"^मूलम्$",
+        skip_js_includes=True,
+        recursive=True,
+        require_summary=True,
+      )
+      lg: set[str] = set()
+      for b in mula_blks:
+        lg |= _char_ngrams(_norm_sanskrit_skeleton(b.body.strip()))
+      pk = pool_key_of(ch_key)
+      cand_keys = keys_by_pool.get(pk) or list(by_ch.keys())
+      scored = sorted(
+        ((len(lg & ch_grams[ck]), ck) for ck in cand_keys if lg & ch_grams[ck]),
+        reverse=True,
+      )
+      if scored:
+        top_keys = [scored[0][1]]
+        if len(scored) > 1 and scored[1][0] >= 0.2 * scored[0][0]:
+          top_keys.append(scored[1][1])
+        order = {ck: idx for idx, ck in enumerate(cand_keys)}
+        top_keys.sort(key=lambda ck: order.get(ck, 0))
+        pool: list[tuple[str, str, str]] = []
+        for tk in top_keys:
+          pool.extend(by_ch[tk])
+        cand_out, cand_st = interleave_indike_translation_into_markdown(
+          src,
+          pool,
+          summary_title=summary_title,
+          wrap_sarvash_tikah=wrap_sarvash_tikah,
+          is_english=is_english,
+        )
+        cand_cov = cand_st["inserted"] / max(1, cand_st["local_blocks"])
+        if cand_cov >= fallback_min_coverage and (
+          best_st is None or cand_st["inserted"] > best_st["inserted"]
+        ):
+          best_out, best_st = cand_out, cand_st
+          stats["fallback_used"] += 1
+
+    if best_out is None:
+      # Still persist split bare file & verse IDs even if Pramāṇa lacks this chapter
+      best_out = src
+      if wrap_sarvash_tikah:
+        best_out = commentary_helper.wrap_vedic_details(best_out)
+      mula_cnt = len(
+        details_common.parse_details(
+          best_out, title_pattern=r"^मूलम्$", skip_js_includes=True, recursive=True, require_summary=True
+        )
+      )
+      best_st = {
+        "local_blocks": mula_cnt,
+        "indike_passages": 0,
+        "matched_1_to_1": 0,
+        "matched_m_to_1": 0,
+        "matched_1_to_k": 0,
+        "unmatched_local": mula_cnt,
+        "unmatched_indike": 0,
+        "inserted": 0,
+      }
+
+    if add_verse_ids:
+      best_out = commentary_helper.add_verse_ids_to_prastuti(best_out)
+
+    if not dry_run and (was_split or best_out != f.read_text(encoding="utf-8")):
+      f.write_text(best_out, encoding="utf-8")
+
+    stats["files"] += 1
+    for fld in (
+      "local_blocks",
+      "inserted",
+      "matched_1_to_1",
+      "matched_m_to_1",
+      "matched_1_to_k",
+      "unmatched_local",
+      "unmatched_indike",
+    ):
+      stats[fld] += best_st[fld]
+    if best_st["local_blocks"] > 0 and best_st["inserted"] / best_st["local_blocks"] < 0.85:
+      stats["low_files"].append(
+        (str(f.relative_to(root)), ch_key, f"{best_st['inserted']}/{best_st['local_blocks']}")
+      )
+
+  if attribution_index_path is not None and not dry_run:
+    idx_p = Path(attribution_index_path)
+    if idx_p.is_file():
+      idx_txt = idx_p.read_text(encoding="utf-8")
+      marker = f"{summary_title} - विस्तारः"
+      if marker not in idx_txt:
+        attr_block = format_attribution_details(en_json, summary_prefix=summary_title)
+        idx_p.write_text(f"{idx_txt.rstrip()}\n\n{attr_block}\n", encoding="utf-8")
+
+  return stats

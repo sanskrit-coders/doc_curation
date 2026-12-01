@@ -814,5 +814,24 @@ def test_block_splitter_purana_regressions():
   out_prose = text_to_vipra_mula_blocks(prose_sample, use_local_hyphenator=False, clause_newlines=True)
   assert len(_mulas(out_prose)) == 6
 
+  # 5. GRETIL pāda-tagged Śiva Purāṇa lines (`॥ ॥१,१।१अब्।` / `॥ ॥१,१।१च्द्।`) + 4-pāda Śārdūlavikrīḍita
+  siva_and_sardula = (
+    "यस्मात् सर्वम् इदं प्रपञ्चरचितं मायाजगज् जायते ।  \n"
+    "यस्मिंस् तिष्ठति याति चान्तसमये कल्पानुकल्पे पुनः ।  \n"
+    "यं ध्यात्वा मुनयः प्रपञ्चरहितं विन्दन्ति मोक्षं ध्रुवं ।  \n"
+    "तं वन्दे पुरुषोत्तमाख्यम् अमलं नित्यं विभुं निश्चलम् ॥ १ ॥\n\n"
+    "व्यास उवाच  \n"
+    "धर्मक्षेत्रे महाक्षेत्रे गङ्गाकालिन्दिसङ्गमे ॥ ॥१,१।१अब्।  \n"
+    "प्रयागे परमे पुण्ये ब्रह्मलोकस्य वर्त्मनि ॥ ॥१,१।१च्द्।  \n"
+    "मुनयः शंसितात्मनस्सत्यव्रतपरायणाः ॥ ॥१,१।२अब्।  \n"
+    "महौजसो महाभागा महासत्रं वितेनिरे ॥ ॥१,१।२च्द्।\n"
+  )
+  out_siva = text_to_vipra_mula_blocks(siva_and_sardula, use_local_hyphenator=False, clause_newlines=True)
+  mulas_siva = _mulas(out_siva)
+  assert len(mulas_siva) == 3
+  assert "यस्मात् सर्वम्" in mulas_siva[0] and "॥ १ ॥" in mulas_siva[0]
+  assert "व्यास उवाच" in mulas_siva[1] and "१,१।१च्द्।" in mulas_siva[1]
+  assert "मुनयः शंसितात्मन" in mulas_siva[2] and "१,१।२च्द्।" in mulas_siva[2]
+
 
 
