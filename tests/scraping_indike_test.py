@@ -294,3 +294,101 @@ def test_extract_jolly_passages_binds_notes_and_splits_sacred_texts():
   assert [p.loc for p in v_ext["60"]] == ["60.5", "60.6", "60.7", "60.8"]
   assert v_ext["60"][2].prose == "Nor on fresh grass;"
   assert v_ext["60"][3].prose == "Nor where there are worms."
+
+
+def test_interleave_indike_translation_bilingual_dp_and_wrap():
+  sa_payload = {
+    "path": "in.purana.varaha",
+    "passages": [
+      {"loc": "1.p1", "kind": "verse", "text": "atha śrīvarāhapurāṇam"},
+      {"loc": "1.1", "kind": "verse", "text": "khuramadhyagato yasya meruḥ khaṇakhaṇāyate .. 1.1 .."},
+      {
+        "loc": "1.2",
+        "kind": "verse",
+        "text": "ekasthānātsadā yūyaṃ prasthitāḥ kutra vā sadā ..\npretā ūcuḥ ..\nkṣutpipāsāturā nityaṃ bahuduḥkhasamanvitāḥ .. 2 ..",
+      },
+      {"loc": "1.3", "kind": "verse", "text": "jayasva devi cāmuṇḍe jaya bhūtāpahāriṇi .. 3 .."},
+      {"loc": "1.4", "kind": "verse", "text": "viśvamūrte śubhe śuddhe virūpākṣi trilocane .. 4 .."},
+      {"loc": "1.5", "kind": "colophon", "text": "iti śrīvarāhapurāṇe prathamo'dhyāyaḥ .. 1 .."},
+      {"loc": "1.2.1", "kind": "verse", "text": "nested duplicate chapter item"},
+      {"loc": "2.1", "kind": "verse", "text": "chapter two verse one"},
+    ],
+  }
+  en_payload = {
+    "path": "in.purana.varaha~en-mt",
+    "url": "https://indike.org/pramana/in.purana.varaha~en-mt",
+    "sources": [{"edition": "Machine translation by Gemini 3.8 Flash", "license": "CC0 1.0"}],
+    "passages": [
+      {"loc": "1.p1", "kind": "verse", "text": "Now begins the Varāhapurāṇa."},
+      {
+        "loc": "1.1",
+        "kind": "verse",
+        "text": "Inside whose hoof Meru rattles like a pebble.\nThus ends the first chapter in the Varāha Purāṇa.",
+      },
+      {
+        "loc": "1.2",
+        "kind": "verse",
+        "text": 'Having departed from a single place, where are you always going?"\nThe ghosts said:\n"Constantly afflicted by hunger and thirst, accompanied by much suffering,',
+      },
+      {"loc": "1.3", "kind": "verse", "text": "Victory to you, O goddess Cāmuṇḍā, destroyer of spirits."},
+      {"loc": "1.4", "kind": "verse", "text": "O universe-formed, auspicious, pure, three-eyed one."},
+      {"loc": "1.5", "kind": "colophon", "text": "Thus ends chapter 1."},
+      {"loc": "1.2.1", "kind": "verse", "text": "nested duplicate chapter translation"},
+      {"loc": "2.1", "kind": "verse", "text": "Chapter two verse one translation."},
+    ],
+  }
+
+  by_ch = indike.group_indike_bilingual_chapters(sa_payload, en_payload)
+  assert [loc for loc, _, _ in by_ch["1"]] == ["1.p1", "1.1", "1.2", "1.3", "1.4"]
+  assert "Thus ends the first chapter" not in by_ch["1"][1][2]  # spurious trailing colophon stripped
+
+  local_md = (
+    "---\ntitle: ००१\n\n---\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "खुरमध्य-गतो यस्य मेरुः खणखणायते ॥ १.१ ॥\n"
+    "</details>\n\n"
+    "<details><summary>मूलम्</summary>\n\n"
+    "खुरमध्यगतो यस्य मेरुः खणखणायते ॥ १.१ ॥\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "एकस्थानात् सदा यूयं प्रस्थिताः कुत्र वा सदा ॥\n"
+    "</details>\n\n"
+    "<details><summary>मूलम्</summary>\n\n"
+    "एकस्थानात्सदा यूयं प्रस्थिताः कुत्र वा सदा ॥\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "प्रेता ऊचुः ॥  \nक्षुत्पिपासातुरा नित्यं बहुदुःखसमन्विताः ॥ २ ॥\n"
+    "</details>\n\n"
+    "<details><summary>मूलम्</summary>\n\n"
+    "प्रेता ऊचुः ॥  \nक्षुत्पिपासातुरा नित्यं बहुदुःखसमन्विताः ॥ २ ॥\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "जयस्व देवि चामुण्डे जय भूतापहारिणि ॥ ३ ॥  \nविश्वमूर्ते शुभे शुद्धे विरूपाक्षि त्रिलोचने ॥ ४ ॥\n"
+    "</details>\n\n"
+    "<details><summary>मूलम्</summary>\n\n"
+    "जयस्व देवि चामुण्डे जय भूतापहारिणि ॥ ३ ॥  \nविश्वमूर्ते शुभे शुद्धे विरूपाक्षि त्रिलोचने ॥ ४ ॥\n"
+    "</details>\n"
+  )
+
+  out_md, stats = indike.interleave_indike_translation_into_markdown(local_md, by_ch["1"])
+  assert stats["inserted"] == 4
+  assert stats["matched_1_to_1"] == 1
+  assert stats["matched_m_to_1"] == 1
+  assert stats["matched_1_to_k"] == 1
+  assert stats["unmatched_local"] == 0
+  assert out_md.count("<details><summary>सर्वाष् टीकाः</summary>") == 4
+  assert out_md.count("<details><summary>Gemini 3.8 Flash</summary>") == 4
+  assert out_md.count("<details>") + out_md.count("<details open>") == out_md.count("</details>")
+  # Speaker line snapped onto the block starting with प्रेता ऊचुः ॥
+  assert "The ghosts said:  \n\"Constantly afflicted" in out_md
+  assert 'going?"\n</details>' in out_md
+  # 1:k multi-verse block got both verse translations
+  assert "Victory to you, O goddess Cāmuṇḍā" in out_md and "three-eyed one." in out_md
+  # Idempotent re-run produces identical output
+  out_md2, _ = indike.interleave_indike_translation_into_markdown(out_md, by_ch["1"])
+  assert out_md2 == out_md
+
+  attr = indike.format_attribution_details(en_payload, summary_prefix=indike.GEMINI_SUMMARY_TITLE)
+  assert "<details><summary>Gemini 3.8 Flash - विस्तारः (द्रष्टुं नोद्यम्)</summary>" in attr
+  assert "in.purana.varaha~en-mt" in attr
+

@@ -14,6 +14,32 @@ from doc_curation.md.content_processor.commentary import helper, interleaver
 
 ## Preparation
 - **Generate or split `मूलम्` blocks if missing or coarse.** If the files have no `<details><summary>मूलम्</summary>` blocks (or have coarse blocks that should be split to sense units), use the `text_to_blocks` skill first (`text_to_vipra_mula_blocks(..., use_local_hyphenator=True)` / local `hyphene` for fast clean-text hyphenation; `Qwen3-14B` `proofread_text` when OCR cleanup & discourse clause breaks are also needed).
+- **Ready translation & commentary source — Pramāṇa (`https://indike.org/pramana/`):** Check Pramāṇa first whenever a work needs an English translation (`~en-mt` CC0 `Gemini 3.8 Flash`, or public-domain scholarly translations such as `~en-jolly` / `~en-buhler`) or commentary (`!...`) across `in.veda`, `in.purana`, `in.niti`, `in.darsana`, `in.lit`, etc. Reuse `doc_curation.scraping.misc_sites.indike` (caches JSON under `~/.cache/doc_curation/indike_pramana/json/`; bulk sync via `doc_curation_projects/sites/pramana_sync.py`):
+
+```python
+from doc_curation.scraping.misc_sites import indike
+
+# 1. Discover available works / translations / commentaries:
+children = indike.list_node_children("in.purana.varaha")
+info = indike.fetch_node_info("in.purana.varaha~en-mt")  # check edition/model & license
+
+# 2. Fetch paired Sanskrit + translation JSON (untruncated) and group by chapter:
+sa_payload = indike.fetch_doc_json("in.purana.varaha")
+en_payload = indike.fetch_doc_json("in.purana.varaha~en-mt")
+by_ch = indike.group_indike_bilingual_chapters(sa_payload, en_payload)
+
+# 3. Interleave above मूलम् (Sanskrit-to-Sanskrit monotonic DP + bilingual DP for m:1 prose/splits)
+#    and wrap clusters in सर्वाष् टीकाः (idempotent):
+updated_md, stats = indike.interleave_indike_translation_into_markdown(
+    host_md,
+    by_ch["1"],
+    summary_title=indike.GEMINI_SUMMARY_TITLE,  # "Gemini 3.8 Flash" for ~en-mt, or author surname
+    wrap_sarvash_tikah=True,
+)
+# 4. Record collapsible attribution in the directory's _index.md:
+attr_block = indike.format_attribution_details(en_payload, summary_prefix=indike.GEMINI_SUMMARY_TITLE)
+```
+  For Sacred-Texts / SBE scholarly translations with embedded footnotes (`~en-jolly` etc.), also see `indike.extract_jolly_passages` and `doc_curation_projects/smRti/jolly_indike.py`.
 - **Local DP aligners vs. `Qwen3-14B` LoRA (`doc_curation/llm/proofreader/README.md`):** Use the zero-GPU local DP aligners by default — `interleave_source_into_markdown(..., backend=None)` (`99.1%` segment-to-core & `100.0%` role in `<3 ms`/segment via Sandhi/Pratīka Viterbi DP) for Sanskrit commentaries, and `translation_matcher.insert_translation_details(..., backend=None)` (`100%` partition validity & `72.4%` span word-F1 in `~34 ms`/batch via Bilingual Monotonic DP) for instant zero-GPU plain-translation alignment; when specifically requested (or when free/idiomatic translations lack lexical anchors), `backend=ProofreaderBackend(...)` reaches `94.4%` span word-F1 (`0.77` words MAE, `68.8%` all-boundaries-exact) on `translation_matcher` and `100.0%` role / `93.8%` cutoff on `commentary_interleaver`.
 
 

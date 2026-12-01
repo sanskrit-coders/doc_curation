@@ -331,5 +331,47 @@ def test_sequential_vedic_prastuti_ids_and_ext_include_gap_splitting():
   assert segs[2] == ("INLINE_RUN", (1, 2))
 
 
+def test_add_verse_ids_to_prastuti_ascii_mixed_digits_and_rubrics():
+  from doc_curation.md.content_processor.commentary.helper import add_verse_ids_to_prastuti
+
+  src = (
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "धरण्युवाच ।  \n"
+    "आदौ नारायणो देवः ॥ 9.1 ॥\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "तत्र स्थित्वा महाभागः ॥ 174.१० ॥ (आवाहनम्)\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "तत्रासौ विगतक्लमः ।165.३०॥\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "उपविश्याथ मणेः कारणम् ॥ ११. १०२ ॥\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "पृथिव्या एवम् उक्तस् तु ॥ ५।\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "विष्णुसायुज्यम् आप्नुयात् २४॥ ॐ॥\n"
+    "</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "अनृतं नाशम् आयाति ॥\n"
+    "२ यत्र क्षीरवहा नद्यः\n"
+    "</details>\n"
+  )
+  out = add_verse_ids_to_prastuti(src)
+  assert "<details open><summary>विश्वास-प्रस्तुतिः - ९.१ धरण्युवाच आदौ</summary>" in out
+  assert "<details open><summary>विश्वास-प्रस्तुतिः - १७४.१० तत्र स्थित्वा</summary>" in out
+  assert "<details open><summary>विश्वास-प्रस्तुतिः - १६५.३० तत्रासौ</summary>" in out
+  assert "<details open><summary>विश्वास-प्रस्तुतिः - ११.१०२ उपविश्याथ मणेः</summary>" in out
+  assert "<details open><summary>विश्वास-प्रस्तुतिः - ५ पृथिव्या एवम्</summary>" in out
+  assert "<details open><summary>विश्वास-प्रस्तुतिः - २४ विष्णुसायुज्यम्</summary>" in out
+  # Unnumbered ॥ followed by newline + digit must not cross newline
+  assert "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nअनृतं नाशम् आयाति" in out
+  # Idempotent
+  assert add_verse_ids_to_prastuti(out) == out
+
+
+
 
 

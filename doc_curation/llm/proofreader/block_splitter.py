@@ -28,13 +28,42 @@ from .backend import ProofreaderBackend, proofread_text
 _ANNO_RE = regex.compile(r"\+\+\+\((.*?)\)\+\+\+", flags=regex.DOTALL)
 _PURE_REF_RE = regex.compile(r"^[\s०-९0-9।॥.\-–—()\[\],]+$")
 _TRAIL_NUM_REF_RE = regex.compile(r"^[\(\[][०-९0-9.\-\s]+[\)\]]$")
-_ENDS_DOUBLE_DANDA_RE = regex.compile(r"॥[\s०-९0-9()\[\].।॥\-–—]*$")
-_NUMBERED_DOUBLE_DANDA_RE = regex.compile(r"॥[\s०-९0-9()\[\].।॥\-–—]*[०-९0-9()\[\]][\s०-९0-9()\[\].।॥\-–—]*$")
+_ENDS_DOUBLE_DANDA_RE = regex.compile(
+  r"(?:॥[\s०-९0-9()\[\].।॥\-–—ॐ]*|[०-९0-9]+॥(?:\s*ॐ\s*॥)?)(?:\s*\([^()\n]{1,40}\))?\s*$"
+)
+_NUMBERED_DOUBLE_DANDA_RE = regex.compile(
+  r"(?:॥[\s०-९0-9()\[\].।॥\-–—]*[०-९0-9][\s०-९0-9()\[\].।॥\-–—ॐ]*"
+  r"|[।॥][\s०-९0-9()\[\].\-–—]*[०-९0-9][\s०-९0-9()\[\].\-–—]*॥(?:\s*ॐ\s*॥)?"
+  r"|[०-९0-9]+॥(?:\s*ॐ\s*॥)?)"
+  r"(?:\s*\([^()\n]{1,40}\))?\s*$"
+)
 _HEADING_LINE_RE = regex.compile(
-  r"^(?:##\s*)?(?:॥\s*)?(?:अथ(?:\s+|ै)[^\u0951\u0952\u1cd3\u1cd9]*(?:दशकः|अध्यायः|ऽध्यायः)|[^\s\u0951\u0952\u1cd3\u1cd9]*(?:विंशो|त्रिंशो)ऽ?ध्यायः)\s*[।॥०-९0-9()\[\]]*$"
+  r"^(?:##\s*)?(?:॥\s*)?(?:अथ(?:\s+|ै)[^\u0951\u0952\u1cd3\u1cd9]*(?:दशकः|अध्यायः|ऽध्यायः|ध्यायः)|[^\s\u0951\u0952\u1cd3\u1cd9]*(?:विंशो|त्रिंशो)ऽ?ध्यायः|अध्यायः\s*[०-९0-9]+)\s*[।॥०-९0-9()\[\]]*$"
+)
+_TOPIC_HEADING_LINE_RE = regex.compile(
+  r"^(?:॥\s*)?अथ(?:ो|\s+)[^\u0951\u0952\u1cd3\u1cd9॥]{2,95}(?:"
+  r"माहात्म्यम्|माहात्म्यारम्भः|विधिः|वर्णनम्|निरूपणम्|प्रकरणम्|व्रतम्|"
+  r"आख्यानम्|ख्यानम्|उपाख्यानम्|पाख्यानम्|प्रायश्चित्तम्|प्रायश्चित्तानि|स्तोत्रम्|स्तुतिः|"
+  r"अवतारः|वतारः|उत्पत्तिः|प्रशंसाः?|सूत्रम्|चक्रम्|दीक्षा|युद्धम्|अपराधाः|"
+  r"उपस्थानम्|पस्थानम्|अभावः|भावः|उपस्करम्|पस्करम्|दर्पणम्|प्रदानम्|कीर्तनम्|अनुकीर्तनम्|सङ्ग्रहः|"
+  r"कथनम्|विवरणम्|प्रभावः|रहस्यम्|संवादः|नियमः|कल्पः|लक्षणम्|माहात्म्"
+  r")\s*[।॥]?\s*$"
 )
 _COLOPHON_LINE_RE = regex.compile(
-  r"^(?:॥\s*)?इति\s+[^\u0951\u0952\u1cd3\u1cd9]*(?:संहिता|दशकः|अध्यायः|ऽध्यायः|समाप्ता)"
+  r"^(?:॥\s*)?(?:"
+  r"इति\s+[^\u0951\u0952\u1cd3\u1cd9]*(?:संहिता|दशकः|अध्यायः|ऽ\s*ध्यायः|ोध्यायः|ऽध्याय\b|समाप्ता|समाप्तम्|समाप्तः)"
+  r"|इत्यनुक्रमणिका[^\u0951\u0952\u1cd3\u1cd9]*(?:अध्यायः|ऽ\s*ध्यायः|ोध्यायः)"
+  r"|समाप्त(?:मिदं|ं\s+)[^\u0951\u0952\u1cd3\u1cd9]*(?:पुराणम्|पुराणं|महापुराणम्|महापुराणं)"
+  r")"
+)
+_SPEAKER_LINE_RE = regex.compile(
+  r"^(?:॥\s*)?(?:\(\s*)?"
+  r"[\u0900-\u097f\s\-–—]{1,42}"
+  r"(?:उवाच|ोवाच|्युवाच|रुवाच|नुवाच|उषाच|ऊचुः|उचुः|्यूचुः|ऊचतुः|वूचतुः)"
+  r"(?:\s*\))?\s*[।॥]?\s*$"
+)
+_SPEAKER_LINE_REJECT_RE = regex.compile(
+  r"(?:इति|इत्य|एवम्|एवमु|वाक्यं|वचनं|पुनर|ततो|तदा|ह\s*[।॥]?\s*$)"
 )
 
 # 3rd-sg √i ("eti") verbs explicitly listed in /text_to_blocks/SKILL.md Test 4
@@ -54,9 +83,14 @@ _TAD_CORREL_SLP = frozenset({
   "sa", "saH", "so", "tO", "te", "tam", "taM", "tAn", "tena", "tasmE", "teByaH",
   "tasmAt", "tasmAd", "tasya", "tasmin", "tezu", "tat", "tad", "tAni", "sA",
   "tAm", "tAM", "tayA", "tasyE", "tasyAH", "tasyAm", "tAH", "tatra", "tadA",
-  "taTA", "tarhi", "tAvat", "tato", "tataH", "etad", "etat", "eza", "ezaH",
-  "ezA", "ete", "etAni", "etam", "etasya", "etasmin",
+  "taTA", "tarhi", "tAvat", "tato", "tataH", "tadvat", "tadvad",
+  "etad", "etat", "eza", "ezaH", "ezA", "ete", "etAni", "etam", "etasya", "etasmin",
 })
+_YATHA_ADVERB_PREFIXES_SLP = (
+  "yaToddeS", "yaTAvat", "yaTAvad", "yaTAviD", "yaTASakt", "yaTAkram",
+  "yaTAkAl", "yaTAsTAn", "yaTApUrv", "yaTAnyAy", "yaTAsuK", "yaTAyog",
+  "yaTAlaB", "yaTArT", "yaTAsv", "yaTAyogy", "yaTAgat",
+)
 _QUOTE_OPENERS_SLP = (
   "abravIt", "ZbravIt", "bravIt", "uvAca", "Aha", "AhuH", "vadati", "vadanti",
   "brUyAt", "apfcCat", "prcCati",
@@ -119,9 +153,25 @@ def has_genuine_iti(seg: str, *, use_local_hyphenator: bool = True, precomputed_
   return "iti" in hyp_tokens
 
 
+def _is_speaker_line(seg: str) -> bool:
+  """Return True for short unaccented Purāṇa/Epic speaker introducers like
+  ``सूत उवाच ।``, ``धरण्युवाच ॥``, ``राजोवाच ।``, ``देवा ऊचुः ॥``, ``विप्रावूचतुः ।``."""
+  s = seg.strip()
+  if not s or "\n" in s or regex.search(r"[\u0951-\u0954\u1cd0-\u1cff]", s):
+    return False
+  if _NUMBERED_DOUBLE_DANDA_RE.search(s):
+    return False
+  if not _SPEAKER_LINE_RE.fullmatch(s):
+    return False
+  if _SPEAKER_LINE_REJECT_RE.search(s):
+    return False
+  return len(s.split()) <= 5 and _akshara_count(s) <= 16
+
+
 def split_into_danda_segments(text: str) -> list[str]:
-  """Split Sanskrit text on sentence daṇḍas while masking ``+++(...)+++`` glosses
-  and keeping reference markers (``१। ५। ११। २॥ ५६``, ``(33)``) attached."""
+  """Split Sanskrit text on sentence daṇḍas while masking ``+++(...)+++`` glosses,
+  preserving decorative line-initial ``॥``, and keeping reference markers
+  (``१। ५। ११। २॥ ५६``, ``(33)``) attached."""
   masks: dict[str, str] = {}
 
   def _m(m):
@@ -130,16 +180,35 @@ def split_into_danda_segments(text: str) -> list[str]:
     return k
 
   masked = _ANNO_RE.sub(_m, text)
+  # Mask decorative line-initial `॥` before Devanagari words (e.g. `॥ श्रीवराह उवाच ॥`)
+  # so `split_to_sentences` never glues it onto the preceding line.
+  masked = regex.sub(r"(?<=^|\n)([ \t]*)॥(?=[ \t]*[\u0905-\u0939])", r"\1[OPEN_DD]", masked)
+  # Mask stray opening `(` spanning multiple numbered verses (e.g. unclosed OCR `(`)
+  # so `split_to_sentences` does not treat 10+ verses as one parenthetical citation.
+  def _mask_giant_paren(m):
+    span = m.group(0)
+    if len(regex.findall(r"॥\s*[०-९0-9]+(?:\.[०-९0-9]+)?\s*॥", span)) >= 2:
+      return "[OPEN_PAREN]" + span[1:-1] + "[CLOSE_PAREN]"
+    return span
+  masked = regex.sub(r"\([^()]*\)", _mask_giant_paren, masked)
   masked = regex.sub(r"(?<=\([०-९0-9]+\)\s*[०-९0-9]+)[ \t]*(?=\n)", " ॥ ", masked)
-  raw_segs = [s.strip() for s in split_to_sentences(masked, respect_verse_blocks=False) if s.strip()]
+  # Break after parenthesized verse closures like `(नरं ... ॥ ८.४३ (१))` at line end
+  # so balanced `(...)` protection in `split_to_sentences` does not swallow the next verse.
+  sub_chunks = regex.split(r"(?<=॥[\s०-९0-9.\(\)]+\))[ \t]*\n+", masked)
+  raw_segs: list[str] = []
+  for sc in sub_chunks:
+    if sc.strip():
+      raw_segs.extend(s.strip() for s in split_to_sentences(sc, respect_verse_blocks=False) if s.strip())
   restored = []
   for s in raw_segs:
+    s = s.replace("[OPEN_DD]", "॥").replace("[OPEN_PAREN]", "(").replace("[CLOSE_PAREN]", ")")
     for k, v in masks.items():
       s = s.replace(k, v)
     restored.append(s)
 
   # Glue pure reference-number segments forward (leading refs) or backward (trailing (33)),
-  # and keep trailing post-॥ kaṇḍikā numbers (e.g. `॥१॥ १\n` or `। ॥२॥ ६८\n`) attached backward.
+  # keep trailing post-॥ kaṇḍikā numbers (e.g. `॥१॥ १\n` or `। ॥२॥ ६८\n`), trailing
+  # inline `+++(...)+++` glosses, and short post-verse rubrics `(नैवेद्यम्)` attached backward.
   merged: list[str] = []
   pending_prefix = ""
   for seg in restored:
@@ -151,12 +220,33 @@ def split_into_danda_segments(text: str) -> list[str]:
       ):
         merged[-1] = f"{merged[-1]} {m_trail.group(1).strip()}"
         seg = m_trail.group(2).strip()
+      if _ENDS_DOUBLE_DANDA_RE.search(merged[-1]):
+        m_anno_lead = regex.match(r"^(\+\+\+\([^)]*\)\+\+\+)[ \t]*\n+(.+)$", seg, flags=regex.DOTALL)
+        if m_anno_lead:
+          merged[-1] = f"{merged[-1]} {m_anno_lead.group(1).strip()}"
+          seg = m_anno_lead.group(2).strip()
+      if _NUMBERED_DOUBLE_DANDA_RE.search(merged[-1]):
+        m_rubric_lead = regex.match(r"^(\([^()\n।॥]{1,28}\))[ \t]*\n+(.+)$", seg, flags=regex.DOTALL)
+        if m_rubric_lead:
+          merged[-1] = f"{merged[-1]} {m_rubric_lead.group(1).strip()}"
+          seg = m_rubric_lead.group(2).strip()
+    if _ANNO_RE.fullmatch(seg) and merged and _ENDS_DOUBLE_DANDA_RE.search(merged[-1]):
+      merged[-1] = f"{merged[-1]} {seg}"
+      continue
+    if regex.fullmatch(r"(?:इति|ॐ)\s*[।॥]+", seg) and merged and _ENDS_DOUBLE_DANDA_RE.search(merged[-1]):
+      merged[-1] = f"{merged[-1]} {seg}"
+      continue
+    if regex.fullmatch(r"\([^()\n।॥]{1,28}\)", seg) and merged and _NUMBERED_DOUBLE_DANDA_RE.search(merged[-1]):
+      merged[-1] = f"{merged[-1]} {seg}"
+      continue
     if _TRAIL_NUM_REF_RE.fullmatch(seg) and merged:
       merged[-1] = f"{merged[-1]} {seg}"
       continue
     if _PURE_REF_RE.fullmatch(seg):
       if merged and regex.search(r"[\u0905-\u0939]", merged[-1]) and not pending_prefix and (
-        _ENDS_DOUBLE_DANDA_RE.search(merged[-1]) or seg.lstrip().startswith("॥")
+        _ENDS_DOUBLE_DANDA_RE.search(merged[-1])
+        or seg.lstrip().startswith("॥")
+        or seg.rstrip().endswith("॥")
       ):
         merged[-1] = f"{merged[-1]} {seg}"
         continue
@@ -202,12 +292,13 @@ def _is_self_contained_yad(seg: str, words: list[str]) -> bool:
       return True
   return any(
     _norm_correl_slp(w) in _TAD_CORREL_SLP or (len(w) >= 6 and w.startswith(("tamez", "tasmin")))
-    for w in words[yad_idx + 3:]
+    for w in words[yad_idx + 2:]
   )
 
 
 def _segment_features(seg: str, *, use_local_hyphenator: bool = True) -> dict:
-  words = _clean_slp_words(seg, use_local_hyphenator=use_local_hyphenator)
+  is_speaker = _is_speaker_line(seg)
+  words = _clean_slp_words(seg, use_local_hyphenator=(use_local_hyphenator and not is_speaker))
   norm_words = [_norm_correl_slp(w) for w in words]
   anno_bodies = [m.group(1) for m in _ANNO_RE.finditer(seg)]
   has_supplied_verb = any(
@@ -215,22 +306,28 @@ def _segment_features(seg: str, *, use_local_hyphenator: bool = True) -> dict:
     for body in anno_bodies
     for w in _clean_slp_words(body, use_local_hyphenator=False)
   )
+  is_tadyatha = len(norm_words) >= 2 and norm_words[0] in ("tad", "tat") and norm_words[1] == "yaTA"
   opens_yad = bool(
     norm_words
+    and not is_tadyatha
     and (
       norm_words[0] in _YAD_FORMS_SLP
       or (len(norm_words) > 1 and norm_words[0] in ("sa", "so", "aTa", "tad") and norm_words[1] in _YAD_FORMS_SLP)
     )
   )
-  has_yad_any = any(
-    nw in _YAD_FORMS_SLP or any(w.startswith(yp) and len(w) > len(yp) + 2 for yp in ("yat", "yad", "yaT", "yadA", "yatr", "yas"))
-    for w, nw in zip(words[:2], norm_words[:2])
+  has_yad_any = (not is_tadyatha) and any(
+    (nw in _YAD_FORMS_SLP and not (idx == 1 and norm_words[0] in ("tad", "tat") and nw == "yaTA"))
+    or (
+      not w.startswith(_YATHA_ADVERB_PREFIXES_SLP)
+      and any(w.startswith(yp) and len(w) > len(yp) + 2 for yp in ("yat", "yad", "yaTE", "yadA", "yatr", "yas"))
+    )
+    for idx, (w, nw) in enumerate(zip(words[:2], norm_words[:2]))
   )
   self_yad = _is_self_contained_yad(seg, words)
   opens_tad = bool(norm_words and (norm_words[0] in _TAD_CORREL_SLP or (len(norm_words) > 1 and norm_words[0] == "aTa" and norm_words[1] in _TAD_CORREL_SLP)))
   has_tad_any = any(nw in _TAD_CORREL_SLP for nw in norm_words)
-  has_quote_open = any(any(w.endswith(qo) or w == qo for qo in _QUOTE_OPENERS_SLP) for w in words)
-  has_iti = has_genuine_iti(seg, use_local_hyphenator=use_local_hyphenator, precomputed_words=words)
+  has_quote_open = (not is_speaker) and any(any(w.endswith(qo) or w == qo for qo in _QUOTE_OPENERS_SLP) for w in words)
+  has_iti = False if is_speaker else has_genuine_iti(seg, use_local_hyphenator=use_local_hyphenator, precomputed_words=words)
   ends_absolutive = bool(
     words
     and len(words[-1]) >= 5
@@ -251,9 +348,12 @@ def _segment_features(seg: str, *, use_local_hyphenator: bool = True) -> dict:
     and (words[-1].endswith(("yE", "tyE", "zwye", "zwyE")) or words[0] == "aTa")
   )
   seg_s = seg.rstrip()
+  ends_dd = bool(_ENDS_DOUBLE_DANDA_RE.search(seg_s))
+  ends_num_dd = bool(_NUMBERED_DOUBLE_DANDA_RE.search(seg_s))
   return {
     "words": words,
     "norm_words": norm_words,
+    "is_speaker_line": is_speaker,
     "opens_yad": (opens_yad or has_yad_any) and not self_yad,
     "opens_tad": opens_tad,
     "has_tad_any": has_tad_any,
@@ -262,15 +362,20 @@ def _segment_features(seg: str, *, use_local_hyphenator: bool = True) -> dict:
     "ends_absolutive": ends_absolutive,
     "has_finite_verb": has_finite_verb,
     "bare_purpose_or_atha": bare_purpose_or_atha,
-    "ends_double_danda": bool(_ENDS_DOUBLE_DANDA_RE.search(seg_s)),
-    "ends_numbered_double_danda": bool(_NUMBERED_DOUBLE_DANDA_RE.search(seg_s)),
+    "ends_double_danda": ends_dd,
+    "ends_numbered_double_danda": ends_num_dd,
+    "ends_unnumbered_double_danda": ends_dd and not ends_num_dd,
     "ends_single_danda": seg_s.endswith("।"),
   }
 
 
 def _is_prose_formula_seg(seg: str) -> bool:
   s = accent.strip_accents(seg.lstrip())
-  return any(s.startswith(op) for op in ("उपयामगृहीतो", "उपयाम-गृहीतो", "अथ ", "स्वाहा", "नमोऽस्तु रुद्रेभ्यो", "नमो ऽस्तु रुद्रेभ्यो", "तेभ्यो नमो"))
+  if any(s.startswith(op) for op in ("उपयामगृहीतो", "उपयाम-गृहीतो", "स्वाहा", "नमोऽस्तु रुद्रेभ्यो", "नमो ऽस्तु रुद्रेभ्यो", "तेभ्यो नमो")):
+    return True
+  if s.startswith("अथ ") and _akshara_count(s) <= 13:
+    return True
+  return False
 
 
 def _is_prose_yajus_pair(seg_a: str, seg_b: str) -> bool:
@@ -284,18 +389,36 @@ def _is_prose_yajus_pair(seg_a: str, seg_b: str) -> bool:
   wa = sa.split()[:2]
   wb = sb.split()[:2]
   if wa and wa == wb and len("".join(wa)) >= 5:
-    return True
+    # Unaccented classical/Purāṇic numbered couplets frequently use poetic anaphora
+    # (e.g. `नमोऽस्तु ... । नमोऽस्तु ... ॥ N ॥`); only treat identical openers as
+    # repetitive prose yajus when accented, containing `स्वाहा`, or unnumbered.
+    has_accents = bool(regex.search(r"[\u0951\u0952\u1cd3\u1cd9]", seg_a + seg_b))
+    if has_accents or "स्वाहा" in sa or "स्वाहा" in sb or not _NUMBERED_DOUBLE_DANDA_RE.search(seg_b.rstrip()):
+      return True
   return False
 
 
 def _is_metrical_pair(seg_a: str, seg_b: str) -> bool:
   """Return True if ``(seg_a, seg_b)`` look like two halves of one metrical Ṛk/verse."""
+  if _is_speaker_line(seg_a) or _is_speaker_line(seg_b):
+    return False
   if _is_prose_yajus_pair(seg_a, seg_b):
     return False
   va = _akshara_count(seg_a)
   vb = _akshara_count(seg_b)
   if 14 <= va <= 27 and 14 <= vb <= 27 and abs(va - vb) <= 4:
     return True
+  # Long classical metres: Vasantatilakā (28), Mālinī (30), Śikhariṇī/Mandākrāntā (34),
+  # Śārdūlavikrīḍita (38), Sragdharā (42) when verse-formatted or ending in numbered ॥ N ॥.
+  if 27 <= va <= 46 and 27 <= vb <= 46 and abs(va - vb) <= 4:
+    if (
+      ("\n" in seg_a or "\n" in seg_b or _NUMBERED_DOUBLE_DANDA_RE.search(seg_b.rstrip()))
+      and "," not in seg_a
+      and ";" not in seg_a
+      and "," not in seg_b
+      and ";" not in seg_b
+    ):
+      return True
   # Asymmetric Vedic stanzas: Gayatri (14-17+8 / 8+14-17), Usnih (14-17+12), Brhati/Pankti (13-17+18-25)
   if (14 <= va <= 17 and 7 <= vb <= 9) or (7 <= va <= 9 and 14 <= vb <= 17):
     return True
@@ -325,7 +448,7 @@ def _verse_chain_length(segments: list[str], start: int) -> int:
   j = start
   while j < n and (j - start) < 4:
     seg = segments[j].strip()
-    if _is_prose_formula_seg(seg) or (j > start and _is_prose_yajus_pair(segments[j - 1], seg)):
+    if _is_speaker_line(seg) or _is_prose_formula_seg(seg) or (j > start and _is_prose_yajus_pair(segments[j - 1], seg)):
       return 0
     c = _akshara_count(seg)
     if not (6 <= c <= 13):
@@ -357,9 +480,23 @@ def _closes_cond_apodosis(feats: list[dict], i: int, segments: list[str]) -> boo
   return True
 
 
-def _apply_test1_metrical(segments: list[str], feats: list[dict], merge_after: list[bool], verse_merge: list[bool], i: int) -> int | None:
+def _apply_test1_metrical(
+  segments: list[str],
+  feats: list[dict],
+  merge_after: list[bool],
+  verse_merge: list[bool],
+  i: int,
+  *,
+  uses_dd_halfverse: bool = False,
+) -> int | None:
   n = len(segments)
   cur, nxt = feats[i], feats[i + 1]
+
+  def _is_half_delim(f: dict) -> bool:
+    return f["ends_single_danda"] or (uses_dd_halfverse and f["ends_unnumbered_double_danda"])
+
+  if nxt["is_speaker_line"]:
+    return None
   chain_len = _verse_chain_length(segments, i) if nxt["ends_single_danda"] else 0
   if chain_len >= 3:
     for k in range(i, i + chain_len - 1):
@@ -368,25 +505,45 @@ def _apply_test1_metrical(segments: list[str], feats: list[dict], merge_after: l
     return i + chain_len - 1
   if not _is_metrical_pair(segments[i], segments[i + 1]):
     return None
-  pair_end = (
-    nxt["ends_double_danda"]
-    or (
-      nxt["ends_single_danda"]
-      and (i + 2 >= n or _is_prose_formula_seg(segments[i + 2]) or not _is_metrical_pair(segments[i + 1], segments[i + 2]))
-    )
-  )
-  if not pair_end and nxt["ends_single_danda"]:
-    j = i + 1
-    while j + 1 < n and feats[j]["ends_single_danda"] and not _is_prose_formula_seg(segments[j + 1]) and _is_metrical_pair(segments[j], segments[j + 1]):
-      j += 1
-      if j - i > 24:
-        break
-    if (feats[j]["ends_double_danda"] or (j + 1 < n and _is_prose_formula_seg(segments[j + 1]))) and (j - i + 1) % 2 == 0:
-      pair_end = True
-  if pair_end:
+  if nxt["ends_numbered_double_danda"] or (nxt["ends_double_danda"] and not uses_dd_halfverse):
     merge_after[i] = True
     verse_merge[i] = True
     return i + 1
+  if _is_half_delim(nxt):
+    if i + 2 >= n or feats[i + 2]["is_speaker_line"] or _is_prose_formula_seg(segments[i + 2]) or not _is_metrical_pair(segments[i + 1], segments[i + 2]):
+      merge_after[i] = True
+      verse_merge[i] = True
+      return i + 1
+    j = i + 1
+    while (
+      j + 1 < n
+      and _is_half_delim(feats[j])
+      and not feats[j + 1]["is_speaker_line"]
+      and not _is_prose_formula_seg(segments[j + 1])
+      and _is_metrical_pair(segments[j], segments[j + 1])
+    ):
+      j += 1
+      if j - i > 24:
+        break
+    run_len = j - i + 1
+    run_closed = (
+      feats[j]["ends_numbered_double_danda"]
+      or (feats[j]["ends_double_danda"] and not uses_dd_halfverse)
+      or (j + 1 < n and (feats[j + 1]["is_speaker_line"] or _is_prose_formula_seg(segments[j + 1])))
+      or (uses_dd_halfverse and j + 1 >= n)
+      or (uses_dd_halfverse and j + 1 < n and not _is_metrical_pair(segments[j], segments[j + 1]))
+    )
+    if run_len == 3 and feats[j]["ends_numbered_double_danda"]:
+      # 3-half-verse (6-pāda) stanza ending in a single numbered ॥ N ॥
+      merge_after[i] = True
+      verse_merge[i] = True
+      merge_after[i + 1] = True
+      verse_merge[i + 1] = True
+      return i + 2
+    if run_closed and (run_len % 2 == 0 or (run_len >= 5 and feats[j]["ends_numbered_double_danda"])):
+      merge_after[i] = True
+      verse_merge[i] = True
+      return i + 1
   return None
 
 
@@ -406,6 +563,15 @@ def _group_units_with_flags(
   merge_after = [False] * (n - 1)
   verse_merge = [False] * (n - 1)
 
+  # Detect editions that terminate half-verses with unnumbered `॥` and full verses with `॥ N ॥`.
+  uses_dd_halfverse = allow_metrical_merge and any(
+    feats[k]["ends_unnumbered_double_danda"]
+    and not feats[k]["is_speaker_line"]
+    and feats[k + 1]["ends_numbered_double_danda"]
+    and _is_metrical_pair(segments[k], segments[k + 1])
+    for k in range(n - 1)
+  )
+
   open_cond = False
   open_quote = False
   i = 0
@@ -417,11 +583,31 @@ def _group_units_with_flags(
       i += 1
       continue
 
-    if allow_metrical_merge and cur["ends_single_danda"] and not open_cond and not open_quote:
-      next_i = _apply_test1_metrical(segments, feats, merge_after, verse_merge, i)
+    # Speaker change (`श्रीवराह उवाच ॥`, `धरण्युवाच ।`, `देवा ऊचुः ॥`, etc.):
+    # never merge across into a new speaker; attach speaker line to the immediately
+    # following verse/sentence unit without holding sticky `open_quote` across the speech.
+    if nxt["is_speaker_line"]:
+      open_cond = False
+      open_quote = False
+      i += 1
+      continue
+    if cur["is_speaker_line"]:
+      merge_after[i] = True
+      verse_merge[i] = True
+      open_cond = False
+      open_quote = False
+      i += 1
+      continue
+
+    cur_half_delim = cur["ends_single_danda"] or (uses_dd_halfverse and cur["ends_unnumbered_double_danda"])
+    already_verse_closed = i > 0 and verse_merge[i - 1] and not feats[i - 1]["is_speaker_line"]
+    if allow_metrical_merge and cur_half_delim and not already_verse_closed and not open_cond and not open_quote:
+      next_i = _apply_test1_metrical(
+        segments, feats, merge_after, verse_merge, i, uses_dd_halfverse=uses_dd_halfverse
+      )
       if next_i is not None:
-        if cur["opens_yad"] or nxt["opens_yad"]:
-          if not nxt["has_finite_verb"]:
+        if cur["opens_yad"] or feats[next_i]["opens_yad"]:
+          if not feats[next_i]["has_finite_verb"] and not feats[next_i]["ends_numbered_double_danda"]:
             open_cond = True
         i = next_i
         continue
@@ -451,7 +637,7 @@ def _group_units_with_flags(
 
     already_yad_block = i > 0 and merge_after[i - 1] and feats[i - 1]["opens_yad"]
     if not closed_cond_here and not already_yad_block and cur["words"][-1:] != ["svAhA"] and nxt["opens_yad"] and (not nxt["has_finite_verb"] or cur["has_tad_any"]) and (i + 1 == n - 1 or not feats[min(n - 1, i + 2)]["opens_tad"]):
-      if not (cur["ends_single_danda"] and nxt["ends_single_danda"] and _is_metrical_pair(segments[i], segments[i + 1]) and nxt["has_finite_verb"]):
+      if not (cur_half_delim and (nxt["ends_single_danda"] or (uses_dd_halfverse and nxt["ends_unnumbered_double_danda"])) and _is_metrical_pair(segments[i], segments[i + 1]) and nxt["has_finite_verb"]):
         merge_after[i] = True
         i += 1
         continue
@@ -545,7 +731,8 @@ def _refine_merges_with_llm(
 
 
 def _split_structural_lines(chunk: str) -> list[tuple[str, str]]:
-  """Separate unaccented chapter headings & colophons from prose/mantra spans."""
+  """Separate unaccented chapter headings, Purāṇa topic headings, non-Devanagari lines,
+  and colophons from prose/mantra spans."""
   out: list[tuple[str, str]] = []
   buf: list[str] = []
 
@@ -560,7 +747,10 @@ def _split_structural_lines(chunk: str) -> list[tuple[str, str]]:
       _flush()
       h_txt = s.lstrip("#").strip()
       out.append(("heading", f"## {h_txt}"))
-    elif s and _COLOPHON_LINE_RE.match(s):
+    elif s and (_COLOPHON_LINE_RE.match(s) or _TOPIC_HEADING_LINE_RE.fullmatch(s)):
+      _flush()
+      out.append(("colophon", s))
+    elif s and not regex.search(r"[\u0900-\u097f]", s) and regex.search(r"[A-Za-z]", s):
       _flush()
       out.append(("colophon", s))
     else:
@@ -581,23 +771,29 @@ def text_to_vipra_mula_blocks(
   convert_vedic_to_us: bool = True,
 ) -> str:
   """Convert bare Sanskrit Markdown paragraphs into sense-unit ``विश्वास-प्रस्तुतिः`` +
-  ``मूलम्`` blocks per ``/text_to_blocks`` (preserving ``+++(...)+++`` & US accents in
-  ``विश्वास-प्रस्तुतिः`` while keeping ``मूलम्`` clean and verbatim)."""
+  ``मूलम्`` blocks per ``/text_to_blocks`` (preserving existing ``<details>`` blocks
+  verbatim, keeping ``+++(...)+++`` & US accents in ``विश्वास-प्रस्तुतिः``, and keeping
+  ``मूलम्`` clean and verbatim)."""
   fm_match = _FRONTMATTER_RE.match(content)
   prefix = fm_match.group(0) if fm_match else ""
   body_content = content[len(prefix):] if fm_match else content
 
   def _is_verse_like_block(unit_text: str) -> bool:
-    unit_segs = split_into_danda_segments(unit_text)
-    if len(unit_segs) >= 2 and any(s.strip().endswith("।") for s in unit_segs[:-1]) and _ENDS_DOUBLE_DANDA_RE.search(unit_segs[-1].strip()):
+    s = unit_text.strip()
+    lines = [ln.strip() for ln in s.splitlines() if ln.strip()]
+    if _NUMBERED_DOUBLE_DANDA_RE.search(s) and len(lines) <= 6 and all(len(ln) <= 120 for ln in lines):
+      if s.count("।") <= 3 and "," not in s and ";" not in s:
+        return True
+    unit_segs = split_into_danda_segments(s)
+    if len(unit_segs) >= 2 and any(seg.strip().endswith("।") for seg in unit_segs[:-1]) and _ENDS_DOUBLE_DANDA_RE.search(unit_segs[-1].strip()):
       return _is_metrical_pair(unit_segs[0], unit_segs[1]) if len(unit_segs) == 2 else _verse_chain_length(unit_segs, 0) == len(unit_segs)
     return False
 
-  def _append_orphan_ref_to_last_block(ref_txt: str) -> bool:
-    for idx in range(len(out_paras) - 1, -1, -1):
-      if "मूलम्" in out_paras[idx]:
+  def _append_orphan_ref_to_last_block(out_parts: list[str], ref_txt: str) -> bool:
+    for idx in range(len(out_parts) - 1, -1, -1):
+      if "मूलम्" in out_parts[idx]:
         updated_para = details_common.replace_detail_blocks(
-          out_paras[idx],
+          out_parts[idx],
           lambda b: (
             f"{b.raw[: b.close_start - b.start].rstrip()} {ref_txt}\n</details>"
           ),
@@ -606,50 +802,61 @@ def text_to_vipra_mula_blocks(
           recursive=True,
           require_summary=True,
         )
-        if updated_para != out_paras[idx]:
-          out_paras[idx] = updated_para
+        if updated_para != out_parts[idx]:
+          out_parts[idx] = updated_para
           return True
     return False
 
+  top_spans = details_common.split_details_and_gaps(body_content, skip_js_includes=False)
   out_paras: list[str] = []
-  for chunk in regex.split(r"(\n\s*\n+)", body_content):
-    cs = chunk.strip()
-    if not cs or chunk.lstrip().startswith(("#", "<details", "+++", "---")):
-      out_paras.append(chunk)
+  for span_idx, (blk, seg) in enumerate(top_spans):
+    if blk is not None:
+      out_paras.append(blk.raw)
       continue
-    if _PURE_REF_RE.fullmatch(cs) and _append_orphan_ref_to_last_block(cs):
-      if out_paras and not out_paras[-1].strip():
-        out_paras.pop()
-      continue
-    if not regex.search(r"[\u0905-\u0939]", chunk):
-      out_paras.append(chunk)
-      continue
-    rendered_parts: list[str] = []
-    for kind, body in _split_structural_lines(chunk):
-      if kind in ("heading", "colophon"):
-        rendered_parts.append(body)
+    has_next_detail = span_idx + 1 < len(top_spans) and top_spans[span_idx + 1][0] is not None
+    chunks = regex.split(r"(\n\s*\n+)", seg)
+    last_nonempty_chunk_idx = max((idx for idx, ch in enumerate(chunks) if ch.strip()), default=-1)
+    for ch_idx, chunk in enumerate(chunks):
+      cs = chunk.strip()
+      if not cs or chunk.lstrip().startswith(("#", "<details", "+++", "---")):
+        out_paras.append(chunk)
         continue
-      if not body.strip():
+      if _PURE_REF_RE.fullmatch(cs) and _append_orphan_ref_to_last_block(out_paras, cs):
+        if out_paras and not out_paras[-1].strip():
+          out_paras.pop()
         continue
-      segs = split_into_danda_segments(body.strip())
-      units = _group_units_with_flags(segs, use_local_hyphenator=use_local_hyphenator, backend=backend)
-      for unit, verse_flag in units:
-        if not regex.search(r"[\u0905-\u0939]", unit):
-          if unit.strip():
-            rendered_parts.append(unit.strip())
+      if not regex.search(r"[\u0905-\u0939]", chunk):
+        out_paras.append(chunk)
+        continue
+      if has_next_detail and ch_idx == last_nonempty_chunk_idx and _is_speaker_line(cs):
+        out_paras.append(chunk)
+        continue
+      rendered_parts: list[str] = []
+      for kind, body in _split_structural_lines(chunk):
+        if kind in ("heading", "colophon"):
+          rendered_parts.append(body)
           continue
-        mula_txt = regex.sub(r"[ \t]{2,}", " ", _ANNO_RE.sub("", unit)).strip()
-        vp_txt = unit.strip()
-        is_verse = verse_flag or _is_verse_like_block(unit)
-        if convert_vedic_to_us and regex.search(r"[\u0951\u0952]", vp_txt):
-          vp_txt = accent.to_US_accents(vp_txt, pauses=r"[।॥,;]+")
-        if backend is not None:
-          vp_txt = proofread_text(vp_txt, backend=backend, clause_newlines=(clause_newlines and not is_verse), suggest_corrections=False)
-        elif use_local_hyphenator:
-          vp_txt = hyphene(vp_txt, clause_newlines=(clause_newlines and not is_verse))
-        rendered_parts.append(
-          f"<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n{vp_txt}\n</details>\n\n"
-          f"<details><summary>मूलम्</summary>\n\n{mula_txt}\n</details>"
-        )
-    out_paras.append("\n\n".join(rendered_parts))
+        if not body.strip():
+          continue
+        segs = split_into_danda_segments(body.strip())
+        units = _group_units_with_flags(segs, use_local_hyphenator=use_local_hyphenator, backend=backend)
+        for unit, verse_flag in units:
+          if not regex.search(r"[\u0905-\u0939]", unit):
+            if unit.strip():
+              rendered_parts.append(unit.strip())
+            continue
+          mula_txt = regex.sub(r"[ \t]{2,}(?!\n)", " ", _ANNO_RE.sub("", unit)).strip()
+          vp_txt = unit.strip()
+          is_verse = verse_flag or _is_verse_like_block(unit)
+          if convert_vedic_to_us and regex.search(r"[\u0951\u0952]", vp_txt):
+            vp_txt = accent.to_US_accents(vp_txt, pauses=r"[।॥,;]+")
+          if backend is not None:
+            vp_txt = proofread_text(vp_txt, backend=backend, clause_newlines=(clause_newlines and not is_verse), suggest_corrections=False)
+          elif use_local_hyphenator:
+            vp_txt = hyphene(vp_txt, clause_newlines=(clause_newlines and not is_verse))
+          rendered_parts.append(
+            f"<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n{vp_txt}\n</details>\n\n"
+            f"<details><summary>मूलम्</summary>\n\n{mula_txt}\n</details>"
+          )
+      out_paras.append("\n\n".join(rendered_parts))
   return prefix + "".join(out_paras)

@@ -719,3 +719,100 @@ def test_align_cores_to_formatted_translation_preserves_newlines():
   assert "bring the gods" in chunks[1]
 
 
+def test_block_splitter_purana_regressions():
+  import re
+  from doc_curation.llm.proofreader.block_splitter import text_to_vipra_mula_blocks
+  from doc_curation.llm.proofreader.block_auditor import audit_vipra_mula_blocks
+
+  def _mulas(md: str) -> list[str]:
+    return [
+      m.group(1).strip()
+      for m in re.finditer(r"<details><summary>मूलम्</summary>\s*(.*?)\s*</details>", md, flags=re.S)
+    ]
+
+  # 1. Long metre (Śārdūlavikrīḍita 38+38) + 3-line śloka + speaker lines + Markdown `  \n` in मूलम्
+  sample_mixed = (
+    "---\ntitle: ००१\n\n---\n"
+    "दंष्ट्राग्रेणोद्धृता गौरुदधिपरिवृता पर्वतैर्निम्नगाभिः  \n"
+    "साकं मृत्पिण्डवत् प्राग्बृहदुरुवपुषाऽनन्तरूपेण येन।  \n"
+    "सोऽयं कंसासुरारिर्मुरनरकदशास्यान्तकृत्सर्वसंस्थः  \n"
+    "कृष्णो विष्णुः सुरेशो नुदतु मम रिपूनादिदेवो वराहः॥ १.२ ॥  \n"
+    "राजोवाच ।  \n"
+    "भगवन् कथितं पूर्वं त्वया ऋषिवरोत्तम ।  \n"
+    "द्वादश्याश्वयुजे मासि विधानं तत् कृतं मया ।  \n"
+    "इदानीं कार्तिके मासि यत् स्यात् पुण्यं वदस्व मे ॥ ५०.३ ॥  \n"
+    "अथ कालेन महता सा कन्याऽर्जुनकी शुभा ।  \n"
+    "तपः कृत्वा चिरं कालं विष्णुं प्राप सनातनम् ॥ ८.१४ ॥  \n"
+    "इति श्रीवराहपुराणे भगवच्छास्त्रे प्रथमोऽध्यायः ॥ १ ॥\n"
+  )
+  out_mixed = text_to_vipra_mula_blocks(sample_mixed, use_local_hyphenator=False, clause_newlines=True)
+  mulas = _mulas(out_mixed)
+  assert len(mulas) == 3
+  assert "दंष्ट्राग्रेणोद्धृता" in mulas[0] and "॥ १.२ ॥" in mulas[0]
+  assert "  \n" in mulas[0]  # Markdown hard line break preserved in मूलम्
+  assert mulas[1].startswith("राजोवाच ।  \nभगवन्") and "॥ ५०.३ ॥" in mulas[1]
+  assert mulas[2].startswith("अथ कालेन महता") and "॥ ८.१४ ॥" in mulas[2]
+  assert "इति श्रीवराहपुराणे" in out_mixed and "इति श्रीवराहपुराणे" not in "".join(mulas)
+  rep = audit_vipra_mula_blocks(out_mixed, source_md=sample_mixed, colophon_patterns=("इति श्रीवराहपुराणे",))
+  assert rep.ok, rep
+
+  # 2. Unnumbered `॥` half-verses + topic heading + decorative `॥ Speaker ॥` + non-Devanagari line + speaker shift
+  sample_dd = (
+    "---\ntitle: २१६\n\n---\n"
+    "अथ श्रीवराहावतारः ॥  \n"
+    "॥ ब्रह्मोवाच ॥  \n"
+    "तस्मात्स्थानादपक्रान्ते त्र्यम्बके मृगरूपिणि ॥  \n"
+    "अन्योऽन्यं मन्त्रयित्वा तु मया सह सुरोत्तमाः ॥ १ ॥  \n"
+    "Gokarna Atmalinga  \n"
+    "एकस्थानात्सदा यूयं प्रस्थिताः कुत्र वा सदा ॥  \n"
+    "प्रेता ऊचुः ॥  \n"
+    "क्षुत्पिपासातुरा नित्यं बहुदुःखसमन्विताः ॥ १३ ॥  \n"
+    "तीर्थान्यूचुः ॥  \n"
+    "शृणु राजन् महाबाहो यदुक्तं पूर्वजन्मनि ॥  \n"
+    "तत्सर्वं कथयिष्यामि शृणुष्वैकमना नृप ॥ १४ ॥  \n"
+    "समाप्तमिदं वराहमहापुराणम् ॥\n"
+  )
+  out_dd = text_to_vipra_mula_blocks(sample_dd, use_local_hyphenator=False, clause_newlines=True)
+  mulas_dd = _mulas(out_dd)
+  assert len(mulas_dd) == 4
+  assert mulas_dd[0].startswith("॥ ब्रह्मोवाच ॥  \nतस्मात्स्थानादपक्रान्ते") and "॥ १ ॥" in mulas_dd[0]
+  assert mulas_dd[1] == "एकस्थानात्सदा यूयं प्रस्थिताः कुत्र वा सदा ॥"
+  assert mulas_dd[2].startswith("प्रेता ऊचुः ॥  \nक्षुत्पिपासातुरा")
+  assert mulas_dd[3].startswith("तीर्थान्यूचुः ॥  \nशृणु राजन्") and "॥ १४ ॥" in mulas_dd[3]
+  assert "अथ श्रीवराहावतारः ॥" in out_dd and "अथ श्रीवराहावतारः" not in "".join(mulas_dd)
+  assert "Gokarna Atmalinga" in out_dd and "Gokarna Atmalinga" not in "".join(mulas_dd)
+  assert audit_vipra_mula_blocks(out_dd, source_md=sample_dd, colophon_patterns=("समाप्तमिदं",)).ok
+
+  # 3. Existing `<details>` blocks with internal blank lines are preserved verbatim
+  existing_det = (
+    "---\ntitle: ०९६\n\n---\n"
+    "रुद्र उवाच ॥\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "**जयस्व** देवि **चामुण्डे** ॥\n"
+    "</details>\n\n"
+    "<details><summary>मूलम्</summary>\n\n"
+    "जयस्व देवि चामुण्डे ॥\n"
+    "</details>\n\n"
+    "तस्या अनुचरा देव्यो बह्व्योऽसङ्ख्यातकोटयः ॥  \n"
+    "तास्तां देवीं महाभागां परिवार्य व्यवस्थिताः ॥ ३४ ॥\n"
+  )
+  out_det = text_to_vipra_mula_blocks(existing_det, use_local_hyphenator=False, clause_newlines=True)
+  assert out_det.count("<details open><summary>विश्वास-प्रस्तुतिः</summary>") == 2
+  assert "**जयस्व** देवि **चामुण्डे** ॥" in out_det
+  assert out_det.count("<details>") == 2
+  assert "रुद्र उवाच ॥\n\n<details open>" in out_det
+
+  # 4. Prose chapter with speaker opener, `यथोद्देशम्`, `तद् यथा`, and `यथा ... तद्वत्` must NOT swallow sentences
+  prose_sample = (
+    "रुद्र उवाच ।  \n"
+    "अथ नदीनामवतारं श्रृणुत ।  \n"
+    "यथोद्देशं सा चानेकशतसहस्त्रपर्वतानां दारयन्ती गां गतेति गङ्गेत्युच्यते । "
+    "तत्र केतुमालाः सर्वे जनपदाः । कृष्णवर्णाः पुरुषा महाबलिनः । "
+    "शाल्मलं यथा सुरोदेनावृतं तद्वत् सुरोदोऽपि तद्विगुणेन गोमेदेनावृतः । "
+    "तत्र च प्रधानपर्वतौ द्वावेव ।\n"
+  )
+  out_prose = text_to_vipra_mula_blocks(prose_sample, use_local_hyphenator=False, clause_newlines=True)
+  assert len(_mulas(out_prose)) == 6
+
+
+

@@ -466,7 +466,11 @@ def add_verse_ids_to_prastuti(
   if not content or base_title not in content:
     return content
 
-  verse_num_re = regex.compile(r"॥\s*([०-९][०-९\.:।]*[०-९:?]*)\s*(?:॥|$)")
+  verse_num_re = regex.compile(
+    r"(?:॥[ \t]*([०-९0-9](?:[०-९0-9]|[\.:। \t]+(?=[०-९0-9]))*[:?]?)(?:[ \t]*-)?[ \t]*(?:॥|।|$|\([^)\n]*\)|\+\+\+|ॐ)|"
+    r"(?:[।]|[ \t])[ \t]*([०-९0-9](?:[०-९0-9]|[\.:।]+(?=[०-९0-9]))*[:?]?)[ \t]*॥)",
+    flags=regex.MULTILINE,
+  )
   preserve_re = (
     preserve_paren_pattern
     if (preserve_paren_pattern is None or hasattr(preserve_paren_pattern, "findall"))
@@ -504,9 +508,9 @@ def add_verse_ids_to_prastuti(
       if sequential_ids:
         vid = f"{seq_pos_by_span[span_idx] + 1:0{width}d}".translate(_DEV_DIGITS_TRANS)
       else:
-        nums = verse_num_re.findall(body)
+        nums = [a or b for a, b in verse_num_re.findall(body)]
         if nums:
-          vid = nums[-1].strip().replace("।", ".")
+          vid = regex.sub(r"\s+", "", nums[-1]).replace("।", ".").rstrip(".").translate(_DEV_DIGITS_TRANS)
           if vid.endswith(":"):
             vid = vid[:-1] + ".१"
       if vid:

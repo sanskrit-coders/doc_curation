@@ -731,14 +731,367 @@ def extract_jolly_passages(
   return out
 
 
-def format_jolly_attribution(payload: dict[str, Any], *, fallback_edition: str = "") -> str:
-  """Return a collapsible ``Jolly - विस्तारः (द्रष्टुं नोद्यम्)`` Markdown attribution block."""
+def format_attribution_details(
+  payload: dict[str, Any],
+  *,
+  summary_prefix: str = GEMINI_SUMMARY_TITLE,
+  fallback_edition: str = "",
+) -> str:
+  """Return a collapsible ``<summary_prefix> - विस्तारः (द्रष्टुं नोद्यम्)`` attribution block."""
   attr = extract_source_attribution(payload)
   edition = attr["edition"] or fallback_edition or attr["title"]
   url = attr["url"] or f"{BASE_URL}/{attr['path']}"
   lic = attr["license"] or "Public domain"
   return (
-    "<details><summary>Jolly - विस्तारः (द्रष्टुं नोद्यम्)</summary>\n\n"
+    f"<details><summary>{summary_prefix} - विस्तारः (द्रष्टुं नोद्यम्)</summary>\n\n"
     f"{edition} ([Pramāṇa (`{attr['path']}`)]({url}), {lic}).\n"
     "</details>"
   )
+
+
+def format_jolly_attribution(payload: dict[str, Any], *, fallback_edition: str = "") -> str:
+  """Return a collapsible ``Jolly - विस्तारः (द्रष्टुं नोद्यम्)`` Markdown attribution block."""
+  return format_attribution_details(
+    payload, summary_prefix="Jolly", fallback_edition=fallback_edition
+  )
+
+
+_INDIKE_SA_COLOPHON_RE = re.compile(
+  r"^(?:\.\.\s*)?(?:iti\s+.*(?:adhyāya|samāpt|purāṇ)|ityanukramaṇikā|samāptam|samāptaṃ)",
+  re.I,
+)
+_SPURIOUS_EN_COLOPHON_RE = re.compile(
+  r"(?:\n|\s+/\s+)Thus ends the [^\n]*\bchapter\b[^\n]*$",
+  re.I,
+)
+_DEV_SPEAKER_FIRST_LINE_RE = re.compile(
+  r"^(?:॥\s*)?(?:\(\s*)?[\u0900-\u097f\s\-–—]{1,42}"
+  r"(?:उवाच|ोवाच|्युवाच|रुवाच|नुवाच|उषाच|ऊचुः|उचुः|्यूचुः|ऊचतुः|वूचतुः)"
+  r"(?:\s*\))?\s*[।॥]?\s*$"
+)
+_EN_TRAILING_SPEAKER_RE = re.compile(
+  r"(?:[ \t]*\n)([^\n]{2,55}\b(?:said|spoke|replied|asked):)\s*$",
+  re.I,
+)
+
+
+def group_indike_bilingual_chapters(
+  sa_payload: dict[str, Any],
+  en_payload: dict[str, Any],
+  *,
+  skip_colophons: bool = True,
+  skip_nested_duplicate_chapters: bool = True,
+) -> dict[str, list[tuple[str, str, str]]]:
+  """Pair Sanskrit and translation ``/content?format=json`` payloads by top-level chapter.
+
+  Returns ``chapter_key -> [(loc, sa_text, en_text), ...]``, dropping colophon entries,
+  duplicate nested sub-chapters (e.g. ``97.98.*`` when ``98`` is its own top-level chapter),
+  and spurious trailing ``Thus ends the ... chapter`` lines absent from the Sanskrit source.
+  """
+  sa_passages = sa_payload.get("passages") or []
+  en_passages = en_payload.get("passages") or []
+  all_top_chs = {
+    str(p.get("loc") or "").split(".", 1)[0]
+    for p in sa_passages
+    if isinstance(p, dict) and p.get("loc")
+  }
+  en_by_loc = {
+    str(p.get("loc") or "").strip(): str(p.get("text") or "")
+    for p in en_passages
+    if isinstance(p, dict) and p.get("loc") and p.get("text") is not None
+  }
+
+  by_ch: dict[str, list[tuple[str, str, str]]] = collections.OrderedDict()
+  for p in sa_passages:
+    if not isinstance(p, dict):
+      continue
+    loc = str(p.get("loc") or "").strip()
+    raw_sa = p.get("text")
+    if not loc or raw_sa is None:
+      continue
+    parts = loc.split(".")
+    ch = parts[0]
+    if skip_nested_duplicate_chapters and len(parts) >= 3 and parts[1] in all_top_chs and parts[1] != ch:
+      continue
+    sa_txt = str(raw_sa).strip()
+    if not sa_txt:
+      continue
+    if skip_colophons and (p.get("kind") == "colophon" or _INDIKE_SA_COLOPHON_RE.match(sa_txt)):
+      continue
+    en_txt = en_by_loc.get(loc, "").strip()
+    if not en_txt:
+      continue
+    if "iti " not in sa_txt.lower() and "adhyāya" not in sa_txt.lower():
+      en_txt = _SPURIOUS_EN_COLOPHON_RE.sub("", en_txt).strip()
+    by_ch.setdefault(ch, []).append((loc, sa_txt, en_txt))
+  return by_ch
+
+
+def _norm_sanskrit_skeleton(text: str) -> str:
+  from indic_transliteration import sanscript
+
+  if re.search(r"[\u0900-\u097f]", text):
+    slp = sanscript.transliterate(text, sanscript.DEVANAGARI, sanscript.SLP1)
+  else:
+    slp = sanscript.transliterate(text.lower().replace("ṁ", "ṃ"), sanscript.IAST, sanscript.SLP1)
+  slp = re.sub(r"[^a-zA-Z]", "", slp).lower()
+  slp = re.sub(r"[mn]", "n", slp)
+  slp = re.sub(r"[szh]", "s", slp)
+  slp = slp.replace("b", "v")
+  return re.sub(r"(.)\1+", r"\1", slp)
+
+
+def _char_ngrams(s: str, k: int = 4) -> set[str]:
+  if len(s) < k:
+    return {s} if s else set()
+  return {s[idx : idx + k] for idx in range(len(s) - k + 1)}
+
+
+def align_mula_blocks_to_indike_sa(
+  local_mulas: Sequence[str],
+  indike_items: Sequence[tuple[str, str, str]],
+) -> tuple[list[tuple[list[int], list[int]]], list[int], list[int]]:
+  """Monotonically align local ``मूलम्`` blocks against Pramāṇa Sanskrit passages.
+
+  Supports ``1:1``, ``m:1`` (fine local prose/split-verse blocks inside one Pramāṇa
+  passage), ``1:k`` (merged multi-verse local block covering multiple Pramāṇa passages),
+  and clean skips on either side.
+
+  Returns ``(aligned_groups, unmatched_local_indices, unmatched_indike_indices)``.
+  """
+  m_len, n_len = len(local_mulas), len(indike_items)
+  if m_len == 0 or n_len == 0:
+    return [], list(range(m_len)), list(range(n_len))
+
+  l_grams = [_char_ngrams(_norm_sanskrit_skeleton(mu)) for mu in local_mulas]
+  i_grams = [_char_ngrams(_norm_sanskrit_skeleton(sa)) for _, sa, _ in indike_items]
+
+  cov_l = [[0.0] * n_len for _ in range(m_len)]
+  cov_i = [[0.0] * n_len for _ in range(m_len)]
+  f1 = [[0.0] * n_len for _ in range(m_len)]
+  for i in range(m_len):
+    lg = l_grams[i]
+    if not lg:
+      continue
+    for j in range(n_len):
+      ig = i_grams[j]
+      if not ig:
+        continue
+      inter = len(lg & ig)
+      if inter:
+        cl = inter / len(lg)
+        ci = inter / len(ig)
+        cov_l[i][j] = cl
+        cov_i[i][j] = ci
+        f1[i][j] = 2.0 * cl * ci / (cl + ci)
+
+  neg = -1e9
+  dp = [[neg] * (n_len + 1) for _ in range(m_len + 1)]
+  back: list[list[tuple[int, int, str] | None]] = [[None] * (n_len + 1) for _ in range(m_len + 1)]
+  dp[0][0] = 0.0
+
+  for i in range(m_len + 1):
+    for j in range(n_len + 1):
+      cur = dp[i][j]
+      if cur <= neg / 2:
+        continue
+      if i < m_len:
+        v = cur - 0.35
+        if v > dp[i + 1][j]:
+          dp[i + 1][j] = v
+          back[i + 1][j] = (i, j, "skip_L")
+      if j < n_len:
+        v = cur - 0.10
+        if v > dp[i][j + 1]:
+          dp[i][j + 1] = v
+          back[i][j + 1] = (i, j, "skip_I")
+      if i < m_len and j < n_len:
+        if max(cov_l[i][j], cov_i[i][j]) >= 0.25:
+          sc = 2.0 * f1[i][j] + 0.6 * max(cov_l[i][j], cov_i[i][j])
+          v = cur + sc
+          if v > dp[i + 1][j + 1]:
+            dp[i + 1][j + 1] = v
+            back[i + 1][j + 1] = (i, j, "match")
+        if cov_l[i][j] >= 0.30:
+          acc = cov_l[i][j]
+          cov_i_sum = cov_i[i][j]
+          for m_cnt in range(2, min(m_len - i + 1, 96)):
+            cl = cov_l[i + m_cnt - 1][j]
+            if cl < 0.25:
+              break
+            acc += cl
+            cov_i_sum += cov_i[i + m_cnt - 1][j]
+            v = cur + 1.5 * acc + 0.5 * min(1.0, cov_i_sum)
+            if v > dp[i + m_cnt][j + 1]:
+              dp[i + m_cnt][j + 1] = v
+              back[i + m_cnt][j + 1] = (i, j, "match")
+        if cov_i[i][j] >= 0.30:
+          acc = cov_i[i][j]
+          cov_l_sum = cov_l[i][j]
+          for k_cnt in range(2, min(n_len - j + 1, 20)):
+            ci = cov_i[i][j + k_cnt - 1]
+            if ci < 0.25:
+              break
+            acc += ci
+            cov_l_sum += cov_l[i][j + k_cnt - 1]
+            v = cur + 1.5 * acc + 0.5 * min(1.0, cov_l_sum)
+            if v > dp[i + 1][j + k_cnt]:
+              dp[i + 1][j + k_cnt] = v
+              back[i + 1][j + k_cnt] = (i, j, "match")
+
+  groups: list[tuple[list[int], list[int]]] = []
+  unmatched_l: list[int] = []
+  unmatched_i: list[int] = []
+  ci, cj = m_len, n_len
+  while ci > 0 or cj > 0:
+    step = back[ci][cj]
+    assert step is not None
+    pi, pj, op = step
+    if op == "match":
+      groups.append((list(range(pi, ci)), list(range(pj, cj))))
+    elif op == "skip_L":
+      unmatched_l.append(pi)
+    elif op == "skip_I":
+      unmatched_i.append(pj)
+    ci, cj = pi, pj
+  groups.reverse()
+  unmatched_l.reverse()
+  unmatched_i.reverse()
+  return groups, unmatched_l, unmatched_i
+
+
+def resolve_translations_for_mula_blocks(
+  local_mulas: Sequence[str],
+  indike_items: Sequence[tuple[str, str, str]],
+  *,
+  is_english: bool = True,
+) -> tuple[list[str], dict[str, int]]:
+  """Resolve one formatted Pramāṇa translation string per local ``मूलम्`` block.
+
+  Uses Sanskrit-to-Sanskrit monotonic DP for ``1:1`` / ``1:k`` / ``m:1`` grouping, then
+  splits ``m:1`` English passages across fine local blocks via
+  :func:`doc_curation.llm.proofreader.translation_aligner.align_cores_to_formatted_translation`
+  with speaker-line (``... said:``) boundary snapping.
+  """
+  from doc_curation.llm.proofreader.translation_aligner import align_cores_to_formatted_translation
+
+  groups, unmatched_l, unmatched_i = align_mula_blocks_to_indike_sa(local_mulas, indike_items)
+  out = [""] * len(local_mulas)
+  stats = {
+    "local_blocks": len(local_mulas),
+    "indike_passages": len(indike_items),
+    "matched_1_to_1": 0,
+    "matched_m_to_1": 0,
+    "matched_1_to_k": 0,
+    "unmatched_local": len(unmatched_l),
+    "unmatched_indike": len(unmatched_i),
+  }
+
+  for l_idxs, i_idxs in groups:
+    formatted_parts = [
+      format_indike_en_block(indike_items[j][2].splitlines(), is_english=is_english)
+      for j in i_idxs
+    ]
+    combined_en = "\n\n".join(p for p in formatted_parts if p).strip()
+    if not combined_en:
+      continue
+    if len(l_idxs) == 1:
+      out[l_idxs[0]] = combined_en
+      if len(i_idxs) == 1:
+        stats["matched_1_to_1"] += 1
+      else:
+        stats["matched_1_to_k"] += 1
+      continue
+
+    stats["matched_m_to_1"] += 1
+    cores = [local_mulas[i] for i in l_idxs]
+    pieces = align_cores_to_formatted_translation(cores, combined_en)
+    # Snap trailing `... said:` lines onto the start of the next block when that block
+    # begins with a Sanskrit speaker introducer (`प्रेता ऊचुः ॥`, `श्रीवराह उवाच ॥`, etc.).
+    for k in range(1, len(cores)):
+      first_sa_ln = (cores[k].strip().splitlines() or [""])[0].strip()
+      if _DEV_SPEAKER_FIRST_LINE_RE.fullmatch(first_sa_ln) and pieces[k - 1]:
+        m_spk = _EN_TRAILING_SPEAKER_RE.search(pieces[k - 1])
+        if m_spk:
+          spk_en = m_spk.group(1).strip()
+          pieces[k - 1] = pieces[k - 1][: m_spk.start()].rstrip()
+          pieces[k] = f"{spk_en}  \n{pieces[k]}".strip() if pieces[k] else spk_en
+    for i_local, piece in zip(l_idxs, pieces):
+      out[i_local] = piece.strip()
+
+  return out, stats
+
+
+def interleave_indike_translation_into_markdown(
+  md_text: str,
+  indike_items: Sequence[tuple[str, str, str]],
+  *,
+  summary_title: str = GEMINI_SUMMARY_TITLE,
+  wrap_sarvash_tikah: bool = True,
+  is_english: bool = True,
+) -> tuple[str, dict[str, int]]:
+  """Insert or idempotently update Pramāṇa translation blocks above ``मूलम्`` and optionally
+  wrap each cluster's post-presentation blocks in ``<details><summary>सर्वाष् टीकाः</summary>``."""
+  from doc_curation.md.content_processor.commentary import helper as commentary_helper
+  from doc_curation.md.content_processor.details import common as details_common
+
+  mula_blocks = details_common.parse_details(
+    md_text,
+    title_pattern=r"^मूलम्$",
+    skip_js_includes=True,
+    recursive=True,
+    require_summary=True,
+  )
+  if not mula_blocks:
+    return md_text, {
+      "local_blocks": 0,
+      "indike_passages": len(indike_items),
+      "matched_1_to_1": 0,
+      "matched_m_to_1": 0,
+      "matched_1_to_k": 0,
+      "unmatched_local": 0,
+      "unmatched_indike": len(indike_items),
+      "inserted": 0,
+    }
+
+  local_mulas = [b.body.strip() for b in mula_blocks]
+  translations, stats = resolve_translations_for_mula_blocks(
+    local_mulas, indike_items, is_english=is_english
+  )
+
+  existing_tr = details_common.parse_details(
+    md_text,
+    title_pattern=rf"^{re.escape(summary_title)}$",
+    skip_js_includes=True,
+    recursive=True,
+    require_summary=True,
+  )
+  # Map end-offset -> existing translation block sitting immediately before a मूलम् block.
+  tr_by_end = {b.end: b for b in existing_tr}
+
+  edits: list[tuple[int, int, str]] = []
+  inserted = 0
+  for blk, tr_body in zip(mula_blocks, translations):
+    if not tr_body:
+      continue
+    new_block = format_translation_details_block(tr_body, summary_title=summary_title)
+    # Check whether an existing block with `summary_title` sits directly before `blk.start`.
+    prev_ws_start = blk.start
+    while prev_ws_start > 0 and md_text[prev_ws_start - 1] in " \t\r\n":
+      prev_ws_start -= 1
+    prev_tr = tr_by_end.get(prev_ws_start)
+    if prev_tr is not None:
+      edits.append((prev_tr.start, prev_tr.end, new_block))
+    else:
+      edits.append((blk.start, blk.start, f"{new_block}\n\n"))
+    inserted += 1
+
+  updated = md_text
+  for s, e, repl in sorted(edits, key=lambda x: x[0], reverse=True):
+    updated = f"{updated[:s]}{repl}{updated[e:]}"
+
+  if wrap_sarvash_tikah:
+    updated = commentary_helper.wrap_vedic_details(updated)
+
+  stats["inserted"] = inserted
+  return updated, stats
