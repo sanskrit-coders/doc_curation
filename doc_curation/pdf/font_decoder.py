@@ -147,12 +147,64 @@ def decode_transindic_combining(text: str) -> str:
   out = _TRANSINDIC_UNDERDOT_RE.sub(lambda m: _UNDERDOT_MAP[m.group(1)], text)
   out = _TRANSINDIC_ANUSVARA_RE.sub(lambda m: "Ṃ" if m.group(1) == "M" else "ṃ", out)
   out = _TRANSINDIC_VELAR_N_RE.sub(lambda m: "Ṅ" if m.group(1) == "N" else "ṅ", out)
+  # Swapped combinations occasionally typed in TransIndicLS (e.g. Vedārthasan≈graha, vimƒśatyabde)
+  out = out.replace("n≈", "ṅ").replace("N≈", "Ṅ")
+  out = out.replace("mƒ", "ṃ").replace("Mƒ", "Ṃ")
   out = _TRANSINDIC_TAMIL_ZH_RE.sub(lambda m: "Ḻ" if m.group(1) == "L" else "ḻ", out)
   out = _TRANSINDIC_TAMIL_N_RE.sub(lambda m: "Ṉ" if m.group(1) == "N" else "ṉ", out)
   out = _TRANSINDIC_TAMIL_R_RE.sub(lambda m: "Ṟ" if m.group(1) == "R" else "ṟ", out)
   out = out.replace("o¥Ô", "ō").replace("o¥", "ō").replace("e¥", "ē")
   out = out.replace("\x04", "").replace("\x06", "")
   return out
+
+
+# Supplemental ``Deva`` glyph map used for rare Sanskrit conjuncts paired with ``SD-TTSurekh``.
+DEVA_SUPPLEMENTAL_CHAR_MAP: Dict[str, str] = {
+  "<": "इ",
+  "D": "श्ले",
+  "S": "ीक",
+  "Uø": "ङ्क्ष",
+  "Uú": "ङ्क्ष",
+  "X": "ङ्घ",
+  "Y": "ङ्म",
+  "YÛ": "ङ्मु",
+  "[": "च्च्",
+  "a": "ज्ज्",
+  "n": "ड",
+  "n:": "जडः",
+  "{": "द्ग",
+  "|": "द्ग्र",
+  "§": "श्",
+  "§Ì": "श्",
+  "©": "श्च्",
+  "©Ì": "श्च",
+  "´Ì": "स्न्",
+  "½": "ह्ल",
+  "Æ": "्",
+  "Ë": "र्ं",
+  "ÍX": "ङ्घ",
+  "Ñ": "डि",
+  "ß": "ु",
+  "ê": "्र",
+  "êý": "्र",
+  "ù": "ि",
+  "ùï": "्न",
+  "ùù": "ि",
+  "ùùš": "ि",
+  "ƒ": "द्ब्र",
+}
+
+
+def decode_deva_supplemental(text: str) -> str:
+  """Decode a short supplemental ``Deva`` conjunct span paired with ``SD-TTSurekh``."""
+  if not text:
+    return text
+  if text in DEVA_SUPPLEMENTAL_CHAR_MAP:
+    return DEVA_SUPPLEMENTAL_CHAR_MAP[text]
+  st = text.strip()
+  if st in DEVA_SUPPLEMENTAL_CHAR_MAP:
+    return text.replace(st, DEVA_SUPPLEMENTAL_CHAR_MAP[st])
+  return text
 
 
 def build_egrantamil_map_from_pdf(pdf_path: str) -> Dict[str, str]:
@@ -1319,13 +1371,46 @@ class PdfContentStreamExtractor:
         p_pk = pk.pages[pnum - 1]
         cur_xref: Optional[int] = None
         cur_fs = 12.0
+        tm_a, tm_b, tm_c, tm_d = 1.0, 0.0, 0.0, 1.0
         tm_scale = 1.0
         lm_x = lm_y = tm_x = tl = 0.0
+        # Track PDF graphics-state Current Transformation Matrix (q / Q / cm) so
+        # Chrome/Skia/Word text runs positioned via ``cm`` + ``BT`` stay aligned on their row.
+        ctm = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+        ctm_stack: List[Tuple[float, float, float, float, float, float]] = []
         raw_spans: List[ContentStreamSpan] = []
+
+        def _mat_mul(
+          m1: Tuple[float, float, float, float, float, float],
+          m2: Tuple[float, float, float, float, float, float],
+        ) -> Tuple[float, float, float, float, float, float]:
+          a1, b1, c1, d1, e1, f1 = m1
+          a2, b2, c2, d2, e2, f2 = m2
+          return (
+            a1 * a2 + b1 * c2,
+            a1 * b2 + b1 * d2,
+            c1 * a2 + d1 * c2,
+            c1 * b2 + d1 * d2,
+            e1 * a2 + f1 * c2 + e2,
+            e1 * b2 + f1 * d2 + f2,
+          )
 
         for operands, operator in pikepdf.parse_content_stream(p_pk):
           op = str(operator)
-          if op == "BT":
+          if op == "q":
+            ctm_stack.append(ctm)
+          elif op == "Q":
+            if ctm_stack:
+              ctm = ctm_stack.pop()
+          elif op == "cm" and len(operands) >= 6:
+            m = (
+              float(operands[0]), float(operands[1]),
+              float(operands[2]), float(operands[3]),
+              float(operands[4]), float(operands[5]),
+            )
+            ctm = _mat_mul(m, ctm)
+          elif op == "BT":
+            tm_a, tm_b, tm_c, tm_d = 1.0, 0.0, 0.0, 1.0
             lm_x = lm_y = tm_x = 0.0
             tm_scale = 1.0
           elif op == "Tf":
@@ -1334,29 +1419,37 @@ class PdfContentStreamExtractor:
           elif op == "TL":
             tl = float(operands[0])
           elif op == "Tm":
-            tm_scale = abs(float(operands[0])) or 1.0
+            tm_a, tm_b = float(operands[0]), float(operands[1])
+            tm_c, tm_d = float(operands[2]), float(operands[3])
+            tm_scale = ((tm_a * tm_a + tm_b * tm_b) ** 0.5) or 1.0
             lm_x, lm_y = float(operands[4]), float(operands[5])
             tm_x = lm_x
           elif op == "Td":
-            lm_x += float(operands[0]) * tm_scale
-            lm_y += float(operands[1]) * tm_scale
+            tx, ty = float(operands[0]), float(operands[1])
+            lm_x += tx * tm_a + ty * tm_c
+            lm_y += tx * tm_b + ty * tm_d
             tm_x = lm_x
           elif op == "TD":
-            tl = -float(operands[1])
-            lm_x += float(operands[0]) * tm_scale
-            lm_y += float(operands[1]) * tm_scale
+            tx, ty = float(operands[0]), float(operands[1])
+            tl = -ty
+            lm_x += tx * tm_a + ty * tm_c
+            lm_y += tx * tm_b + ty * tm_d
             tm_x = lm_x
           elif op == "T*":
-            lm_y -= tl * tm_scale
+            lm_x += -tl * tm_c
+            lm_y += -tl * tm_d
             tm_x = lm_x
           elif op in ("Tj", "TJ", "'", '"'):
             if op in ("'", '"'):
-              lm_y -= tl * tm_scale
+              lm_x += -tl * tm_c
+              lm_y += -tl * tm_d
               tm_x = lm_x
             if cur_xref is None or cur_xref not in self._xref_decoders:
               continue
             st, mp, bn, widths, is_two_byte = self._xref_decoders[cur_xref]
-            eff_fs = round(cur_fs * tm_scale, 1)
+            ctm_scale = ((ctm[0] * ctm[0] + ctm[1] * ctm[1]) ** 0.5) or 1.0
+            eff_fs = round(cur_fs * tm_scale * ctm_scale, 1)
+            adv_fs = cur_fs * tm_scale
             is_bold = "bold" in bn.lower()
             items = list(operands[0]) if op == "TJ" else [operands[-1]]
             # Track exact horizontal cursor inside TJ so leftward overprint back-jumps
@@ -1367,8 +1460,11 @@ class PdfContentStreamExtractor:
             def _flush_seg():
               nonlocal seg_x
               if buf:
+                px0 = seg_x * ctm[0] + lm_y * ctm[2] + ctm[4]
+                py0 = seg_x * ctm[1] + lm_y * ctm[3] + ctm[5]
+                px1 = tm_x * ctm[0] + lm_y * ctm[2] + ctm[4]
                 raw_spans.append(ContentStreamSpan(
-                  y=round(lm_y, 2), x=round(seg_x, 2), x_end=round(tm_x, 2),
+                  y=round(py0, 2), x=round(px0, 2), x_end=round(px1, 2),
                   size=eff_fs, script=st, text="".join(buf),
                   is_bold=is_bold, font_name=bn,
                 ))
@@ -1382,7 +1478,7 @@ class PdfContentStreamExtractor:
                     cid = (raw_bytes[k] << 8) | raw_bytes[k + 1]
                     if cid in mp:
                       buf.append(mp[cid])
-                    tm_x += (widths.get(cid, 500.0) / 1000.0) * eff_fs
+                    tm_x += (widths.get(cid, 500.0) / 1000.0) * adv_fs
                 else:
                   for b in raw_bytes:
                     if b in mp:
@@ -1391,15 +1487,15 @@ class PdfContentStreamExtractor:
                       buf.append(_WIN1252_EXTRA[b])
                     elif 32 <= b <= 126:
                       buf.append(chr(b))
-                    tm_x += (widths.get(b, 500.0) / 1000.0) * eff_fs
+                    tm_x += (widths.get(b, 500.0) / 1000.0) * adv_fs
               elif isinstance(it, (int, float, Decimal)):
                 adj = float(it)
                 if adj > 500.0 and buf:
                   _flush_seg()
-                  tm_x -= (adj / 1000.0) * eff_fs
+                  tm_x -= (adj / 1000.0) * adv_fs
                   seg_x = tm_x
                 else:
-                  tm_x -= (adj / 1000.0) * eff_fs
+                  tm_x -= (adj / 1000.0) * adv_fs
             _flush_seg()
 
         raw_spans = self._dedup_overprints(raw_spans)
@@ -1449,6 +1545,7 @@ class PdfContentStreamExtractor:
 __all__ = [
   "ContentStreamLine",
   "ContentStreamSpan",
+  "DEVA_SUPPLEMENTAL_CHAR_MAP",
   "DV_TT_FONT_FAMILIES",
   "DvTtConverter",
   "DvTtSurekhConverter",
@@ -1474,6 +1571,8 @@ __all__ = [
   "build_opentype_devanagari_gid_map",
   "build_opentype_devanagari_glyph_map",
   "build_opentype_devanagari_pua_map",
+  "decode_balaram_iast",
+  "decode_deva_supplemental",
   "decode_devanagari_visual",
   "decode_dv_tt",
   "decode_egrantamil",
@@ -1481,6 +1580,7 @@ __all__ = [
   "decode_sd_tt",
   "decode_shree_dev7",
   "decode_tam_tamil",
+  "decode_transindic_combining",
   "detect_hidden_space_glyphs",
   "extract_pdf_text",
   "find_system_font",

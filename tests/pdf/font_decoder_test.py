@@ -13,6 +13,7 @@ from doc_curation.pdf.font_decoder import (
   _VATTU_SENTINEL,
   build_opentype_devanagari_pua_map,
   decode_balaram_iast,
+  decode_deva_supplemental,
   decode_devanagari_visual,
   decode_egrantamil,
   decode_latha_glyph_name,
@@ -164,8 +165,12 @@ def test_balaram_dedupe_orphan_superscript_and_new_decoders():
   assert ext.decode_span_text(1, "SD-TTSurekh", "B¹É ªÉnÊMÉíõ& GÖòrÎºiÉ¢öiªÉä´ÉÆ iÉÉo¶É") == "एष यदग्निः क्रुद्धस्तिष्ठत्येवं तादृश"
   assert ext.decode_span_text(1, "SD-TTSurekh-Normal", "o") == "द्ध"
   assert decode_transindic_combining(
-    "Subhās¤itanīvī Anipun◊a Śārnƒgadhara Ham≈sa Āl˜vārs Āccān‰\x06 ōron‰\x06r\x06u gno¥Ôme¥"
-  ) == "Subhāṣitanīvī Anipuṇa Śārṅgadhara Haṃsa Āḻvārs Āccāṉ ōroṉṟu gnōmē"
+    "Subhās¤itanīvī Anipun◊a Śārnƒgadhara Ham≈sa Vedārthasan≈graha vimƒśatyabde Āl˜vārs Āccān‰\x06 ōron‰\x06r\x06u gno¥Ôme¥"
+  ) == "Subhāṣitanīvī Anipuṇa Śārṅgadhara Haṃsa Vedārthasaṅgraha viṃśatyabde Āḻvārs Āccāṉ ōroṉṟu gnōmē"
+  assert decode_deva_supplemental("Y") == "ङ्म"
+  assert decode_deva_supplemental("{") == "द्ग"
+  assert decode_deva_supplemental("½") == "ह्ल"
+  assert decode_deva_supplemental("Uú") == "ङ्क्ष"
 
 
 @pytest.mark.skipif(not os.path.exists(SANSKRIT2003_PATH), reason="Sanskrit2003.ttf not installed")

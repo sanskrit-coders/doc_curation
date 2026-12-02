@@ -93,9 +93,13 @@ def test_split_lines_and_format_chapter_markdown():
 
 def test_kerning_splits_and_relocate_early_footnote_defs():
   from doc_curation.pdf.book_extractor import (
+    detect_font_size_footnote_start,
     fix_devanagari_kerning_splits,
+    join_split_ordinal_suffixes,
+    parse_endnotes_lines,
     relocate_early_footnote_defs,
   )
+  from doc_curation.pdf.font_decoder import ContentStreamLine, ContentStreamSpan
 
   assert fix_devanagari_kerning_splits("अचिन्त्यरू पं गुरू पसदनं किमूरू पादा") == (
     "अचिन्त्यरूपं गुरूपसदनं किमूरू पादा"
@@ -113,6 +117,37 @@ def test_kerning_splits_and_relocate_early_footnote_defs():
   assert moved == 1
   assert fixed.index("[^2]") < fixed.index("[^2]: द्वितीया टिप्पणी")
   assert fixed.index("[^1]") < fixed.index("[^1]: प्रथमा टिप्पणी")
+
+  assert join_split_ordinal_suffixes("lived in the 19\n\nth\n\ncentury and 37\n\nth, yes") == (
+    "lived in the 19th century and 37th, yes"
+  )
+
+  # Font-size footnote block detector (7pt num + 11pt body below 12pt prose)
+  body_ln = ExtractedLine(
+    "Some body prose.", (108.0, 500.0, 450.0, 512.0),
+    [ExtractedSpan("Times", 12.0, 0, "Some body prose.", (108.0, 500.0, 450.0, 512.0))],
+  )
+  fn_ln = ExtractedLine(
+    "1 Taittirīyopaniṣad 2.7", (108.0, 716.0, 300.0, 728.0),
+    [
+      ExtractedSpan("Times", 7.0, 0, "1", (108.0, 716.0, 112.0, 723.0)),
+      ExtractedSpan("Times", 11.0, 0, " Taittirīyopaniṣad 2.7", (112.0, 717.0, 300.0, 728.0)),
+    ],
+  )
+  assert detect_font_size_footnote_start([body_ln, fn_ln]) == 1
+  assert detect_font_size_footnote_start([body_ln]) is None
+
+  # Endnotes chapter parser (raised 9pt number line + wrapped continuation + hyphenation)
+  c_lines = [
+    ContentStreamLine(710.0, [ContentStreamSpan(y=710.0, x=108.0, size=9.0, script="other", text="1")], "1"),
+    ContentStreamLine(703.5, [ContentStreamSpan(y=703.5, x=117.0, size=14.0, script="other", text="Śrībhāṣya, intro-")], "Śrībhāṣya, intro-"),
+    ContentStreamLine(679.0, [ContentStreamSpan(y=679.0, x=108.0, size=14.0, script="other", text="duction, p. 5.")], "duction, p. 5."),
+    ContentStreamLine(640.0, [ContentStreamSpan(y=640.0, x=108.0, size=14.0, script="other", text="2 Chāndogya 3.14.1")], "2 Chāndogya 3.14.1"),
+  ]
+  assert parse_endnotes_lines(c_lines) == {
+    1: "Śrībhāṣya, introduction, p. 5.",
+    2: "Chāndogya 3.14.1",
+  }
 
 
 @pytest.mark.skipif(

@@ -493,3 +493,102 @@ def relocate_early_footnote_defs(md_text: str) -> Tuple[str, int]:
 
   return fm + "\n\n".join(out_blocks) + "\n", moved
 
+
+def join_split_ordinal_suffixes(text: str) -> str:
+  """Rejoin English ordinal suffixes split onto standalone lines by superscript positioning.
+
+  Example: ``"19\\n\\nth\\n\\ncentury"`` -> ``"19th century"``.
+  """
+  out = re.sub(r"(\d+)\n\n(st|nd|rd|th)\n\n", r"\1\2 ", text)
+  out = re.sub(r"(\d+)\n\n(st|nd|rd|th)([,.;:)])", r"\1\2\3", out)
+  return out
+
+
+def detect_font_size_footnote_start(
+  lines: Sequence[ExtractedLine],
+  *,
+  min_y: float = 380.0,
+  max_x: float = 118.0,
+  max_num_size: float = 8.5,
+  max_body_size: float = 11.5,
+  ignore_font_substrings: Sequence[str] = ("transindic", "timesnew"),
+) -> Optional[int]:
+  """Return the index of the first footnote line when footnotes lack a horizontal separator rule.
+
+  Detects pages where footnotes sit at the bottom in smaller type (e.g. 11pt body led by a
+  7pt footnote number at the left margin) below 12pt+ main text.
+  """
+  for idx, ln in enumerate(lines):
+    if ln.bbox[1] < min_y or ln.bbox[0] >= max_x:
+      continue
+    first_sp = next((s for s in ln.spans if s.text.strip()), None)
+    if first_sp is None:
+      continue
+    if first_sp.size <= max_num_size and re.fullmatch(r"\d{1,3}", first_sp.text.strip()):
+      other_sizes = [
+        s.size for s in ln.spans[1:]
+        if s.text.strip()
+        and not any(tok in s.font.lower() for tok in ignore_font_substrings)
+      ]
+      if not other_sizes or min(other_sizes) <= max_body_size:
+        return idx
+  return None
+
+
+def parse_endnotes_lines(
+  lines,
+  *,
+  max_num_x: float = 118.0,
+  max_sup_size: float = 10.5,
+  max_note_num: int = 300,
+) -> Dict[int, str]:
+  """Parse numbered endnote definitions from ``ContentStreamLine`` rows (e.g. a chapter ``NOTES`` section).
+
+  Handles both raised superscript note-number lines immediately preceding their text line
+  (``dy <= 12pt``) and inline ``N text`` note starts, rejoining wrapped lines and end-of-line
+  English hyphenation.
+  """
+  merged: List[Tuple[Optional[int], str]] = []
+  i = 0
+  while i < len(lines):
+    ln = lines[i]
+    t = ln.text.strip()
+    if not t:
+      i += 1
+      continue
+    x0 = ln.spans[0].x if getattr(ln, "spans", None) else 0.0
+    if (
+      getattr(ln, "max_size", 14.0) <= max_sup_size
+      and re.fullmatch(r"\d{1,3}", t)
+      and x0 < max_num_x
+      and i + 1 < len(lines)
+      and abs(ln.y - lines[i + 1].y) <= 12.0
+    ):
+      merged.append((int(t), lines[i + 1].text.strip()))
+      i += 2
+      continue
+    m = re.match(r"^(\d{1,3})\s+(.+)$", t)
+    if m and x0 < max_num_x and int(m.group(1)) <= max_note_num:
+      merged.append((int(m.group(1)), m.group(2).strip()))
+      i += 1
+      continue
+    merged.append((None, t))
+    i += 1
+
+  defs: Dict[int, str] = {}
+  cur_num: Optional[int] = None
+  for num, txt in merged:
+    if not txt:
+      continue
+    if num is not None and (cur_num is None or (cur_num < num <= cur_num + 5)):
+      cur_num = num
+      defs[cur_num] = txt
+    elif cur_num is not None:
+      prev = defs[cur_num]
+      if prev.endswith("-") and not prev.endswith(" -") and txt and txt[0].islower():
+        defs[cur_num] = prev[:-1] + txt
+      else:
+        defs[cur_num] = prev + " " + txt
+  return defs
+
+
