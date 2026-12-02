@@ -2474,6 +2474,71 @@ def split_english_prose_sentences(text: str) -> list[str]:
   return merged or [s]
 
 
+def split_verse_translation_to_couplets(
+  passage: IndikePassage,
+  *,
+  lines_per_unit: int = 2,
+) -> list[IndikePassage]:
+  """Split a metrical English translation passage (e.g. Griffith) into rhyming-couplet units.
+
+  Preserves Markdown hard line breaks (``  \\n``) inside each couplet, folds a trailing single
+  line into the preceding couplet when ``len(lines) > lines_per_unit >= 2``, and binds each
+  scoped footnote from ``passage.notes`` exclusively to the couplet referencing ``[^nid]``
+  (attaching any unreferenced passage-level note to the final couplet).
+  """
+  lines = [ln.strip() for ln in (passage.prose or "").splitlines() if ln.strip()]
+  if not lines:
+    return []
+  if lines_per_unit <= 0 or len(lines) <= lines_per_unit:
+    return [
+      IndikePassage(
+        loc=passage.loc,
+        section=passage.section,
+        kind="verse",
+        prose="  \n".join(lines),
+        notes=passage.notes,
+      )
+    ]
+
+  chunks: list[list[str]] = [
+    lines[i : i + lines_per_unit] for i in range(0, len(lines), lines_per_unit)
+  ]
+  if lines_per_unit >= 2 and len(chunks) >= 2 and len(chunks[-1]) == 1:
+    chunks[-2].extend(chunks.pop())
+
+  note_lookup = dict(passage.notes)
+  used_nids: set[str] = set()
+  chunk_notes: list[list[tuple[str, str]]] = []
+  chunk_texts: list[str] = []
+  for ch in chunks:
+    txt = "  \n".join(ch)
+    chunk_texts.append(txt)
+    refs = re.findall(r"\[\^([^\]]+)\]", txt)
+    seen_here: set[str] = set()
+    cn: list[tuple[str, str]] = []
+    for nid in refs:
+      if nid in note_lookup and nid not in seen_here:
+        seen_here.add(nid)
+        used_nids.add(nid)
+        cn.append((nid, note_lookup[nid]))
+    chunk_notes.append(cn)
+
+  for nid, nbody in passage.notes:
+    if nid not in used_nids:
+      chunk_notes[-1].append((nid, nbody))
+
+  return [
+    IndikePassage(
+      loc=f"{passage.loc}_c{idx + 1}",
+      section=passage.section,
+      kind="verse",
+      prose=txt,
+      notes=tuple(cn),
+    )
+    for idx, (txt, cn) in enumerate(zip(chunk_texts, chunk_notes))
+  ]
+
+
 _PAIRED_NOTE_HDR_RE = re.compile(r"^\[(\d+)\]\s*:?\s*$")
 _INLINE_BRACKET_NOTE_RE = re.compile(r"\[(\d{1,3})\]")
 
@@ -2725,13 +2790,17 @@ def align_prose_translation_to_verses(
   prose_passages: Sequence[IndikePassage],
   *,
   local_ref_en: Sequence[str] | None = None,
+  split_couplets: bool = False,
+  lines_per_couplet: int = 2,
 ) -> tuple[list[str], list[str], dict[str, int]]:
-  """Verse-align unnumbered English prose passages to local ``मूलम्`` blocks via Monotonic Viterbi DP.
+  """Verse-align unnumbered English prose or metrical-couplet passages to local ``मूलम्`` blocks.
 
   Combines chapter-IDF English overlap against existing per-verse English reference
   (``Gemini 3.8 Flash`` / ``AN Narasimhan``) when available, direct Sanskrit proper-noun /
   stem anchors against ``local_mulas``, speaker-introducer anchors, and monotonic flow.
-  Preserves 100% of prose sentences and binds scoped footnotes near use inside each
+  When ``split_couplets=True``, splits multi-line metrical passages via
+  :func:`split_verse_translation_to_couplets` and preserves line breaks inside each couplet.
+  Preserves 100% of prose sentences / couplets and binds scoped footnotes near use inside each
   owning verse block. Annotates ``range_labels`` (``a–b``) when condensed prose spans
   multiple local verses.
   """
@@ -2746,27 +2815,34 @@ def align_prose_translation_to_verses(
       "notes_bound": 0,
     }
 
-  # 1. Split passages into ordered sentence units carrying their scoped note definitions
-  units: list[tuple[int, str, list[tuple[str, str]]]] = []  # (para_idx, sent_text, notes)
-  for p_idx, pas in enumerate(prose_passages):
-    sents = split_english_prose_sentences(pas.prose)
-    if not sents:
-      continue
-    note_lookup = dict(pas.notes)
-    used_nids: set[str] = set()
-    sent_notes_list: list[list[tuple[str, str]]] = []
-    for st in sents:
-      refs = re.findall(r"\[\^([^\]]+)\]", st)
-      sn = [(nid, note_lookup[nid]) for nid in refs if nid in note_lookup]
-      for nid, _ in sn:
-        used_nids.add(nid)
-      sent_notes_list.append(sn)
-    # Attach any unreferenced passage-level notes cleanly onto the last sentence of the paragraph
-    for nid, nbody in pas.notes:
-      if nid not in used_nids:
-        sent_notes_list[-1].append((nid, nbody))
-    for st, sn in zip(sents, sent_notes_list):
-      units.append((p_idx, st, sn))
+  # 1. Split passages into ordered sentence (or couplet) units carrying their scoped note definitions
+  units: list[tuple[int, str, list[tuple[str, str]]]] = []  # (para_idx, unit_text, notes)
+  if split_couplets:
+    unit_idx = 0
+    for pas in prose_passages:
+      for cp in split_verse_translation_to_couplets(pas, lines_per_unit=lines_per_couplet):
+        units.append((unit_idx, cp.prose, list(cp.notes)))
+        unit_idx += 1
+  else:
+    for p_idx, pas in enumerate(prose_passages):
+      sents = split_english_prose_sentences(pas.prose)
+      if not sents:
+        continue
+      note_lookup = dict(pas.notes)
+      used_nids: set[str] = set()
+      sent_notes_list: list[list[tuple[str, str]]] = []
+      for st in sents:
+        refs = re.findall(r"\[\^([^\]]+)\]", st)
+        sn = [(nid, note_lookup[nid]) for nid in refs if nid in note_lookup]
+        for nid, _ in sn:
+          used_nids.add(nid)
+        sent_notes_list.append(sn)
+      # Attach any unreferenced passage-level notes cleanly onto the last sentence of the paragraph
+      for nid, nbody in pas.notes:
+        if nid not in used_nids:
+          sent_notes_list[-1].append((nid, nbody))
+      for st, sn in zip(sents, sent_notes_list):
+        units.append((p_idx, st, sn))
 
   s_len = len(units)
   if s_len == 0:
@@ -2969,6 +3045,12 @@ def map_english_chapters_to_sanskrit_monotonic(
   min_sim: float = 0.025,
   max_merge: int = 3,
   max_split: int = 4,
+  band_width: int | None = None,
+  opening_weight: float = 0.0,
+  prose_openings: Sequence[str] | None = None,
+  local_openings: Sequence[str] | None = None,
+  prose_speakers: Sequence[str] | None = None,
+  local_speakers: Sequence[str] | None = None,
 ) -> tuple[list[tuple[list[Any], list[Any], float]], list[tuple[Any, Any, float]]]:
   """Cross-lingual monotonic chapter mapper aligning English prose chapters to Sanskrit chapters.
 
@@ -2977,6 +3059,14 @@ def map_english_chapters_to_sanskrit_monotonic(
   ``m:1`` merges (multiple source sections in 1 local chapter), and ``1:k`` splits
   (1 source section spanning ``k`` consecutive local chapters, e.g. Mahābhārata
   Śānti/Anuśāsana Parva Ganguli sections vs. Gorakhpur chapters).
+
+  Optional enhancements proven on near-1:1 recensions (e.g. Mahābhārata Parvas 1–3 & 5–7):
+
+  - ``band_width``: restrict candidate alignments to ``|g - c * (G / C)| <= band_width``,
+    preventing off-diagonal drift while still permitting local merges/splits.
+  - ``opening_weight``: blend in opening-verse IDF similarity (using ``prose_openings`` /
+    ``local_openings`` or auto-sliced leading excerpts) plus opening speaker-cue agreement
+    (``prose_speakers`` / ``local_speakers`` or auto-extracted leading speaker stems).
 
   Returns ``(aligned_groups, trace)`` where ``aligned_groups`` is an ordered list of
   ``(src_keys, local_keys, score)`` tuples.
@@ -3037,6 +3127,53 @@ def map_english_chapters_to_sanskrit_monotonic(
     dot = sum(idf_sq.get(t, 0.0) for t in inter)
     return dot / (na * nb)
 
+  # Optional opening-verse + speaker-cue signals for crisp chapter-boundary locking
+  use_opening = opening_weight > 0.0 or prose_openings is not None or local_openings is not None
+  open_w = opening_weight if opening_weight > 0.0 else (0.5 if use_opening else 0.0)
+  open_sim: list[list[float]] | None = None
+  if use_opening and open_w > 0.0:
+    p_opens = (
+      list(prose_openings)
+      if prose_openings is not None
+      else [txt[:450] for _, txt in prose_chapters]
+    )
+    l_opens = (
+      list(local_openings)
+      if local_openings is not None
+      else [txt[:450] for _, txt in local_sanskrit_chapters]
+    )
+    p_open_grams = [_english_to_sa4grams(t) for t in p_opens]
+    l_open_grams = [_char_ngrams(_norm_sanskrit_skeleton(t), k=4) for t in l_opens]
+    open_sim = [
+      [_cos_sets(p_open_grams[g], l_open_grams[c]) for c in range(c_len)]
+      for g in range(g_len)
+    ]
+
+  use_speakers = (
+    prose_speakers is not None
+    or local_speakers is not None
+    or (opening_weight > 0.0)
+  )
+  p_spks: list[str] = []
+  l_spks: list[str] = []
+  if use_speakers:
+    p_spks = (
+      [s or "" for s in prose_speakers]
+      if prose_speakers is not None
+      else [_extract_speaker_stem(txt, is_sanskrit=False) for _, txt in prose_chapters]
+    )
+    l_spks = (
+      [s or "" for s in local_speakers]
+      if local_speakers is not None
+      else [_extract_speaker_stem(txt, is_sanskrit=True) for _, txt in local_sanskrit_chapters]
+    )
+
+  def _in_band(g_idx: int, c_idx: int) -> bool:
+    if band_width is None:
+      return True
+    expected_g = c_idx * (g_len / max(1, c_len))
+    return abs(g_idx - expected_g) <= band_width
+
   # Gentle positional prior keeps sparse/short chapters aligned monotonically along the diagonal
   sim = [[0.0] * c_len for _ in range(g_len)]
   raw_sim = [_cos_all(src_grams[g]) for g in range(g_len)]
@@ -3045,7 +3182,17 @@ def map_english_chapters_to_sanskrit_monotonic(
     for c in range(c_len):
       c_frac = (c + 0.5) / c_len
       diag = 0.015 * max(0.0, 1.0 - abs(g_frac - c_frac) / 0.12)
-      sim[g][c] = raw_sim[g][c] + diag
+      sc = raw_sim[g][c] + diag
+      if open_sim is not None:
+        sc += open_w * open_sim[g][c]
+      if use_speakers and g < len(p_spks) and c < len(l_spks):
+        ps, ls = p_spks[g], l_spks[c]
+        if ps and ls:
+          if ps[:4] in ls or ls[:4] in ps:
+            sc += 0.08
+          else:
+            sc -= 0.04
+      sim[g][c] = sc
 
   row_top = [set(sorted(range(c_len), key=lambda c: sim[g][c], reverse=True)[:8]) for g in range(g_len)]
   col_top = [set(sorted(range(g_len), key=lambda g: sim[g][c], reverse=True)[:8]) for c in range(c_len)]
@@ -3073,7 +3220,7 @@ def map_english_chapters_to_sanskrit_monotonic(
         if v > dp[g + 1][c]:
           dp[g + 1][c] = v
           back[g + 1][c] = (g, c, "skip_G")
-      if g < g_len and c < c_len:
+      if g < g_len and c < c_len and _in_band(g, c):
         sc1 = sim[g][c]
         if sc1 >= min_sim:
           v = cur + sc1
@@ -3084,11 +3231,15 @@ def map_english_chapters_to_sanskrit_monotonic(
         if max_merge >= 2 and sc1 >= min_sim * 0.65 and c in row_top[g]:
           acc_g = set(src_grams[g])
           for m_cnt in range(2, min(max_merge, g_len - g) + 1):
+            if not _in_band(g + m_cnt - 1, c):
+              break
             sc_next = sim[g + m_cnt - 1][c]
             if sc_next < min_sim * 0.50:
               break
             acc_g |= src_grams[g + m_cnt - 1]
             sc_comb = _cos_sets(acc_g, local_grams[c]) + 0.015
+            if open_sim is not None:
+              sc_comb += open_w * open_sim[g][c]
             v = cur + sc_comb + 0.25 * sc_next
             if sc_comb >= min_sim and v > dp[g + m_cnt][c + 1]:
               dp[g + m_cnt][c + 1] = v
@@ -3097,11 +3248,15 @@ def map_english_chapters_to_sanskrit_monotonic(
         if max_split >= 2 and sc1 >= min_sim * 0.65 and g in col_top[c]:
           acc_c = set(local_grams[c])
           for k_cnt in range(2, min(max_split, c_len - c) + 1):
+            if not _in_band(g, c + k_cnt - 1):
+              break
             sc_next = sim[g][c + k_cnt - 1]
             if sc_next < min_sim * 0.50:
               break
             acc_c |= local_grams[c + k_cnt - 1]
             sc_comb = _cos_sets(src_grams[g], acc_c) + 0.015
+            if open_sim is not None:
+              sc_comb += open_w * open_sim[g][c]
             v = cur + sc_comb + 0.25 * sc_next
             if sc_comb >= min_sim and v > dp[g + 1][c + k_cnt]:
               dp[g + 1][c + k_cnt] = v
@@ -3323,17 +3478,23 @@ def interleave_human_prose_into_dir(
   min_sim: float = 0.025,
   max_merge: int = 3,
   max_split: int = 4,
+  band_width: int | None = None,
+  opening_weight: float = 0.0,
+  split_couplets: bool = False,
+  lines_per_couplet: int = 2,
   file_filter: Callable[[Path, Path], bool] | None = None,
   attribution_index_path: str | Path | None = None,
   payload: dict[str, Any] | None = None,
   wrap_sarvash_tikah: bool = True,
   dry_run: bool = False,
 ) -> dict[str, Any]:
-  """Interleave a Pramāṇa human English prose translation (``~en-<author>``) into a local directory.
+  """Interleave a Pramāṇa human English prose or metrical translation (``~en-<author>``) into a local directory.
 
   Maps chapters directly when ``local_chapter_key_fn`` is provided and keys match, otherwise
   uses ``map_english_chapters_monotonic`` (if local English reference exists) or cross-lingual
-  ``map_english_chapters_to_sanskrit_monotonic`` (handling ``1:1``, ``m:1``, and ``1:k`` splits).
+  ``map_english_chapters_to_sanskrit_monotonic`` (handling ``1:1``, ``m:1``, and ``1:k`` splits,
+  with optional ``band_width`` and ``opening_weight`` boundary locking). Pass ``split_couplets=True``
+  for rhyming-couplet verse translations (e.g. Griffith).
   """
   root = Path(target_dir)
   if payload is None:
@@ -3393,8 +3554,26 @@ def interleave_human_prose_into_dir(
         aligned_groups.append((src_keys, [f], 1.0))
     else:
       local_sa = [(f, "\n".join(mulas_by_file[f])) for f in local_files]
+      p_opens = (
+        ["\n".join(p.prose for p in ps[:2])[:450] for _, (_syn, ps) in parsed_chs.items()]
+        if opening_weight > 0.0
+        else None
+      )
+      l_opens = (
+        ["\n".join(mulas_by_file[f][:3])[:450] for f in local_files]
+        if opening_weight > 0.0
+        else None
+      )
       aligned_groups, _ = map_english_chapters_to_sanskrit_monotonic(
-        prose_texts, local_sa, min_sim=min_sim, max_merge=max_merge, max_split=max_split
+        prose_texts,
+        local_sa,
+        min_sim=min_sim,
+        max_merge=max_merge,
+        max_split=max_split,
+        band_width=band_width,
+        opening_weight=opening_weight,
+        prose_openings=p_opens,
+        local_openings=l_opens,
       )
 
   stats: dict[str, Any] = {
@@ -3435,7 +3614,11 @@ def interleave_human_prose_into_dir(
 
     use_refs = concat_refs if any(concat_refs) else None
     bodies, labels, st = align_prose_translation_to_verses(
-      concat_mulas, passages, local_ref_en=use_refs
+      concat_mulas,
+      passages,
+      local_ref_en=use_refs,
+      split_couplets=split_couplets,
+      lines_per_couplet=lines_per_couplet,
     )
     stats["notes_bound"] += st["notes_bound"]
 
@@ -3484,6 +3667,10 @@ def main(argv: Sequence[str] | None = None) -> int:
   ap.add_argument("--min-score", type=float, default=0.10, help="Minimum verse alignment score (commentary mode)")
   ap.add_argument("--max-merge", type=int, default=3, help="Max consecutive source chapters merged into 1 local chapter")
   ap.add_argument("--max-split", type=int, default=4, help="Max consecutive local chapters split from 1 prose chapter")
+  ap.add_argument("--band-width", type=int, default=None, help="Diagonal band width for cross-lingual chapter DP (prose mode)")
+  ap.add_argument("--opening-weight", type=float, default=0.0, help="Opening-verse + speaker weight for cross-lingual chapter DP")
+  ap.add_argument("--split-couplets", action="store_true", help="Split metrical translations into rhyming-couplet units (prose mode)")
+  ap.add_argument("--lines-per-couplet", type=int, default=2, help="Lines per couplet when --split-couplets is enabled")
   ap.add_argument("--max-per-mula", type=int, default=4, help="Max commentary entries per मूलम् block")
   ap.add_argument("--work-tag", default="en", help="Short prefix for generated footnote IDs (prose mode)")
   ap.add_argument("--index", default=None, help="Path to _index.md for attribution block")
@@ -3519,6 +3706,10 @@ def main(argv: Sequence[str] | None = None) -> int:
       min_sim=args.min_sim,
       max_merge=args.max_merge,
       max_split=args.max_split,
+      band_width=args.band_width,
+      opening_weight=args.opening_weight,
+      split_couplets=args.split_couplets,
+      lines_per_couplet=args.lines_per_couplet,
       attribution_index_path=args.index,
       dry_run=args.dry_run,
     )

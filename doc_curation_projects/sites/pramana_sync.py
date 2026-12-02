@@ -393,9 +393,15 @@ def cmd_interleave(a) -> int:
         "--min-score", str(a.min_score),
         "--max-merge", str(a.max_merge),
         "--max-split", str(a.max_split),
+        "--opening-weight", str(a.opening_weight),
+        "--lines-per-couplet", str(a.lines_per_couplet),
         "--max-per-mula", str(a.max_per_mula),
         "--work-tag", a.work_tag,
     ]
+    if a.band_width is not None:
+        argv.extend(["--band-width", str(a.band_width)])
+    if a.split_couplets:
+        argv.append("--split-couplets")
     if a.index:
         argv.extend(["--index", a.index])
     if a.dry_run:
@@ -448,6 +454,10 @@ def main(argv=None) -> int:
     p.add_argument("--min-score", type=float, default=0.10)
     p.add_argument("--max-merge", type=int, default=3)
     p.add_argument("--max-split", type=int, default=4)
+    p.add_argument("--band-width", type=int, default=None)
+    p.add_argument("--opening-weight", type=float, default=0.0)
+    p.add_argument("--split-couplets", action="store_true")
+    p.add_argument("--lines-per-couplet", type=int, default=2)
     p.add_argument("--max-per-mula", type=int, default=4)
     p.add_argument("--work-tag", default="en")
     p.add_argument("--index", default=None, help="Path to _index.md for attribution block")

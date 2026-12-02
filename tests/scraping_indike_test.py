@@ -885,6 +885,106 @@ def test_cross_lingual_chapter_mapper_and_human_dir_drivers(tmp_path):
     indike.main(["--mode", "prose", "--slug", "in.purana.varaha~en-mt", "--dir", str(work_dir), "--summary", "MT"])
 
 
+def test_split_verse_translation_to_couplets_and_banded_opening_dp(tmp_path):
+  # 1. Couplet splitter: 5 lines -> [2, 3] with scoped footnote binding + orphan note fallback
+  pas = indike.IndikePassage(
+    loc="1.1.1",
+    section="1.1",
+    kind="verse",
+    prose=(
+      "In the north stands Himalaya[^g_n1] vast and grand,\n"
+      "King of the mountains stretching across the land.\n"
+      "Immersed in eastern and western ocean tide,\n"
+      "A measuring rod of earth in snowy pride,\n"
+      "Where gods and sages evermore abide."
+    ),
+    notes=(
+      ("g_n1", "The snowy mountain range."),
+      ("g_n2", "Unreferenced stanza-level note."),
+    ),
+  )
+  couplets = indike.split_verse_translation_to_couplets(pas, lines_per_unit=2)
+  assert len(couplets) == 2
+  assert couplets[0].loc == "1.1.1_c1"
+  assert "  \n" in couplets[0].prose
+  assert couplets[0].notes == (("g_n1", "The snowy mountain range."),)
+  assert couplets[1].loc == "1.1.1_c2"
+  assert len(couplets[1].prose.splitlines()) == 3
+  assert couplets[1].notes == (("g_n2", "Unreferenced stanza-level note."),)
+
+  # Verse alignment with split_couplets=True preserves poetic line breaks & binds footnotes near use
+  mulas = [
+    "अस्त्युत्तरस्यां दिशि देवतात्मा हिमालयो नाम नगाधिराजः ॥ १ ॥",
+    "पूर्वापरौ तोयनिधी वगाह्य स्थितः पृथिव्या इव मानदण्डः ॥ २ ॥",
+  ]
+  bodies, _, st = indike.align_prose_translation_to_verses(mulas, [pas], split_couplets=True)
+  assert st["inserted_slots"] == 2
+  assert st["notes_bound"] == 2
+  assert "Himalaya[^g_n1]" in bodies[0] and "[^g_n1]: The snowy mountain range." in bodies[0]
+  assert "  \n" in bodies[0]
+  assert "measuring rod" in bodies[1] and "[^g_n2]: Unreferenced stanza-level note." in bodies[1]
+
+  # 2. Banded opening-verse + speaker-cue DP keeps near-1:1 chapters locked despite repeated body themes
+  prose_chs = [
+    ("1", "Narada spoke: Yudhishthira fought at Kurukshetra with Bhishma and Arjuna."),
+    ("2", "Sanjaya spoke: Drona led Kurukshetra battle against Arjuna and Bhishma."),
+    ("3", "Dhritarashtra spoke: Karna fought Bhishma and Arjuna on Kurukshetra."),
+    ("4", "Vaisampayana spoke: Ashvatthama fought at Kurukshetra beside Bhishma."),
+  ]
+  local_sa = [
+    ("c1", "नारद उवाच । युधिष्ठिरः कुरुक्षेत्रे भीष्मः अर्जुनः ॥"),
+    ("c2", "सञ्जय उवाच । द्रोणः कुरुक्षेत्रे भीष्मः अर्जुनः ॥"),
+    ("c3", "धृतराष्ट्र उवाच । कर्णः कुरुक्षेत्रे भीष्मः अर्जुनः ॥"),
+    ("c4", "वैशम्पायन उवाच । अश्वत्थामा कुरुक्षेत्रे भीष्मः ॥"),
+  ]
+  aligned, _ = indike.map_english_chapters_to_sanskrit_monotonic(
+    prose_chs,
+    local_sa,
+    min_sim=0.02,
+    band_width=1,
+    opening_weight=0.75,
+  )
+  assert [(s, l) for s, l, _ in aligned] == [
+    (["1"], ["c1"]),
+    (["2"], ["c2"]),
+    (["3"], ["c3"]),
+    (["4"], ["c4"]),
+  ]
+
+  # 3. interleave_human_prose_into_dir with split_couplets + band_width + opening_weight
+  d = tmp_path / "kumara"
+  d.mkdir()
+  (d / "01.md").write_text(
+    "---\ntitle: 01\n---\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>मूलम्</summary>\n\n"
+    "अस्त्युत्तरस्यां दिशि देवतात्मा हिमालयो नाम नगाधिराजः ॥ १ ॥\n</details>\n</details>\n\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>मूलम्</summary>\n\n"
+    "पूर्वापरौ तोयनिधी वगाह्य स्थितः पृथिव्या इव मानदण्डः ॥ २ ॥\n</details>\n</details>\n",
+    encoding="utf-8",
+  )
+  payload = {
+    "path": "in.lit.test~en-griffith",
+    "passages": [
+      {"loc": "1.1", "kind": "verse", "text": pas.prose.replace("[^g_n1]", "")},
+    ],
+  }
+  st_dir = indike.interleave_human_prose_into_dir(
+    "in.lit.test~en-griffith",
+    d,
+    summary_title="Griffith",
+    band_width=1,
+    opening_weight=0.6,
+    split_couplets=True,
+    payload=payload,
+  )
+  assert st_dir["files_updated"] == 1 and st_dir["inserted_slots"] == 2
+  out_txt = (d / "01.md").read_text(encoding="utf-8")
+  assert "In the north stands Himalaya" in out_txt and "measuring rod of earth" in out_txt
+
+
+
 
 
 
