@@ -68,14 +68,21 @@ from indic_transliteration.font_converter.shree_dev7 import (
 from indic_transliteration.font_converter.tamil import (
   EGRANTAMIL_GLYPH_NAME_MAP,
   EGrantamilConverter,
+  INAI_FONT_FAMILIES,
+  InaiTamilConverter,
   LATHA_GLYPH_NAME_MAP,
+  MYLAI_SRI_FONT_FAMILIES,
   NIRMALA_TAMIL_GLYPH_MAP,
   TAM_CHAR_MAP,
   TAM_FONT_FAMILIES,
   TamConverter,
   decode_egrantamil,
+  decode_inai_tamil,
+  decode_inai_tamil_runs,
   decode_latha_glyph_name,
+  decode_mylai_sri_tamil,
   decode_tam_tamil,
+  reorder_inai_tamil_sentinels,
   reorder_tamil_visual,
 )
 from indic_transliteration.font_converter.walkman_chanakya import (
@@ -599,6 +606,16 @@ class PdfFontExtractor:
     return self._egrantamil_map
 
   @staticmethod
+  def _is_inai_tamil_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in INAI_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_mylai_sri_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in MYLAI_SRI_FONT_FAMILIES)
+
+  @staticmethod
   def _is_tam_font(font_name: str) -> bool:
     low = strip_subset_prefix(font_name).lower()
     return any(tok in low for tok in TAM_FONT_FAMILIES)
@@ -713,7 +730,7 @@ class PdfFontExtractor:
       out.append(ch)
     return "".join(out)
 
-  def decode_span_text(self, page_num: int, font_name: str, text: str) -> str:
+  def decode_span_text(self, page_num: int, font_name: str, text: str, flags: int = 0) -> str:
     """Decode a single span's raw extracted text according to its font."""
     if not text:
       return text
@@ -743,6 +760,10 @@ class PdfFontExtractor:
       return decode_walkman_chanakya(text)
     if self._is_balaram_font(font_name):
       return decode_balaram_iast(text)
+    if self._is_mylai_sri_font(font_name):
+      return decode_mylai_sri_tamil(text)
+    if self._is_inai_tamil_font(font_name):
+      return decode_inai_tamil(text, winansi_subset=bool(flags & 4))
     if self._is_tam_font(font_name):
       return decode_tam_tamil(text)
     if self._is_egrantamil_font(font_name):
@@ -794,14 +815,16 @@ class PdfFontExtractor:
           raw_txt = self._extract_span_raw_text(s, font, rot_matrix=rot_matrix)
           is_dv_group = self._is_dv_tt_font(font) or self._is_sd_tt_font(font)
           is_skt9x_group = self._is_sanskrit98_font(font) or self._is_sanskrit99_font(font)
-          group_items: List[Tuple[str, str]] = [(font, raw_txt)]
+          is_inai_group = self._is_inai_tamil_font(font) or self._is_mylai_sri_font(font)
+          group_items: List[Tuple[str, int, str]] = [(font, flags, raw_txt)]
           j = idx + 1
           while j < len(raw_spans):
             nxt = raw_spans[j]
             nxt_font = nxt.get("font", "")
+            nxt_flags = int(nxt.get("flags", 0))
             same_style = (
               nxt_font == font
-              and int(nxt.get("flags", 0)) == flags
+              and nxt_flags == flags
               and abs(float(nxt.get("size", 0.0)) - size) < 0.2
             )
             # Merge adjacent DV-TT and supplemental SD-TT spans on the same baseline
@@ -818,44 +841,75 @@ class PdfFontExtractor:
               and (self._is_sanskrit98_font(nxt_font) or self._is_sanskrit99_font(nxt_font))
               and abs(float(nxt.get("size", 0.0)) - size) < 1.5
             )
-            if same_style or dv_sd_pair or skt9x_pair:
+            # Merge adjacent InaiKathir / InaiMathi / Mylai-Sri spans across Type0
+            # (flags&4==0) and WinAnsi (flags&4!=0) subsets (and across stray
+            # whitespace-only font-shim spans) so pre-base vowels reorder cleanly.
+            nxt_is_inai = self._is_inai_tamil_font(nxt_font) or self._is_mylai_sri_font(nxt_font)
+            nxt_is_inai_ws_bridge = (
+              not nxt_is_inai
+              and j + 1 < len(raw_spans)
+              and (
+                self._is_inai_tamil_font(raw_spans[j + 1].get("font", ""))
+                or self._is_mylai_sri_font(raw_spans[j + 1].get("font", ""))
+              )
+              and not self._extract_span_raw_text(nxt, nxt_font, rot_matrix=rot_matrix).strip()
+            )
+            inai_pair = (
+              is_inai_group
+              and self.custom_span_decoder is None
+              and (nxt_is_inai or nxt_is_inai_ws_bridge)
+              and abs(float(nxt.get("size", 0.0)) - size) <= 2.5
+            )
+            if same_style or dv_sd_pair or skt9x_pair or inai_pair:
               nxt_txt = self._extract_span_raw_text(nxt, nxt_font, rot_matrix=rot_matrix)
               nb = self._transform_bbox(nxt.get("bbox", bbox), rot_matrix)
               if (
                 self.min_char_gap_space is not None
-                and group_items[-1][1]
-                and not group_items[-1][1].endswith(" ")
+                and group_items[-1][2]
+                and not group_items[-1][2].endswith(" ")
                 and nxt_txt
                 and not nxt_txt.startswith(" ")
                 and (nb[0] - bbox[2]) >= self.min_char_gap_space
               ):
-                group_items.append((nxt_font, " "))
-              group_items.append((nxt_font, nxt_txt))
+                group_items.append((nxt_font, nxt_flags, " "))
+              group_items.append((nxt_font, nxt_flags, nxt_txt))
               bbox = (min(bbox[0], nb[0]), min(bbox[1], nb[1]),
                       max(bbox[2], nb[2]), max(bbox[3], nb[3]))
               j += 1
             else:
               break
-          if is_dv_group and any(self._is_dv_tt_font(f) for f, _ in group_items):
-            raw_txt = "".join(
-              decode_sd_tt(t, full=False) if self._is_sd_tt_font(f) else t
-              for f, t in group_items
-            )
-            font = next(f for f, _ in group_items if self._is_dv_tt_font(f))
-          elif is_skt9x_group and len(group_items) > 1 and any(
-            self._is_sanskrit98_font(f) for f, _ in group_items
-          ) and any(
-            self._is_sanskrit99_font(f) for f, _ in group_items
-          ):
-            # Normalize Sanskrit98 '-' -> 'É' (भ) per sub-span so mixed 98+99 lines decode cleanly
-            raw_txt = "".join(
-              t.replace("-", "\u00c9") if self._is_sanskrit98_font(f) else t
-              for f, t in group_items
-            )
-            font = next(f for f, _ in group_items if self._is_sanskrit99_font(f))
+          if is_inai_group and self.custom_span_decoder is None:
+            mapped_parts = [
+              decode_mylai_sri_tamil(t) if self._is_mylai_sri_font(f)
+              else (
+                decode_inai_tamil(t, winansi_subset=bool(fl & 4), reorder=False)
+                if self._is_inai_tamil_font(f)
+                else t
+              )
+              for f, fl, t in group_items
+            ]
+            decoded = reorder_inai_tamil_sentinels("".join(mapped_parts))
           else:
-            raw_txt = "".join(t for _, t in group_items)
-          decoded = self.decode_span_text(page_num, font, raw_txt)
+            if is_dv_group and any(self._is_dv_tt_font(f) for f, _, _ in group_items):
+              raw_txt = "".join(
+                decode_sd_tt(t, full=False) if self._is_sd_tt_font(f) else t
+                for f, _, t in group_items
+              )
+              font = next(f for f, _, _ in group_items if self._is_dv_tt_font(f))
+            elif is_skt9x_group and len(group_items) > 1 and any(
+              self._is_sanskrit98_font(f) for f, _, _ in group_items
+            ) and any(
+              self._is_sanskrit99_font(f) for f, _, _ in group_items
+            ):
+              # Normalize Sanskrit98 '-' -> 'É' (भ) per sub-span so mixed 98+99 lines decode cleanly
+              raw_txt = "".join(
+                t.replace("-", "\u00c9") if self._is_sanskrit98_font(f) else t
+                for f, _, t in group_items
+              )
+              font = next(f for f, _, _ in group_items if self._is_sanskrit99_font(f))
+            else:
+              raw_txt = "".join(t for _, _, t in group_items)
+            decoded = self.decode_span_text(page_num, font, raw_txt, flags=flags)
           spans_out.append(ExtractedSpan(font=font, size=size, flags=flags,
                                          text=decoded, bbox=bbox))
           pieces.append(decoded)

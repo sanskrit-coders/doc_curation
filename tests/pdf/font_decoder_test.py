@@ -435,6 +435,38 @@ def test_extract_sanskrit98_and_sanskrit99_pdfs():
   assert "ओं शतदूषण्यपक्रान्तमायिदुर्वादिगर्वकाय नमः" in p14
 
 
+def test_inai_and_mylai_sri_span_decoder():
+  ext = PdfFontExtractor("dummy.pdf")
+  assert ext.decode_span_text(1, "MDPOAO+InaiKathir", "£b»bµ\x97iß", flags=0) == "நாராயணனே"
+  assert ext.decode_span_text(1, "MDPOAP+InaiKathir", "m", flags=4) == "ம்"
+  assert ext.decode_span_text(1, "MDPOAO+InaiKathir", "m", flags=0) == "ஆ"
+  assert ext.decode_span_text(1, "MEADGB+Mylai-Sri", "'", flags=4) == "எ"
+  assert ext.decode_span_text(1, "MEADGB+Mylai-Sri", "ki", flags=4) == "கி"
+  assert ext.decode_span_text(1, "MEADGB+Mylai-Sri", "cI", flags=4) == "சீ"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(YATIRAJA_PDF),
+  reason="Local Yatiraja-saptati InaiKathir/InaiMathi sample PDF unavailable",
+)
+def test_extract_inai_tamil_from_yatiraja_pdf():
+  pytest.importorskip("pymupdf")
+  y_ext = PdfFontExtractor(YATIRAJA_PDF, merge_same_y_tolerance=3.5)
+  p13 = y_ext.extract_text(start_page=13, end_page=13)
+  assert "வாழி வ்யாக்யாமுத்திரக் கை" in p13
+  p34 = y_ext.extract_text(start_page=34, end_page=34)
+  assert "நாராயணனே பரதத்வம்" in p34
+  assert "பெரியநம்பி திருவடிகளையே ஆச்ரயிப்பது" in p34
+  p35 = y_ext.extract_text(start_page=35, end_page=35)
+  assert "(எம்பெருமானாரோ?)" in p35
+  p48 = y_ext.extract_text(start_page=48, end_page=48)
+  assert "எத்தை தின்று எங்கே கிடக்கும்?" in p48
+  p242 = y_ext.extract_text(start_page=242, end_page=242)
+  assert "காரேய் கருணை" in p242
+  assert "நேரே உறைவிடம் நான். வந்து நீ என்னை உய்த்தபின் உன்" in p242
+
+
+
 
 
 
