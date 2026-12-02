@@ -3248,7 +3248,7 @@ def interleave_human_commentary_into_dir(
   """Interleave a Pramāṇa Sanskrit human commentary (``!...``) into a local Markdown directory."""
   root = Path(target_dir)
   if payload is None:
-    payload = fetch_indike_work_json(commentary_slug)
+    payload = fetch_doc_json(commentary_slug)
   comm_groups = group_indike_commentary_chapters(payload, chapter_depth=chapter_depth)
   files = _ordered_md_files(root, file_filter=file_filter)
 
@@ -3337,7 +3337,7 @@ def interleave_human_prose_into_dir(
   """
   root = Path(target_dir)
   if payload is None:
-    payload = fetch_indike_work_json(translation_slug)
+    payload = fetch_doc_json(translation_slug)
 
   if chapter_key_fn is None:
     def _default_ck(loc: str) -> str | None:
