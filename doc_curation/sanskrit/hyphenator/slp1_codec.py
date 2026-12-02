@@ -430,17 +430,30 @@ def _should_veto_yv_cut(slp_tok: str, pos: int, next_cut: int, l_seg: str, r_seg
 
 
 def _stem_or_word_count(slp_w: str) -> int:
-  """Return max attestation score of ``slp_w`` or its inferred stem base."""
-  from .lexicon import stem_base_slp1, word_count_slp1
+  """Return max attestation score of ``slp_w``, its inferred stem, or sandhi-restored form."""
+  from .lexicon import restore_left_member_slp1, stem_base_slp1, word_count_slp1
 
-  return max(word_count_slp1(slp_w), word_count_slp1(stem_base_slp1(slp_w) or ""))
+  best = max(word_count_slp1(slp_w), word_count_slp1(stem_base_slp1(slp_w) or ""))
+  if best == 0 and slp_w.endswith(("o", "r", "s", "S", "z", "d", "y", "v")) and len(slp_w) >= 3:
+    for c in restore_left_member_slp1(slp_w):
+      best = max(best, word_count_slp1(c), word_count_slp1(stem_base_slp1(c) or ""))
+  return best
 
 
 def _fix_shifted_hyphen_cut(slp_tok: str, cuts: list[int], pos: int, prev_cut: int, l_seg: str, r_seg: str) -> None:
   from .lexicon import is_valid_member_slp1, stem_base_slp1, word_count_slp1
 
   ch = slp_tok[pos]
-  if ch == "u" and len(l_seg) >= 8 and word_count_slp1(l_seg) == 0 and l_seg[-3:-1] in ("cC", "CC") and word_count_slp1("S" + ch + r_seg) >= 2:
+  if (
+    ch == "u"
+    and len(l_seg) >= 8
+    and word_count_slp1(l_seg) == 0
+    and l_seg[-3:-1] in ("cC", "CC")
+    and (
+      word_count_slp1("S" + ch + r_seg) >= 2
+      or (r_seg.endswith("ma") and word_count_slp1("S" + ch + r_seg[:-1]) >= 2)
+    )
+  ):
     cuts[pos], cuts[pos - 2] = 0, 3
     return
   if ch != "a" or pos < prev_cut + 2:
@@ -648,7 +661,15 @@ def _handle_space_cut(
   ):
     cuts[pos] = 0
     return
-  if not _is_valid_left_piece(l_seg) or not _is_valid_right_piece(r_seg):
+  r_valid = _is_valid_right_piece(r_seg) or (
+    ch == "c"
+    and r_seg.startswith("C")
+    and (
+      _is_valid_right_piece("S" + r_seg[1:])
+      or (r_seg.endswith("ma") and _is_valid_right_piece("S" + r_seg[1:-1]))
+    )
+  )
+  if not _is_valid_left_piece(l_seg) or not r_valid:
     cuts[pos] = 0
     return
   if ch in ("s", "S", "z", "r") and p_non_zero[pos] < 0.70:
@@ -727,7 +748,7 @@ def _handle_space_cut(
     and word_count_slp1(l_seg) == 0
     and r_seg not in parts
     and r_seg not in prons
-    and _stem_or_word_count(l_seg[-3:] + r_seg) >= 10
+    and _stem_or_word_count(l_seg[-3:] + r_seg) >= 2
     and word_count_slp1(l_seg[:-1] + "t") == 0
   ):
     cuts[pos] = 0
@@ -1022,7 +1043,7 @@ def apply_slp1_predictions_to_paragraph(
 
   out_buf.append(work[last_end:])
   res = "".join(out_buf)
-  for k, v in anno_masks.items():
+  for k, v in reversed(list(anno_masks.items())):
     res = res.replace(k, v)
   return res
 

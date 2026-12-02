@@ -22,6 +22,7 @@ from doc_curation.pdf.font_decoder import (
   normalize_font_family,
   reorder_tamil_visual,
   strip_subset_prefix,
+  unwrap_two_up_lines,
 )
 
 SANSKRIT2003_PATH = "/usr/share/fonts/sanskrit-fonts/ttf-devanagari/Sanskrit2003.ttf"
@@ -113,6 +114,25 @@ def test_merge_same_y_lines():
   l3 = ExtractedLine("द्वितीयम्", s3.bbox, [s3])
   merged = merge_same_y_lines([l2, l3, l1], y_tolerance=3.0)
   assert [m.text for m in merged] == ["श्रीः नमः", "द्वितीयम्"]
+
+
+def test_unwrap_two_up_lines():
+  s_left_1 = ExtractedSpan("F", 14.0, 0, "वाम-पृष्ठम्", (50.0, 40.0, 150.0, 54.0))
+  s_left_2 = ExtractedSpan("F", 12.0, 0, "205", (180.0, 560.0, 200.0, 572.0))
+  s_right_1 = ExtractedSpan("F", 14.0, 0, "दक्षिण-पृष्ठम्", (470.0, 40.0, 600.0, 54.0))
+  s_right_2 = ExtractedSpan("F", 12.0, 0, "206", (610.0, 560.0, 630.0, 572.0))
+  # Even when a single input line spans both halves, spans split cleanly across split_x
+  mixed = ExtractedLine(
+    "वाम-पृष्ठम्दक्षिण-पृष्ठम्",
+    (50.0, 40.0, 600.0, 54.0),
+    [s_left_1, s_right_1],
+  )
+  l_bot = ExtractedLine("205", s_left_2.bbox, [s_left_2])
+  r_bot = ExtractedLine("206", s_right_2.bbox, [s_right_2])
+  left, right = unwrap_two_up_lines([r_bot, mixed, l_bot], split_x=421.0, y_tolerance=4.0)
+  assert [ln.text for ln in left] == ["वाम-पृष्ठम्", "205"]
+  assert [ln.text for ln in right] == ["दक्षिण-पृष्ठम्", "206"]
+  assert right[0].bbox[0] == pytest.approx(470.0 - 421.0)
 
 
 @pytest.mark.skipif(not os.path.exists(SANSKRIT2003_PATH), reason="Sanskrit2003.ttf not installed")
@@ -253,6 +273,28 @@ def test_extract_bhargava_raghaviyam_min_char_gap_space():
   p189 = ext.extract_text(start_page=189, end_page=189)
   assert "कविसार्वभौमानां विद्वत्कुलचक्रवर्तिनां" in p189
   assert "जगद्गुरुश्रीरामभद्राचार्याणां चित्रकूटस्थ" in p189
+
+
+@pytest.mark.skipif(
+  not os.path.exists(AVATARA_2_PDF),
+  reason="Local rotated/2-up Avatara-Vadavali Vol. 2 PDF unavailable",
+)
+def test_extract_rotated_and_two_up_avatara_pdf():
+  pytest.importorskip("pymupdf")
+  ext = PdfFontExtractor(AVATARA_2_PDF, merge_same_y_tolerance=4.0)
+  lp2 = ext.extract_logical_pages(2, 2)
+  assert len(lp2) == 1
+  texts2 = [ln.text for ln in lp2[0][2]]
+  assert texts2[0].strip() == "॥श्रीकृष्णाय नमः॥"
+  assert any("सम्पादकीय" in t for t in texts2[:4])
+  # Wide 842pt 2-up spread on p. 268 unwraps into printed pages 205 and 206
+  lp268 = ext.extract_logical_pages(268, 268)
+  assert len(lp268) == 2
+  assert lp268[0][1] == 0 and lp268[1][1] == 1
+  assert any("205" in ln.text for ln in lp268[0][2])
+  assert any("प्रतिबिम्बवादः" in ln.text for ln in lp268[1][2])
+  assert any("206" in ln.text for ln in lp268[1][2])
+
 
 
 
