@@ -71,6 +71,7 @@ from indic_transliteration.font_converter.shree_dev7 import (
   decode_shree_dev7,
 )
 from indic_transliteration.font_converter.tamil import (
+  ARIAL_UNICODE_TAMIL_GLYPH_MAP,
   EGRANTAMIL_GLYPH_NAME_MAP,
   EGrantamilConverter,
   INAI_FONT_FAMILIES,
@@ -81,6 +82,7 @@ from indic_transliteration.font_converter.tamil import (
   TAM_CHAR_MAP,
   TAM_FONT_FAMILIES,
   TamConverter,
+  decode_arial_unicode_tamil,
   decode_egrantamil,
   decode_inai_tamil,
   decode_inai_tamil_runs,
@@ -789,6 +791,9 @@ class PdfFontExtractor:
       pmap = self._get_pua_map(font_name) if has_pua else None
       if pmap or has_deva:
         return decode_devanagari_visual(text, pmap)
+    if "arialunicode" in strip_subset_prefix(font_name).lower():
+      if any((0x0B80 <= ord(ch) <= 0x0BFF) or (ch in ARIAL_UNICODE_TAMIL_GLYPH_MAP) for ch in text):
+        return decode_arial_unicode_tamil(text)
     return text
 
   def extract_page_lines(

@@ -495,6 +495,23 @@ def test_extract_chanakya_and_natraj_pdfs():
   assert "जयतीर्थ" in p7 and "मध्वाचार्य" in p7
 
 
+AZHAGAR_PDF = "/media/vvasuki/vData/text/granthasangrahaH/kAvyam/shrIvaiShNavakRtam/drAviDam/divya-kaviH/4000-divya-prabandham/shaThakopa/Azhagar Andhadhi.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(AZHAGAR_PDF),
+  reason="Local ArialUnicodeMS Tamil sample PDF unavailable",
+)
+def test_extract_arial_unicode_tamil_pdf():
+  pytest.importorskip("pymupdf")
+  ext = PdfFontExtractor(AZHAGAR_PDF, merge_same_y_tolerance=3.0)
+  p15 = ext.extract_text(start_page=15, end_page=15)
+  assert "சிறப்புப்பாயிரம்" in p15
+  assert "முருகவிழ் தென்திரு மாலிருஞ் சோலை மலை முகுந்தற்கு" in p15
+  assert "ஒருகவி கற்கினும் ஞானமும் வீடும் உதவிடுமே." in p15
+
+
+
 
 
 
