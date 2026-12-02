@@ -162,3 +162,29 @@ def test_is_duplicate_payload():
     p_comm = {"passages": [{"loc": "1", "text": "tarkāmṛtasya caṣakākhyā vyākhyā"}]}
     assert ib.is_duplicate_payload(p_root, p_dup)
     assert not ib.is_duplicate_payload(p_root, p_comm)
+
+
+def test_clean_sa_deva_prakrit_and_chunked_comm(tmp_path: Path):
+    assert "।" in ib.clean_sa_deva("sāṃkhyās/ †kārikā^1")
+    assert "†" not in ib.clean_sa_deva("†kārikā^1")
+    pk = ib.prakrit_deva("pasuvaïṇo rosāruṇa")
+    assert "पसुवइणो" in pk
+    assert "वै" not in pk
+
+    payload = {
+        "source": "GRETIL",
+        "passages": [
+            {"loc": "p1", "text": "prathamam vākyam"},
+            {"loc": "p2", "text": "dvitīyam vākyam"},
+            {"loc": "p3", "text": "tṛtīyam vākyam"},
+        ],
+    }
+    ib.write_chunked_comm_dir(
+        tmp_path, "in.test.work!comm", "+टीका", "टीकाकारः", payload, chunk_size=2,
+    )
+    assert (tmp_path / "_index.md").exists()
+    assert (tmp_path / "01.md").exists()
+    assert (tmp_path / "02.md").exists()
+    md1 = (tmp_path / "01.md").read_text(encoding="utf-8")
+    assert 'title = "०१ भागः १ (१–२)"' in md1
+    assert ib.audit_markdown_tree(tmp_path).ok

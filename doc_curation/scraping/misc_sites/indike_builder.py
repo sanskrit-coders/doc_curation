@@ -63,6 +63,27 @@ def sa_deva(text: str) -> str:
     d = re.sub(r"(?<=[\u0900-\u097F’])\s*\.\.(?=\s|$|’)", " ॥", d, flags=re.M)
     d = re.sub(r"(?<=[\u0900-\u097F’])\s+\.(?=\s|$|’)", " ।", d, flags=re.M)
     d = re.sub(r"(?<=[\u0900-\u097F])\.(?=\s|$)", "।", d, flags=re.M)
+    # Convert GRETIL single-slash dandas immediately following Devanagari
+    d = re.sub(r"(?<=[\u0900-\u097F])/([ \t]*)$", r" ।\1", d, flags=re.M)
+    d = re.sub(r"(?<=[\u0900-\u097F])/\s+(?=[\u0900-\u097F])", " । ", d)
+    return d
+
+
+def clean_sa_deva(text: str) -> str:
+    """Clean OCR/GRETIL markup (``/ /``, daggers, ``^N`` markers) and convert to Devanagari."""
+    s = (text or "").strip()
+    s = s.replace("/ /", " // ").replace("†", "").replace("‡", "").replace("§", "")
+    s = re.sub(r"\^\d+", "", s)
+    return sa_deva(s)
+
+
+def prakrit_deva(text: str) -> str:
+    """Convert Prākṛt IAST (preserving ``ï``/``ü`` hiatus vowels as इ/उ) to Devanagari."""
+    s = (text or "").strip()
+    s = s.replace("ï", " \ue001 ").replace("ü", " \ue002 ").replace("ë", "e").replace("ö", "o")
+    d = fmt_verse_deva(s)
+    d = re.sub(r"\s*\ue001\s*", "इ", d)
+    d = re.sub(r"\s*\ue002\s*", "उ", d)
     return d
 
 
@@ -622,6 +643,43 @@ def write_root_index(
     idx = target_dir / "_index.md"
     idx.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
     return idx
+
+
+def _clean_loc_label(loc: str) -> str:
+    """Format a loc ID for Devanagari chunk titles (stripping leading ASCII 'p')."""
+    s = re.sub(r"(?:^|\.)p(?=\d)", lambda m: "." if m.group(0).startswith(".") else "", str(loc))
+    return to_deva_num(s)
+
+
+def write_chunked_comm_dir(
+    out_dir: Path,
+    node: str,
+    title: str,
+    label: str,
+    payload: dict[str, Any],
+    *,
+    chunk_size: int = 200,
+    is_en: bool = False,
+) -> Path:
+    """Write a continuous Pramāṇa commentary/translation into chunked Markdown files + ``_index.md``."""
+    write_root_index(out_dir, [(node, label, payload)], title=title)
+    fmt_fn = clean_en if is_en else clean_sa_deva
+    ps = [
+        (str(p.get("loc") or ""), fmt_fn(p.get("text") or ""))
+        for p in payload.get("passages", [])
+        if (p.get("text") or "").strip()
+    ]
+    for idx, i in enumerate(range(0, len(ps), chunk_size), 1):
+        sub = ps[i:i + chunk_size]
+        lo_l, hi_l = _clean_loc_label(sub[0][0]), _clean_loc_label(sub[-1][0])
+        ftitle = f"{to_deva_num(f'{idx:02d}')} भागः {to_deva_num(idx)} ({lo_l}–{hi_l})"
+        body = "\n\n".join(t for _, t in sub)
+        (out_dir / f"{idx:02d}.md").write_text(
+            f'+++\ntitle = "{ftitle}"\nunicode_script = "devanagari"\n+++\n\n'
+            f"<details open><summary>{label}</summary>\n\n{body}\n</details>\n",
+            encoding="utf-8",
+        )
+    return out_dir
 
 
 def render_unit(
