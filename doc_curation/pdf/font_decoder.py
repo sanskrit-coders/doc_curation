@@ -118,6 +118,43 @@ def decode_balaram_iast(text: str) -> str:
   return text.translate(_BALARAM_IAST_MAP)
 
 
+# TransIndicLS / TransIndic combining-diacritic font families (post-base marks
+# placed in a separate span immediately after an ASCII letter in Times/Roman text).
+TRANSINDIC_FONT_FAMILIES = ("transindic",)
+
+_UNDERDOT_MAP = {
+  "n": "ṇ", "N": "Ṇ",
+  "r": "ṛ", "R": "Ṛ",
+  "t": "ṭ", "T": "Ṭ",
+  "d": "ḍ", "D": "Ḍ",
+  "s": "ṣ", "S": "Ṣ",
+  "h": "ḥ", "H": "Ḥ",
+  "l": "ḷ", "L": "Ḷ",
+  "m": "ṃ", "M": "Ṃ",
+}
+_TRANSINDIC_UNDERDOT_RE = re.compile(r"([nNrRtTdDsShHlLmM])[◊¤ﬁ»]")
+_TRANSINDIC_ANUSVARA_RE = re.compile(r"([mM])≈")
+_TRANSINDIC_VELAR_N_RE = re.compile(r"([nN])ƒ")
+_TRANSINDIC_TAMIL_ZH_RE = re.compile(r"([lL])˜")
+_TRANSINDIC_TAMIL_N_RE = re.compile(r"([nN])‰[\x04\x06]?")
+_TRANSINDIC_TAMIL_R_RE = re.compile(r"([rR])\x06")
+
+
+def decode_transindic_combining(text: str) -> str:
+  """Fold ``TransIndicLS`` post-base combining glyphs into Unicode IAST / Tamil Latin."""
+  if not text:
+    return text
+  out = _TRANSINDIC_UNDERDOT_RE.sub(lambda m: _UNDERDOT_MAP[m.group(1)], text)
+  out = _TRANSINDIC_ANUSVARA_RE.sub(lambda m: "Ṃ" if m.group(1) == "M" else "ṃ", out)
+  out = _TRANSINDIC_VELAR_N_RE.sub(lambda m: "Ṅ" if m.group(1) == "N" else "ṅ", out)
+  out = _TRANSINDIC_TAMIL_ZH_RE.sub(lambda m: "Ḻ" if m.group(1) == "L" else "ḻ", out)
+  out = _TRANSINDIC_TAMIL_N_RE.sub(lambda m: "Ṉ" if m.group(1) == "N" else "ṉ", out)
+  out = _TRANSINDIC_TAMIL_R_RE.sub(lambda m: "Ṟ" if m.group(1) == "R" else "ṟ", out)
+  out = out.replace("o¥Ô", "ō").replace("o¥", "ō").replace("e¥", "ē")
+  out = out.replace("\x04", "").replace("\x06", "")
+  return out
+
+
 def build_egrantamil_map_from_pdf(pdf_path: str) -> Dict[str, str]:
   """Build a ``{char: decoded_str}`` map for embedded ``e-Grantamil`` fonts in a PDF."""
   import pikepdf
@@ -545,6 +582,11 @@ class PdfFontExtractor:
     low = strip_subset_prefix(font_name).lower()
     return any(tok in low for tok in BALARAM_FONT_FAMILIES)
 
+  @staticmethod
+  def _is_transindic_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in TRANSINDIC_FONT_FAMILIES)
+
   def _is_combining_or_reph(self, ch: str, pmap: Optional[Dict[str, str]]) -> bool:
     cp = ord(ch)
     # Note: U+093F (short-i matra) sits visually BEFORE its syllable in OpenType
@@ -617,7 +659,8 @@ class PdfFontExtractor:
     if self._is_dv_tt_font(font_name):
       return decode_dv_tt(text, vedic=("vedic" in font_name.lower()))
     if self._is_sd_tt_font(font_name):
-      return decode_sd_tt(text)
+      is_short_supplement = len(text.strip()) <= 2 and "normal" in font_name.lower()
+      return decode_sd_tt(text, full=not is_short_supplement)
     if self._is_shree_dev7_font(font_name):
       return decode_shree_dev7(text)
     if self._is_aps_dv_font(font_name):
@@ -664,17 +707,19 @@ class PdfFontExtractor:
         spans_out: List[ExtractedSpan] = []
         pieces: List[str] = []
         raw_spans = line.get("spans", [])
+        has_transindic = False
         idx = 0
         while idx < len(raw_spans):
           s = raw_spans[idx]
           font = s.get("font", "")
+          if self._is_transindic_font(font):
+            has_transindic = True
           size = float(s.get("size", 0.0))
           flags = int(s.get("flags", 0))
           bbox = self._transform_bbox(s.get("bbox", (0.0, 0.0, 0.0, 0.0)), rot_matrix)
           raw_txt = self._extract_span_raw_text(s, font, rot_matrix=rot_matrix)
           is_dv_group = self._is_dv_tt_font(font) or self._is_sd_tt_font(font)
-          if self._is_sd_tt_font(font):
-            raw_txt = decode_sd_tt(raw_txt)
+          group_items: List[Tuple[str, str]] = [(font, raw_txt)]
           j = idx + 1
           while j < len(raw_spans):
             nxt = raw_spans[j]
@@ -696,29 +741,35 @@ class PdfFontExtractor:
               nb = self._transform_bbox(nxt.get("bbox", bbox), rot_matrix)
               if (
                 self.min_char_gap_space is not None
-                and raw_txt
-                and not raw_txt.endswith(" ")
+                and group_items[-1][1]
+                and not group_items[-1][1].endswith(" ")
                 and nxt_txt
                 and not nxt_txt.startswith(" ")
                 and (nb[0] - bbox[2]) >= self.min_char_gap_space
               ):
-                raw_txt += " "
-              if self._is_sd_tt_font(nxt_font):
-                nxt_txt = decode_sd_tt(nxt_txt)
-              elif self._is_sd_tt_font(font) and self._is_dv_tt_font(nxt_font):
-                font = nxt_font
-              raw_txt += nxt_txt
+                group_items.append((nxt_font, " "))
+              group_items.append((nxt_font, nxt_txt))
               bbox = (min(bbox[0], nb[0]), min(bbox[1], nb[1]),
                       max(bbox[2], nb[2]), max(bbox[3], nb[3]))
               j += 1
             else:
               break
+          if is_dv_group and any(self._is_dv_tt_font(f) for f, _ in group_items):
+            raw_txt = "".join(
+              decode_sd_tt(t, full=False) if self._is_sd_tt_font(f) else t
+              for f, t in group_items
+            )
+            font = next(f for f, _ in group_items if self._is_dv_tt_font(f))
+          else:
+            raw_txt = "".join(t for _, t in group_items)
           decoded = self.decode_span_text(page_num, font, raw_txt)
           spans_out.append(ExtractedSpan(font=font, size=size, flags=flags,
                                          text=decoded, bbox=bbox))
           pieces.append(decoded)
           idx = j
         line_text = "".join(pieces)
+        if has_transindic:
+          line_text = decode_transindic_combining(line_text)
         lines.append(ExtractedLine(
           text=line_text,
           bbox=self._transform_bbox(line.get("bbox", (0.0, 0.0, 0.0, 0.0)), rot_matrix),
@@ -726,6 +777,9 @@ class PdfFontExtractor:
         ))
     if apply_merge and self.merge_same_y_tolerance is not None:
       lines = merge_same_y_lines(lines, y_tolerance=self.merge_same_y_tolerance)
+      for ln in lines:
+        if any(self._is_transindic_font(sp.font) for sp in ln.spans):
+          ln.text = decode_transindic_combining(ln.text)
     elif rot_matrix is not None and apply_merge:
       lines.sort(key=lambda ln: (ln.bbox[1], ln.bbox[0]))
     return lines

@@ -17,6 +17,7 @@ from doc_curation.pdf.font_decoder import (
   decode_egrantamil,
   decode_latha_glyph_name,
   decode_tam_tamil,
+  decode_transindic_combining,
   dedupe_overlapping_spans,
   detect_hidden_space_glyphs,
   find_system_font,
@@ -160,6 +161,11 @@ def test_balaram_dedupe_orphan_superscript_and_new_decoders():
   assert ext.decode_span_text(1, "EOZSTF+APS-DV-Stardust", "~~ vecees jeIeJeeÙe ~~") == "॥ नमो राघवाय ॥"
   assert ext.decode_span_text(1, "ZLDUMZ+Walkman-Chanakya905Normal", "iwQyksa osQ fy,") == "फूलों के लिए"
   assert ext.decode_span_text(1, "ABCDEF+Tamal", "Çré Rämänuja") == "Śrī Rāmānuja"
+  assert ext.decode_span_text(1, "SD-TTSurekh", "B¹É ªÉnÊMÉíõ& GÖòrÎºiÉ¢öiªÉä´ÉÆ iÉÉo¶É") == "एष यदग्निः क्रुद्धस्तिष्ठत्येवं तादृश"
+  assert ext.decode_span_text(1, "SD-TTSurekh-Normal", "o") == "द्ध"
+  assert decode_transindic_combining(
+    "Subhās¤itanīvī Anipun◊a Śārnƒgadhara Ham≈sa Āl˜vārs Āccān‰\x06 ōron‰\x06r\x06u gno¥Ôme¥"
+  ) == "Subhāṣitanīvī Anipuṇa Śārṅgadhara Haṃsa Āḻvārs Āccāṉ ōroṉṟu gnōmē"
 
 
 @pytest.mark.skipif(not os.path.exists(SANSKRIT2003_PATH), reason="Sanskrit2003.ttf not installed")
