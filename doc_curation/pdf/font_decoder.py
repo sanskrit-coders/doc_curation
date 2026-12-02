@@ -1374,10 +1374,17 @@ class PdfContentStreamExtractor:
         tm_a, tm_b, tm_c, tm_d = 1.0, 0.0, 0.0, 1.0
         tm_scale = 1.0
         lm_x = lm_y = tm_x = tl = 0.0
-        # Track PDF graphics-state Current Transformation Matrix (q / Q / cm) so
-        # Chrome/Skia/Word text runs positioned via ``cm`` + ``BT`` stay aligned on their row.
+        # Track PDF graphics-state stack (q / Q): CTM plus text-state parameters
+        # Tf (font, font size) and TL (leading) per ISO 32000-1 §8.4.1 / §9.3.1.
+        # Word/PDF24 wrap superscript markers in ``q /F_small 9 Tf ... Q`` and
+        # rely on ``Q`` restoring the surrounding font for subsequent ``TJ`` ops.
         ctm = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-        ctm_stack: List[Tuple[float, float, float, float, float, float]] = []
+        gstate_stack: List[Tuple[
+          Tuple[float, float, float, float, float, float],
+          Optional[int],
+          float,
+          float,
+        ]] = []
         raw_spans: List[ContentStreamSpan] = []
 
         def _mat_mul(
@@ -1398,10 +1405,10 @@ class PdfContentStreamExtractor:
         for operands, operator in pikepdf.parse_content_stream(p_pk):
           op = str(operator)
           if op == "q":
-            ctm_stack.append(ctm)
+            gstate_stack.append((ctm, cur_xref, cur_fs, tl))
           elif op == "Q":
-            if ctm_stack:
-              ctm = ctm_stack.pop()
+            if gstate_stack:
+              ctm, cur_xref, cur_fs, tl = gstate_stack.pop()
           elif op == "cm" and len(operands) >= 6:
             m = (
               float(operands[0]), float(operands[1]),

@@ -334,6 +334,54 @@ def test_extract_rotated_and_two_up_avatara_pdf():
   assert any("206" in ln.text for ln in lp268[1][2])
 
 
+def test_content_stream_extractor_q_Q_restores_font_state(tmp_path):
+  """Verify PDF ``q``/``Q`` saves and restores active font and size (ISO 32000-1)."""
+  pikepdf = pytest.importorskip("pikepdf")
+  pytest.importorskip("pymupdf")
+  pdf_path = tmp_path / "q_Q_font_state.pdf"
+  pdf = pikepdf.Pdf.new()
+  f1 = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica))
+  f2 = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Courier))
+  stream = pikepdf.Stream(
+    pdf,
+    (
+      b"BT\n"
+      b"/F1 14 Tf\n"
+      b"1 0 0 1 72 700 Tm\n"
+      b"(Hello) Tj\n"
+      b"q\n"
+      b"/F2 8 Tf\n"
+      b"1 0 0 1 110 704 Tm\n"
+      b"(1) Tj\n"
+      b"Q\n"
+      b"1 0 0 1 120 700 Tm\n"
+      b"(World) Tj\n"
+      b"ET\n"
+    ),
+  )
+  page = pikepdf.Dictionary(
+    Type=pikepdf.Name.Page,
+    MediaBox=pikepdf.Array([0, 0, 612, 792]),
+    Resources=pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=f1, F2=f2)),
+    Contents=stream,
+  )
+  pdf.pages.append(pikepdf.Page(page))
+  pdf.save(str(pdf_path))
+
+  ext = PdfContentStreamExtractor(str(pdf_path))
+  pages = ext.extract_pages(1, 1, format_superscript=lambda t: f"[^{t}]")
+  assert len(pages) == 1
+  _, lines = pages[0]
+  assert len(lines) == 1
+  spans = lines[0].spans
+  assert [s.text for s in spans] == ["Hello", "1", "World"]
+  assert spans[0].font_name == "Helvetica" and spans[0].size == 14.0
+  assert spans[1].font_name == "Courier" and spans[1].size == 8.0 and spans[1].is_superscript
+  assert spans[2].font_name == "Helvetica" and spans[2].size == 14.0
+  assert "[^1]" in lines[0].text
+
+
+
 
 
 
