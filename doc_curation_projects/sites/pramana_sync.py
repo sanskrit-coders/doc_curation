@@ -398,6 +398,8 @@ def cmd_interleave(a) -> int:
         "--max-per-mula", str(a.max_per_mula),
         "--work-tag", a.work_tag,
     ]
+    if a.split_resets:
+        argv.append("--split-resets")
     if a.band_width is not None:
         argv.extend(["--band-width", str(a.band_width)])
     if a.split_couplets:
@@ -449,6 +451,7 @@ def main(argv=None) -> int:
     p.add_argument("--summary", required=True, help="<summary> title for inserted blocks")
     p.add_argument("--mula-pattern", default=r"^मूलम्$")
     p.add_argument("--chapter-depth", type=int, default=1)
+    p.add_argument("--split-resets", action="store_true")
     p.add_argument("--min-cos", type=float, default=0.055)
     p.add_argument("--min-sim", type=float, default=0.025)
     p.add_argument("--min-score", type=float, default=0.10)

@@ -1383,6 +1383,18 @@ class NumberedTranslationEntry:
     return footnote_helper.define_footnotes_near_use(combined, preserve_ids=True).strip()
 
 
+_SUPERSCRIPT_FOOTNOTE_DIGITS_RE = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹\uA8E0-\uA8F1]+")
+
+
+def strip_superscript_digits(text: str) -> str:
+  """Remove Unicode superscript footnote numerals (``¹²³``) and stray Vedic combining digits (``꣠-꣱``).
+
+  Prevents ``indic_transliteration`` from converting IAST footnote superscripts into stray
+  Devanagari combining Vedic numerals inside classical Sanskrit commentaries.
+  """
+  return _SUPERSCRIPT_FOOTNOTE_DIGITS_RE.sub("", text or "")
+
+
 def transliterate_indike_sa_to_devanagari(
   text: str,
   *,
@@ -1391,7 +1403,7 @@ def transliterate_indike_sa_to_devanagari(
   """Convert a Pramāṇa IAST Sanskrit commentary passage cleanly to Devanagari."""
   from indic_transliteration import sanscript
 
-  raw = (text or "").strip()
+  raw = strip_superscript_digits((text or "").strip())
   if not raw:
     return ""
   raw = re.sub(r"^(?:※\s*)+", "", raw)
@@ -1410,8 +1422,11 @@ def transliterate_indike_sa_to_devanagari(
       if re.search(r"[\u0900-\u097f]", s) and not re.search(r"[a-zA-Zāīūṛṝḷēōṃḥṅñṭḍṇśṣ]", s):
         deva = s
       else:
-        s_norm = s.replace("||", " ॥ ").replace("|", " । ").replace("ṁ", "ṃ")
+        s_norm = re.sub(r"\s*/\s*/\s*", " ॥ ", s)
+        s_norm = re.sub(r"(?<!\S)/(?!\S)|\s+/$", " ।", s_norm)
+        s_norm = s_norm.replace("||", " ॥ ").replace("|", " । ").replace("ṁ", "ṃ")
         deva = sanscript.transliterate(s_norm, sanscript.IAST, sanscript.DEVANAGARI)
+      deva = strip_superscript_digits(deva)
       deva = re.sub(r"[ \t]{2,}", " ", deva).strip()
       deva = re.sub(r"\s+([।॥])", r" \1", deva)
       if deva:
@@ -3290,23 +3305,78 @@ def group_indike_commentary_chapters(
   payload: dict[str, Any],
   *,
   chapter_depth: int = 1,
+  split_resets: bool = False,
 ) -> list[tuple[str, list[tuple[str, str]]]]:
-  """Group a Pramāṇa Sanskrit commentary JSON (``!...``) into ordered chapter groups."""
-  groups: dict[str, list[tuple[str, str]]] = collections.OrderedDict()
+  """Group a Pramāṇa Sanskrit commentary JSON (``!...``) into ordered chapter groups.
+
+  When ``split_resets=True``, splits merged Pramāṇa chapter/sarga buckets whenever a ``_2``/``_3``
+  suffix changes on the leaf index or verse numbering resets sharply (``prev_vnum > 25`` dropping
+  to ``<= 3``), so shifted/merged commentary editions (e.g. Śiśupālavadha Mallinātha,
+  Naiṣadhīyacarita Premacandra, Bhaṭṭikāvya Jayamaṅgala) align monotonically via
+  :func:`map_commentary_chapters_monotonic`.
+  """
+  if not split_resets:
+    groups: dict[str, list[tuple[str, str]]] = collections.OrderedDict()
+    for entry in payload.get("passages") or []:
+      if not isinstance(entry, dict):
+        continue
+      loc = str(entry.get("loc") or "").strip()
+      kind = str(entry.get("kind") or "").strip()
+      txt = strip_superscript_digits(str(entry.get("text") or "").strip())
+      if not loc or not txt or kind in ("chapter", "section", "note"):
+        continue
+      parts = loc.split(".")
+      if len(parts) < chapter_depth:
+        continue
+      ch_key = ".".join(parts[:chapter_depth])
+      groups.setdefault(ch_key, []).append((loc, txt))
+    return list(groups.items())
+
+  out: list[tuple[str, list[tuple[str, str]]]] = []
+  cur_key: str | None = None
+  cur_items: list[tuple[str, str]] = []
+  prev_ch: str | None = None
+  prev_suf = ""
+  prev_vnum = 0
   for entry in payload.get("passages") or []:
     if not isinstance(entry, dict):
       continue
     loc = str(entry.get("loc") or "").strip()
     kind = str(entry.get("kind") or "").strip()
-    txt = str(entry.get("text") or "").strip()
+    txt = strip_superscript_digits(str(entry.get("text") or "").strip())
     if not loc or not txt or kind in ("chapter", "section", "note"):
       continue
     parts = loc.split(".")
     if len(parts) < chapter_depth:
       continue
     ch_key = ".".join(parts[:chapter_depth])
-    groups.setdefault(ch_key, []).append((loc, txt))
-  return list(groups.items())
+    suf = ""
+    vnum: int | None = None
+    if len(parts) > chapter_depth:
+      m_v = re.match(r"^(\d+)(_\d+)?$", parts[chapter_depth])
+      if m_v:
+        vnum = int(m_v.group(1))
+        suf = m_v.group(2) or ""
+    need_split = (
+      cur_key is None
+      or ch_key != prev_ch
+      or suf != prev_suf
+      or (vnum is not None and prev_vnum > 25 and vnum <= 3)
+    )
+    if need_split:
+      if cur_items and cur_key is not None:
+        out.append((cur_key, cur_items))
+      cur_key = f"{ch_key}{suf}#{len(out)}"
+      cur_items = []
+      prev_vnum = 0
+    cur_items.append((loc, txt))
+    prev_ch = ch_key
+    prev_suf = suf
+    if vnum is not None:
+      prev_vnum = vnum
+  if cur_items and cur_key is not None:
+    out.append((cur_key, cur_items))
+  return out
 
 
 def _extract_mula_blocks_from_md(md_text: str, mula_title_pattern: str = r"^मूलम्$") -> list[str]:
@@ -3388,6 +3458,7 @@ def interleave_human_commentary_into_dir(
   *,
   summary_title: str,
   chapter_depth: int = 1,
+  split_resets: bool = False,
   mula_title_pattern: str = r"^मूलम्$",
   min_cos: float = 0.055,
   min_score: float = 0.10,
@@ -3404,7 +3475,9 @@ def interleave_human_commentary_into_dir(
   root = Path(target_dir)
   if payload is None:
     payload = fetch_doc_json(commentary_slug)
-  comm_groups = group_indike_commentary_chapters(payload, chapter_depth=chapter_depth)
+  comm_groups = group_indike_commentary_chapters(
+    payload, chapter_depth=chapter_depth, split_resets=split_resets
+  )
   files = _ordered_md_files(root, file_filter=file_filter)
 
   local_chapters: list[tuple[Path, str]] = []
@@ -3662,6 +3735,7 @@ def main(argv: Sequence[str] | None = None) -> int:
   ap.add_argument("--summary", required=True, help="Target <summary> block title (e.g. Ganguli, दुर्गाचार्यः)")
   ap.add_argument("--mula-pattern", default=r"^मूलम्$", help="Regex matching <summary> of local मूलम् blocks")
   ap.add_argument("--chapter-depth", type=int, default=1, help="Dot-depth of chapter keys in Pramāṇa loc")
+  ap.add_argument("--split-resets", action="store_true", help="Split merged commentary chapters on `_2` suffixes or verse resets")
   ap.add_argument("--min-cos", type=float, default=0.055, help="Minimum chapter cosine (commentary mode)")
   ap.add_argument("--min-sim", type=float, default=0.025, help="Minimum chapter similarity (prose mode)")
   ap.add_argument("--min-score", type=float, default=0.10, help="Minimum verse alignment score (commentary mode)")
@@ -3687,6 +3761,7 @@ def main(argv: Sequence[str] | None = None) -> int:
       args.dir,
       summary_title=args.summary,
       chapter_depth=args.chapter_depth,
+      split_resets=args.split_resets,
       mula_title_pattern=args.mula_pattern,
       min_cos=args.min_cos,
       min_score=args.min_score,

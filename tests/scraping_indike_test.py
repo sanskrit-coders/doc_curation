@@ -984,6 +984,36 @@ def test_split_verse_translation_to_couplets_and_banded_opening_dp(tmp_path):
   assert "In the north stands Himalaya" in out_txt and "measuring rod of earth" in out_txt
 
 
+def test_strip_superscript_digits_and_split_resets_commentary_grouping():
+  # 1. Superscript footnote numerals in IAST never produce stray Vedic combining digits (U+A8E0..U+A8F1)
+  raw_iast = "nyāya¹vivaraṇa²prastḥāna³ / / iti śrīḥ⁴ /"
+  deva = indike.transliterate_indike_sa_to_devanagari(raw_iast)
+  assert "न्यायविवरण" in deva
+  assert "॥" in deva and "।" in deva
+  assert not any("\uA8E0" <= ch <= "\uA8F1" for ch in deva)
+  assert indike.strip_superscript_digits("a¹b²\uA8E3c") == "abc"
+
+  # 2. Merged sarga/chapter buckets with `_2` suffix or sharp verse-number resets split cleanly
+  payload = {
+    "passages": [
+      {"loc": "2.1", "kind": "prose", "text": "sarga3 v1"},
+      {"loc": "2.30", "kind": "prose", "text": "sarga3 v30"},
+      {"loc": "2.1_2", "kind": "prose", "text": "sarga4 v1"},
+      {"loc": "2.40_2", "kind": "prose", "text": "sarga4 v40"},
+      {"loc": "2.1_2", "kind": "prose", "text": "sarga5 v1 after reset"},
+      {"loc": "3.1", "kind": "prose", "text": "sarga6 v1"},
+    ]
+  }
+  default_groups = indike.group_indike_commentary_chapters(payload, chapter_depth=1, split_resets=False)
+  assert len(default_groups) == 2
+
+  split_groups = indike.group_indike_commentary_chapters(payload, chapter_depth=1, split_resets=True)
+  assert len(split_groups) == 4
+  assert [len(items) for _, items in split_groups] == [2, 2, 1, 1]
+  assert split_groups[2][1][0][1] == "sarga5 v1 after reset"
+
+
+
 
 
 
