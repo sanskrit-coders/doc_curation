@@ -5,11 +5,12 @@ from doc_curation.scraping.misc_sites import indike_builder as ib
 
 def test_sa_deva_quotes_and_gretil_dandas():
     assert ib.to_deva_num("1.23") == "१.२३"
-    out = ib.sa_deva("dhvaniriti . 'apekṣate’ .. 1 ..")
+    out = ib.sa_deva("dhvaniriti . 'apekṣate’ .. 1 .. ‘ayam pitā'")
     assert "।" in out
     assert "॥ १ ॥" in out
     assert "ऽअ" not in out
     assert "‘अपेक्षते’" in out
+    assert "‘अयम् पिता’" in out
 
 
 def test_is_reliable_exact_rejects_flat_integer_collision():

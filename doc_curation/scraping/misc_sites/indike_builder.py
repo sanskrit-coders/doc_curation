@@ -53,8 +53,9 @@ def sa_deva(text: str) -> str:
     """Convert Pramāṇa IAST/Devanagari Sanskrit into clean Devanagari."""
     s = strip_sup(text)
     d = indike.transliterate_indike_sa_to_devanagari(s)
-    # Fix mixed ASCII-apostrophe opening quote closed by curly right single quote
+    # Fix mixed ASCII-apostrophe opening/closing quotes paired with curly single quotes
     d = re.sub(r"(?:(?<=^)|(?<=[\s(\[—–,-]))ऽ(?=[^\n’]{1,300}’)", "‘", d, flags=re.M)
+    d = re.sub(r"(?<=‘)([^’\n]{1,300})ऽ", r"\1’", d)
     d = re.sub(r"(?:(?<=^)|(?<=[\s(\[—–,-]))ऽ(?=[अआइईउऊऋएऐओऔ])", "‘", d, flags=re.M)
     # Fix GRETIL elided-a apostrophe before hyphen (e.g. यो ’-पूर्व -> यो ऽ-पूर्व)
     d = re.sub(r"’-", "ऽ-", d)
