@@ -30,6 +30,11 @@ from indic_transliteration.font_converter.aps_dv import (
   ApsDvConverter,
   decode_aps_dv,
 )
+from indic_transliteration.font_converter.chanakya import (
+  CHANAKYA_FONT_FAMILIES,
+  ChanakyaConverter,
+  decode_chanakya,
+)
 from indic_transliteration.font_converter.dv_tt import (
   DV_TT_FONT_FAMILIES,
   DvTtConverter,
@@ -665,6 +670,13 @@ class PdfFontExtractor:
     return any(tok in low for tok in WALKMAN_CHANAKYA_FONT_FAMILIES)
 
   @staticmethod
+  def _is_chanakya_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    if any(ex in low for ex in ("walkman", "bbtuni", "dv-", "dv1-", "neonatraj")):
+      return False
+    return any(tok in low for tok in CHANAKYA_FONT_FAMILIES)
+
+  @staticmethod
   def _is_balaram_font(font_name: str) -> bool:
     low = strip_subset_prefix(font_name).lower()
     return any(tok in low for tok in BALARAM_FONT_FAMILIES)
@@ -758,6 +770,8 @@ class PdfFontExtractor:
       return decode_aps_dv(text)
     if self._is_walkman_chanakya_font(font_name):
       return decode_walkman_chanakya(text)
+    if self._is_chanakya_font(font_name):
+      return decode_chanakya(text)
     if self._is_balaram_font(font_name):
       return decode_balaram_iast(text)
     if self._is_mylai_sri_font(font_name):

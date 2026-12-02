@@ -466,6 +466,36 @@ def test_extract_inai_tamil_from_yatiraja_pdf():
   assert "நேரே உறைவிடம் நான். வந்து நீ என்னை உய்த்தபின் உன்" in p242
 
 
+NYASAVIDYA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/shrIvaiShNavaH/rAmAnujAchArya-shAstrI_nyAsavidyA_hi.pdf"
+BNK_TEN_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/mAdhvaH/bnk-sharmA/ten-research-papers.pdf"
+
+
+def test_chanakya_and_natraj_span_decoder():
+  ext = PdfFontExtractor("dummy.pdf")
+  assert ext.decode_span_text(1, "BAACMK+Chanakya", "SﬂÃ—Á‚h— üÊË◊ÊŸÁ◊ÃªÈáÊ÷Í◊Ê ∑§L§áÊÿÊ") == "स्वतःसिद्धः श्रीमानमितगुणभूमा करुणया"
+  assert ext.decode_span_text(1, "NatrajMedium", "Ä‹\uf8ff‡Ê— »§‹\uf8ffŸ Á„U ¬ÈŸŸ¸ﬂÃÊ¢ ÁﬂœûÊ\uf8ff–") == "क्लेशः फलेन हि पुनर्नवतां विधत्ते।"
+  # Ensure Walkman-Chanakya still routes to Walkman-Chanakya (not Summit Indica Chanakya)
+  assert ext.decode_span_text(1, "ZLDUMZ+Walkman-Chanakya905Normal", "iwQyksa osQ fy,") == "फूलों के लिए"
+
+
+@pytest.mark.skipif(
+  not (os.path.exists(NYASAVIDYA_PDF) and os.path.exists(BNK_TEN_PDF)),
+  reason="Local Chanakya/Natraj sample PDFs unavailable",
+)
+def test_extract_chanakya_and_natraj_pdfs():
+  pytest.importorskip("pymupdf")
+  n_ext = PdfFontExtractor(NYASAVIDYA_PDF)
+  p1 = n_ext.extract_text(start_page=1, end_page=1)
+  assert "स्वतःसिद्धः श्रीमानमितगुणभूमा करुणया" in p1
+  assert "तस्माद्ब्रह्मणो" in p1
+  b_ext = PdfFontExtractor(BNK_TEN_PDF)
+  p6 = b_ext.extract_text(start_page=6, end_page=6)
+  assert "क्लेशः फलेन हि पुनर्नवतां विधत्ते।" in p6
+  p7 = b_ext.extract_text(start_page=7, end_page=7)
+  assert "जयतीर्थ" in p7 and "मध्वाचार्य" in p7
+
+
+
 
 
 
