@@ -45,12 +45,14 @@ from indic_transliteration.font_converter.dv_tt import (
   decode_sd_tt,
 )
 from indic_transliteration.font_converter.opentype_devanagari import (
+  ARIAL_UNICODE_DEVANAGARI_GLYPH_MAP,
   OpenTypeDevanagariConverter,
   _REPH_SENTINEL,
   _VATTU_SENTINEL,
   build_opentype_devanagari_gid_map,
   build_opentype_devanagari_glyph_map,
   build_opentype_devanagari_pua_map,
+  decode_arial_unicode_devanagari,
   decode_devanagari_visual,
   find_system_font,
   flattened_glyf_signature,
@@ -756,7 +758,15 @@ class PdfFontExtractor:
     # PDF streams, so a horizontal gap before U+093F IS a real word space!
     if cp == 0x093F:
       return False
-    if (0x0900 <= cp <= 0x0903) or (0x093C <= cp <= 0x094D) or (0x0951 <= cp <= 0x0954) or cp in (0x0962, 0x0963):
+    if (
+      (0x0900 <= cp <= 0x0903)
+      or (0x093C <= cp <= 0x094D)
+      or (0x0951 <= cp <= 0x0954)
+      or cp in (0x0962, 0x0963)
+      or (0x0C82 <= cp <= 0x0C83)
+      or (0x0CBE <= cp <= 0x0CCD)
+      or (0x0CD5 <= cp <= 0x0CD6)
+    ):
       return True
     if pmap and ch in pmap:
       val = pmap[ch]
@@ -847,19 +857,22 @@ class PdfFontExtractor:
     if self._is_egrantamil_font(font_name):
       return decode_egrantamil(text, self._get_egrantamil_map())
 
+    low_font = strip_subset_prefix(font_name).lower().replace(" ", "")
+    if "arialunicode" in low_font:
+      if any(ch in ARIAL_UNICODE_DEVANAGARI_GLYPH_MAP for ch in text):
+        return decode_arial_unicode_devanagari(text)
+      if any((0x0B80 <= ord(ch) <= 0x0BFF) or (ch in ARIAL_UNICODE_TAMIL_GLYPH_MAP) for ch in text):
+        return decode_arial_unicode_tamil(text)
+    if "latha" in low_font:
+      if any((0x0B80 <= ord(ch) <= 0x0BFF) or (ch in LATHA_PDF_LIGATURE_MAP) for ch in text):
+        return decode_latha_pdf_tamil(text)
+
     has_pua = any(0xE000 <= ord(ch) <= 0xF8FF for ch in text)
     has_deva = any(0x0900 <= ord(ch) <= 0x097F for ch in text)
     if has_pua or has_deva:
       pmap = self._get_pua_map(font_name) if has_pua else None
       if pmap or has_deva:
         return decode_devanagari_visual(text, pmap)
-    low_font = strip_subset_prefix(font_name).lower()
-    if "arialunicode" in low_font:
-      if any((0x0B80 <= ord(ch) <= 0x0BFF) or (ch in ARIAL_UNICODE_TAMIL_GLYPH_MAP) for ch in text):
-        return decode_arial_unicode_tamil(text)
-    if "latha" in low_font:
-      if any((0x0B80 <= ord(ch) <= 0x0BFF) or (ch in LATHA_PDF_LIGATURE_MAP) for ch in text):
-        return decode_latha_pdf_tamil(text)
     return text
 
   def extract_page_lines(

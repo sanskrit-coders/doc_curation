@@ -532,6 +532,11 @@ def test_tscu_latha_pdf_and_overprinted_latin_diacritics():
     (".", (52.0, 20.0, 55.0, 32.0)),  # normal period (no x-overlap, dy=0)
   ]
   assert fold_overprinted_latin_diacritics(chars) == "Śāṣta-M."
+  # Arial Unicode MS Devanagari GIDs + space-normalized "Arial Unicode MS" + Kannada combining mark check
+  assert ext.decode_span_text(1, "ABCDEF+Arial Unicode MS", "नमस्ते पᲱकालज्ञ िस\u1ccdैस्समाकीणर्ं") == "नमस्ते पञ्चकालज्ञ सिद्धैस्समाकीणर्ं"
+  assert ext.decode_span_text(1, "ABCDEF+Arial Unicode MS", "பூᾏலை ெசய்ᾐ") == "பூணூலை செய்து"
+  assert ext._is_combining_or_reph("\u0ccd", None) is True
+  assert ext._is_combining_or_reph("\u0ccb", None) is True
 
 
 
