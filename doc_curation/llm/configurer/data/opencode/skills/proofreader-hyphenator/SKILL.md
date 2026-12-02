@@ -304,22 +304,28 @@ library.apply_function(
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.sanskrit.hyphenator import (
     apply_hyphenation_map,
+    apply_hyphenation_map_to_details_dir,
     build_validated_hyphenation_map,
+    collect_long_tokens_in_details_dir,
     collect_long_unsplit_devanagari_tokens,
+    hyphene,
 )
 
-# 1. Extract unique unhyphenated tokens >= 20 SLP1 chars (+ optional sample verse lines):
-long_tokens = collect_long_unsplit_devanagari_tokens(text, min_slp1_chars=20)
+# 1. Extract unique unhyphenated tokens >= 20 SLP1 chars across target blocks:
+long_tokens = collect_long_tokens_in_details_dir(dir_path, title_pattern=r"विश्वास-प्रस्तुतिः", min_slp1_chars=20)
+# (Or per string: collect_long_unsplit_devanagari_tokens(text, min_slp1_chars=20))
 
-# 2. Curate {raw_token: split_token} via LLM/agent (spaces at separable joints, '-' in samāsa;
-#    never alter letters, drop doubled consonants, or split across fused vowel sandhi).
+# 2. First shrink large batches with deterministic hyphene (+ validate), then curate only
+#    residual unsplit hard tokens via LLM/agent into {raw_token: split_token}
+#    (spaces at separable joints, '-' in samāsa; never alter letters, drop doubled consonants,
+#    or split across fused vowel sandhi).
 # 3. Validate candidate splits via rejoin_merger_violations + canonical_sandhi_skeleton:
 vetted_map, rejected = build_validated_hyphenation_map(proposed_map)
 
 # 4. Apply single-pass boundary-safe replacements (handles trailing line-wrap '-' too)
-#    and verify paired मूलम् sandhi skeleton parity + <details> tag balance:
-updated, n_repl = apply_hyphenation_map(text, vetted_map)
-assert details_common.has_balanced_details(updated)
+#    across only matching blocks, leaving मूलम्* untouched, and verify balance + skeletons:
+stats = apply_hyphenation_map_to_details_dir(dir_path, vetted_map, validate=False, apply=True)
+# (Or per string: updated, n_repl = apply_hyphenation_map(text, vetted_map); assert details_common.has_balanced_details(updated))
 ```
 
 (For Mahābhārata `dAxinAtya-pAThaH` PM-extra blocks, `doc_curation_projects.puraaNa.mahaabhaarata.daxinatya_merger` wraps steps 1 and 4 directly in `collect_long_tokens_in_extra_pm_blocks` and `apply_token_map_to_extra_pm_blocks`.)

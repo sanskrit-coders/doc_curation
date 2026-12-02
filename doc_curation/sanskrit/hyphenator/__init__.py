@@ -106,7 +106,10 @@ from .neural_slp1 import (  # noqa: E402
 )
 from .token_map import (  # noqa: E402
   apply_hyphenation_map,
+  apply_hyphenation_map_to_details_dir,
+  apply_hyphenation_map_to_details_text,
   build_validated_hyphenation_map,
+  collect_long_tokens_in_details_dir,
   collect_long_unsplit_devanagari_tokens,
   is_valid_devanagari_hyphen_edit,
   validate_devanagari_hyphen_edit,
@@ -120,9 +123,12 @@ __all__ = [
   "DEFAULT_UNSPLIT_WORDS",
   "RA_SOURCES_TOML",
   "apply_hyphenation_map",
+  "apply_hyphenation_map_to_details_dir",
+  "apply_hyphenation_map_to_details_text",
   "apply_iast_hyphenation_map",
   "build_validated_hyphenation_map",
   "build_validated_iast_map",
+  "collect_long_tokens_in_details_dir",
   "collect_long_unsplit_devanagari_tokens",
   "find_iast_merger_violations",
   "has_iast_merger_violation",
