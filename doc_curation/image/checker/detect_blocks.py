@@ -29,8 +29,6 @@ import json
 import glob
 import os
 import pathlib
-import cv2
-import numpy as np
 
 def _default_root():
     """The maNipravALa-ocr repo: --root flag / $MANIPRAVALA_OCR_ROOT / sibling repo / cwd."""
@@ -52,6 +50,8 @@ def _default_root():
 # from the commentary (e.g. vol01 p0041/p0051, vol02 p0048). Deskew each page first;
 # page skew is uniform, so aligning to text baselines or rules yields the same angle.
 def estimate_skew(gray, maxa=2.0, step=0.1, scale=0.5):
+    import cv2
+    import numpy as np
     h, w = gray.shape
     _, bw = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     bw = cv2.resize(bw, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
@@ -80,6 +80,7 @@ def estimate_skew(gray, maxa=2.0, step=0.1, scale=0.5):
 def deskew_image(img, angle):
     if abs(angle) < 0.05:
         return img
+    import cv2
     h, w = img.shape[:2]
     M = cv2.getRotationMatrix2D((w / 2, h / 2), float(angle), 1.0)
     return cv2.warpAffine(img, M, (w, h), flags=cv2.INTER_LINEAR, borderValue=(255, 255, 255))
@@ -94,6 +95,8 @@ def _hough_rule(gray):
     rows are ~30px tall) with clear space below. Returns dict(angle, x0, x1, c, below)
     in raw-page coordinates or None.
     """
+    import cv2
+    import numpy as np
     h, w = gray.shape
     _, bw = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     lines = cv2.HoughLinesP(bw, 1, np.pi / 720, threshold=80,
@@ -175,6 +178,8 @@ def refine_rule_angle(gray, maxa=2.0, step=0.2, scale=0.5):
     angles with a thin+clear-below test; pass 2 (Hough) handles locally wavy rules.
     Returns dict(angle, x0, x1, c, below) in raw-page coordinates or None.
     """
+    import cv2
+    import numpy as np
     _, bw = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     bws = cv2.resize(bw, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
     hh, ww = bws.shape
@@ -242,6 +247,7 @@ def header_and_seps(lines, frags, w, h):
     return header_bottom, top_lines, seps
 
 def find_hlines(gray):
+    import cv2
     h, w = gray.shape
     _, bw = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
     kw = max(80, int(w * 0.3))
@@ -327,6 +333,7 @@ def cropped_over_line(img, dark=100):
     boundary (a line is really severed), False means a line starts/ends exactly
     at the boundary (nothing lost). cropped_over_line alone cannot tell.
     """
+    import cv2
     g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY) if img.ndim == 3 else img
     bw = g < dark
     h, w = bw.shape
@@ -387,6 +394,7 @@ def _row_has_strokes(r, w, rule_frac):
 def _snap_top(bw, y0, margin=3, max_move=60, rule_frac=0.10):
     """Move a crop's top boundary off ink: below a rule band, or above the true
     top of a cut text line. Returns the adjusted y0."""
+    import numpy as np
     h, w = bw.shape
     if y0 <= 0 or not (bw[y0] > 0).any():
         return y0
@@ -577,6 +585,8 @@ def find_section_rules(img_path, angle=None):
     excluded using split_page's header-bottom logic; short centred rules are
     recovered with refine_rule_angle when no long rule is found.
     """
+    import cv2
+    import numpy as np
     if isinstance(img_path, np.ndarray):
         raw = img_path
         if raw.ndim == 2:
@@ -633,6 +643,8 @@ def split_page_sections(img_path, angle=None):
 
 
 def split_page(img_path, out_dir, stem, angle=0.0):
+    import cv2
+    import numpy as np
     raw = cv2.imread(str(img_path))
     img = raw
     # Colour plates (front-matter deity/guru photos) have high saturation and put a
@@ -812,6 +824,7 @@ def split_page(img_path, out_dir, stem, angle=0.0):
     return blocks, img
 
 def main():
+    import cv2
     ap = argparse.ArgumentParser()
     ap.add_argument("--vol", choices=["01", "02"], default="")
     ap.add_argument("--root", default="",

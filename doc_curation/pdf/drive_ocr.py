@@ -3,7 +3,6 @@ import logging
 import re
 import shutil
 
-from curation_utils.google import drive
 import os
 import time
 from pathlib import Path
@@ -102,6 +101,8 @@ def _prepare_pdf(detext,  pdf_path):
 
 
 def ocr_all(dir_path, file_name_filter=None, google_key='/home/vvasuki/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/ocr_app_oauth.json'):
+  from curation_utils.google import drive
+
   logging.info("Do the OCR")
   drive_client = drive.get_cached_client(google_key=google_key)
   for f in os.listdir(dir_path):
@@ -117,6 +118,8 @@ def ocr_all(dir_path, file_name_filter=None, google_key='/home/vvasuki/gitland/v
 
 
 def _ocr_pdf_segments(google_key, pdf_segments):
+  from curation_utils.google import drive
+
   logging.info("Do the OCR")
   drive_client = drive.get_cached_client(google_key=google_key)
   ocr_segments = sorted([pdf_segment + ".txt" for pdf_segment in pdf_segments])
@@ -142,6 +145,7 @@ def split_to_images_and_ocr(pdf_path,
     pdf.dump_images(pdf_path, image_directory)
   image_segments = [str(seg) for seg in Path(image_directory).glob("*.jpg")]
   ocr_segments = sorted([img + ".txt" for img in image_segments])
+  from curation_utils.google import drive
   drive_client = drive.get_cached_client(google_key=google_key)
   for image_segment in sorted(image_segments):
     drive_client.ocr_file(local_file_path=str(image_segment))

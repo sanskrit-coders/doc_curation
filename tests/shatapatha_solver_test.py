@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import re
 import tempfile
 
@@ -41,13 +42,14 @@ from doc_curation.sanskrit.accent.shatapatha_solver import (
   solve_sb_file,
   split_vp_to_padas,
   split_vp_to_padas_with_clauses,
+  vidyut_kosha_available,
 )
 
 
 @pytest.fixture(scope="module")
 def lex() -> UnifiedVedicLexicon:
-  if not default_data_available():
-    pytest.skip("indic-dict padasvara lexica / VS corpus not installed locally")
+  if not (default_data_available() and vidyut_kosha_available()):
+    pytest.skip("indic-dict padasvara lexica / VS corpus / vidyut.kosha not installed locally")
   return UnifiedVedicLexicon.load_or_build(force_rebuild=False)
 
 

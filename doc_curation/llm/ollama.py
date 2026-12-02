@@ -1,5 +1,4 @@
 import requests
-from pypdf import PdfReader
 from tqdm import tqdm
 
 from doc_curation import llm
@@ -7,6 +6,8 @@ from doc_curation import llm
 
 def process_pdf_chunks(file_in, prompt, dest_path, start_page=1, pages_per_chunk=5, model_id="qwen2.5:3b"):
   """Processes a PDF using a local Ollama model by extracting text page-by-page."""
+  from pypdf import PdfReader
+
   reader = PdfReader(file_in)
   total_pages = len(reader.pages)
 

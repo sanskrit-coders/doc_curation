@@ -5,7 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from doc_curation.sanskrit.accent.shatapatha_solver import default_data_available
+from doc_curation.sanskrit.accent.shatapatha_solver import (
+  default_data_available,
+  vidyut_kosha_available,
+)
 from doc_curation_projects.veda.atharva.paippalaadam.dedup import (
   _self_repeat_key,
   run_paippalada_dedup,
@@ -38,8 +41,8 @@ from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.norm import normalize_ph
 # Solver tests below assert on corpus-derived accents/counts and need the local
 # Vedic checkouts (a clean CI checkout has no local Sanskrit data).
 needs_local_data = pytest.mark.skipif(
-  not default_data_available(),
-  reason="indic-dict padasvara lexica / VS corpus not installed locally",
+  not (default_data_available() and vidyut_kosha_available()),
+  reason="indic-dict padasvara lexica / VS corpus / vidyut.kosha not installed locally",
 )
 
 

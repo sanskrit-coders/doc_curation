@@ -1,6 +1,4 @@
 """Gemini backend implementing the shared LLM protocol."""
-from google.genai import types
-
 from doc_curation.llm.backend import LlmBackend, LlmChat
 
 from .keys import get_client
@@ -8,6 +6,8 @@ from .keys import get_client
 
 class GeminiChat(LlmChat):
   def __init__(self, client, system_prompt, model_id):
+    from google.genai import types
+
     config = types.GenerateContentConfig(system_instruction=system_prompt)
     self._chat = client.chats.create(model=model_id, config=config)
     self._last_response = None

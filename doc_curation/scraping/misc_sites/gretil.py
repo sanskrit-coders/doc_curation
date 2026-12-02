@@ -5,7 +5,7 @@ import os
 from doc_curation import sanskrit as sanskrit_helper
 import regex
 from bs4 import BeautifulSoup
-from indic_transliteration import sanscript, aksharamukha_helper
+from indic_transliteration import sanscript
 
 from curation_utils import file_helper
 from doc_curation.md.file import MdFile
@@ -41,6 +41,8 @@ def dump_devanaagarii(source_html, dest_file, overwrite=False):
     text = "  \n".join(list(iast_lines)[1:])
     text = regex.sub("(  \n){3,}", "\n\n", text)
     if "4_drav" in str(source_html):
+      from indic_transliteration import aksharamukha_helper
+
       text = aksharamukha_helper.transliterate_tamil(text=text, source_script="ISO")
     else:
       text = sanscript.transliterate(data=text, _from=sanscript.IAST, _to=sanscript.DEVANAGARI)

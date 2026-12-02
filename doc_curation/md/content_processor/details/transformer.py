@@ -19,7 +19,6 @@ from doc_curation.md.content_processor.details.common import (
 from doc_curation.md.content_processor.details.model import Detail
 from doc_curation.md.content_processor.details.seeker import get_nieghbor_detail
 from doc_curation.md.content_processor.footnote.helper import Footnote
-from doc_curation.scraping.html_scraper import souper
 from indic_transliteration import sanscript
 
 
@@ -568,6 +567,8 @@ def merge_successive(content, title_filter=".*", top_level_only=True):
   # Stray usage of < can fool the soup parser. Hence the below.
   if "details" not in content:
     return content
+  from doc_curation.scraping.html_scraper import souper
+
   soup = content_processor._soup_from_content(content=content)
   if soup is None:
     return content

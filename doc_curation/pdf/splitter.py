@@ -5,8 +5,6 @@ import logging
 import os
 import shutil
 
-import pymupdf
-
 from doc_curation.pdf import detector
 
 logger = logging.getLogger(__name__)
@@ -40,6 +38,8 @@ def split_double_page_pdf(pdf_path, backup_suffix=BACKUP_SUFFIX,
     os.remove(temp_path)
 
   try:
+    import pymupdf
+
     with pymupdf.open(pdf_path) as source, pymupdf.open() as output:
       for page in source:
         image = detector.render_page_gray(page, dpi=dpi)

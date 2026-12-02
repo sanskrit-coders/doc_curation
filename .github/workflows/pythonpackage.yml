@@ -1,4 +1,4 @@
-# This workflow will install Python dependencies, run tests and lint with a variety of Python versions
+# This workflow will install Python dependencies, lint, verify wheel packaging, and run tests
 # For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
 
 name: Python package
@@ -21,47 +21,68 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: [3.12]
-#         python-version: [3.5, 3.6, 3.7, 3.8]
+        python-version: ['3.12']
 
     steps:
-    - name: Inject slug/short variables
-      uses: rlespinasse/github-slug-action@v3.x
-    - uses: actions/checkout@master
-#    - name: Install ubuntu deps
-#      run: |
-#        sudo apt-get update
+    - uses: actions/checkout@v4
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v1
+      uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
-    - name: Install dependencies
+        cache: 'pip'
+        cache-dependency-path: requirements.txt
+    - name: Install build and lint tools
       run: |
         python -m pip install --upgrade pip
-
-
-#    - name: Lint with flake8
-#      run: |
-#        pip install flake8
-#        # stop the build if there are Python syntax errors or undefined names
-#        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics
-#        # exit-zero treats all errors as warnings. The GitHub editor is 127 chars wide
-#        flake8 . --count --exit-zero --max-complexity=10 --max-line-length=127 --statistics
+        pip install build twine ruff
+    - name: Lint critical syntax and undefined names
+      run: |
+        ruff check --select E9,F63,F7,F82 doc_curation tests
     - name: Build package
       run: |
-        python -m pip install .
-        pip install setuptools wheel twine
-        python setup.py bdist_wheel
-    - name: Build test
+        python -m build --wheel
+        twine check dist/*
+        python -m pip install dist/*.whl
+    - name: Build test (outside checkout)
+      working-directory: /tmp
       run: |
-        python -c "import doc_curation"
+        python -c "
+        import importlib, pathlib, pkgutil, doc_curation
+        pkg_dir = pathlib.Path(doc_curation.__file__).resolve().parent
+        assert 'site-packages' in str(pkg_dir), pkg_dir
+        for rel in (
+          'data/book_data/vedaH/vAjasaneyi/mAdhyandina/shatapatha.json',
+          'data/book_data/vedaH/taittirIya/bhAShya/bhaTTa-bhAskara/saMhitA.json',
+          'data/ocr_typos/sa/iast/manual.tsv',
+          'ebook/epub_style.css',
+          'ebook/pdf_book/data/template.tex',
+          'llm/translation_matcher_prompt.md',
+          'llm/configurer/data/opencode/skills/review/SKILL.md',
+          'llm/proofreader/data/vocabulary/padas.trie',
+        ):
+          assert (pkg_dir / rel).is_file(), f'Missing wheel asset: {rel}'
+        skip = {
+          'doc_curation.mail_stream.google_groups',
+          'doc_curation.scraping.misc_sites.pandanus',
+          'doc_curation.scraping.misc_sites.satsangadhaaraa',
+          'doc_curation.scraping.wikisource.item_dumpers',
+        }
+        for info in pkgutil.walk_packages(doc_curation.__path__, doc_curation.__name__ + '.'):
+          if '.contrib.' in info.name or info.name in skip or info.name.endswith('.svg-objects-export'):
+            continue
+          importlib.import_module(info.name)
+        "
+    - name: Test bare wheel with pytest
+      run: |
+        pip install pytest
+        pytest tests/text_data_test.py tests/gemini_rotator_test.py tests/optional_deps_test.py -k "not pytest_collection"
     - name: Test with pytest
       run: |
         # Test-only deps (stay out of requirements.txt): the mail_stream tests
         # import selenium and lxml directly, ks_ms/paippalada tests import chandas,
         # the (mocked) vsk_bhashya proofreading test imports google.genai, and
-        # the sutra_aligner bipartite test imports scipy.
-        pip install pytest lxml selenium google-genai scipy "chandas @ git+https://github.com/sanskrit-coders/chandas.git"
+        # the sutra_aligner / vedic_accent_cv tests import scipy.
+        pip install lxml selenium google-genai scipy "chandas @ git+https://github.com/sanskrit-coders/chandas.git"
         pytest
     - name: Upload package
       if: ${{ github.event_name != 'pull_request'}}

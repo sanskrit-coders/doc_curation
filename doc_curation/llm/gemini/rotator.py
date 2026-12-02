@@ -4,8 +4,6 @@ import random
 import time
 from datetime import datetime, timedelta, timezone
 
-from google.genai.errors import ServerError
-
 from curation_utils import creds
 
 from doc_curation.llm.detail_chunker import process_details
@@ -72,8 +70,12 @@ def _should_rotate_key(exc):
 def _is_retryable_gemini_error(exc):
   # 5xx are transient server-side failures - always retry (same key or rotated,
   # decided by _should_rotate_key).
-  if isinstance(exc, ServerError):
-    return True
+  try:
+    from google.genai.errors import ServerError
+    if isinstance(exc, ServerError):
+      return True
+  except ImportError:
+    pass
 
   # Timeout/connection exception types often carry empty messages - match
   # on the class name too (covers httpx/httpx2/anthropic/stdlib). These

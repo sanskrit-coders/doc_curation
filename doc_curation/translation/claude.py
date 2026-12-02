@@ -1,16 +1,17 @@
 import logging
 
-import anthropic
-
 from doc_curation import configuration
 
-# Initialize the Claude client
-client = anthropic.Anthropic(api_key=configuration['claude']["key"])
+
+def _get_client():
+  import anthropic
+
+  return anthropic.Anthropic(api_key=configuration['claude']["key"])
 
 
 def translate_to_es_details(text):  
   # Send a basic message to Claude
-  message = client.messages.create(
+  message = _get_client().messages.create(
     model="claude-3-5-sonnet-20240620",
     max_tokens=1024,
     messages=[

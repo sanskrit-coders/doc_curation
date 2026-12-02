@@ -41,11 +41,6 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple, Union
 
-from metaai_api import MetaAI
-from metaai_api.exceptions import ConnectionError, MetaAIError
-from metaai_api.playwright_backend import PlaywrightBackend
-from metaai_api.utils import is_media_url
-
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 logging.getLogger("metaai_api").setLevel(logging.INFO)
 logger = logging.getLogger(__name__)
@@ -521,20 +516,33 @@ def _prompt_with_files(
     }
 
 
-# Apply the runtime patches before MetaAI creates its backend.
-PlaywrightBackend._dismiss_overlays = _dismiss_overlays_fixed
-PlaywrightBackend.setup = _setup_with_proxy
-PlaywrightBackend._extract_text = _extract_text_fixed
-PlaywrightBackend._wait_for_response = _wait_for_response_fixed
-PlaywrightBackend._attach_files = _attach_files_fixed
-PlaywrightBackend.send_message = _send_message_fixed
-MetaAI.prompt = _prompt_with_files
+_metaai_patched = False
 
 
-_ai: Optional[MetaAI] = None
+def _ensure_metaai_patched() -> None:
+    """Import metaai_api lazily and apply runtime patches on first use."""
+    global _metaai_patched, MetaAI, ConnectionError, MetaAIError, PlaywrightBackend, is_media_url
+    if _metaai_patched:
+        return
+    from metaai_api import MetaAI
+    from metaai_api.exceptions import ConnectionError, MetaAIError
+    from metaai_api.playwright_backend import PlaywrightBackend
+    from metaai_api.utils import is_media_url
+
+    PlaywrightBackend._dismiss_overlays = _dismiss_overlays_fixed
+    PlaywrightBackend.setup = _setup_with_proxy
+    PlaywrightBackend._extract_text = _extract_text_fixed
+    PlaywrightBackend._wait_for_response = _wait_for_response_fixed
+    PlaywrightBackend._attach_files = _attach_files_fixed
+    PlaywrightBackend.send_message = _send_message_fixed
+    MetaAI.prompt = _prompt_with_files
+    _metaai_patched = True
 
 
-def get_ai() -> MetaAI:
+_ai: Optional[Any] = None
+
+
+def get_ai() -> Any:
     """Return the shared MetaAI client, creating it on first use.
 
     The browser backend itself starts lazily inside MetaAI on the first
@@ -542,6 +550,7 @@ def get_ai() -> MetaAI:
     launches a browser.
     """
     global _ai
+    _ensure_metaai_patched()
     if _ai is None:
         cookies_path = Path(
             os.environ.get("META_COOKIES_PATH", "").strip()

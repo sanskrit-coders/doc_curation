@@ -110,18 +110,51 @@ setup(
         'extras': install_extras,
     },
 
-    # Include the harness configuration data shipped by doc_curation.llm.configurer
-    # (global AGENTS.md, agent definitions and skills), so an installed copy still
-    # works without the source checkout.
+    # Include runtime data files and harness configuration data so an installed
+    # wheel works cleanly outside the git checkout without bundling untracked
+    # local model weights under doc_curation/data/models/.
     package_data={
+        'doc_curation': [
+            'data/book_data/*/*.json',
+            'data/book_data/*/*/*.json',
+            'data/book_data/*/*/*/*.json',
+            'data/book_data/*/*/*/*/*.json',
+            'data/book_data/*/*.toml',
+            'data/ocr_typos/*/*/*.tsv',
+        ],
+        'doc_curation.ebook': [
+            '*.css',
+        ],
+        'doc_curation.ebook.pdf_book': [
+            'data/*.tex',
+        ],
+        'doc_curation.llm': [
+            'translation_matcher_prompt.md',
+        ],
         'doc_curation.llm.configurer': [
             'data/*/*.md',
             'data/*/*/*.md',
+            'data/*/*/*/*.md',
             'data/*/*/*.toml',
         ],
         'doc_curation.llm.proofreader': [
             'data/*.toml',
             'data/vocabulary/*',
+        ],
+        'doc_curation.llm.proofreader.distill': [
+            '*-kernel-metadata.json',
+        ],
+        'doc_curation.llm.proofreader.kaggle_jobs': [
+            '*.json',
+        ],
+        'doc_curation.pdf': [
+            'data/*.mlmodel',
+        ],
+        'doc_curation.pdf.ocr.remote_jobs': [
+            '*.json',
+        ],
+        'doc_curation.scraping.misc_sites': [
+            'prexaa-series.txt',
         ],
     },
 

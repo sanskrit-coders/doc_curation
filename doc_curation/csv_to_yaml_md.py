@@ -5,7 +5,7 @@ import os
 import re
 
 import yamldown as yamldown
-from indic_transliteration import xsanscript
+from indic_transliteration import sanscript
 import pandas
 
 # Remove all handlers associated with the root logger object.
@@ -57,8 +57,8 @@ if __name__ == '__main__':
     def file_namer(row):
         # logging.debug(row['प्रारम्भः'])
         post_date = date_format_converter_us_to_yyyy_mm_dd(row['प्रारम्भः'])
-        file_name = xsanscript.transliterate(row['लिङ्गम्'].strip(), xsanscript.DEVANAGARI, xsanscript.OPTITRANS)
-        file_name = post_date + "_" + re.sub("[^a-zA-Z0-9\-_]", "_", file_name) + ".md"
+        file_name = sanscript.transliterate(row['लिङ्गम्'].strip(), sanscript.DEVANAGARI, sanscript.OPTITRANS)
+        file_name = post_date + "_" + re.sub(r"[^a-zA-Z0-9\-_]", "_", file_name) + ".md"
         return file_name
 
     convert(

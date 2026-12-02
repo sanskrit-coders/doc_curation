@@ -4,10 +4,6 @@ Detect PDFs whose pages contain two photographed book pages (two-up scans).
 import logging
 from dataclasses import dataclass
 
-import cv2
-import numpy as np
-import pymupdf
-
 logger = logging.getLogger(__name__)
 
 RENDER_DPI = 150
@@ -22,11 +18,16 @@ CONTENT_PIXEL_RATIO = 0.15
 
 def _as_gray(image):
   if image.ndim == 3:
+    import cv2
+
     return cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
   return image
 
 
 def render_page_gray(page, dpi=RENDER_DPI):
+  import numpy as np
+  import pymupdf
+
   pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY)
   return np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)
 
@@ -36,6 +37,8 @@ def find_page_gutter(image):
   Return the horizontal position of the gutter as a fraction of the page width.
   Falls back to the centre when no dark central seam is found.
   """
+  import numpy as np
+
   image = _as_gray(image)
   height, width = image.shape
   if width < height * MIN_ASPECT_RATIO:
@@ -59,6 +62,9 @@ def find_page_gutter(image):
 
 
 def _content_ink(image):
+  import cv2
+  import numpy as np
+
   image = _as_gray(image).astype(np.float32)
   high_pass = np.abs(image - cv2.GaussianBlur(image, (0, 0), 3))
   scale = np.percentile(high_pass, 99)
@@ -99,6 +105,8 @@ class PageLayout:
 
 
 def _rotate_gray(image, rotation):
+  if rotation in (90, 180, 270):
+    import cv2
   if rotation == 90:
     return cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE)
   if rotation == 180:
@@ -148,6 +156,8 @@ def is_double_page_image(image, min_half_content=MIN_HALF_CONTENT,
 def _sample_page_indices(total_pages, sample_size):
   if sample_size is None or sample_size >= total_pages:
     return list(range(total_pages))
+  import numpy as np
+
   return sorted(set(np.linspace(0, total_pages - 1, sample_size, dtype=int).tolist()))
 
 
@@ -157,6 +167,8 @@ def get_double_page_pages(pdf_path, sample_size=None, dpi=RENDER_DPI,
   """
   Return the 1-based numbers of pages that look like two-page spreads.
   """
+  import pymupdf
+
   with pymupdf.open(pdf_path) as doc:
     indices = _sample_page_indices(len(doc), sample_size)
     pages = []
@@ -174,6 +186,8 @@ def is_double_page_pdf(pdf_path, sample_size=20, min_double_fraction=0.5,
   """
   Return True if a sufficient fraction of sampled pages are two-page spreads.
   """
+  import pymupdf
+
   with pymupdf.open(pdf_path) as doc:
     if len(doc) == 0:
       return False

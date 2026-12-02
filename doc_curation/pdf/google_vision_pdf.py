@@ -18,13 +18,13 @@
 import argparse
 import io
 
-from google.cloud import vision_v1
-
 from doc_curation import pdf as doc_curation_pdf
 
 
 def sample_batch_annotate_files(file_path="path/to/your/document.pdf"):
     """Perform batch file annotation."""
+    from google.cloud import vision_v1
+
     client = vision_v1.ImageAnnotatorClient()
 
     # Supported mime_type: application/pdf, image/tiff, image/gif

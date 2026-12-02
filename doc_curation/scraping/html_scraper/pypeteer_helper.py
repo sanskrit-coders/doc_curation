@@ -1,9 +1,10 @@
 import asyncio
 import time
-from pyppeteer import launch
 from bs4 import BeautifulSoup
 
 async def init_browser():
+  from pyppeteer import launch
+
   browser = await launch(headless=True)
   page = await browser.newPage()
 

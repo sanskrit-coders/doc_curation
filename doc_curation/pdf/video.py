@@ -1,5 +1,3 @@
-import cv2
-import numpy as np
 from collections import deque
 import os
 
@@ -7,6 +5,8 @@ def extract_book_pages(video_path, output_dir="extracted_pages"):
   """
   Extract still images of book pages from a video where pages are flipped every ~1 second
   """
+  import cv2
+  import numpy as np
 
   # Create output directory
   os.makedirs(output_dir, exist_ok=True)
@@ -81,6 +81,7 @@ def select_best_frame(frame_buffer, stability_frames):
   Select the best quality frame from the stable period
   Uses Laplacian variance to measure image sharpness
   """
+  import cv2
   print(f"Selecting best frame from {len(frame_buffer)} frames")
   if len(frame_buffer) < stability_frames:
     return None

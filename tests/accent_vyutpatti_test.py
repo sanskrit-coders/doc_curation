@@ -7,8 +7,8 @@ import pytest
 from doc_curation.sanskrit.accent import shatapatha_solver as ss, vyutpatti as vy
 
 needs_local_data = pytest.mark.skipif(
-  not ss.default_data_available(),
-  reason="local indic-dict padasvara lexica or VS corpus not installed",
+  not (ss.default_data_available() and ss.vidyut_kosha_available()),
+  reason="local indic-dict padasvara lexica, VS corpus, or vidyut.kosha not installed",
 )
 
 

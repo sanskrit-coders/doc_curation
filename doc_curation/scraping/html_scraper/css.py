@@ -3,7 +3,6 @@ import codecs
 import logging
 from collections import defaultdict
 
-from sanskrit_data import collection_helper
 import json
 
 for handler in logging.root.handlers[:]:
@@ -37,5 +36,7 @@ def print_equivalent_classes(css_json, definition_filter=None):
 
 
 if __name__ == '__main__':
+  from sanskrit_data import collection_helper
+
   keys = {"fontFamily", "fontSize", "fontWeight", "fontStyle", "textAlign", "color"}
   definition_to_class = print_equivalent_classes(css_json="/home/vvasuki/sanskrit/raw_etexts/purANam/mahAbhAratam/gp/epub_no_img/stylesheet.css.json", definition_filter=lambda x: collection_helper.filter_for_keys(x, keys))

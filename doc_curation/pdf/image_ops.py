@@ -8,8 +8,6 @@ import io
 
 from PIL import ImageEnhance
 from PIL import Image
-import img2pdf
-import pdf2image
 from tqdm import tqdm
 
 
@@ -40,6 +38,9 @@ def fix_images(input_file: str, output_file: str, fixer, *args, **kwargs):
   `contrast`: contrast multiplier. 1 corresponds to no change
   `output_file`: name of the file to be saved
   """
+
+  import img2pdf
+  import pdf2image
 
   print(f'Loading pdf {input_file}')
   input_images = pdf2image.convert_from_path(input_file)

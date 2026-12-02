@@ -60,8 +60,9 @@ The local `~/gitland/python_venv` contains editable checkouts of sister repos (`
    - Ensure the sister repo's CI passes and publishes the new release to PyPI.
    - Bump `requirements.txt` in the consuming repo (e.g. `curation_utils>=0.2.12`).
    - Never push a consuming repo while pointing to an older PyPI release for newly added APIs.
-2. **Optional extras must be imported lazily**: Never import packages listed in `extras.txt` (like `pypdf`, `scipy`, `googleapiclient`, `selenium`) at module top level. Use function-local imports so module imports and test collection succeed on a bare `pip install .`.
+2. **Optional extras must be imported lazily**: Never import packages listed in `extras.txt` (like `pypdf`, `scipy`, `googleapiclient`, `google-genai`, `pymupdf`, `cv2`) at module top level. Use function-local imports so module imports and test collection succeed on a bare `pip install .`.
 3. **Guard local-only data in tests**: Tests requiring local checkouts (`~/gitland/...`), local corpora, or `vidyut.kosha` FST data must be guarded with `@pytest.mark.skipif(...)` or `pytest.importorskip(...)`.
+4. **Verify packaging & clean-CI parity before pushing**: Run `~/gitland/python_venv/bin/pytest tests/optional_deps_test.py` after any import/dependency/test change, and run `~/gitland/python_venv/bin/python scripts/verify_clean_ci.py` for packaging or dependency edits to test the built wheel in an isolated venv without editable sister repos or `extras.txt`.
 
 ## Final report
 - Guess what the user may want to do next and next steps.

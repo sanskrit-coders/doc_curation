@@ -5,7 +5,6 @@ import os
 from datetime import datetime, timedelta, timezone
 
 import regex
-from google import genai
 
 from curation_utils import creds
 
@@ -40,6 +39,8 @@ def get_client(api_key_path, cred_path=None):
     cred_path = _DEFAULT_TOKENS_PATH
   cache_key = (api_key_path, str(cred_path))
   if cache_key not in _clients:
+    from google import genai
+
     api_key = _resolve_secret(creds.get_toml_value(path=cred_path, key=api_key_path))
     # Finite timeout (ms): None means httpx waits forever, so a frozen
     # socket (e.g. laptop sleep/wake killing the TCP connection, stalled

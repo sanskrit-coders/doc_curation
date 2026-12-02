@@ -6,7 +6,11 @@ import os
 import pytest
 
 from doc_curation.sanskrit.accent.provenance import VedicCorpusCounter
-from doc_curation.sanskrit.accent.shatapatha_solver import UnifiedVedicLexicon, default_data_available
+from doc_curation.sanskrit.accent.shatapatha_solver import (
+  UnifiedVedicLexicon,
+  default_data_available,
+  vidyut_kosha_available,
+)
 from doc_curation_projects.veda.yajuH.ks_ms.padapatha_builder import (
   build_block_padapatha_full,
   render_anuvaka_markdown,
@@ -38,13 +42,15 @@ from doc_curation_projects.veda.yajuH.ks_ms.splitter import (
 # checkouts (a clean CI checkout has no local Sanskrit data); other tests in
 # this file keep running in CI.
 needs_ks_ms_data = pytest.mark.skipif(
-  not (default_data_available() and os.path.isdir(DEFAULT_KS_SCHROEDER_ROOT)),
-  reason="indic-dict padasvara lexica / vishvAsa KS-MS corpus not installed locally",
+  not (default_data_available() and vidyut_kosha_available() and os.path.isdir(DEFAULT_KS_SCHROEDER_ROOT)),
+  reason="indic-dict padasvara lexica / vishvAsa KS-MS corpus / vidyut.kosha not installed locally",
 )
 
 
 @pytest.fixture(scope="module")
 def shared_resources():
+  if not (default_data_available() and vidyut_kosha_available()):
+    pytest.skip("indic-dict padasvara lexica / VS corpus / vidyut.kosha not installed locally")
   idx = VedicReferenceIndex.load_or_build()
   lex = UnifiedVedicLexicon.load_or_build(include_sb_m=True)
   counter = VedicCorpusCounter.load_or_build()

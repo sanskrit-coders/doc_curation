@@ -11,10 +11,12 @@ logging.basicConfig(
     level=logging.DEBUG,
     format="%(levelname)s:%(asctime)s:%(module)s:%(lineno)d %(message)s")
 
-with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'local_config.json'), 'r') as handle:
-    configuration = json.load(handle)
+_local_config_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'local_config.json')
+if os.path.exists(_local_config_path):
+    with open(_local_config_path, 'r') as handle:
+        configuration = json.load(handle)
 
-site_configuration = configuration['vedanidhi']
+site_configuration = configuration.get('vedanidhi', {})
 
 
 def get_logged_in_browser(headless=True):

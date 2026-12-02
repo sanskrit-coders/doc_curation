@@ -2,18 +2,17 @@ import os
 import logging
 import regex
 from doc_curation.ebook import pdf_book
-from pypdf import PdfReader, PdfWriter, PageObject
-from pypdf import Transformation
-from pypdf.generic import NameObject
 from tqdm import tqdm
-from reportlab.pdfgen import canvas
-from reportlab.lib.units import cm  # Import cm for easy conversion
 import io
 
 
 
 
 def get_page_separator_overlay(w, h, mid_width=True, mid_height=True, stitch_points=False):
+  from pypdf import PdfReader
+  from reportlab.pdfgen import canvas
+  from reportlab.lib.units import cm
+
   packet = io.BytesIO()
   can = canvas.Canvas(packet, pagesize=(w, h))
   can.setStrokeColorRGB(0, 0, 0) # Black
@@ -100,6 +99,7 @@ def _set_viewer_preferences(writer, duplex=None):
   """
   if duplex is None:
     return
+  from pypdf.generic import NameObject
   try:
     vp = writer.create_viewer_preferences()
     vp.duplex = NameObject(duplex)
@@ -151,6 +151,7 @@ def to_booklet(input_pdf_path, output_pdf_path=None, sig_pages=None, signature_t
   """
   if metadata is None:
     metadata = {}
+  from pypdf import PageObject, PdfReader, PdfWriter, Transformation
 
   reader = PdfReader(input_pdf_path)
   writer = PdfWriter()
@@ -301,6 +302,8 @@ def cbr_to_booklet(cbr_path, output_pdf_path=None, **kwargs):
 
 def duplicated_booklet(input_pdf_path, output_pdf_path=None):
   # Speed - 23 min for 400 pg A3.
+  from pypdf import PageObject, PdfReader, PdfWriter
+
   reader = PdfReader(input_pdf_path)
   writer = PdfWriter()
 
@@ -374,6 +377,8 @@ def duplicated_booklet(input_pdf_path, output_pdf_path=None):
 
 
 def two_column_page_booklet(input_pdf_path, output_pdf_path=None):
+  from pypdf import PageObject, PdfReader, PdfWriter, Transformation
+
   reader = PdfReader(input_pdf_path)
   writer = PdfWriter()
 
