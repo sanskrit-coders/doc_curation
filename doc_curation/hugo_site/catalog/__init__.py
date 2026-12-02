@@ -5,9 +5,11 @@ from urllib.parse import unquote
 VV_PDFS_PREFIX = "vv-pdfs:"
 UT_DHARMA_PREFIX = "ut-dharma:"
 MUKTABODHA_PREFIX = "muktabodha:"
+INDIKE_PREFIX = "indike:"
 
 GRANTHA_MARKER = "granthasangraha"
 UT_SANSKRIT_MARKER = "sites.utexas.edu/sanskrit"
+INDIKE_PRAMANA_MARKER = "indike.org/pramana"
 
 
 def _last_url_segment(url):
@@ -20,6 +22,23 @@ def _last_url_segment(url):
   return seg.strip()
 
 
+def _indike_node_path(url):
+  base = url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+  idx = base.lower().find(INDIKE_PRAMANA_MARKER)
+  if idx < 0:
+    return ""
+  rest = base[idx + len(INDIKE_PRAMANA_MARKER):].lstrip("/")
+  if rest.startswith("api/v1/nodes/"):
+    rest = rest[len("api/v1/nodes/"):]
+    if rest.endswith("/content"):
+      rest = rest[:-len("/content")]
+  try:
+    rest = unquote(rest)
+  except Exception:
+    pass
+  return rest.strip("/")
+
+
 def get_catalog_source_path(source_path):
   """Normalize a source location to its catalog `source_path` key.
 
@@ -30,19 +49,26 @@ def get_catalog_source_path(source_path):
     (https://sites.utexas.edu/sanskrit/resources/dharmasastra/...)
     become ``ut-dharma:<text-slug>``.
   - Muktabodha etexts become ``muktabodha:<catalog-code-or-slug>``.
+  - Indike Pramāṇa sources (https://indike.org/pramana/<node-path>)
+    become ``indike:<node-path>``.
   Already-prefixed keys pass through unchanged, as do unrelated inputs
   (other URLs, absolute non-granthasangraha paths, "").
   """
   sp = (source_path or "").strip()
   if not sp:
     return ""
-  for prefix in (VV_PDFS_PREFIX, UT_DHARMA_PREFIX, MUKTABODHA_PREFIX):
+  for prefix in (VV_PDFS_PREFIX, UT_DHARMA_PREFIX, MUKTABODHA_PREFIX, INDIKE_PREFIX):
     if sp.startswith(prefix):
       body = sp[len(prefix):].strip()
-      if prefix == VV_PDFS_PREFIX:
+      if prefix in (VV_PDFS_PREFIX, INDIKE_PREFIX):
         body = body.lstrip("/")
       return prefix + body
   low = sp.lower()
+  if INDIKE_PRAMANA_MARKER in low:
+    node_path = _indike_node_path(sp)
+    if node_path:
+      return INDIKE_PREFIX + node_path
+    return sp
   if UT_SANSKRIT_MARKER in low:
     slug = _last_url_segment(sp)
     if slug and slug.lower() not in ("dharmasastra", "sanskrit", "resources"):

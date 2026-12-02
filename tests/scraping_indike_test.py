@@ -1013,6 +1013,41 @@ def test_strip_superscript_digits_and_split_resets_commentary_grouping():
   assert split_groups[2][1][0][1] == "sarga5 v1 after reset"
 
 
+def test_fix_avagraha_quotes_in_devanagari_and_transliteration():
+  # IAST single-quoted citations become curly quotes while true avagrahas stay ऽ
+  iast = (
+    "jñeyam | 'ānanda-' iti pāṭhe 'iko'ci vibhaktau' iti, 'ānandamayo'bhyāsāt' | "
+    "kṛte'pi maṅgale 'namaḥsvasti-' ityādinā |"
+  )
+  deva = indike.transliterate_indike_sa_to_devanagari(iast)
+  assert "‘आनन्द-’ इति पाठे" in deva
+  assert "‘इकोऽचि विभक्तौ’ इति" in deva
+  assert "‘आनन्दमयोऽभ्यासात्’" in deva
+  assert "कृतेऽपि मङ्गले" in deva
+  assert "‘नमःस्वस्ति-’ इत्यादिना" in deva
+  assert "ऽआनन्द" not in deva
+
+  # Spaced real avagrahas (both outside and inside quotes), double quotes, mixed curly/avagraha, and unpaired typos
+  sample = (
+    "भुकुट्यादयो ऽन्ये अनुभावाः । तदुक्तं—ऽषड्विषमे ऽष्टौ समे कलाःऽ इति । "
+    "ऽऽअग्निमीऌए पुरोहितम्ऽऽ इति । ‘ऊर्यादिच्विडाचश्चऽ इति । "
+    "ऽजिदृक्षि-ऽइत्यादिना इनिः । यथा नैषधेऽआदावेव निपीय-ऽ इति । "
+    "ऽइभ्य आढ्यो धनी इत्यमरः । वयसि प्रथमेऽ इति ङीप् ।"
+  )
+  fixed = indike.fix_avagraha_quotes_in_devanagari(sample)
+  assert "भुकुट्यादयो ऽन्ये अनुभावाः" in fixed
+  assert "—‘षड्विषमे ऽष्टौ समे कलाः’ इति" in fixed
+  assert "“अग्निमीऌए पुरोहितम्” इति" in fixed
+  assert "‘ऊर्यादिच्विडाचश्च’ इति" in fixed
+  assert "‘जिदृक्षि-’ इत्यादिना" in fixed
+  assert "यथा नैषधे ‘आदावेव निपीय-’ इति" in fixed
+  assert "‘इभ्य आढ्यो धनी इत्यमरः" in fixed
+  assert "वयसि प्रथमे’ इति" in fixed
+  # Regression: leading newline before first paragraph must not skip fixing
+  assert indike.fix_avagraha_quotes_in_devanagari("\nऽआनन्द-ऽ इति पाठे") == "\n‘आनन्द-’ इति पाठे"
+
+
+
 
 
 

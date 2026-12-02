@@ -21,6 +21,24 @@ def test_already_prefixed_paths_are_idempotent():
   assert get_catalog_source_path("vv-pdfs:/AgamaH/book.pdf") == "vv-pdfs:AgamaH/book.pdf"
   assert get_catalog_source_path("ut-dharma:manava") == "ut-dharma:manava"
   assert get_catalog_source_path("muktabodha:M00001") == "muktabodha:M00001"
+  assert get_catalog_source_path("indike:in.darsana.all.gita!bhaskara") == "indike:in.darsana.all.gita!bhaskara"
+  assert get_catalog_source_path("indike:/in.darsana.all.gita!bhaskara") == "indike:in.darsana.all.gita!bhaskara"
+
+
+def test_indike_pramana_urls_get_indike_prefix():
+  assert get_catalog_source_path(
+    "https://indike.org/pramana/in.lit.subhasita.satakatraya!ramacandra-budhendra"
+  ) == "indike:in.lit.subhasita.satakatraya!ramacandra-budhendra"
+  assert get_catalog_source_path(
+    "https://indike.org/pramana/in.darsana.all.gita~en-telang/?format=md"
+  ) == "indike:in.darsana.all.gita~en-telang"
+  assert get_catalog_source_path(
+    "https://indike.org/pramana/api/v1/nodes/in.darsana.vedanta.brahmasutra-works.brahmasutra!srikantha/content?format=json"
+  ) == "indike:in.darsana.vedanta.brahmasutra-works.brahmasutra!srikantha"
+  # Index root names no work: leave unchanged.
+  assert get_catalog_source_path(
+    "https://indike.org/pramana/"
+  ) == "https://indike.org/pramana/"
 
 
 def test_utexas_dharmasastra_urls_get_ut_dharma_prefix():

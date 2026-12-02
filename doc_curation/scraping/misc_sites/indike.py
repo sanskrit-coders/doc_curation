@@ -1395,6 +1395,152 @@ def strip_superscript_digits(text: str) -> str:
   return _SUPERSCRIPT_FOOTNOTE_DIGITS_RE.sub("", text or "")
 
 
+_AVAGRAHA_QUOTE_OPEN_PREV = frozenset(" \t\n\r([-—–,“\"‘।॥:;,•")
+_AVAGRAHA_QUOTE_CLOSE_NEXT = frozenset(" \t\n\r.,;!?।॥)]-—–,”\"’:")
+_DEVANAGARI_IND_VOWELS = frozenset("अआइईउऊऋॠऌएऐओऔ")
+_UNPAIRED_OPEN_CERTAIN_PREV = frozenset("—–-।॥:;(•")
+
+
+def _fix_avagraha_quotes_para(para: str) -> str:
+  """Fix quote-corrupted ``ऽ...ऽ`` / ``ऽऽ...ऽऽ`` in a single Devanagari paragraph."""
+  if "ऽ" not in para:
+    return para
+
+  # Step 1: balanced double-avagraha quotes ``ऽऽ...ऽऽ`` -> ``“...”``
+  c = list(para)
+  m = len(c)
+  i = 0
+  dbl_open: int | None = None
+  while i < m - 1:
+    if c[i] == "ऽ" and c[i + 1] == "ऽ":
+      prev = c[i - 1] if i > 0 else " "
+      nxt = c[i + 2] if i + 2 < m else " "
+      if dbl_open is not None and (nxt in _AVAGRAHA_QUOTE_CLOSE_NEXT or i + 2 == m):
+        c[dbl_open] = "“"
+        c[dbl_open + 1] = ""
+        c[i] = "”"
+        c[i + 1] = ""
+        dbl_open = None
+      elif prev in _AVAGRAHA_QUOTE_OPEN_PREV or prev == "्":
+        dbl_open = i
+      i += 2
+    else:
+      i += 1
+  para = "".join(c)
+  if "ऽ" not in para:
+    return para
+
+  # Step 2: balanced single quotes ``ऽ...ऽ`` (and mixed ``‘...ऽ``) -> ``‘...’``
+  c = list(para)
+  m = len(c)
+  pending_open: tuple[int, bool] | None = None  # (index, already_curly)
+  unmatched_opens: list[int] = []
+  unmatched_closes: list[int] = []
+  i = 0
+  while i < m:
+    ch = c[i]
+    if ch == "‘":
+      pending_open = (i, True)
+      i += 1
+      continue
+    if ch == "’":
+      if pending_open is not None and pending_open[1]:
+        pending_open = None
+      i += 1
+      continue
+    if ch != "ऽ":
+      i += 1
+      continue
+
+    prev = c[i - 1] if i > 0 else " "
+    prev2 = c[i - 2] if i > 1 else " "
+    nxt = c[i + 1] if i + 1 < m else " "
+    rest = para[i + 1 : i + 7]
+
+    is_close = (
+      (nxt in _AVAGRAHA_QUOTE_CLOSE_NEXT)
+      or (i + 1 == m)
+      or (pending_open is not None and prev == "-")
+      or (pending_open is not None and re.match(r"(?:इति|इत्य|इत्या)", rest) is not None)
+      or (
+        pending_open is not None
+        and prev in "ेोा"
+        and re.match(r"(?:ति(?:\s|[.,;।॥])|त्य|दिति|मिति|रिति)", rest) is not None
+        and "ऽ" not in para[i + 1 : min(m, i + 20)]
+      )
+    )
+    # Inside an already-open quote, spaced ``े ऽX`` / ``ो ऽX`` is a real spaced avagraha.
+    is_internal_spaced_avagraha = (
+      pending_open is not None
+      and prev in " \t"
+      and (prev2 in "ेो" or (i >= 4 and para[i - 3 : i - 1] == "**" and para[i - 4] in "ेो"))
+      and nxt not in _DEVANAGARI_IND_VOWELS
+      and nxt not in _AVAGRAHA_QUOTE_CLOSE_NEXT
+    )
+    is_open = (
+      not is_close
+      and not is_internal_spaced_avagraha
+      and nxt not in _AVAGRAHA_QUOTE_CLOSE_NEXT
+      and nxt != "ऽ"
+      and (
+        prev in _AVAGRAHA_QUOTE_OPEN_PREV
+        or prev == "्"
+        or nxt in _DEVANAGARI_IND_VOWELS  # true avagraha never precedes an independent vowel
+      )
+    )
+
+    if is_close:
+      if pending_open is not None:
+        oidx, already_curly = pending_open
+        if not already_curly:
+          c[oidx] = " ‘" if (oidx > 0 and c[oidx - 1] not in _AVAGRAHA_QUOTE_OPEN_PREV) else "‘"
+        c[i] = "’ " if (prev == "-" and nxt not in _AVAGRAHA_QUOTE_CLOSE_NEXT) else "’"
+        pending_open = None
+      else:
+        unmatched_closes.append(i)
+    elif is_open:
+      if pending_open is not None and not pending_open[1]:
+        unmatched_opens.append(pending_open[0])
+      pending_open = (i, False)
+    i += 1
+
+  if pending_open is not None and not pending_open[1]:
+    unmatched_opens.append(pending_open[0])
+
+  # Step 3: clean structurally impossible printer-unpaired quote avagrahas
+  for idx in unmatched_closes:
+    # An avagraha can never appear at word-end before whitespace/punctuation.
+    c[idx] = "’"
+  for idx in unmatched_opens:
+    prev = para[idx - 1] if idx > 0 else " "
+    prev_nonsp = para[:idx].rstrip()[-1:] if idx > 0 else ""
+    nxt = para[idx + 1] if idx + 1 < m else " "
+    # Never touch spaced real avagrahas like "भुकुट्यादयो ऽन्ये" or "**कालो** ऽपि"
+    is_spaced_real_av = (
+      prev in " \t"
+      and prev_nonsp in "ेो*"
+      and nxt not in _DEVANAGARI_IND_VOWELS
+    )
+    if not is_spaced_real_av and (
+      nxt in _DEVANAGARI_IND_VOWELS
+      or prev in _UNPAIRED_OPEN_CERTAIN_PREV
+      or prev_nonsp in _UNPAIRED_OPEN_CERTAIN_PREV
+    ):
+      c[idx] = "‘"
+
+  return "".join(c)
+
+
+def fix_avagraha_quotes_in_devanagari(text: str) -> str:
+  """Convert quote-corrupted ``ऽ...ऽ`` / ``ऽऽ...ऽऽ`` (from IAST ``'...'`` via sanscript)
+  into curly quotes ``‘...’`` / ``“...”`` while preserving genuine Sanskrit avagrahas.
+  """
+  if not text or "ऽ" not in text:
+    return text or ""
+  parts = re.split(r"(\n\n+)", text)
+  return "".join(part if not part.strip() else _fix_avagraha_quotes_para(part) for part in parts)
+
+
 def transliterate_indike_sa_to_devanagari(
   text: str,
   *,
@@ -1432,7 +1578,7 @@ def transliterate_indike_sa_to_devanagari(
       if deva:
         lines_out.append(deva)
     if lines_out:
-      out_paras.append("  \n".join(lines_out))
+      out_paras.append(_fix_avagraha_quotes_para("  \n".join(lines_out)))
   return "\n\n".join(out_paras).strip()
 
 
