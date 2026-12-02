@@ -793,6 +793,99 @@ def test_prose_verse_aligner_and_note_binding():
   assert mapped == {1: [1], 2: [3]}
 
 
+def test_cross_lingual_chapter_mapper_and_human_dir_drivers(tmp_path):
+  import pytest
+
+  # 1. Cross-lingual English-to-Sanskrit monotonic mapper with 1:2 split (1 Ganguli sec -> 2 local chs)
+  prose_chs = [
+    ("1", "Yudhishthira questioned Bhishma on Kurukshetra about royal duties and rajadharma. Janamejaya listened to Vaisampayana."),
+    ("2", "Arjuna drew Gandiva and Krishna spoke about Arjuna's devotion at Hastinapura."),
+  ]
+  local_sa = [
+    ("ch1", "युधिष्ठिर उवाच । भीष्मं कुरुक्षेत्रे राजधर्मं पप्रच्छ ।"),
+    ("ch2", "जनमेजय उवाच । वैशम्पायनः राजधर्मकथां जगाद ।"),
+    ("ch3", "अर्जुनः गाण्डीवं धनुः कृष्णश्च हस्तिनापुरे ॥"),
+  ]
+  groups, _ = indike.map_english_chapters_to_sanskrit_monotonic(prose_chs, local_sa, min_sim=0.02)
+  assert len(groups) == 2
+  assert groups[0][0] == ["1"] and groups[0][1] == ["ch1", "ch2"]
+  assert groups[1][0] == ["2"] and groups[1][1] == ["ch3"]
+
+  # 2. End-to-end human commentary & human prose directory drivers
+  work_dir = tmp_path / "epic"
+  work_dir.mkdir()
+  idx_p = work_dir / "_index.md"
+  idx_p.write_text("---\ntitle: Epic\n---\n", encoding="utf-8")
+  (work_dir / "01.md").write_text(
+    "---\ntitle: 01\n---\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः - १</summary>\n\n"
+    "युधिष्ठिर उवाच । भीष्मं कुरुक्षेत्रे राजधर्मं पप्रच्छ ॥ १ ॥\n</details>\n\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>मूलम् (गोरक्षपुर-पाठः)</summary>\n\n"
+    "युधिष्ठिर उवाच । भीष्मं कुरुक्षेत्रे राजधर्मं पप्रच्छ ॥ १ ॥\n</details>\n</details>\n",
+    encoding="utf-8",
+  )
+  (work_dir / "02.md").write_text(
+    "---\ntitle: 02\n---\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः - १</summary>\n\n"
+    "अर्जुनः गाण्डीवं धनुः कृष्णश्च हस्तिनापुरे ॥ १ ॥\n</details>\n\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n"
+    "<details><summary>मूलम् (गोरक्षपुर-पाठः)</summary>\n\n"
+    "अर्जुनः गाण्डीवं धनुः कृष्णश्च हस्तिनापुरे ॥ १ ॥\n</details>\n</details>\n",
+    encoding="utf-8",
+  )
+
+  prose_payload = {
+    "path": "in.lit.test~en-ganguli",
+    "url": "https://indike.org/pramana/in.lit.test~en-ganguli",
+    "sources": [{"edition": "K. M. Ganguli, 1883-1896", "license": "Public domain"}],
+    "passages": [
+      {"loc": "1.1", "kind": "prose", "text": "Yudhishthira said: O Bhishma on Kurukshetra, tell me of rajadharma."},
+      {"loc": "2.1", "kind": "prose", "text": "Arjuna took Gandiva with Krishna in Hastinapura."},
+    ],
+  }
+  comm_payload = {
+    "path": "in.lit.test!vadiraja",
+    "url": "https://indike.org/pramana/in.lit.test!vadiraja",
+    "sources": [{"edition": "Lakṣaślokālaṅkāra", "license": "Public domain"}],
+    "passages": [
+      {"loc": "1.1", "kind": "prose", "text": "yudhiṣṭhira uvāca | bhīṣmaṃ kurukṣetre rājadharmaṃ papraccha iti ||"},
+      {"loc": "2.1", "kind": "prose", "text": "arjunaḥ gāṇḍīvaṃ dhanuḥ kṛṣṇaśca hastināpure iti ||"},
+    ],
+  }
+  st_p = indike.interleave_human_prose_into_dir(
+    "in.lit.test~en-ganguli",
+    work_dir,
+    summary_title="Ganguli",
+    mula_title_pattern=r"^मूलम् \(गोरक्षपुर-पाठः\)$",
+    attribution_index_path=idx_p,
+    payload=prose_payload,
+  )
+  assert st_p["files_updated"] == 2 and st_p["inserted_slots"] == 2
+
+  st_c = indike.interleave_human_commentary_into_dir(
+    "in.lit.test!vadiraja",
+    work_dir,
+    summary_title="वादिराजः (लक्षश्लोकालङ्कारः)",
+    mula_title_pattern=r"^मूलम् \(गोरक्षपुर-पाठः\)$",
+    max_per_mula=1,
+    attribution_index_path=idx_p,
+    payload=comm_payload,
+  )
+  assert st_c["files_updated"] == 2 and st_c["matched_entries"] == 2
+
+  md1 = (work_dir / "01.md").read_text(encoding="utf-8")
+  assert md1.index("<summary>Ganguli</summary>") < md1.index("<summary>मूलम् (गोरक्षपुर-पाठः)</summary>")
+  assert md1.index("<summary>मूलम् (गोरक्षपुर-पाठः)</summary>") < md1.index("<summary>वादिराजः (लक्षश्लोकालङ्कारः)</summary>")
+  idx_txt = idx_p.read_text(encoding="utf-8")
+  assert "Ganguli - विस्तारः" in idx_txt and "वादिराजः (लक्षश्लोकालङ्कारः) - विस्तारः" in idx_txt
+
+  # 3. CLI guardrail refuses ~en-mt without --allow-mt
+  with pytest.raises(SystemExit):
+    indike.main(["--mode", "prose", "--slug", "in.purana.varaha~en-mt", "--dir", str(work_dir), "--summary", "MT"])
+
+
+
 
 
 

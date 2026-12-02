@@ -377,6 +377,34 @@ def cmd_status(a) -> int:
     return 0
 
 
+def cmd_interleave(a) -> int:
+    """Interleave a Pramāṇa human Sanskrit commentary or English prose translation into a Markdown tree."""
+    from doc_curation.scraping.misc_sites import indike
+
+    argv = [
+        "--mode", a.mode,
+        "--slug", a.slug,
+        "--dir", a.dir,
+        "--summary", a.summary,
+        "--mula-pattern", a.mula_pattern,
+        "--chapter-depth", str(a.chapter_depth),
+        "--min-cos", str(a.min_cos),
+        "--min-sim", str(a.min_sim),
+        "--min-score", str(a.min_score),
+        "--max-merge", str(a.max_merge),
+        "--max-split", str(a.max_split),
+        "--max-per-mula", str(a.max_per_mula),
+        "--work-tag", a.work_tag,
+    ]
+    if a.index:
+        argv.extend(["--index", a.index])
+    if a.dry_run:
+        argv.append("--dry-run")
+    if a.allow_mt:
+        argv.append("--allow-mt")
+    return indike.main(argv)
+
+
 def main(argv=None) -> int:
     global BASE
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -408,6 +436,24 @@ def main(argv=None) -> int:
     p = sub.add_parser("status")
     p.add_argument("dir")
     p.set_defaults(fn=cmd_status)
+    p = sub.add_parser("interleave", help="interleave a human commentary or prose translation into local Markdown")
+    p.add_argument("--mode", required=True, choices=["commentary", "prose"])
+    p.add_argument("--slug", required=True, help="Pramāṇa node slug (e.g. in.lit.mahabharata.vyasa~en-ganguli)")
+    p.add_argument("--dir", required=True, help="Target local Markdown directory")
+    p.add_argument("--summary", required=True, help="<summary> title for inserted blocks")
+    p.add_argument("--mula-pattern", default=r"^मूलम्$")
+    p.add_argument("--chapter-depth", type=int, default=1)
+    p.add_argument("--min-cos", type=float, default=0.055)
+    p.add_argument("--min-sim", type=float, default=0.025)
+    p.add_argument("--min-score", type=float, default=0.10)
+    p.add_argument("--max-merge", type=int, default=3)
+    p.add_argument("--max-split", type=int, default=4)
+    p.add_argument("--max-per-mula", type=int, default=4)
+    p.add_argument("--work-tag", default="en")
+    p.add_argument("--index", default=None, help="Path to _index.md for attribution block")
+    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--allow-mt", action="store_true")
+    p.set_defaults(fn=cmd_interleave)
     a = ap.parse_args(argv)
     BASE = a.base.rstrip("/")
     return a.fn(a)

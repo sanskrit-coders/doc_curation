@@ -2060,6 +2060,7 @@ def align_sanskrit_commentary_to_mula_blocks(
   *,
   min_score: float = 0.12,
   strip_prefix_re: str | None = None,
+  max_per_mula: int = 4,
 ) -> tuple[list[str], dict[str, int]]:
   """Align Pramāṇa IAST Sanskrit commentary entries to local ``मूलम्`` blocks via pratīka + IDF monotonic DP.
 
@@ -2141,7 +2142,7 @@ def align_sanskrit_commentary_to_mula_blocks(
             dp[i + 1][j + 1] = v
             back[i + 1][j + 1] = (i, j, "match")
           acc = sc
-          for k_cnt in range(2, min(5, n_len - j + 1)):
+          for k_cnt in range(2, min(max(1, max_per_mula) + 1, n_len - j + 1)):
             sc_k = scores[i][j + k_cnt - 1]
             if sc_k < min_score * 0.70:
               break
@@ -2529,6 +2530,8 @@ def parse_prose_chapters_with_notes(
         parent_notes[parent_loc].append((nid, cleaned_n))
       continue
     if kind in ("chapter", "section"):
+      continue
+    if re.match(r"^(?:\d{1,4}|[IVXLCDM]{1,8})\.?$", txt):
       continue
     prose_locs.add(loc)
     cleaned_p = "\n".join(clean_indike_en_line(ln) for ln in txt.splitlines() if ln.strip())
@@ -2949,5 +2952,582 @@ def align_prose_translation_to_verses(
     "inserted_slots": len(assigned_vs),
     "notes_bound": notes_bound,
   }
+
+
+def _english_to_sa4grams(text: str) -> set[str]:
+  grams: set[str] = set()
+  for tok in normalize_indic_english_tokens(text):
+    if len(tok) >= 4:
+      grams |= _char_ngrams(tok, k=4)
+  return grams
+
+
+def map_english_chapters_to_sanskrit_monotonic(
+  prose_chapters: Sequence[tuple[Any, str]],
+  local_sanskrit_chapters: Sequence[tuple[Any, str]],
+  *,
+  min_sim: float = 0.025,
+  max_merge: int = 3,
+  max_split: int = 4,
+) -> tuple[list[tuple[list[Any], list[Any], float]], list[tuple[Any, Any, float]]]:
+  """Cross-lingual monotonic chapter mapper aligning English prose chapters to Sanskrit chapters.
+
+  Matches Indic proper-noun / stem 4-grams extracted from English translations against
+  normalized Sanskrit 4-grams using IDF-weighted cosine similarity. Supports ``1:1``,
+  ``m:1`` merges (multiple source sections in 1 local chapter), and ``1:k`` splits
+  (1 source section spanning ``k`` consecutive local chapters, e.g. Mahābhārata
+  Śānti/Anuśāsana Parva Ganguli sections vs. Gorakhpur chapters).
+
+  Returns ``(aligned_groups, trace)`` where ``aligned_groups`` is an ordered list of
+  ``(src_keys, local_keys, score)`` tuples.
+  """
+  import math
+
+  g_len = len(prose_chapters)
+  c_len = len(local_sanskrit_chapters)
+  if g_len == 0 or c_len == 0:
+    return [], []
+
+  local_grams = [_char_ngrams(_norm_sanskrit_skeleton(txt), k=4) for _, txt in local_sanskrit_chapters]
+  df: collections.Counter[str] = collections.Counter()
+  for gs in local_grams:
+    for g_tok in gs:
+      df[g_tok] += 1
+  max_df = max(18, int(0.45 * c_len)) if c_len >= 25 else c_len + 1
+  idf_sq = {
+    tok: math.log((c_len + 1.0) / (cnt + 0.5)) ** 2
+    for tok, cnt in df.items()
+    if cnt <= max_df
+  }
+  postings: dict[str, list[int]] = collections.defaultdict(list)
+  for c_idx, gs in enumerate(local_grams):
+    for tok in gs:
+      if tok in idf_sq:
+        postings[tok].append(c_idx)
+  local_norms = [math.sqrt(sum(idf_sq[t] for t in gs if t in idf_sq)) or 1.0 for gs in local_grams]
+
+  src_grams = [_english_to_sa4grams(txt) for _, txt in prose_chapters]
+
+  def _cos_all(gset: set[str]) -> list[float]:
+    if not gset:
+      return [0.0] * c_len
+    gn_sq = 0.0
+    dots: dict[int, float] = collections.defaultdict(float)
+    for tok in gset:
+      w2 = idf_sq.get(tok)
+      if w2 is None:
+        continue
+      gn_sq += w2
+      for c_idx in postings[tok]:
+        dots[c_idx] += w2
+    if gn_sq <= 0.0:
+      return [0.0] * c_len
+    gn = math.sqrt(gn_sq)
+    row = [0.0] * c_len
+    for c_idx, dot in dots.items():
+      row[c_idx] = dot / (gn * local_norms[c_idx])
+    return row
+
+  def _cos_sets(a: set[str], b: set[str]) -> float:
+    inter = a & b
+    if not inter:
+      return 0.0
+    na = math.sqrt(sum(idf_sq.get(t, 0.0) for t in a)) or 1.0
+    nb = math.sqrt(sum(idf_sq.get(t, 0.0) for t in b)) or 1.0
+    dot = sum(idf_sq.get(t, 0.0) for t in inter)
+    return dot / (na * nb)
+
+  # Gentle positional prior keeps sparse/short chapters aligned monotonically along the diagonal
+  sim = [[0.0] * c_len for _ in range(g_len)]
+  raw_sim = [_cos_all(src_grams[g]) for g in range(g_len)]
+  for g in range(g_len):
+    g_frac = (g + 0.5) / g_len
+    for c in range(c_len):
+      c_frac = (c + 0.5) / c_len
+      diag = 0.015 * max(0.0, 1.0 - abs(g_frac - c_frac) / 0.12)
+      sim[g][c] = raw_sim[g][c] + diag
+
+  row_top = [set(sorted(range(c_len), key=lambda c: sim[g][c], reverse=True)[:8]) for g in range(g_len)]
+  col_top = [set(sorted(range(g_len), key=lambda g: sim[g][c], reverse=True)[:8]) for c in range(c_len)]
+
+  neg = -1e9
+  dp = [[neg] * (c_len + 1) for _ in range(g_len + 1)]
+  back: list[list[tuple[int, int, str] | None]] = [[None] * (c_len + 1) for _ in range(g_len + 1)]
+  dp[0][0] = 0.0
+
+  skip_c_pen = min_sim * 0.65
+  skip_g_pen = min_sim * 1.10
+
+  for g in range(g_len + 1):
+    for c in range(c_len + 1):
+      cur = dp[g][c]
+      if cur <= neg / 2:
+        continue
+      if c < c_len:
+        v = cur - skip_c_pen
+        if v > dp[g][c + 1]:
+          dp[g][c + 1] = v
+          back[g][c + 1] = (g, c, "skip_C")
+      if g < g_len:
+        v = cur - skip_g_pen
+        if v > dp[g + 1][c]:
+          dp[g + 1][c] = v
+          back[g + 1][c] = (g, c, "skip_G")
+      if g < g_len and c < c_len:
+        sc1 = sim[g][c]
+        if sc1 >= min_sim:
+          v = cur + sc1
+          if v > dp[g + 1][c + 1]:
+            dp[g + 1][c + 1] = v
+            back[g + 1][c + 1] = (g, c, "match")
+        # m:1 merge (multiple consecutive source chapters -> 1 local chapter)
+        if max_merge >= 2 and sc1 >= min_sim * 0.65 and c in row_top[g]:
+          acc_g = set(src_grams[g])
+          for m_cnt in range(2, min(max_merge, g_len - g) + 1):
+            sc_next = sim[g + m_cnt - 1][c]
+            if sc_next < min_sim * 0.50:
+              break
+            acc_g |= src_grams[g + m_cnt - 1]
+            sc_comb = _cos_sets(acc_g, local_grams[c]) + 0.015
+            v = cur + sc_comb + 0.25 * sc_next
+            if sc_comb >= min_sim and v > dp[g + m_cnt][c + 1]:
+              dp[g + m_cnt][c + 1] = v
+              back[g + m_cnt][c + 1] = (g, c, "match")
+        # 1:k split (1 source chapter -> k consecutive local chapters)
+        if max_split >= 2 and sc1 >= min_sim * 0.65 and g in col_top[c]:
+          acc_c = set(local_grams[c])
+          for k_cnt in range(2, min(max_split, c_len - c) + 1):
+            sc_next = sim[g][c + k_cnt - 1]
+            if sc_next < min_sim * 0.50:
+              break
+            acc_c |= local_grams[c + k_cnt - 1]
+            sc_comb = _cos_sets(src_grams[g], acc_c) + 0.015
+            v = cur + sc_comb + 0.25 * sc_next
+            if sc_comb >= min_sim and v > dp[g + 1][c + k_cnt]:
+              dp[g + 1][c + k_cnt] = v
+              back[g + 1][c + k_cnt] = (g, c, "match")
+
+  steps: list[tuple[int, int, int, int]] = []
+  cg, cc = g_len, c_len
+  while cg > 0 or cc > 0:
+    step = back[cg][cc]
+    assert step is not None
+    pg, pc, op = step
+    if op == "match":
+      steps.append((pg, cg, pc, cc))
+    cg, cc = pg, pc
+  steps.reverse()
+
+  aligned: list[tuple[list[Any], list[Any], float]] = []
+  trace: list[tuple[Any, Any, float]] = []
+  for pg, cg, pc, cc in steps:
+    s_keys = [prose_chapters[i][0] for i in range(pg, cg)]
+    l_keys = [local_sanskrit_chapters[j][0] for j in range(pc, cc)]
+    best_sc = max(raw_sim[i][j] for i in range(pg, cg) for j in range(pc, cc))
+    aligned.append((s_keys, l_keys, round(best_sc, 4)))
+    for i in range(pg, cg):
+      for j in range(pc, cc):
+        trace.append((prose_chapters[i][0], local_sanskrit_chapters[j][0], round(raw_sim[i][j], 4)))
+  return aligned, trace
+
+
+def group_indike_commentary_chapters(
+  payload: dict[str, Any],
+  *,
+  chapter_depth: int = 1,
+) -> list[tuple[str, list[tuple[str, str]]]]:
+  """Group a Pramāṇa Sanskrit commentary JSON (``!...``) into ordered chapter groups."""
+  groups: dict[str, list[tuple[str, str]]] = collections.OrderedDict()
+  for entry in payload.get("passages") or []:
+    if not isinstance(entry, dict):
+      continue
+    loc = str(entry.get("loc") or "").strip()
+    kind = str(entry.get("kind") or "").strip()
+    txt = str(entry.get("text") or "").strip()
+    if not loc or not txt or kind in ("chapter", "section", "note"):
+      continue
+    parts = loc.split(".")
+    if len(parts) < chapter_depth:
+      continue
+    ch_key = ".".join(parts[:chapter_depth])
+    groups.setdefault(ch_key, []).append((loc, txt))
+  return list(groups.items())
+
+
+def _extract_mula_blocks_from_md(md_text: str, mula_title_pattern: str = r"^मूलम्$") -> list[str]:
+  from doc_curation.md.content_processor.details import common as details_common
+
+  blks = details_common.parse_details(
+    md_text,
+    title_pattern=mula_title_pattern,
+    skip_js_includes=True,
+    recursive=True,
+    require_summary=True,
+  )
+  return [b.body.strip() for b in blks]
+
+
+def _extract_ref_en_per_mula(
+  md_text: str,
+  *,
+  mula_title_pattern: str = r"^मूलम्$",
+  ref_summary_pattern: str = r"^(?:Gemini 3\.8 Flash|AN Narasimhan|Narasimhan|English)$",
+) -> list[str]:
+  from doc_curation.md.content_processor.details import common as details_common
+
+  mula_blocks = details_common.parse_details(
+    md_text,
+    title_pattern=mula_title_pattern,
+    skip_js_includes=True,
+    recursive=True,
+    require_summary=True,
+  )
+  if not mula_blocks:
+    return []
+  sarva_blocks = details_common.parse_details(
+    md_text,
+    title_pattern=r"^सर्वाष् टीकाः$",
+    skip_js_includes=True,
+    recursive=False,
+    require_summary=True,
+  )
+  ref_blocks = details_common.parse_details(
+    md_text,
+    title_pattern=ref_summary_pattern,
+    skip_js_includes=True,
+    recursive=True,
+    require_summary=True,
+  )
+  refs = [""] * len(mula_blocks)
+  for idx, mb in enumerate(mula_blocks):
+    owner = None
+    for sb in sarva_blocks:
+      if sb.start < mb.start and mb.end < sb.end:
+        owner = sb
+        break
+    if owner is None:
+      continue
+    for rb in ref_blocks:
+      if owner.start < rb.start and rb.end < owner.end:
+        refs[idx] = rb.body.strip()
+        break
+  return refs
+
+
+def _ordered_md_files(
+  root_dir: Path,
+  *,
+  file_filter: Callable[[Path, Path], bool] | None = None,
+) -> list[Path]:
+  files = sorted(
+    p
+    for p in root_dir.rglob("*.md")
+    if p.name != "_index.md" and (file_filter is None or file_filter(root_dir, p))
+  )
+  return files
+
+
+def interleave_human_commentary_into_dir(
+  commentary_slug: str,
+  target_dir: str | Path,
+  *,
+  summary_title: str,
+  chapter_depth: int = 1,
+  mula_title_pattern: str = r"^मूलम्$",
+  min_cos: float = 0.055,
+  min_score: float = 0.10,
+  max_merge: int = 3,
+  max_per_mula: int = 4,
+  strip_prefix_re: str | None = None,
+  file_filter: Callable[[Path, Path], bool] | None = None,
+  attribution_index_path: str | Path | None = None,
+  payload: dict[str, Any] | None = None,
+  wrap_sarvash_tikah: bool = True,
+  dry_run: bool = False,
+) -> dict[str, Any]:
+  """Interleave a Pramāṇa Sanskrit human commentary (``!...``) into a local Markdown directory."""
+  root = Path(target_dir)
+  if payload is None:
+    payload = fetch_indike_work_json(commentary_slug)
+  comm_groups = group_indike_commentary_chapters(payload, chapter_depth=chapter_depth)
+  files = _ordered_md_files(root, file_filter=file_filter)
+
+  local_chapters: list[tuple[Path, str]] = []
+  mulas_by_file: dict[Path, list[str]] = {}
+  md_by_file: dict[Path, str] = {}
+  for f in files:
+    txt = f.read_text(encoding="utf-8")
+    mulas = _extract_mula_blocks_from_md(txt, mula_title_pattern=mula_title_pattern)
+    if not mulas:
+      continue
+    md_by_file[f] = txt
+    mulas_by_file[f] = mulas
+    local_chapters.append((f, "\n".join(mulas)))
+
+  mapped, trace = map_commentary_chapters_monotonic(
+    comm_groups, local_chapters, min_cos=min_cos, max_merge=max_merge
+  )
+
+  stats: dict[str, Any] = {
+    "slug": commentary_slug,
+    "files_scanned": len(local_chapters),
+    "source_groups": len(comm_groups),
+    "mapped_groups": len(trace),
+    "mapped_files": len(mapped),
+    "files_updated": 0,
+    "source_entries": sum(len(v) for _, v in comm_groups),
+    "matched_entries": 0,
+    "inserted_slots": 0,
+  }
+  for f, entries in mapped.items():
+    bodies, st = align_sanskrit_commentary_to_mula_blocks(
+      mulas_by_file[f],
+      entries,
+      min_score=min_score,
+      strip_prefix_re=strip_prefix_re,
+      max_per_mula=max_per_mula,
+    )
+    stats["matched_entries"] += st["matched_entries"]
+    if not any(bodies):
+      continue
+    updated, ins = insert_commentary_or_translation_blocks(
+      md_by_file[f],
+      bodies,
+      summary_title=summary_title,
+      position="below_mula",
+      mula_title_pattern=mula_title_pattern,
+      wrap_sarvash_tikah=wrap_sarvash_tikah,
+    )
+    if ins > 0:
+      stats["files_updated"] += 1
+      stats["inserted_slots"] += ins
+      if not dry_run and updated != md_by_file[f]:
+        f.write_text(updated, encoding="utf-8")
+
+  if attribution_index_path and not dry_run and stats["files_updated"] > 0:
+    append_attribution_to_index(attribution_index_path, payload, summary_prefix=summary_title)
+  return stats
+
+
+def interleave_human_prose_into_dir(
+  translation_slug: str,
+  target_dir: str | Path,
+  *,
+  summary_title: str,
+  chapter_key_fn: Callable[[str], Any | None] | None = None,
+  local_chapter_key_fn: Callable[[Path, Path], Any | None] | None = None,
+  chapter_depth: int = 1,
+  work_tag: str = "en",
+  mula_title_pattern: str = r"^मूलम्$",
+  synopsis_first_para: bool = False,
+  min_sim: float = 0.025,
+  max_merge: int = 3,
+  max_split: int = 4,
+  file_filter: Callable[[Path, Path], bool] | None = None,
+  attribution_index_path: str | Path | None = None,
+  payload: dict[str, Any] | None = None,
+  wrap_sarvash_tikah: bool = True,
+  dry_run: bool = False,
+) -> dict[str, Any]:
+  """Interleave a Pramāṇa human English prose translation (``~en-<author>``) into a local directory.
+
+  Maps chapters directly when ``local_chapter_key_fn`` is provided and keys match, otherwise
+  uses ``map_english_chapters_monotonic`` (if local English reference exists) or cross-lingual
+  ``map_english_chapters_to_sanskrit_monotonic`` (handling ``1:1``, ``m:1``, and ``1:k`` splits).
+  """
+  root = Path(target_dir)
+  if payload is None:
+    payload = fetch_indike_work_json(translation_slug)
+
+  if chapter_key_fn is None:
+    def _default_ck(loc: str) -> str | None:
+      parts = loc.split(".")
+      if len(parts) < chapter_depth:
+        return None
+      return ".".join(parts[:chapter_depth])
+    chapter_key_fn = _default_ck
+
+  parsed_chs = parse_prose_chapters_with_notes(
+    payload,
+    chapter_key_fn=chapter_key_fn,
+    work_tag=work_tag,
+    synopsis_first_para=synopsis_first_para,
+  )
+  files = _ordered_md_files(root, file_filter=file_filter)
+
+  local_files: list[Path] = []
+  md_by_file: dict[Path, str] = {}
+  mulas_by_file: dict[Path, list[str]] = {}
+  refs_by_file: dict[Path, list[str]] = {}
+  for f in files:
+    txt = f.read_text(encoding="utf-8")
+    mulas = _extract_mula_blocks_from_md(txt, mula_title_pattern=mula_title_pattern)
+    if not mulas:
+      continue
+    local_files.append(f)
+    md_by_file[f] = txt
+    mulas_by_file[f] = mulas
+    refs_by_file[f] = _extract_ref_en_per_mula(txt, mula_title_pattern=mula_title_pattern)
+
+  aligned_groups: list[tuple[list[Any], list[Path], float]] = []
+  if local_chapter_key_fn is not None:
+    files_by_key: dict[Any, list[Path]] = collections.OrderedDict()
+    for f in local_files:
+      lk = local_chapter_key_fn(root, f)
+      if lk is not None:
+        files_by_key.setdefault(lk, []).append(f)
+    for lk, flist in files_by_key.items():
+      if lk in parsed_chs:
+        aligned_groups.append(([lk], flist, 1.0))
+  else:
+    prose_texts = [
+      (ck, "\n".join([syn] + [p.prose for p in ps])) for ck, (syn, ps) in parsed_chs.items()
+    ]
+    has_ref_en = sum(1 for f in local_files if any(refs_by_file[f])) >= max(1, len(local_files) // 2)
+    if has_ref_en:
+      local_refs = [(f, "\n".join(refs_by_file[f])) for f in local_files]
+      mapped_en, _ = map_english_chapters_monotonic(
+        prose_texts, local_refs, min_cos=max(min_sim, 0.05), max_merge=max_merge
+      )
+      for f, src_keys in mapped_en.items():
+        aligned_groups.append((src_keys, [f], 1.0))
+    else:
+      local_sa = [(f, "\n".join(mulas_by_file[f])) for f in local_files]
+      aligned_groups, _ = map_english_chapters_to_sanskrit_monotonic(
+        prose_texts, local_sa, min_sim=min_sim, max_merge=max_merge, max_split=max_split
+      )
+
+  stats: dict[str, Any] = {
+    "slug": translation_slug,
+    "files_scanned": len(local_files),
+    "source_chapters": len(parsed_chs),
+    "aligned_groups": len(aligned_groups),
+    "files_updated": 0,
+    "inserted_slots": 0,
+    "notes_bound": 0,
+  }
+  for src_keys, flist, _sc in aligned_groups:
+    passages: list[IndikePassage] = []
+    for sk in src_keys:
+      syn, ps = parsed_chs[sk]
+      if syn and ps:
+        passages.append(
+          IndikePassage(
+            loc=f"{sk}.syn",
+            section=str(sk),
+            kind="prose",
+            prose=syn,
+            notes=(),
+          )
+        )
+      passages.extend(ps)
+    if not passages:
+      continue
+
+    concat_mulas: list[str] = []
+    concat_refs: list[str] = []
+    slices: list[tuple[Path, int, int]] = []
+    for f in flist:
+      s0 = len(concat_mulas)
+      concat_mulas.extend(mulas_by_file[f])
+      concat_refs.extend(refs_by_file[f])
+      slices.append((f, s0, len(concat_mulas)))
+
+    use_refs = concat_refs if any(concat_refs) else None
+    bodies, labels, st = align_prose_translation_to_verses(
+      concat_mulas, passages, local_ref_en=use_refs
+    )
+    stats["notes_bound"] += st["notes_bound"]
+
+    for f, s0, s1 in slices:
+      fb = bodies[s0:s1]
+      fl = labels[s0:s1]
+      if not any(fb):
+        continue
+      updated, ins = insert_commentary_or_translation_blocks(
+        md_by_file[f],
+        fb,
+        summary_title=summary_title,
+        position="above_mula",
+        mula_title_pattern=mula_title_pattern,
+        range_labels=fl,
+        wrap_sarvash_tikah=wrap_sarvash_tikah,
+      )
+      if ins > 0:
+        stats["files_updated"] += 1
+        stats["inserted_slots"] += ins
+        md_by_file[f] = updated
+        if not dry_run:
+          f.write_text(updated, encoding="utf-8")
+
+  if attribution_index_path and not dry_run and stats["files_updated"] > 0:
+    append_attribution_to_index(attribution_index_path, payload, summary_prefix=summary_title)
+  return stats
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+  """CLI driver for interleaving Pramāṇa human commentaries and prose translations."""
+  import argparse
+
+  ap = argparse.ArgumentParser(
+    prog="indike",
+    description="Interleave Pramāṇa (indike.org) human Sanskrit commentaries or English prose translations.",
+  )
+  ap.add_argument("--mode", required=True, choices=("commentary", "prose"))
+  ap.add_argument("--slug", required=True, help="Pramāṇa node slug (e.g. in.lit.mahabharata.vyasa~en-ganguli)")
+  ap.add_argument("--dir", required=True, help="Target local Markdown directory")
+  ap.add_argument("--summary", required=True, help="Target <summary> block title (e.g. Ganguli, दुर्गाचार्यः)")
+  ap.add_argument("--mula-pattern", default=r"^मूलम्$", help="Regex matching <summary> of local मूलम् blocks")
+  ap.add_argument("--chapter-depth", type=int, default=1, help="Dot-depth of chapter keys in Pramāṇa loc")
+  ap.add_argument("--min-cos", type=float, default=0.055, help="Minimum chapter cosine (commentary mode)")
+  ap.add_argument("--min-sim", type=float, default=0.025, help="Minimum chapter similarity (prose mode)")
+  ap.add_argument("--min-score", type=float, default=0.10, help="Minimum verse alignment score (commentary mode)")
+  ap.add_argument("--max-merge", type=int, default=3, help="Max consecutive source chapters merged into 1 local chapter")
+  ap.add_argument("--max-split", type=int, default=4, help="Max consecutive local chapters split from 1 prose chapter")
+  ap.add_argument("--max-per-mula", type=int, default=4, help="Max commentary entries per मूलम् block")
+  ap.add_argument("--work-tag", default="en", help="Short prefix for generated footnote IDs (prose mode)")
+  ap.add_argument("--index", default=None, help="Path to _index.md for attribution block")
+  ap.add_argument("--dry-run", action="store_true", help="Compute alignment stats without writing files")
+  ap.add_argument("--allow-mt", action="store_true", help="Allow machine-translation (~en-mt) slugs")
+  args = ap.parse_args(argv)
+
+  if "~en-mt" in args.slug and not args.allow_mt:
+    ap.error("Refusing ~en-mt machine translation slug without --allow-mt (human sources only by default).")
+
+  if args.mode == "commentary":
+    stats = interleave_human_commentary_into_dir(
+      args.slug,
+      args.dir,
+      summary_title=args.summary,
+      chapter_depth=args.chapter_depth,
+      mula_title_pattern=args.mula_pattern,
+      min_cos=args.min_cos,
+      min_score=args.min_score,
+      max_merge=args.max_merge,
+      max_per_mula=args.max_per_mula,
+      attribution_index_path=args.index,
+      dry_run=args.dry_run,
+    )
+  else:
+    stats = interleave_human_prose_into_dir(
+      args.slug,
+      args.dir,
+      summary_title=args.summary,
+      chapter_depth=args.chapter_depth,
+      work_tag=args.work_tag,
+      mula_title_pattern=args.mula_pattern,
+      min_sim=args.min_sim,
+      max_merge=args.max_merge,
+      max_split=args.max_split,
+      attribution_index_path=args.index,
+      dry_run=args.dry_run,
+    )
+  print(json.dumps(stats, ensure_ascii=False, indent=2))
+  return 0
+
+
+if __name__ == "__main__":
+  raise SystemExit(main())
+
 
 
