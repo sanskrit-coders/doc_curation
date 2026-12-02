@@ -567,17 +567,25 @@ title = "+विल्लिवलं-यतिः"
   assert ver.top_level_census["मूलम् (समाप्तिः)"] == 1
   assert "विल्लिवलं-यतिः - अवतारिका" in merged
 
-  # Verify canonical inner order inside verse 20's सर्वाष् टीकाः
+  # Verify canonical inner order inside verse 20's सर्वाष् टीकाः with रामानुजीयाः & शाङ्करादि wrappers
+  from doc_curation_projects.puraaNa.viShNu_puraaNam.sarva_prastuti import (
+    group_vishnu_sampradaya_in_markdown,
+  )
+
   top = parse_details(merged, recursive=False)
   st = [b for b in top if b.title.strip() == "सर्वाष् टीकाः"][0]
-  inner_titles = [b.title.strip() for b in parse_details(st.body_raw, recursive=False)]
-  assert inner_titles == [
+  inner = parse_details(st.body_raw, recursive=False)
+  assert [b.title.strip() for b in inner] == [
     "अनुवाद (हिन्दी)",
     "मूलम् (गोरक्षपुरम्)",
-    "विष्णुचित्तः",
-    "AN Narasimhan",
-    "श्रीधरः",
+    "रामानुजीयाः",
+    "शाङ्करादि",
   ]
+  by_name = {b.title.strip(): [c.title.strip() for c in parse_details(b.body_raw, recursive=False)] for b in inner}
+  assert by_name["रामानुजीयाः"] == ["विष्णुचित्तः", "AN Narasimhan"]
+  assert by_name["शाङ्करादि"] == ["श्रीधरः"]
+  # Idempotency check
+  assert group_vishnu_sampradaya_in_markdown(merged) == merged
 
 
 def test_wrapped_host_parse_rename_and_insert():

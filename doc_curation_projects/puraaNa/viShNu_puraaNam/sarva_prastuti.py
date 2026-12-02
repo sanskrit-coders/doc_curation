@@ -11,7 +11,7 @@ reconcile, and wrap:
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -26,14 +26,73 @@ from doc_curation.md.content_processor.commentary.sarva_merger import (
   assemble_and_wrap_chapter,
   clean_lecture_pdf_artifacts,
   format_detail,
+  has_balanced_details,
+  insert_commentaries_into_wrapped_host,
   parse_bold_mula_multi_commentator,
   parse_host_clusters,
   parse_interleaved_mula_commentary,
   parse_shloka_header_lecture,
+  parse_wrapped_host_clusters,
   reconcile_commentary_sources,
   transform_details_bodies_recursive,
   verify_merged_markdown,
 )
+from doc_curation.md.content_processor.details.common import parse_details
+
+VISHNU_SAMPRADAYA_GROUP_ORDER: Tuple[str, ...] = (
+  "रामानुजीयाः",
+  "शाङ्करादि",
+)
+
+
+def is_vishnu_pre_mula_title(title: str) -> bool:
+  """Return True for translation/footnote blocks kept above ``मूलम् (गोरक्षपुरम्)``."""
+  t = title.strip()
+  return (
+    t == "अनुवाद (हिन्दी)"
+    or t == "पादटिप्पनी"
+    or t == "Wilson"
+    or t.startswith("Wilson (")
+    or t == "Dutt"
+    or t.startswith("Dutt (")
+  )
+
+
+def is_vishnu_mula_title(title: str) -> bool:
+  """Return True for inner mūla blocks placed right before the commentary wrappers."""
+  t = title.strip()
+  return t == "मूलम् (गोरक्षपुरम्)" or t == "मूलम्"
+
+
+def classify_vishnu_sampradaya(title: str) -> Optional[str]:
+  """Classify a Viṣṇu Purāṇa ``<summary>`` title into ``रामानुजीयाः`` or ``शाङ्करादि``."""
+  t = title.strip()
+  if (
+    "विष्णुचित्त" in t
+    or "विष्णु-चित्त" in t
+    or "AN Narasimhan" in t
+    or "विल्लिवलं" in t
+  ):
+    return "रामानुजीयाः"
+  if "श्रीधर" in t:
+    return "शाङ्करादि"
+  return None
+
+
+def group_vishnu_sampradaya_in_markdown(md_text: str) -> str:
+  """Idempotently wrap Viṣṇu Purāṇa commentaries inside ``सर्वाष् टीकाः`` into ``रामानुजीयाः`` and ``शाङ्करादि``."""
+  fm, tokens, _ = parse_wrapped_host_clusters(md_text)
+  return insert_commentaries_into_wrapped_host(
+    fm,
+    tokens,
+    {},
+    rename_mula_to=None,
+    subgroup_classifier=classify_vishnu_sampradaya,
+    subgroup_order=VISHNU_SAMPRADAYA_GROUP_ORDER,
+    pre_leading_predicate=is_vishnu_pre_mula_title,
+    leading_predicate=is_vishnu_mula_title,
+    wrappers_after_leading=True,
+  )
 
 # ---------------------------------------------------------------------------
 # Viṣṇu Purāṇa source-specific regex configs
@@ -128,6 +187,7 @@ def merge_chapter_texts(
   *,
   villivalam_md: Optional[str] = None,
   global_svc_fns: Optional[Dict[str, str]] = None,
+  group_sampradaya: bool = True,
 ) -> Tuple[str, ReconciliationReport]:
   """Merge all Viṣṇu Purāṇa commentary sources for one ``(amsha, chapter)`` in memory."""
   existing_map = {"विष्णुचित्तः": "vishnuchitta"}
@@ -272,6 +332,8 @@ def merge_chapter_texts(
     closing_colophons=closing_colophons,
     text_hook=_inline_fn_hook,
   )
+  if group_sampradaya:
+    merged = group_vishnu_sampradaya_in_markdown(merged)
   return merged, vc_report
 
 
@@ -353,4 +415,71 @@ def clean_narasimhan_tree(
     "files_changed": files_changed,
     "blocks_cleaned": blocks_cleaned,
     "intros_relocated": intros_added,
+  }
+
+
+def _strip_ws(s: str) -> str:
+  return re.sub(r"\s+", "", s or "")
+
+
+def _leaf_multiset(md_text: str, wrapper_names: Sequence[str]) -> Counter:
+  wset = set(wrapper_names)
+  counts: Counter = Counter()
+  for b in parse_details(md_text, skip_js_includes=True, recursive=True):
+    t = b.title.strip()
+    if t in wset:
+      continue
+    counts[(t, _strip_ws(b.body_raw))] += 1
+  return counts
+
+
+def wrap_sampradaya_tree(
+  sarva_dir: str | Path,
+  *,
+  apply: bool = False,
+  verify: bool = False,
+) -> Dict[str, object]:
+  """Idempotently wrap Viṣṇu Purāṇa commentaries into ``रामानुजीयाः`` and ``शाङ्करादि`` across ``sarva_dir``."""
+  root = Path(sarva_dir)
+  wrapper_names = ("सर्वाष् टीकाः",) + VISHNU_SAMPRADAYA_GROUP_ORDER
+  files_scanned = 0
+  files_updated = 0
+  wrapper_counts: Counter = Counter()
+  ver_failures: List[Tuple[str, str]] = []
+
+  for md_path in sorted(root.rglob("*.md")):
+    files_scanned += 1
+    rel = md_path.relative_to(root).as_posix()
+    orig = md_path.read_text(encoding="utf-8")
+    if "सर्वाष् टीकाः" not in orig:
+      continue
+    updated = group_vishnu_sampradaya_in_markdown(orig)
+    if updated != orig:
+      files_updated += 1
+      if apply:
+        md_path.write_text(updated, encoding="utf-8")
+    for b in parse_details(updated, skip_js_includes=True, recursive=True):
+      t = b.title.strip()
+      if t in VISHNU_SAMPRADAYA_GROUP_ORDER:
+        wrapper_counts[t] += 1
+    if verify:
+      errs: List[str] = []
+      if not has_balanced_details(updated):
+        errs.append("unbalanced_details")
+      if _leaf_multiset(orig, wrapper_names) != _leaf_multiset(updated, wrapper_names):
+        errs.append("leaf_multiset_mismatch")
+      for b in parse_details(updated, skip_js_includes=True, recursive=True):
+        bt = b.title.strip()
+        if bt in VISHNU_SAMPRADAYA_GROUP_ORDER:
+          for ch in parse_details(b.body_raw, skip_js_includes=True, recursive=False):
+            if ch.title.strip() in VISHNU_SAMPRADAYA_GROUP_ORDER:
+              errs.append(f"double_nested:{bt}->{ch.title.strip()}")
+      if errs:
+        ver_failures.append((rel, "; ".join(errs)))
+
+  return {
+    "files_scanned": files_scanned,
+    "files_updated": files_updated,
+    "wrapper_counts": dict(wrapper_counts),
+    "ver_failures": ver_failures,
   }
