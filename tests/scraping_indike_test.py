@@ -1045,6 +1045,11 @@ def test_fix_avagraha_quotes_in_devanagari_and_transliteration():
   assert "वयसि प्रथमे’ इति" in fixed
   # Regression: leading newline before first paragraph must not skip fixing
   assert indike.fix_avagraha_quotes_in_devanagari("\nऽआनन्द-ऽ इति पाठे") == "\n‘आनन्द-’ इति पाठे"
+  # Regression: sandhi-merged closing quote before इति (चेऽति) followed closely by another quote
+  assert (
+    indike.fix_avagraha_quotes_in_devanagari("ऽस्मोत्तरे लङ् चेऽति लङ् । यद्वा ऽमाऽस्मत्प्रकाशीभवेऽति पाठः ।")
+    == "‘स्मोत्तरे लङ् चे’ति लङ् । यद्वा ‘माऽस्मत्प्रकाशीभवे’ति पाठः ।"
+  )
 
 
 

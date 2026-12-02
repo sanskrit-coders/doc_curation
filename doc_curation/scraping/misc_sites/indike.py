@@ -1465,8 +1465,7 @@ def _fix_avagraha_quotes_para(para: str) -> str:
       or (
         pending_open is not None
         and prev in "ेोा"
-        and re.match(r"(?:ति(?:\s|[.,;।॥])|त्य|दिति|मिति|रिति)", rest) is not None
-        and "ऽ" not in para[i + 1 : min(m, i + 20)]
+        and re.match(r"(?:ति(?:\s|[.,;।॥]|$)|त्य|त्या|दिति|मिति|रिति)", rest) is not None
       )
     )
     # Inside an already-open quote, spaced ``े ऽX`` / ``ो ऽX`` is a real spaced avagraha.
