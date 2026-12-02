@@ -93,6 +93,27 @@ def test_preserves_correction_old_side():
   assert out.endswith("कथितम्।")
 
 
+def test_hyphene_protects_markdown_structure_and_containers():
+  src = (
+    '+++\ntitle = "महाभारतम्"\n+++\n\n'
+    '<div class="js_include" url="/foo">\nधर्मक्षेत्रे कुरुक्षेत्रे\n</div>\n\n'
+    '<details><summary>मूलम्</summary>\nजगत्कारणम्\n</details>\n\n'
+    '## महोत्सवः\n\n'
+    'धर्मार्थकामाः[^1] [[दोदान|गोदान]] [लिङ्क्](url)\n\n'
+    '[^1]: टिप्पणी फलमश्नुते\n\n'
+    '```\nफलमश्नुते\n```\n'
+  )
+  out = hyphene(src)
+  assert 'title = "महाभारतम्"' in out
+  assert '<div class="js_include" url="/foo">\nधर्मक्षेत्रे कुरुक्षेत्रे\n</div>' in out
+  assert '<details><summary>मूलम्</summary>\nजगत्कारणम्\n</details>' in out
+  assert '## महोत्सवः' in out
+  assert '[लिङ्क्](url)' in out
+  assert '[^1]: टिप्पणी फलम् अश्नुते' in out
+  assert '```\nफलमश्नुते\n```' in out
+  assert 'धर्मार्थ-कामाः[^1]' in out
+
+
 @pytest.mark.parametrize(
   "inp,forbidden",
   [

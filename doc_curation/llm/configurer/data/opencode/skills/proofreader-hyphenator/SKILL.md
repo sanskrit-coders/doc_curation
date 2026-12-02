@@ -8,9 +8,9 @@ description: >
   whenever you're asked to proofread anything or hyphenate sanskrit.
 ---
 
-Proofread and edit the given Markdown (possibly with the aid of a parallel scan
-PDF), then hyphenate its Sanskrit — including Sanskrit embedded within text in
-other languages.
+Proofread and edit the given Markdown (with external OCR/VLM output when source text is corrupt), then hyphenate its Sanskrit — including Sanskrit embedded within text in other languages.
+
+> **Do NOT perform heavy vision-based PDF examination or bulk `[[??]]` scan transcription locally.** Whenever many pages require reading scans against the PDF (dense `...[[??]]` / `[[...|??]]` spans, missing passages, wrong scripts, or multi-page footnote verification), **hand off to the `ocr` skill** (using Kaggle VLM/OCR per that skill's routing rules). Reserve local `read_file` scan image inspection only for isolated, single-spot doubts.
 
 Where the input contains blocks whose `<summary>` starts with `मूलम्` (e.g.
 `<details><summary>मूलम्</summary>...</details>`), or an active
@@ -100,7 +100,7 @@ interrupted, rate-limited, or pruned agent sessions:
 - **Distinct from sandhi separation:** fix clear spelling or grammatical errors
   in the *source words themselves*, suggesting the correction inline as
   `[[OLD|NEW]]` — e.g. `[[prarabvaṁ|prārabdhaṁ]]`.
-- Never guess at illegible text: mark the smallest span (`…[[??]]`) and move on.
+- Never guess at illegible text: mark the smallest span (`…[[??]]`) and move on. When resolving many `[[??]]` / `[[...|??]]` spans or re-verifying corrupted pages requires substantial vision-based inspection of PDF scans, hand off the targeted page range to the **`ocr`** skill (on Kaggle) rather than reading pages visually one by one locally.
 - Check `[[Pnnn]]` page markers against the printed folio, if one is provided —
   PDF/book offsets drift between volumes and even within one volume.
 
@@ -378,6 +378,7 @@ and scan/witness helpers for coding-agent proofreading passes:
   `ignore_unspaced_page_markers=True` when intentional mid-word `[[Pnnn]]` breaks
   exist.
 - **Two-column scan image & OCR text helpers:**
+  - For heavy scan re-OCR or multi-page vision verification, delegate to the `ocr` skill (on Kaggle, or `doc_curation.llm.proofreader.kaggle_jobs.vlm_footnote_auditor` for batch footnote audits).
   - Before vision/OCR reading on two-column pages (indices, glossaries,
     appendices), crop left/right strips with overlap around the detected
     whitespace gutter using `find_column_split_fraction`,

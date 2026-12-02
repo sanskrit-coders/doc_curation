@@ -32,6 +32,7 @@ BLOCKED_TOP_LEVELS = [
 # imported in a bare subprocess).
 IMPORTS_MUST_WORK = [
   "doc_curation.pdf",
+  "doc_curation.pdf.ocr.sansar_ocr",
   "doc_curation.ebook",
   "doc_curation.ebook.calibre_helper",
   "doc_curation.ebook.epub",

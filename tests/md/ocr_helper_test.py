@@ -2,6 +2,7 @@ from doc_curation.md.content_processor.ocr_helper import (
   LLM_PROOFREADING_STATE_SUMMARY,
   align_entries_to_pages,
   audit_proofread_dir,
+  audit_sanskrit_markdown_hygiene_dir,
   complete_llm_proofreading,
   decolumnize_two_column_markdown,
   decolumnize_two_column_page,
@@ -12,6 +13,7 @@ from doc_curation.md.content_processor.ocr_helper import (
   insert_page_markers_from_witness,
   remove_llm_proofreading_state,
   reorder_page_entries_by_witness,
+  scan_sanskrit_markdown_hygiene,
   segment_reference_entries,
   set_llm_proofreading_state,
   split_two_column_image,
@@ -402,3 +404,50 @@ def test_extract_page_segments_and_witness_alignment():
   ]
   assert reordered["unmatched_ocr"] == [2]
   assert reordered["unmatched_witness"] == []
+
+
+def test_validate_proofread_markdown_ignores_tag_and_code_asterisks():
+  doc = (
+    '[[P10]] Text mentioning `foo*bar` and '
+    '<div class="js_include" detailsPattern="^विश्वास-प्रस्तुतिः.*" url="/x">\n'
+    '</div>'
+  )
+  rep = validate_proofread_markdown(doc, expected_pages=[10], ignore_html_tags=("div",))
+  assert rep["ok"] is True
+  assert rep["odd_asterisk_paragraphs"] == []
+
+
+def test_scan_sanskrit_markdown_hygiene_and_dir(tmp_path):
+  clean_md = tmp_path / "clean.md"
+  clean_md.write_text(
+    '+++\ntitle = "श्रीवेङ्कटेशभट्टविरचितबौधायनीयप्रयोगरत्नमाला"\n+++\n\n'
+    '<details><summary>मूलम्</summary>\n'
+    + "क" * 42
+    + "\nಕन्नड\n</details>\n\n"
+    '<div class="js_include" url="/x">\n'
+    + "ख" * 42
+    + "\n</div>\n\n"
+    "धर्मार्थ-कामाः सफलाः।\n",
+    encoding="utf-8",
+  )
+  dirty_md = tmp_path / "dirty.md"
+  dirty_md.write_text(
+    "+++\ntitle = \"Dirty\"\n+++\n\n"
+    "Line five clean.\n"
+    "Line six has ಕन्नड bleed.\n"
+    "Line seven has [[??]] doubt and "
+    + ("अ" * 40)
+    + ".\n",
+    encoding="utf-8",
+  )
+
+  clean_rep = scan_sanskrit_markdown_hygiene(clean_md.read_text(encoding="utf-8"))
+  assert clean_rep["ok"] is True
+
+  dir_rep = audit_sanskrit_markdown_hygiene_dir(tmp_path)
+  assert dir_rep["clean.md"]["ok"] is True
+  d_bad = dir_rep["dirty.md"]
+  assert d_bad["ok"] is False
+  assert d_bad["non_dev_indic"][0]["line"] == 6
+  assert d_bad["uncertain_markers"][0]["line"] == 7
+  assert d_bad["long_tokens"][0]["line"] == 7

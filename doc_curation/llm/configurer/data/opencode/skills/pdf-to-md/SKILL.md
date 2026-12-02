@@ -9,7 +9,7 @@ Convert the PDF you are given to Markdown. Work in this order and skip a step wh
 
 2. **Text layer first.** Check the file with `pdfinfo`, then extract with `pdftotext`. If it yields clean prose in the right script, skip OCR.
 
-3. **OCR only when extraction is garbage, or is helpful to decipher it** — no text layer, mojibake, one word per line, wrong script, or page after page of `...[[??]]`. Hand the OCR to the `ocr` skill (drive OCR by default) rather than doing it here.
+3. **OCR when extraction is garbage, or when vision OCR is needed to decipher scans** — no text layer, mojibake, one word per line, wrong script, missing footnotes/accents, or page after page of `...[[??]]`. Hand the OCR (model choice and Drive/Kaggle execution) to the `ocr` skill rather than doing it here.
 
 4. **Proofread, then hyphenate.** Hand the Markdown to the `proofreader-hyphenator` skill — it cleans up and corrects the text, then hyphenates the Sanskrit (including Sanskrit embedded in other-language text) once its fixes are settled.
 

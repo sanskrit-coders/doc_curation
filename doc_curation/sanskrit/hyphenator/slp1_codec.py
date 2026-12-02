@@ -84,6 +84,16 @@ _ANNO_RE = regex.compile(r"\+\+\+\(.*?\)\+\+\+", regex.DOTALL)
 # Mask the verbatim source (OLD) side of `[[OLD|NEW]]` correction markers during
 # inference so `OLD` is never hyphenated/mutated while `NEW` is still hyphenated.
 _CORRECTION_OLD_RE = regex.compile(r"\[\[[^|\]]+\|")
+# Mask Markdown structural lines, links, footnotes, HTML tags, [[??]], and protected container tokens
+# so hyphene() is directly safe on raw Markdown documents.
+_MD_PROTECT_INLINE_RE = regex.compile(
+  r"(?m)^[ \t]*(?:#{1,6}\s+[^\n]*|\|[^\n]*|(?:-{3,}|\*{3,})[ \t]*|Source:[^\n]*)$"
+  r"|\[\[\?\?\]\]"
+  r"|\[\^[^\]\s]+\]:?"
+  r"|\[[^\]]*\]\([^)\n]*\)"
+  r"|<[^>]+>"
+  r"|<<(?:MULAM|JSINC|FM|CODE|TAG)_\d{4}>>"
+)
 _DEV_SPAN_RE = regex.compile(r"[\u0900-\u0963\u0966-\u097f\u1cd0-\u1cff\-–—]+")
 _IAST_DIACRITIC_RE = regex.compile(r"[āīūṛṝḷḹṅñṭḍṇśṣṃḥĀĪŪṚṜḶḸṄÑṬḌṆŚṢṂḤ]")
 _IAST_WORD_RE = regex.compile(r"[A-Za-zāīūṛṝḷḹṅñṭḍṇśṣṃḥĀĪŪṚṜḶḸṄÑṬḌṆŚṢṂḤ'’\-–]+")
@@ -971,6 +981,7 @@ def apply_slp1_predictions_to_paragraph(
     return k
 
   work = _ANNO_RE.sub(_mask_anno, para)
+  work = _MD_PROTECT_INLINE_RE.sub(_mask_anno, work)
   work = _CORRECTION_OLD_RE.sub(_mask_anno, work)
   spans: list[tuple[int, int, str, str, bool]] = []
   for m in _DEV_SPAN_RE.finditer(work):
@@ -1051,7 +1062,7 @@ def apply_slp1_predictions_to_paragraph(
 def apply_slp1_predictions_to_text(text: str, predict_fn, *, clause_newlines: bool = False) -> str:
   if not text:
     return text
-  masked, masks = mask_protected_blocks(text)
+  masked, masks = mask_protected_blocks(text, protect_markdown_containers=True)
   sep_re = r"(\n\s*\n+)" if clause_newlines else r"(\n)"
   parts = regex.split(sep_re, masked)
   out_parts = [

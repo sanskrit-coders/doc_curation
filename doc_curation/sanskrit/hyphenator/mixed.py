@@ -68,8 +68,6 @@ _EDITORIAL_MARKER_RE = regex.compile(r"\[\[[^\]]+\]\]|\[\^[^\]\s]+\]:?")
 _PURE_PAGE_MARKER_RE = regex.compile(r"\[\[P\d+[a-zA-Z]?\]\]")
 _DOUBLE_QUOTE_RE = regex.compile(r'(["“])([^"”\n]{4,})(["”])')
 _SINGLE_QUOTE_RE = regex.compile(r"(['‘])([^'’\n]{4,})(['’])")
-_FRONTMATTER_RE = regex.compile(r"\A(?:\+\+\+\n.*?\n\+\+\+|---\n.*?\n---)\n?", flags=regex.DOTALL)
-_CODE_FENCE_RE = regex.compile(r"```.*?```", flags=regex.DOTALL)
 
 
 def _has_sanskrit_ending(word: str) -> bool:
@@ -196,7 +194,7 @@ def _hyphenate_quote_spans(
 
 
 def _mask_non_prose(text: str, *, protect_summary_details: bool) -> tuple[str, dict[str, str]]:
-  masked, masks = mask_protected_blocks(text)
+  masked, masks = mask_protected_blocks(text, protect_markdown_containers=True)
   if protect_summary_details:
     def _mask_detail(block) -> str:
       key = f"<<SUMMARY_{len(masks):04d}>>"
@@ -210,14 +208,6 @@ def _mask_non_prose(text: str, *, protect_summary_details: bool) -> tuple[str, d
       skip_js_includes=False,
       recursive=False,
     )
-
-  for label, pat in (("FM", _FRONTMATTER_RE), ("CODE", _CODE_FENCE_RE)):
-    def _mask_re(match: regex.Match, _lbl: str = label) -> str:
-      key = f"<<{_lbl}_{len(masks):04d}>>"
-      masks[key] = match.group(0)
-      return key
-
-    masked = pat.sub(_mask_re, masked)
   return masked, masks
 
 

@@ -620,11 +620,13 @@ _EDITORIAL_OLD_SUGGESTION_PATTERN = regex.compile(
 
 
 def _count_effective_asterisks(para: str) -> int:
-  """Count unescaped Markdown ``*`` in ``para``, ignoring ``OLD`` in ``[[OLD|NEW]]``, ``[^*...]`` footnotes, and ``***`` rules."""
+  """Count unescaped Markdown ``*`` in ``para``, ignoring ``OLD`` in ``[[OLD|NEW]]``, ``[^*...]`` footnotes, inline code, HTML tags, and ``***`` rules."""
   if regex.fullmatch(r"\s*(?:\*\s*){3,}", para):
     return 0
   resolved = _EDITORIAL_OLD_SUGGESTION_PATTERN.sub(r"\1", para)
   resolved = regex.sub(r"\[\^\*[^\]\s]*\]", "", resolved)
+  resolved = _INLINE_CODE_RE.sub("", resolved)
+  resolved = regex.sub(r"<[^>]+>", "", resolved)
   return resolved.replace("\\*", "").count("*")
 
 
@@ -749,6 +751,98 @@ def audit_proofread_dir(
   return results
 
 
+_NON_DEV_INDIC_RE = regex.compile(r"[\u0980-\u0DFF]")
+_HYGIENE_STRIP_RE = regex.compile(r"<[^>]+>|\[[^\]]*\]\([^)\n]*\)|\[\^[^\]\s]+\]:?")
+
+
+def scan_sanskrit_markdown_hygiene(
+  text: str,
+  *,
+  skip_mulam: bool = True,
+  min_long_word_len: int = 38,
+) -> dict:
+  """Scan Devanagari Sanskrit Markdown for residual OCR artifacts outside protected containers.
+
+  Reuses :func:`doc_curation.llm.proofreader.guards.mask_protected_blocks` so
+  frontmatter, ``js_include`` divs, fenced code, shortcodes, comments, and optionally
+  ``मूलम्`` / ``LLM proofreading state`` blocks are skipped accurately while keeping
+  line numbers anchored to ``text``.
+  """
+  from doc_curation.llm.proofreader.guards import mask_protected_blocks
+
+  masked, masks = mask_protected_blocks(
+    text,
+    protect_markdown_containers=True,
+    protect_mulam=skip_mulam,
+  )
+  # Preserve original line count across masked multi-line blocks for accurate line reporting.
+  expanded = masked
+  for key, orig in reversed(list(masks.items())):
+    expanded = expanded.replace(key, "\n" * orig.count("\n"))
+
+  long_word_re = regex.compile(rf"[\u0900-\u097F]{{{int(min_long_word_len)},}}")
+  uncertain_re = regex.compile(r"\[\[\?\?\]\]|\[\[[^|\[\]\n]+\|\?\?\]\]")
+
+  non_dev_indic = []
+  uncertain_markers = []
+  long_tokens = []
+
+  for ln_no, raw_ln in enumerate(expanded.splitlines(), 1):
+    cleaned = _HYGIENE_STRIP_RE.sub("", raw_ln).strip()
+    if not cleaned or cleaned.startswith("Source:"):
+      continue
+    for m_ind in _NON_DEV_INDIC_RE.finditer(cleaned):
+      non_dev_indic.append({
+        "line": ln_no,
+        "char": m_ind.group(0),
+        "context": cleaned[max(0, m_ind.start() - 12):m_ind.end() + 12],
+      })
+    for m_q in uncertain_re.finditer(cleaned):
+      uncertain_markers.append({
+        "line": ln_no,
+        "marker": m_q.group(0),
+        "context": cleaned[max(0, m_q.start() - 25):m_q.end() + 25],
+      })
+    for m_lw in long_word_re.finditer(cleaned):
+      long_tokens.append({"line": ln_no, "token": m_lw.group(0)})
+
+  return {
+    "non_dev_indic": non_dev_indic,
+    "uncertain_markers": uncertain_markers,
+    "long_tokens": long_tokens,
+    "ok": not (non_dev_indic or uncertain_markers or long_tokens),
+  }
+
+
+def audit_sanskrit_markdown_hygiene_dir(
+  dir_path,
+  *,
+  skip_mulam: bool = True,
+  min_long_word_len: int = 38,
+  include_index_files: bool = False,
+  skip_dir_names=("local",),
+) -> dict[str, dict]:
+  """Run :func:`scan_sanskrit_markdown_hygiene` across every Markdown file under ``dir_path``."""
+  root = Path(dir_path)
+  if not root.is_dir():
+    raise NotADirectoryError(root)
+  skip_dirs = set(skip_dir_names)
+  results = {}
+  for md_path in sorted(root.rglob("*.md")):
+    rel_parts = md_path.relative_to(root).parts
+    if any(part in skip_dirs for part in rel_parts[:-1]):
+      continue
+    if not include_index_files and md_path.name == "_index.md":
+      continue
+    rep = scan_sanskrit_markdown_hygiene(
+      md_path.read_text(encoding="utf-8"),
+      skip_mulam=skip_mulam,
+      min_long_word_len=min_long_word_len,
+    )
+    results[str(md_path.relative_to(root))] = rep
+  return results
+
+
 def find_column_split_fraction(
   image_or_path,
   *,
@@ -792,7 +886,7 @@ def find_column_split_fraction(
 
 
 def split_two_column_image(
-  image_path: str | Path,
+  image_path,
   output_dir: str | Path | None = None,
   *,
   gutter: float | None = None,
@@ -801,11 +895,13 @@ def split_two_column_image(
   y_crop: tuple[float, float] = (0.0, 1.0),
   suffix_format: str = "_c{col}.png",
 ):
-  """Crop a two-column page scan into left/right overlapping strips around the detected whitespace gutter."""
+  """Crop a two-column page scan (path or PIL Image) into left/right overlapping strips around the detected whitespace gutter."""
   from PIL import Image
 
-  src = Path(image_path)
-  with Image.open(src) as im:
+  opened = isinstance(image_path, (str, Path))
+  src = Path(image_path) if opened else Path("page")
+  im = Image.open(src) if opened else image_path
+  try:
     w, h = im.size
     split = find_column_split_fraction(im) if gutter is None else float(gutter)
     y0 = max(0, min(h - 1, int(h * y_crop[0])))
@@ -824,6 +920,9 @@ def split_two_column_image(
     )
     left_img = im.crop(left_box).copy()
     right_img = im.crop(right_box).copy()
+  finally:
+    if opened:
+      im.close()
 
   if output_dir is None:
     return left_img, right_img

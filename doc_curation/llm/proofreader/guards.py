@@ -63,27 +63,81 @@ def strip_llm_wrappers(text: str) -> str:
   return m.group(1) if m else cleaned
 
 
-def mask_protected_blocks(text: str) -> tuple[str, dict[str, str]]:
-  masks: dict[str, str] = {}
+_FRONTMATTER_BLOCK_RE = regex.compile(
+  r"\A(?:\+\+\+\n.*?\n\+\+\+|---\n.*?\n---)\n?",
+  flags=regex.DOTALL,
+)
+_FENCED_CODE_BLOCK_RE = regex.compile(
+  r"^[ \t]*(`{3,}|~{3,})[^\n]*\n.*?\n[ \t]*\1[ \t]*(?:\n|$)",
+  flags=regex.DOTALL | regex.MULTILINE,
+)
+_SHORTCODE_OR_COMMENT_RE = regex.compile(
+  r"\{\{[<%].*?[>%]\}\}|<!--.*?-->",
+  flags=regex.DOTALL,
+)
 
-  def _repl(block) -> str:
-    key = f"<<MULAM_{len(masks):04d}>>"
-    masks[key] = block.raw
+
+def mask_protected_blocks(
+  text: str,
+  *,
+  protect_markdown_containers: bool = False,
+  protect_mulam: bool = True,
+) -> tuple[str, dict[str, str]]:
+  """Mask immutable blocks with sequential placeholders for safe LLM or hyphenation passes.
+
+  Always masks ``मूलम्`` / ``LLM proofreading state`` details blocks when ``protect_mulam``
+  is True (preserving legacy ``<<MULAM_0000>>`` numbering). When ``protect_markdown_containers``
+  is True, also protects ``js_include`` divs, leading TOML/YAML frontmatter, fenced code blocks,
+  Hugo shortcodes, and HTML comments.
+  """
+  masks: dict[str, str] = {}
+  work = text
+
+  def _store(prefix: str, raw: str) -> str:
+    key = f"<<{prefix}_{len(masks):04d}>>"
+    masks[key] = raw
     return key
 
-  masked = replace_detail_blocks(
-    text,
-    _repl,
-    title_pattern=r"(?s)(?:मूलम्|LLM proofreading state).*",
-    skip_js_includes=False,
-    recursive=False,
-  )
-  return masked, masks
+  if protect_markdown_containers and "js_include" in work:
+    from doc_curation.md.content_processor.include import get_js_include_spans
+
+    spans = get_js_include_spans(work)
+    if spans:
+      parts = []
+      cursor = 0
+      for s_start, s_end in spans:
+        parts.append(work[cursor:s_start])
+        parts.append(_store("JSINC", work[s_start:s_end]))
+        cursor = s_end
+      parts.append(work[cursor:])
+      work = "".join(parts)
+
+  if protect_mulam:
+    def _repl(block) -> str:
+      return _store("MULAM", block.raw)
+
+    work = replace_detail_blocks(
+      work,
+      _repl,
+      title_pattern=r"(?s)(?:मूलम्|LLM proofreading state).*",
+      skip_js_includes=False,
+      recursive=False,
+    )
+
+  if protect_markdown_containers:
+    for prefix, pat in (
+      ("FM", _FRONTMATTER_BLOCK_RE),
+      ("CODE", _FENCED_CODE_BLOCK_RE),
+      ("TAG", _SHORTCODE_OR_COMMENT_RE),
+    ):
+      work = pat.sub(lambda m, p=prefix: _store(p, m.group(0)), work)
+
+  return work, masks
 
 
 def restore_protected_blocks(text: str, masks: dict[str, str]) -> str:
   out = text
-  for key, orig in masks.items():
+  for key, orig in reversed(list(masks.items())):
     out = out.replace(key, orig)
   return out
 
