@@ -31,7 +31,8 @@ post_append_rows(None, rows)  # None uses default_script_url() (PDF_LIB_SCRIPT_U
   (the directory URL, e.g. `.../goldman/` from that directory's `_index.md`) — never one
   row per chapter or file, even when a conversion spans many Markdown files.
 - Always build `source_path` with `get_catalog_source_path()`: granthasangrahaH PDFs → `vv-pdfs:<rel-path>`;
-  UT dharmashAstra etexts → `ut-dharma:<slug>`; Muktabodha etexts → `muktabodha:<code>`.
+  UT dharmashAstra etexts → `ut-dharma:<slug>`; Muktabodha etexts → `muktabodha:<code>`;
+  Indike Pramāṇa sources → `indike:<node-path>`.
   (The appscript client re-normalizes on POST, so older bare paths still land in the new form.)
 - Row keys: `source_path`, `archive_urls`, `site_path`, `map_source` (posted as the sheet's `userId`).
   The server sets `Pending="add"` for a new `source_path` and `"replace"` for an existing one.
