@@ -203,6 +203,11 @@ def test_infer_sansar_ocr_resume_skips_done_pages(tmp_path):
 
 
 def test_prepare_colab_batch_drive_upload_mocked(tmp_path, monkeypatch):
+  import sys
+  import types
+
+  import curation_utils.google as google_pkg
+
   st, _ = _fake_stage(tmp_path)
   uploads = []
 
@@ -211,9 +216,9 @@ def test_prepare_colab_batch_drive_upload_mocked(tmp_path, monkeypatch):
       uploads.append((local_file_path, mime))
       return {"id": f"id_{len(uploads)}"}
 
-  from curation_utils.google import drive
-
-  monkeypatch.setattr(drive, "get_cached_client", lambda google_key: _FakeClient())
+  fake_drive = types.SimpleNamespace(get_cached_client=lambda google_key: _FakeClient())
+  monkeypatch.setitem(sys.modules, "curation_utils.google.drive", fake_drive)
+  monkeypatch.setattr(google_pkg, "drive", fake_drive, raising=False)
   batch = prepare_colab_batch(st, batch_name="b", drive_upload=True, drive_key="/tmp/fake_key.json")
   assert batch.drive_file_ids == ("id_1", "id_2")
   assert [u[1] for u in uploads] == ["application/zip", "application/json"]

@@ -1,4 +1,5 @@
 """Unit tests for Devanāgarī hyphenation token-map validation and application."""
+import json
 from pathlib import Path
 
 from doc_curation.sanskrit.hyphenator import (
@@ -8,7 +9,11 @@ from doc_curation.sanskrit.hyphenator import (
   build_validated_hyphenation_map,
   collect_long_tokens_in_details_dir,
   collect_long_unsplit_devanagari_tokens,
+  curate_details_dir,
+  curate_residual_tokens_with_llm,
+  has_suspicious_consonant_bridge_split,
   is_valid_devanagari_hyphen_edit,
+  partition_tokens_with_hyphene,
   validate_devanagari_hyphen_edit,
 )
 
@@ -116,3 +121,85 @@ def test_collect_and_apply_hyphenation_map_in_details_dir(tmp_path: Path):
   assert "सर्व-विघ्न-विनायकेभ्यः।" in on_disk
   assert "<details><summary>मूलम्</summary>\n\nसर्वविघ्नविनायकेभ्यः।" in on_disk
   assert "रथाश्वेभनरेन्द्राणां" in on_disk
+
+
+def test_consonant_bridge_detection_and_partition_with_hyphene(monkeypatch):
+  assert has_suspicious_consonant_bridge_split("विक्रमम् एक-माहुस्तदा")
+  assert has_suspicious_consonant_bridge_split("वड-वामुख-दीप्ताग्नेस्")
+  assert has_suspicious_consonant_bridge_split("समागतैस्तैर्भुज-गेन्द्र-मुख्यैः")
+  assert not has_suspicious_consonant_bridge_split("कृष्ण-नयनस् ताम्र-वर्णो")
+  assert not has_suspicious_consonant_bridge_split("शास्त्र-धर्मार्थ-तत्त्व-वित्")
+
+  accepted, rejected = build_validated_hyphenation_map(
+    {
+      "विक्रममेकमाहुस्तदा": "विक्रमम् एक-माहुस्तदा",
+      "ताम्रवर्णोऽथ": "ताम्र-वर्णोऽथ",
+    },
+    reject_consonant_bridge=True,
+  )
+  assert accepted == {"ताम्रवर्णोऽथ": "ताम्र-वर्णोऽथ"}
+  assert len(rejected) == 1 and rejected[0][2] == "consonant_bridge"
+
+  import doc_curation.sanskrit.hyphenator as hyp_pkg
+
+  fake_outputs = {
+    "दिव्यानामस्त्राणामप्रसन्नताम्": "दिव्यानाम्-अस्त्राणाम्-अप्रसन्नताम्",  # recovered to spaces
+    "विक्रममेकमाहुस्तदा": "विक्रमम् एक-माहुस्तदा",  # rejected bridge -> residual
+    "असम्भव्यम्": "असम्भव्यम्",  # unchanged -> residual
+  }
+  monkeypatch.setattr(
+    hyp_pkg,
+    "hyphene",
+    lambda text: "\n".join(fake_outputs.get(line, line) for line in text.splitlines()),
+  )
+  vetted, residual = partition_tokens_with_hyphene({k: k for k in fake_outputs})
+  assert vetted == {"दिव्यानामस्त्राणामप्रसन्नताम्": "दिव्यानाम् अस्त्राणाम् अप्रसन्नताम्"}
+  assert set(residual) == {"विक्रममेकमाहुस्तदा", "असम्भव्यम्"}
+
+
+def test_curate_residual_tokens_with_llm_and_curate_details_dir(tmp_path: Path, monkeypatch):
+  ckpt = tmp_path / "ckpt.json"
+  rej = tmp_path / "rej.json"
+  calls = []
+
+  def fake_llm(prompt: str) -> str:
+    calls.append(prompt)
+    if len(calls) == 1:
+      return "```json\n" + json.dumps({
+        "सर्वविघ्नविनायकेभ्यः": "सर्व-विघ्न-विनायकेभ्यः",
+        "धर्मार्थावभिसन्त्यज्य": "धर्म-ार्थाव् अभिसन्त्यज्य",  # triggers dangling_mark -> repaired next
+      }, ensure_ascii=False) + "\n```"
+    return json.dumps({"धर्मार्थावभिसन्त्यज्य": "धर्मार्थाव् अभिसन्त्यज्य"}, ensure_ascii=False)
+
+  curated, rem_rej = curate_residual_tokens_with_llm(
+    {"सर्वविघ्नविनायकेभ्यः": "ctx1", "धर्मार्थावभिसन्त्यज्य": "ctx2"},
+    checkpoint_path=ckpt,
+    rejected_path=rej,
+    batch_size=10,
+    llm_json_fn=fake_llm,
+  )
+  assert len(calls) == 2
+  assert curated == {
+    "सर्वविघ्नविनायकेभ्यः": "सर्व-विघ्न-विनायकेभ्यः",
+    "धर्मार्थावभिसन्त्यज्य": "धर्मार्थाव् अभिसन्त्यज्य",
+  }
+  assert rem_rej == {}
+  assert json.loads(ckpt.read_text(encoding="utf-8")) == curated
+
+  # End-to-end deterministic directory helper (use_llm=False)
+  chapter = tmp_path / "md" / "001.md"
+  chapter.parent.mkdir()
+  chapter.write_text(
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n"
+    "सर्वविघ्नविनायकेभ्यः\n</details>\n",
+    encoding="utf-8",
+  )
+  import doc_curation.sanskrit.hyphenator as hyp_pkg
+
+  monkeypatch.setattr(hyp_pkg, "hyphene", lambda t: t.replace("सर्वविघ्नविनायकेभ्यः", "सर्व-विघ्न-विनायकेभ्यः"))
+  stats = curate_details_dir(chapter.parent, apply=True)
+  assert stats["long_tokens_found"] == 1
+  assert stats["hyphene_vetted"] == 1
+  assert stats["residual_after_hyphene"] == 0
+  assert stats["token_replacements"] == 1
+  assert "सर्व-विघ्न-विनायकेभ्यः" in chapter.read_text(encoding="utf-8")

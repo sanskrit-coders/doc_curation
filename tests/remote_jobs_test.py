@@ -167,6 +167,11 @@ def test_apply_colab_results_roundtrip(tmp_path):
 
 
 def test_drive_upload_mime_and_ids(tmp_path, monkeypatch):
+  import sys
+  import types
+
+  import curation_utils.google as google_pkg
+
   st = tmp_path / "stage"
   st.mkdir()
   (st / "a.txt").write_text("x", encoding="utf-8")
@@ -177,9 +182,9 @@ def test_drive_upload_mime_and_ids(tmp_path, monkeypatch):
       uploads.append((local_file_path, mime))
       return {"id": f"id_{len(uploads)}"}
 
-  from curation_utils.google import drive
-
-  monkeypatch.setattr(drive, "get_cached_client", lambda google_key: _FakeClient())
+  fake_drive = types.SimpleNamespace(get_cached_client=lambda google_key: _FakeClient())
+  monkeypatch.setitem(sys.modules, "curation_utils.google.drive", fake_drive)
+  monkeypatch.setattr(google_pkg, "drive", fake_drive, raising=False)
   batch = prepare_generic_colab_batch(
     st, entrypoint="job.py", title="Job", extra_files={"job.py": __file__},
     drive_upload=True, google_key="/tmp/fake.json",
