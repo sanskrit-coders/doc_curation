@@ -50,8 +50,6 @@ BLOCKED_TOP_LEVELS = [
   "pymupdf4llm",
   "pyppeteer",
   "sanskrit_data",
-  "curation_utils.google.drive",
-  "curation_utils.google.gmail",
 ]
 
 # Test-only deps explicitly installed in pythonpackage.yml's pytest step.

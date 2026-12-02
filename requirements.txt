@@ -1,4 +1,4 @@
-curation_utils>=0.2.12
+curation_utils>=0.2.13
 indic_transliteration>=2.3.87
 wordcloud
 urllib3
