@@ -13,6 +13,7 @@ from doc_curation.md.content_processor.details.common import (
   get_js_include_spans,
   parse_details,
   parse_top_level_details,
+  split_details_and_gaps,
 )
 from doc_curation.md.content_processor.details.model import Detail
 from doc_curation.md.file import MdFile
@@ -806,4 +807,77 @@ def upsert_detail_before_anchor(
   if not new_body.strip():
     return ""
   return new_body.strip() + ("\n" if (md_text or "").endswith("\n") else "")
+
+
+def reorder_cluster_details_before_anchor(
+  body_text: str,
+  *,
+  titles_before: tuple[str, ...] = ("English",),
+  anchor_title: str = "मूलम्",
+  cluster_boundary_prefix: str = "विश्वास-प्रस्तुतिः",
+  wrapper_title: str = "सर्वाष् टीकाः",
+) -> str:
+  """Move matching translation blocks before ``anchor_title`` within each unit cluster.
+
+  Operates purely at the ``<details>`` string-offset level (without BeautifulSoup
+  rewrites, preserving inner Markdown verbatim). Works both on unwrapped runs
+  delimited by ``cluster_boundary_prefix`` / non-whitespace gaps AND on already
+  wrapped ``wrapper_title`` blocks. Idempotent.
+  """
+  move_set = set(titles_before)
+
+  def _reorder_sequence(seq_items: list[tuple[str, str]]) -> str:
+    anchor_idx = next((idx for idx, (t, _) in enumerate(seq_items) if t == anchor_title), None)
+    if anchor_idx is None:
+      return "\n\n".join(raw for _, raw in seq_items)
+    moved = [raw for idx, (t, raw) in enumerate(seq_items) if t in move_set and idx > anchor_idx]
+    if not moved:
+      return "\n\n".join(raw for _, raw in seq_items)
+    rebuilt: list[str] = []
+    for idx, (t, raw) in enumerate(seq_items):
+      if t in move_set and idx > anchor_idx:
+        continue
+      if idx == anchor_idx:
+        rebuilt.extend(moved)
+      rebuilt.append(raw)
+    return "\n\n".join(rebuilt)
+
+  def _reorder_wrapped(blk) -> str:
+    inner_items = split_details_and_gaps(blk.body, skip_js_includes=False)
+    if any(b is None and seg.strip() for b, seg in inner_items):
+      return blk.raw.strip()
+    child_seq = [(b.title, b.raw.strip()) for b, _ in inner_items if b is not None]
+    rebuilt_body = _reorder_sequence(child_seq)
+    if rebuilt_body == blk.body.strip():
+      return blk.raw.strip()
+    header = blk.raw[: blk.body_start - blk.start]
+    return f"{header}\n\n{rebuilt_body}\n</details>"
+
+  items = split_details_and_gaps(body_text, skip_js_includes=False)
+  out: list[str] = []
+  cluster: list[tuple[str, str]] = []
+
+  def _flush_cluster():
+    if not cluster:
+      return
+    out.append(_reorder_sequence(cluster))
+    cluster.clear()
+
+  for blk, seg in items:
+    if blk is None:
+      if seg.strip():
+        _flush_cluster()
+        out.append(seg.strip())
+      continue
+    if blk.title.startswith(cluster_boundary_prefix):
+      _flush_cluster()
+      out.append(blk.raw.strip())
+    elif blk.title == wrapper_title:
+      _flush_cluster()
+      out.append(_reorder_wrapped(blk))
+    else:
+      cluster.append((blk.title, blk.raw.strip()))
+  _flush_cluster()
+  return "\n\n".join(x for x in out if x.strip())
+
 
