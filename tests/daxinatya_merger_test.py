@@ -393,6 +393,37 @@ title = "३००"
   assert dm._refine_extra_pm_worker(str(p_sarva)) == (str(p_sarva), 1, True)
   assert "तं ॥ ८४ ॥" in p_sarva.read_text(encoding="utf-8")
 
+  # Guarded token-map collection and batch curation on PM extra blocks
+  sarva_tok = tmp_path / "sarva_tok"
+  sarva_tok.mkdir()
+  tok_file = sarva_tok / "001.md"
+  tok_file.write_text(
+    f"+++\ntitle = '001'\n+++\n\n<details open><summary>{dm.VP_EXTRA_PM_TITLE}</summary>\n\n"
+    f"सुपुण्यगन्धाभिरलङ्कृताभि-  \nएवमृग्भिश्चान्यैरस्तुवत् ॥ १ ॥\n</details>\n\n"
+    f"<details><summary>सर्वाष् टीकाः</summary>\n"
+    f"<details><summary>{dm.PM_MULA_TITLE}</summary>\n\n"
+    f"सुपुण्यगन्धाभिरलङ्कृताभि-  \nएवमृग्भिश्चान्यैरस्तुवत् ॥१॥\n</details>\n</details>\n",
+    encoding="utf-8",
+  )
+  collected = dm.collect_long_tokens_in_extra_pm_blocks(sarva_tok, min_slp1_chars=20)
+  assert "सुपुण्यगन्धाभिरलङ्कृताभि" in collected
+  assert "एवमृग्भिश्चान्यैरस्तुवत्" in collected
+  raw_toks = {
+    "सुपुण्यगन्धाभिरलङ्कृताभि": "सुपुण्य-गन्धाभिर् अलङ्कृताभि",
+    "एवमृग्भिश्चान्यैरस्तुवत्": "एवम् ऋग्भिश् चान्यैर् अस्तुवत्",
+    "प्रत्यजानन्नरिन्दम": "प्रत्यजानन् अरिन्दम",  # rejected bad edit
+  }
+  dry_stats = dm.apply_token_map_to_extra_pm_blocks(sarva_tok, raw_toks, apply=False)
+  assert dry_stats["accepted_keys"] == 2 and dry_stats["rejected_keys"] == 1
+  assert dry_stats["files_modified"] == 1 and dry_stats["token_replacements"] == 2
+  assert "सुपुण्य-गन्धाभिर्" not in tok_file.read_text(encoding="utf-8")
+
+  live_stats = dm.apply_token_map_to_extra_pm_blocks(sarva_tok, raw_toks, apply=True)
+  assert live_stats["files_modified"] == 1 and live_stats["unbalanced"] == 0
+  updated_tok_txt = tok_file.read_text(encoding="utf-8")
+  assert "सुपुण्य-गन्धाभिर् अलङ्कृताभि-" in updated_tok_txt
+  assert "एवम् ऋग्भिश् चान्यैर् अस्तुवत् ॥ १ ॥" in updated_tok_txt
+
 
 def test_end_to_end_run_pipeline(tmp_path: Path):
   km_root = tmp_path / "kumbhakoNam"

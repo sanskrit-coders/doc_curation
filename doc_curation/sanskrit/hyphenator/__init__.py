@@ -104,6 +104,13 @@ from .neural_slp1 import (  # noqa: E402
   predict_slp1_tags,
   resolve_onnx_model_path,
 )
+from .token_map import (  # noqa: E402
+  apply_hyphenation_map,
+  build_validated_hyphenation_map,
+  collect_long_unsplit_devanagari_tokens,
+  is_valid_devanagari_hyphen_edit,
+  validate_devanagari_hyphen_edit,
+)
 
 __all__ = [
   "DATA_DIR",
@@ -112,8 +119,11 @@ __all__ = [
   "DEFAULT_NON_SANSKRIT_WORDS",
   "DEFAULT_UNSPLIT_WORDS",
   "RA_SOURCES_TOML",
+  "apply_hyphenation_map",
   "apply_iast_hyphenation_map",
+  "build_validated_hyphenation_map",
   "build_validated_iast_map",
+  "collect_long_unsplit_devanagari_tokens",
   "find_iast_merger_violations",
   "has_iast_merger_violation",
   "hyphen",
@@ -126,6 +136,7 @@ __all__ = [
   "iast_to_devanagari",
   "is_neural_hyphenator_available",
   "is_sanskrit_span",
+  "is_valid_devanagari_hyphen_edit",
   "is_valid_iast_hyphen_edit",
   "list_ramanujIya_source_files",
   "mask_iast_protected_spans",
@@ -134,4 +145,5 @@ __all__ = [
   "reconcile_iast_hyphenation",
   "resolve_onnx_model_path",
   "restore_iast_protected_spans",
+  "validate_devanagari_hyphen_edit",
 ]

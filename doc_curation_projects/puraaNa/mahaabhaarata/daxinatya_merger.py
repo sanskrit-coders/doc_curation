@@ -40,6 +40,7 @@ import os
 import re
 import shutil
 from collections import Counter, defaultdict
+from collections.abc import Callable, Mapping
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
@@ -1840,11 +1841,17 @@ _EXTRA_PAIR_RE = re.compile(
 )
 
 
-def _refine_extra_pm_worker(path_s: str) -> Tuple[str, int, bool]:
+def _update_extra_pm_file(
+  path: Path,
+  transform_fn: Callable[[str, str], Optional[str]],
+  *,
+  write: bool = True,
+) -> Tuple[str, int, bool]:
+  """Transform matched ``विश्वास-प्रस्तुतिः`` PM-extra blocks with skeleton & tag-balance guards."""
   from doc_curation.llm.proofreader import guards
 
-  p = Path(path_s)
-  txt = p.read_text(encoding="utf-8")
+  path_s = str(path)
+  txt = path.read_text(encoding="utf-8")
   if VP_EXTRA_PM_TITLE not in txt:
     return (path_s, 0, True)
 
@@ -1855,7 +1862,9 @@ def _refine_extra_pm_worker(path_s: str) -> Tuple[str, int, bool]:
     old_vp = m.group(2).strip()
     mula = m.group(4).strip()
     clean_mula = _SARVA_TAG_RE.sub("", _clean_pm_text(mula)).strip()
-    new_vp = _hyphenate_pm_text(mula)
+    new_vp = transform_fn(old_vp, mula)
+    if new_vp:
+      new_vp = new_vp.strip()
     if new_vp and new_vp != old_vp and guards.canonical_sandhi_skeleton(clean_mula) == guards.canonical_sandhi_skeleton(new_vp):
       updated += 1
       return f"{m.group(1)}{new_vp}{m.group(3)}{mula}{m.group(5)}"
@@ -1865,8 +1874,13 @@ def _refine_extra_pm_worker(path_s: str) -> Tuple[str, int, bool]:
   if updated > 0:
     if not details_common.has_balanced_details(new_txt):
       return (path_s, 0, False)
-    p.write_text(new_txt, encoding="utf-8")
+    if write:
+      path.write_text(new_txt, encoding="utf-8")
   return (path_s, updated, True)
+
+
+def _refine_extra_pm_worker(path_s: str) -> Tuple[str, int, bool]:
+  return _update_extra_pm_file(Path(path_s), lambda _old_vp, mula: _hyphenate_pm_text(mula), write=True)
 
 
 def refine_extra_pm_hyphenation(sarva_dir: Path, *, max_workers: int = 3) -> Dict[str, int]:
@@ -1883,6 +1897,84 @@ def refine_extra_pm_hyphenation(sarva_dir: Path, *, max_workers: int = 3) -> Dic
         mod_files += 1
         mod_blocks += n_upd
   return {"modified_files": mod_files, "modified_blocks": mod_blocks, "unbalanced": unbal}
+
+
+def collect_long_tokens_in_extra_pm_blocks(
+  sarva_dir: Path,
+  *,
+  min_slp1_chars: int = 20,
+) -> Dict[str, str]:
+  """Collect unique long unsplit Devanāgarī tokens -> sample verse line across PM extra blocks."""
+  from doc_curation.sanskrit.hyphenator import collect_long_unsplit_devanagari_tokens
+
+  toks: Dict[str, str] = {}
+  for p in sorted(sarva_dir.rglob("*.md")):
+    if p.name == "_index.md":
+      continue
+    txt = p.read_text(encoding="utf-8")
+    if VP_EXTRA_PM_TITLE not in txt:
+      continue
+    for m in _EXTRA_PAIR_RE.finditer(txt):
+      vp = m.group(2).strip()
+      for tok in collect_long_unsplit_devanagari_tokens(vp, min_slp1_chars=min_slp1_chars):
+        if tok not in toks:
+          line = next((ln.strip() for ln in vp.splitlines() if tok in ln), vp)
+          toks[tok] = line
+  return toks
+
+
+def apply_token_map_to_extra_pm_blocks(
+  sarva_dir: Path,
+  token_map: Mapping[str, str],
+  *,
+  validate: bool = True,
+  apply: bool = True,
+) -> Dict[str, int]:
+  """Apply a (validated) token hyphenation map to PM extra blocks with skeleton & balance checks."""
+  from doc_curation.sanskrit.hyphenator import apply_hyphenation_map, build_validated_hyphenation_map
+
+  if validate:
+    vetted, rejected = build_validated_hyphenation_map(token_map)
+  else:
+    vetted = {k: v for k, v in token_map.items() if k and v != k}
+    rejected = []
+
+  files_checked = 0
+  files_modified = 0
+  blocks_modified = 0
+  token_replacements = 0
+  unbalanced = 0
+
+  def _transform(old_vp: str, _mula: str) -> str:
+    nonlocal token_replacements
+    new_vp, n = apply_hyphenation_map(old_vp, vetted)
+    if n > 0:
+      token_replacements += n
+    return new_vp
+
+  for p in sorted(sarva_dir.rglob("*.md")):
+    if p.name == "_index.md":
+      continue
+    txt = p.read_text(encoding="utf-8")
+    if VP_EXTRA_PM_TITLE not in txt:
+      continue
+    files_checked += 1
+    _, n_upd, ok = _update_extra_pm_file(p, _transform, write=apply)
+    if not ok:
+      unbalanced += 1
+    elif n_upd > 0:
+      files_modified += 1
+      blocks_modified += n_upd
+
+  return {
+    "accepted_keys": len(vetted),
+    "rejected_keys": len(rejected),
+    "files_checked": files_checked,
+    "files_modified": files_modified,
+    "blocks_modified": blocks_modified,
+    "token_replacements": token_replacements,
+    "unbalanced": unbalanced,
+  }
 
 
 def fold_leaked_colophon_clusters(sarva_dir: Path) -> Dict[str, int]:
