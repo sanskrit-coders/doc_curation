@@ -751,6 +751,74 @@ def audit_proofread_dir(
   return results
 
 
+def audit_cross_file_pages(
+  dir_path,
+  *,
+  expected_start: int | None = None,
+  expected_end: int | None = None,
+  include_index_files: bool = False,
+  skip_dir_names=("local",),
+) -> dict:
+  """Verify numeric ``[[P<n>]]`` page continuity across all Markdown files in ``dir_path``.
+
+  Per-file audits in :func:`audit_proofread_dir` cannot detect a dropped first or last page
+  marker at a chapter boundary (e.g. ``17.md`` ending at P294 while ``18.md`` starts at P296).
+  This companion check collects every numeric ``[[P<n>]]`` marker across sorted files and flags:
+  - ``missing_pages``: integers missing between ``expected_start``..``expected_end`` (defaulting to min..max seen),
+  - ``duplicate_pages``: mapping of page number -> list of files/occurrences where it appeared >1 time,
+  - ``out_of_order_files``: files whose first numeric page is less than the previous file's last numeric page.
+  """
+  from doc_curation.md.file import MdFile
+
+  root = Path(dir_path)
+  if not root.is_dir():
+    raise NotADirectoryError(root)
+  skip_dirs = set(skip_dir_names)
+  seen: dict[int, list[str]] = {}
+  file_ranges: dict[str, tuple[int, int] | None] = {}
+  out_of_order_files: list[str] = []
+  prev_last: int | None = None
+
+  for md_path in sorted(root.rglob("*.md")):
+    rel_parts = md_path.relative_to(root).parts
+    if any(part in skip_dirs for part in rel_parts[:-1]):
+      continue
+    if not include_index_files and md_path.name == "_index.md":
+      continue
+    rel = str(md_path.relative_to(root))
+    _, content = MdFile(file_path=str(md_path)).read()
+    nums = [int(m) for m in regex.findall(r"\[\[P(\d+)\]\]", content)]
+    if nums:
+      file_ranges[rel] = (nums[0], nums[-1])
+      if prev_last is not None and nums[0] < prev_last:
+        out_of_order_files.append(rel)
+      prev_last = nums[-1]
+      for n in nums:
+        seen.setdefault(n, []).append(rel)
+    else:
+      file_ranges[rel] = None
+
+  if seen:
+    lo = expected_start if expected_start is not None else min(seen)
+    hi = expected_end if expected_end is not None else max(seen)
+    missing_pages = sorted(set(range(lo, hi + 1)) - set(seen))
+  else:
+    lo, hi = expected_start, expected_end
+    missing_pages = list(range(lo, hi + 1)) if (lo is not None and hi is not None) else []
+
+  duplicate_pages = {p: files for p, files in sorted(seen.items()) if len(files) > 1}
+  return {
+    "ok": not missing_pages and not duplicate_pages and not out_of_order_files,
+    "first_page": lo,
+    "last_page": hi,
+    "total_pages": len(seen),
+    "missing_pages": missing_pages,
+    "duplicate_pages": duplicate_pages,
+    "out_of_order_files": out_of_order_files,
+    "file_ranges": file_ranges,
+  }
+
+
 _NON_DEV_INDIC_RE = regex.compile(r"[\u0980-\u0DFF]")
 _HYGIENE_STRIP_RE = regex.compile(r"<[^>]+>|\[[^\]]*\]\([^)\n]*\)|\[\^[^\]\s]+\]:?")
 

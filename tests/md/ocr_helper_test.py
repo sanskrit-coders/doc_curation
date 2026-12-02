@@ -1,6 +1,7 @@
 from doc_curation.md.content_processor.ocr_helper import (
   LLM_PROOFREADING_STATE_SUMMARY,
   align_entries_to_pages,
+  audit_cross_file_pages,
   audit_proofread_dir,
   audit_sanskrit_markdown_hygiene_dir,
   complete_llm_proofreading,
@@ -451,3 +452,24 @@ def test_scan_sanskrit_markdown_hygiene_and_dir(tmp_path):
   assert d_bad["non_dev_indic"][0]["line"] == 6
   assert d_bad["uncertain_markers"][0]["line"] == 7
   assert d_bad["long_tokens"][0]["line"] == 7
+
+
+def test_audit_cross_file_pages_detects_boundary_gap_and_duplicates(tmp_path):
+  (tmp_path / "_index.md").write_text('+++\ntitle = "Book"\n+++\n', encoding="utf-8")
+  (tmp_path / "01.md").write_text('+++\ntitle = "Ch1"\n+++\n\n[[P1]] A\n\n[[P2]] B\n', encoding="utf-8")
+  (tmp_path / "02.md").write_text('+++\ntitle = "Ch2"\n+++\n\n[[P3]] C\n\n[[P4]] D\n', encoding="utf-8")
+  clean = audit_cross_file_pages(tmp_path)
+  assert clean["ok"] is True
+  assert clean["total_pages"] == 4
+  assert clean["missing_pages"] == []
+  assert clean["duplicate_pages"] == {}
+  assert clean["out_of_order_files"] == []
+
+  # Drop trailing page of 01.md (boundary gap invisible to per-file audit) and duplicate P3
+  (tmp_path / "01.md").write_text('+++\ntitle = "Ch1"\n+++\n\n[[P1]] A\n', encoding="utf-8")
+  (tmp_path / "03.md").write_text('+++\ntitle = "Ch3"\n+++\n\n[[P3]] Dup\n', encoding="utf-8")
+  broken = audit_cross_file_pages(tmp_path)
+  assert broken["ok"] is False
+  assert broken["missing_pages"] == [2]
+  assert broken["duplicate_pages"] == {3: ["02.md", "03.md"]}
+  assert broken["out_of_order_files"] == ["03.md"]
