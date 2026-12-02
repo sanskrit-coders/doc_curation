@@ -381,6 +381,61 @@ def test_content_stream_extractor_q_Q_restores_font_state(tmp_path):
   assert "[^1]" in lines[0].text
 
 
+def test_content_stream_extractor_median_baseline_superscripts(tmp_path):
+  """Verify line-initial (9pt vs 14pt) and tight-dy (+2.2pt) raised digits are marked superscript."""
+  pikepdf = pytest.importorskip("pikepdf")
+  pytest.importorskip("pymupdf")
+  pdf_path = tmp_path / "median_sup.pdf"
+  pdf = pikepdf.Pdf.new()
+  f1 = pdf.make_indirect(pikepdf.Dictionary(Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Helvetica))
+  stream = pikepdf.Stream(
+    pdf,
+    (
+      b"BT\n"
+      b"/F1 9 Tf 1 0 0 1 72 703.4 Tm (1) Tj\n"
+      b"/F1 14 Tf 1 0 0 1 80 700 Tm (Alpha ) Tj\n"
+      b"/F1 9 Tf 1 0 0 1 130 702.2 Tm (2) Tj\n"
+      b"/F1 14 Tf 1 0 0 1 138 700 Tm (Beta) Tj\n"
+      b"ET\n"
+    ),
+  )
+  page = pikepdf.Dictionary(
+    Type=pikepdf.Name.Page,
+    MediaBox=pikepdf.Array([0, 0, 612, 792]),
+    Resources=pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=f1)),
+    Contents=stream,
+  )
+  pdf.pages.append(pikepdf.Page(page))
+  pdf.save(str(pdf_path))
+
+  ext = PdfContentStreamExtractor(str(pdf_path))
+  _, lines = ext.extract_pages(1, 1, format_superscript=lambda t: f"[^{t}]")[0]
+  assert len(lines) == 1
+  assert "[^1]" in lines[0].text and "[^2]" in lines[0].text
+
+
+YATIRAJA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/shrIvaiShNavaH/venkaTanAthaH/yatirAja-saptatiH_en_sadagopan.pdf"
+SHATADUSHANI_NAMA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/shrIvaiShNavaH/venkaTanAthaH/shatadUShaNI/shata-dUShaNI-nAmAm.pdf"
+
+
+@pytest.mark.skipif(
+  not (os.path.exists(YATIRAJA_PDF) and os.path.exists(SHATADUSHANI_NAMA_PDF)),
+  reason="Local Sanskrit98/Sanskrit99 sample PDFs unavailable",
+)
+def test_extract_sanskrit98_and_sanskrit99_pdfs():
+  pytest.importorskip("pymupdf")
+  y_ext = PdfFontExtractor(YATIRAJA_PDF)
+  p29 = y_ext.extract_text(start_page=29, end_page=29)
+  # Cross-span Sanskrit98 + Sanskrit99 merge on verse 70
+  assert "कौमारिलोक्तिर्जगति गुरुमतं गौरवाद्दूरवान्तं" in p29
+  assert "यतिराजसप्ततिर्नः" in p29
+
+  s_ext = PdfFontExtractor(SHATADUSHANI_NAMA_PDF)
+  p14 = s_ext.extract_text(start_page=14, end_page=14)
+  assert "ओं शतदूषण्यपक्रान्तमायिदुर्वादिगर्वकाय नमः" in p14
+
+
+
 
 
 

@@ -52,6 +52,14 @@ from indic_transliteration.font_converter.opentype_devanagari import (
   normalize_font_family,
   strip_subset_prefix,
 )
+from indic_transliteration.font_converter.sanskrit99 import (
+  SANSKRIT98_FONT_FAMILIES,
+  SANSKRIT99_CHAR_MAP,
+  SANSKRIT99_FONT_FAMILIES,
+  Sanskrit98Converter,
+  Sanskrit99Converter,
+  decode_sanskrit99,
+)
 from indic_transliteration.font_converter.shree_dev7 import (
   SHREE_DEV7_FONT_FAMILIES,
   ShreeDev7Converter,
@@ -620,6 +628,16 @@ class PdfFontExtractor:
     return any(tok in low for tok in SHREE_DEV7_FONT_FAMILIES)
 
   @staticmethod
+  def _is_sanskrit99_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in SANSKRIT99_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_sanskrit98_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in SANSKRIT98_FONT_FAMILIES)
+
+  @staticmethod
   def _is_aps_dv_font(font_name: str) -> bool:
     low = strip_subset_prefix(font_name).lower()
     return any(tok in low for tok in APS_DV_FONT_FAMILIES)
@@ -715,6 +733,10 @@ class PdfFontExtractor:
       return decode_sd_tt(text, full=not is_short_supplement)
     if self._is_shree_dev7_font(font_name):
       return decode_shree_dev7(text)
+    if self._is_sanskrit98_font(font_name):
+      return decode_sanskrit99(text, is_sanskrit98=True)
+    if self._is_sanskrit99_font(font_name):
+      return decode_sanskrit99(text, is_sanskrit98=False)
     if self._is_aps_dv_font(font_name):
       return decode_aps_dv(text)
     if self._is_walkman_chanakya_font(font_name):
@@ -771,6 +793,7 @@ class PdfFontExtractor:
           bbox = self._transform_bbox(s.get("bbox", (0.0, 0.0, 0.0, 0.0)), rot_matrix)
           raw_txt = self._extract_span_raw_text(s, font, rot_matrix=rot_matrix)
           is_dv_group = self._is_dv_tt_font(font) or self._is_sd_tt_font(font)
+          is_skt9x_group = self._is_sanskrit98_font(font) or self._is_sanskrit99_font(font)
           group_items: List[Tuple[str, str]] = [(font, raw_txt)]
           j = idx + 1
           while j < len(raw_spans):
@@ -788,7 +811,14 @@ class PdfFontExtractor:
               and (self._is_dv_tt_font(nxt_font) or self._is_sd_tt_font(nxt_font))
               and abs(float(nxt.get("size", 0.0)) - size) < 1.5
             )
-            if same_style or dv_sd_pair:
+            # Merge adjacent Sanskrit98 and Sanskrit99 spans on the same baseline
+            # so cross-span short-i ('i') and repha ('R') combine with conjuncts.
+            skt9x_pair = (
+              is_skt9x_group
+              and (self._is_sanskrit98_font(nxt_font) or self._is_sanskrit99_font(nxt_font))
+              and abs(float(nxt.get("size", 0.0)) - size) < 1.5
+            )
+            if same_style or dv_sd_pair or skt9x_pair:
               nxt_txt = self._extract_span_raw_text(nxt, nxt_font, rot_matrix=rot_matrix)
               nb = self._transform_bbox(nxt.get("bbox", bbox), rot_matrix)
               if (
@@ -812,6 +842,17 @@ class PdfFontExtractor:
               for f, t in group_items
             )
             font = next(f for f, _ in group_items if self._is_dv_tt_font(f))
+          elif is_skt9x_group and len(group_items) > 1 and any(
+            self._is_sanskrit98_font(f) for f, _ in group_items
+          ) and any(
+            self._is_sanskrit99_font(f) for f, _ in group_items
+          ):
+            # Normalize Sanskrit98 '-' -> 'É' (भ) per sub-span so mixed 98+99 lines decode cleanly
+            raw_txt = "".join(
+              t.replace("-", "\u00c9") if self._is_sanskrit98_font(f) else t
+              for f, t in group_items
+            )
+            font = next(f for f, _ in group_items if self._is_sanskrit99_font(f))
           else:
             raw_txt = "".join(t for _, t in group_items)
           decoded = self.decode_span_text(page_num, font, raw_txt)
@@ -1525,12 +1566,12 @@ class PdfContentStreamExtractor:
             sp.is_superscript = True
             prev_sps.append(sp)
             continue
-          # Case B: footnote number (smaller, raised) emitted just BEFORE its footnote body row
+          # Case B: footnote number (smaller, raised) emitted just BEFORE its body/footnote row
           if (
             len(prev_sps) == 1
-            and prev_sps[0].size <= 7.5
+            and prev_sps[0].size <= 9.5
             and prev_sps[0].text.strip().isdigit()
-            and -7.5 <= dy <= -3.0
+            and -7.5 <= dy <= -1.8
             and sp.size >= prev_sps[0].size + 2.0
           ):
             prev_sps[0].is_superscript = True
@@ -1541,8 +1582,23 @@ class PdfContentStreamExtractor:
           else:
             rows.append((sp.y, [sp]))
 
+        import statistics
         lines_out: List[ContentStreamLine] = []
         for y, sps in rows:
+          nonsp = [s for s in sps if s.text.strip()]
+          if nonsp:
+            max_fs = max(s.size for s in nonsp)
+            body_ys = [s.y for s in nonsp if s.size >= max_fs - 1.5]
+            if body_ys:
+              base_y = statistics.median(body_ys)
+              for s in sps:
+                if (
+                  not s.is_superscript
+                  and s.size <= max_fs - 2.5
+                  and s.text.strip().isdigit()
+                  and 1.8 <= (s.y - base_y) <= 9.5
+                ):
+                  s.is_superscript = True
           text = self._finalize_line_spans(sps, format_superscript=format_superscript)
           lines_out.append(ContentStreamLine(y=y, spans=sps, text=text))
         results.append((pnum, lines_out))
@@ -1567,9 +1623,14 @@ __all__ = [
   "OpenTypeDevanagariConverter",
   "PdfContentStreamExtractor",
   "PdfFontExtractor",
+  "SANSKRIT98_FONT_FAMILIES",
+  "SANSKRIT99_CHAR_MAP",
+  "SANSKRIT99_FONT_FAMILIES",
   "SD_TT_CHAR_MAP",
   "SD_TT_FONT_FAMILIES",
   "SHREE_DEV7_FONT_FAMILIES",
+  "Sanskrit98Converter",
+  "Sanskrit99Converter",
   "ShreeDev7Converter",
   "TAM_CHAR_MAP",
   "TAM_FONT_FAMILIES",
@@ -1584,6 +1645,7 @@ __all__ = [
   "decode_dv_tt",
   "decode_egrantamil",
   "decode_latha_glyph_name",
+  "decode_sanskrit99",
   "decode_sd_tt",
   "decode_shree_dev7",
   "decode_tam_tamil",
