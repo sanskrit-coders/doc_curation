@@ -16,7 +16,7 @@ import os, regex, doc_curation
 
 
 
-config_aws = doc_curation.configuration['aws']
+config_aws = doc_curation.configuration.get('aws', {})
 
 
 def dump_kIrtana(url, dest_path, overwrite=False):

@@ -23,6 +23,7 @@ SISTER_PACKAGES = ("curation_utils", "indic_transliteration", "chandas")
 
 WHEEL_VERIFY_SCRIPT = """
 import importlib, pathlib, pkgutil, doc_curation
+doc_curation.configuration = {}
 pkg_dir = pathlib.Path(doc_curation.__file__).resolve().parent
 assert "site-packages" in str(pkg_dir), f"Expected site-packages, got {pkg_dir}"
 for rel in (

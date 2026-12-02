@@ -133,6 +133,8 @@ def test_imports_work_without_optional_deps():
     _BLOCKER_PREAMBLE % (BLOCKED_TOP_LEVELS,)
     + """
 import importlib
+import doc_curation
+doc_curation.configuration = {}
 for mod in %r:
   importlib.import_module(mod)
 leaked = sorted(m for m in sys.modules if any(m == b or m.startswith(b + ".") for b in blocked))

@@ -26,7 +26,7 @@ logging.basicConfig(
   format="%(levelname)s:%(asctime)s:%(module)s:%(lineno)d %(message)s")
 
 # doc_curation.init_configuration()
-configuration_parankusha = doc_curation.configuration['parankusha']
+configuration_parankusha = doc_curation.configuration.get('parankusha', {})
 
 
 def get_logged_in_browser(headless=True):
