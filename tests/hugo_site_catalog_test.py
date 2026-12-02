@@ -1,6 +1,7 @@
 import pytest
 
-from doc_curation.hugo_site.catalog import check_sheet, get_catalog_source_path, vv_pdf_library
+from doc_curation.hugo_site.catalog import (
+  check_sheet, get_catalog_source_path, indike_library, vv_pdf_library)
 from doc_curation.hugo_site.catalog.appscript_client import (
   _rows_to_delete_requests, clear_pending, delete_sheet_rows)
 
@@ -94,3 +95,38 @@ def test_catalog_submodules_import_and_helpers_work():
   assert vv_pdf_library.is_exempt("bhAShA/test.pdf")
   assert not vv_pdf_library.is_exempt("AgamaH/test.pdf")
   assert callable(check_sheet.main)
+  assert callable(indike_library.main)
+
+
+def test_indike_library_discover_and_diff(tmp_path):
+  idx = tmp_path / "kAvyam" / "content" / "laxyam" / "padyam" / "jayadevaH" / "sarva-prastutiH" / "_index.md"
+  idx.parent.mkdir(parents=True)
+  idx.write_text(
+    "Source: [Pramāṇa](https://indike.org/pramana/in.lit.kavya.khanda.gitakavya.gitagovinda-2!mananka) and "
+    "[EN](https://indike.org/pramana/in.lit.kavya.khanda.gitakavya.gitagovinda-2~en-arnold).\n",
+    encoding="utf-8",
+  )
+  # Child page citing the same work should NOT override the shorter parent root URL
+  child = idx.parent / "sub" / "_index.md"
+  child.parent.mkdir()
+  child.write_text(
+    "Also [Pramāṇa](https://indike.org/pramana/in.lit.kavya.khanda.gitakavya.gitagovinda-2!mananka).\n",
+    encoding="utf-8",
+  )
+  mappings = indike_library.discover_indike_mappings(tmp_path, rollups=())
+  assert set(mappings) == {
+    "indike:in.lit.kavya.khanda.gitakavya.gitagovinda-2!mananka",
+    "indike:in.lit.kavya.khanda.gitakavya.gitagovinda-2~en-arnold",
+  }
+  url, site_path = mappings["indike:in.lit.kavya.khanda.gitakavya.gitagovinda-2!mananka"]
+  assert url == "https://indike.org/pramana/in.lit.kavya.khanda.gitakavya.gitagovinda-2!mananka"
+  assert site_path.endswith("/kAvyam/laxyam/padyam/jayadevaH/sarva-prastutiH/")
+
+  new_rows = indike_library.build_new_indike_rows(
+    mappings,
+    existing_source_paths={"indike:in.lit.kavya.khanda.gitakavya.gitagovinda-2!mananka"},
+    map_source="LLM-test",
+  )
+  assert len(new_rows) == 1
+  assert new_rows[0]["source_path"] == "indike:in.lit.kavya.khanda.gitakavya.gitagovinda-2~en-arnold"
+  assert new_rows[0]["map_source"] == "LLM-test"

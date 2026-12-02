@@ -40,6 +40,7 @@ post_append_rows(None, rows)  # None uses default_script_url() (PDF_LIB_SCRIPT_U
   and `clear_pending()` from `doc_curation.hugo_site.catalog.appscript_client` — they use the Sheets API directly with the proofing OAuth tokens.
 - Inspect the sheet via CLI: `~/gitland/python_venv/bin/python -m doc_curation.hugo_site.catalog.check_sheet --tail 5` (or `--q <regex>`).
 - Bulk scan/sync local `granthasangrahaH` PDFs missing from the sheet via `doc_curation.hugo_site.catalog.vv_pdf_library` (`get_sheet_entries()`, `find_new_pdf_mappings()`, `sync_new_pdfs_to_sheet(dry_run=True)`).
+- Bulk scan/sync `indike.org/pramana/` mappings cited in `vishvAsa` `_index.md` files via `doc_curation.hugo_site.catalog.indike_library` (`~/gitland/python_venv/bin/python -m doc_curation.hugo_site.catalog.indike_library [--apply]`).
 
 ## archive.org
 
