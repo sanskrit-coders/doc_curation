@@ -52,7 +52,7 @@ Summary of held-out benchmarks (`eval_report.json`, `distill_eval_report.json`, 
 
 ## 3. How to Invoke Each Task
 
-Always use `~/gitland/python_venv/bin/python` — **never run 14B LLM weights on the local CPU**. Serve `Qwen3-14B` + LoRA on a Colab (`1× T4` AWQ) or Kaggle (`2× T4`) GPU instance, or run offline Kaggle batch jobs (`kaggle_runner.py`).
+Always use `~/gitland/python_venv/bin/python` — **never run 14B LLM weights on the local CPU**. Serve `Qwen3-14B` + LoRA on a Colab (`1× T4` AWQ) or Kaggle (`2× T4`) GPU instance, or run offline batch jobs (`kaggle_runner.py`: Kaggle kernel, or `prepare_colab_batch` for a free Colab T4).
 
 ### Step 0: Start Remote `vLLM` Server (Only Needed When Using `ProofreaderBackend`)
 

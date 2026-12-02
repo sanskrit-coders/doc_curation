@@ -298,6 +298,32 @@ library.apply_function(
 )
 ```
 
+**Long-token residual curation chain (`doc_curation.sanskrit.hyphenator.token_map`)** — after a bulk `hyphene` pass (and `rejoin_merger_violations` / punctuation normalization), residual long unsplit Devanāgarī tokens (`>= 20` SLP1 chars, plus any spot-checked 1-char bad hyphen splits) can be curated as a compact `{raw_token: segmented_token}` map via a free/lightweight coding agent and applied back safely:
+
+```python
+from doc_curation.md.content_processor.details import common as details_common
+from doc_curation.sanskrit.hyphenator import (
+    apply_hyphenation_map,
+    build_validated_hyphenation_map,
+    collect_long_unsplit_devanagari_tokens,
+)
+
+# 1. Extract unique unhyphenated tokens >= 20 SLP1 chars (+ optional sample verse lines):
+long_tokens = collect_long_unsplit_devanagari_tokens(text, min_slp1_chars=20)
+
+# 2. Curate {raw_token: split_token} via LLM/agent (spaces at separable joints, '-' in samāsa;
+#    never alter letters, drop doubled consonants, or split across fused vowel sandhi).
+# 3. Validate candidate splits via rejoin_merger_violations + canonical_sandhi_skeleton:
+vetted_map, rejected = build_validated_hyphenation_map(proposed_map)
+
+# 4. Apply single-pass boundary-safe replacements (handles trailing line-wrap '-' too)
+#    and verify paired मूलम् sandhi skeleton parity + <details> tag balance:
+updated, n_repl = apply_hyphenation_map(text, vetted_map)
+assert details_common.has_balanced_details(updated)
+```
+
+(For Mahābhārata `dAxinAtya-pAThaH` PM-extra blocks, `doc_curation_projects.puraaNa.mahaabhaarata.daxinatya_merger` wraps steps 1 and 4 directly in `collect_long_tokens_in_extra_pm_blocks` and `apply_token_map_to_extra_pm_blocks`.)
+
 ## Final Markdown formatting
 
 - **Quotes & mantras**: quotes under five words in `"..."`; longer quotes and mantras as blockquotes (`>`).
@@ -313,7 +339,7 @@ library.apply_function(
 
 ## Specialist & batch LLM tools
 
-**1. Fine-tuned `Qwen3-14B` Sanskrit proofreader LoRA (`doc_curation.llm.proofreader`) — only when specifically requested** — covers the **full skill** when OCR cleanup (`[[OLD|NEW]]` source-error suggestions, `[[??]]` illegible spans, `[[P64]]` page tags, footnotes), discourse-aware syntactic clause soft-breaks (including cross-newline sandhi restoration), and sandhi-preserving hyphenation are needed together (pass `suggest_corrections=False` for hyphenation/formatting only; see `doc_curation/llm/proofreader/README.md`). Local adapter weights live at `doc_curation/data/models/qwen3-14b-sanskrit-lora/` (Kaggle: `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`), wrapped with deterministic `मूलम्` masking, inline merger-veto snap-back, and `[[OLD|NEW]]` silent-edit guards (`guards.py`). Use via an OpenAI-compatible `vLLM` Colab/Kaggle tunnel (`proofread_text` or `ProofreaderBackend` with `text_chunker` / `detail_chunker`) or offline Kaggle batch jobs (`kaggle_runner.stage_batch_dataset` / `apply_downloaded_outputs`):
+**1. Fine-tuned `Qwen3-14B` Sanskrit proofreader LoRA (`doc_curation.llm.proofreader`) — only when specifically requested** — covers the **full skill** when OCR cleanup (`[[OLD|NEW]]` source-error suggestions, `[[??]]` illegible spans, `[[P64]]` page tags, footnotes), discourse-aware syntactic clause soft-breaks (including cross-newline sandhi restoration), and sandhi-preserving hyphenation are needed together (pass `suggest_corrections=False` for hyphenation/formatting only; see `doc_curation/llm/proofreader/README.md`). Local adapter weights live at `doc_curation/data/models/qwen3-14b-sanskrit-lora/` (Kaggle: `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`), wrapped with deterministic `मूलम्` masking, inline merger-veto snap-back, and `[[OLD|NEW]]` silent-edit guards (`guards.py`). Use via an OpenAI-compatible `vLLM` Colab/Kaggle tunnel (`proofread_text` or `ProofreaderBackend` with `text_chunker` / `detail_chunker`) or offline Kaggle/Colab batch jobs (`kaggle_runner.stage_batch_dataset` → Kaggle kernel, or `kaggle_runner.prepare_colab_batch` → `apply_colab_results` for a free Colab T4; `apply_downloaded_outputs` applies Kaggle outputs):
 
 ```python
 from doc_curation.llm import text_chunker

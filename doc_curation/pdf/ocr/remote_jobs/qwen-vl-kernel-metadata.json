@@ -1,0 +1,21 @@
+{
+  "id": "vishvasvasuki/qwen-vl-ocr-infer",
+  "title": "qwen-vl-ocr-infer",
+  "code_file": "infer_qwen_vl.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "keywords": [
+    "gpu"
+  ],
+  "dataset_sources": [
+    "vishvasvasuki/qwen-vl-ocr-batch"
+  ],
+  "kernel_sources": [],
+  "competition_sources": [],
+  "model_sources": [],
+  "machine_shape": "NvidiaTeslaT4"
+}

@@ -31,7 +31,10 @@ BLOCKED_TOP_LEVELS = [
 # doc_curation.ebook (it launches browsers at import, so it cannot be
 # imported in a bare subprocess).
 IMPORTS_MUST_WORK = [
+  "doc_curation.remote_jobs",
   "doc_curation.pdf",
+  "doc_curation.pdf.ocr.kaggle_common",
+  "doc_curation.pdf.ocr.qwen_vl",
   "doc_curation.pdf.ocr.sansar_ocr",
   "doc_curation.ebook",
   "doc_curation.ebook.calibre_helper",

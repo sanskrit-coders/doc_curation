@@ -1,14 +1,15 @@
-"""Kaggle 2×T4 VLM batch footnote-audit script.
+"""Remote VLM batch footnote-audit script (targets Kaggle 2×T4; also finds staged input on Colab).
 
 Inspects staged 400/800 dpi bottom-cropped footnote scan images alongside each
 page's ``[^id]:`` drafts from ``audit_manifest.json`` and writes incremental
-JSON verdicts (``/kaggle/working/footnote_diffs.jsonl``) without modifying prose
-outside footnotes.
+JSON verdicts (``/kaggle/working/footnote_diffs.jsonl``, or ``--output-dir``)
+without modifying prose outside footnotes.
 
 Downloads prebuilt ``llama.cpp`` CUDA 12.8 binaries and runs a multimodal
 ``Qwen3-VL`` GGUF + ``mmproj`` server across 2×T4 GPUs with continuous
 batching (layer split with configurable tensor split so GPU 0 keeps headroom
-for vision encoder projections and activations).
+for vision encoder projections and activations). The tensor split is tuned for
+two GPUs, so a single-GPU Colab T4 is not a drop-in substitute for this job.
 """
 from __future__ import annotations
 
@@ -59,13 +60,16 @@ RULES:
 def locate_input_dir(explicit: str | None = None) -> Path:
   if explicit:
     return Path(explicit)
-  for root in ("/kaggle/input", "."):
+  for root in ("/kaggle/input", "/content/drive/MyDrive", "/content", "."):
     if not os.path.isdir(root):
       continue
     for dp, _, fns in os.walk(root):
       if "audit_manifest.json" in fns:
         return Path(dp)
-  raise FileNotFoundError("Could not locate audit_manifest.json under /kaggle/input")
+  raise FileNotFoundError(
+    "Could not locate audit_manifest.json under /kaggle/input, /content or /content/drive/MyDrive; "
+    "pass --input-dir explicitly."
+  )
 
 
 def download_file(url: str, dest: Path) -> None:
@@ -261,7 +265,10 @@ def query_llama_task(
 def main(argv: list[str] | None = None) -> int:
   ap = argparse.ArgumentParser()
   ap.add_argument("--input-dir", default=None)
-  ap.add_argument("--output-dir", default="/kaggle/working")
+  ap.add_argument(
+    "--output-dir", default="/kaggle/working" if Path("/kaggle/working").is_dir() else ".",
+    help="results dir; defaults to /kaggle/working on Kaggle, cwd on Colab",
+  )
   args = ap.parse_args(argv)
 
   subprocess.run(["nvidia-smi"], check=False)

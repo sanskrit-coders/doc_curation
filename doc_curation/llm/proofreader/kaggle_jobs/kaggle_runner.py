@@ -1,5 +1,5 @@
-"""Local helper CLI to stage Markdown directories to Kaggle, run ``infer_batch.py``,
-and apply post-guarded outputs back to the workspace."""
+"""Local helper CLI to stage Markdown directories to Kaggle **or Google Colab**, run
+``infer_batch.py``, and apply post-guarded outputs back to the workspace."""
 from __future__ import annotations
 
 import json
@@ -9,17 +9,23 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from doc_curation import remote_jobs
 from doc_curation.llm.proofreader.guards import (
   enforce_post_guards,
   mask_protected_blocks,
   restore_protected_blocks,
 )
+from doc_curation.remote_jobs import ColabBatch
 
 KAGGLE_BIN = os.environ.get("KAGGLE_BIN") or shutil.which("kaggle") or os.path.expanduser("~/.local/bin/kaggle")
 DEFAULT_ADAPTER_DATASET = "vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora"
 DEFAULT_LOCAL_ADAPTER_DIR = str(
   Path(__file__).resolve().parents[3] / "data" / "models" / "qwen3-14b-sanskrit-lora"
 )
+COLAB_DRIVE_DIR = "proofreader"
+COLAB_BATCH_ZIP = "proofreader_batch.zip"
+COLAB_NOTEBOOK_NAME = "proofreader_colab.ipynb"
+KAGGLE_JOBS_DIR = Path(__file__).resolve().parent
 
 
 def stage_batch_dataset(
@@ -192,3 +198,88 @@ def save_hyphenator_onnx_locally(
 
 
 
+
+
+_ADAPTER_DOWNLOAD_CELL = '''#@title Fetch the Sanskrit proofreader LoRA adapter
+from pathlib import Path
+from huggingface_hub import snapshot_download
+
+ADAPTER = Path("/content/adapter")
+if not (ADAPTER / "adapter_config.json").is_file():
+    snapshot_download(repo_id="__ADAPTER_DATASET__", repo_type="dataset", local_dir=str(ADAPTER))
+print("Adapter:", ADAPTER)
+'''
+
+
+def prepare_colab_batch(
+  staging_dir: str,
+  *,
+  batch_name: str | None = None,
+  adapter_dir: str | Path | None = None,
+  drive_upload: bool = False,
+  drive_key: str | None = None,
+) -> ColabBatch:
+  """Package a staged batch (``stage_batch_dataset`` output) for a free Colab T4.
+
+  ``infer_batch.py`` falls back to ``transformers`` + ``peft`` 4-bit, which fits a
+  16 GB T4 for ``Qwen/Qwen3-14B``. The LoRA adapter is either bundled from
+  ``adapter_dir`` or downloaded from the ``DEFAULT_ADAPTER_DATASET`` HF dataset
+  inside the notebook (add an ``HF_TOKEN`` Colab secret for a private dataset).
+  """
+  st = Path(staging_dir)
+  if not st.is_dir():
+    raise FileNotFoundError(st)
+  if not (st / "job_config.json").is_file():
+    raise FileNotFoundError(f"No job_config.json in {st}; run stage_batch_dataset() first.")
+
+  slug = remote_jobs.batch_slug(batch_name or st.name)
+  if adapter_dir:
+    adapter_arg = "{BATCH}/adapter"
+    extra_dirs = {"adapter": adapter_dir}
+    setup_cells: tuple[str, ...] = ()
+  else:
+    adapter_arg = "/content/adapter"
+    extra_dirs = None
+    setup_cells = (_ADAPTER_DOWNLOAD_CELL.replace("__ADAPTER_DATASET__", DEFAULT_ADAPTER_DATASET),)
+
+  notes = (
+    "The first run installs `peft`/`accelerate`/`bitsandbytes` and loads the 4-bit base model (~10 GB VRAM, a few minutes).",
+    "Each Markdown file is written as soon as it finishes, straight into Drive, so a disconnect loses at most the file in flight.",
+    "Private adapter dataset? Add `HF_TOKEN` under **Secrets** (key icon) before running.",
+  )
+  return remote_jobs.prepare_colab_batch(
+    st,
+    entrypoint="infer_batch.py",
+    args=[
+      "--input-dir", "{BATCH}",
+      "--adapter-dir", adapter_arg,
+      "--out-dir", "{OUT}",
+      "--engine", "peft",
+    ],
+    title="Sanskrit proofreader batch",
+    batch_name=batch_name or st.name,
+    summary=f"model `Qwen/Qwen3-14B` + LoRA adapter · batch `{slug}`",
+    zip_name=COLAB_BATCH_ZIP,
+    notebook_name=COLAB_NOTEBOOK_NAME,
+    out_dir=f"/content/drive/MyDrive/{COLAB_DRIVE_DIR}/{slug}/out_md",
+    results_zip=f"{slug}_results.zip",
+    setup_cells=setup_cells,
+    notes=notes,
+    extra_files={"infer_batch.py": KAGGLE_JOBS_DIR / "infer_batch.py"},
+    extra_dirs=extra_dirs,
+    drive_dir=f"MyDrive/{COLAB_DRIVE_DIR}",
+    drive_upload=drive_upload,
+    google_key=drive_key,
+  )
+
+
+def apply_colab_results(
+  results_zip: str | Path,
+  src_dir: str,
+  *,
+  allow_suggestions: bool = True,
+) -> list[str]:
+  """Unpack a Colab results zip and apply it over ``src_dir`` with post-guards."""
+  with tempfile.TemporaryDirectory(prefix="proofreader_colab_") as tmp:
+    unpacked = remote_jobs.unpack_results(results_zip, Path(tmp) / "out")
+    return apply_downloaded_outputs(src_dir, str(unpacked), allow_suggestions=allow_suggestions)

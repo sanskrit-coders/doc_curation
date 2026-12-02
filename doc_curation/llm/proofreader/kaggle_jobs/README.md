@@ -114,3 +114,42 @@ PYTHONPATH=/home/vvasuki/gitland/sanskrit-coders/doc_curation \
   --diffs-jsonl /path/to/out/footnote_diffs.jsonl \
   --report-json /path/to/out/apply_report.json
 ```
+
+### D. Colab T4 batch (no Kaggle quota) — `kaggle_runner.prepare_colab_batch`
+
+`infer_batch.py` runs on a free Colab T4 via the `transformers` + `peft` 4-bit path
+(`Qwen/Qwen3-14B` + LoRA ≈ 10 GB VRAM). Packaging is shared with the OCR jobs through
+`doc_curation.remote_jobs`:
+
+```python
+from doc_curation.llm.proofreader.kaggle_jobs.kaggle_runner import (
+  apply_colab_results, prepare_colab_batch, stage_batch_dataset,
+)
+
+st = stage_batch_dataset("path/to/md_dir", "/tmp/proofreader_stage", "vishvasvasuki/proofreader-batch")
+batch = prepare_colab_batch(
+  str(st),
+  batch_name="my_book",
+  # adapter_dir=DEFAULT_LOCAL_ADAPTER_DIR,  # bundle the LoRA instead of downloading it
+  drive_upload=True,                        # needs the OAuth Drive key (see OCR README)
+)
+print(batch.zip_path, batch.notebook_path)
+```
+
+1. Open `proofreader_colab.ipynb` in Colab (Drive copy or **File → Upload notebook**), set
+   **Runtime → Change runtime type → T4 GPU**, make `proofreader_batch.zip` available (Drive
+   or the **Files** pane), then **Runtime → Run all**.
+2. The notebook downloads the adapter from `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`
+   (add an `HF_TOKEN` secret if private; or pass `adapter_dir=` to bundle it) and runs
+   `infer_batch.py --engine peft`. Each Markdown file is written straight to
+   `MyDrive/proofreader/<batch>/out_md/`, so a disconnect keeps finished files.
+3. The last cell posts `<batch>_results.zip` to `MyDrive/proofreader/`; apply it locally:
+
+```python
+from doc_curation.llm.proofreader.kaggle_jobs.kaggle_runner import apply_colab_results
+
+apply_colab_results("/path/to/my_book_results.zip", "path/to/md_dir")
+```
+
+Kaggle remains the choice for 2×T4/`Qwen3-32B` runs and unattended batches; Colab is the
+quick interactive option and shares the same staged batch format.
