@@ -221,9 +221,17 @@ def test_convert_chapter_text_empty_and_split_exclusions(monkeypatch):
   assert "1-3-25 धौम्यशिष्यः ॥" not in idx_out
 
 
-@pytest.mark.skipif(not ksp.TARGET_SARVA_DIR.is_dir(), reason="Converted Kumbhakonam corpus not present")
+@pytest.mark.skipif(
+  not (ksp.TARGET_SARVA_DIR.is_dir() or (ksp.VYASA_DIR / "dAxinAtya-pAThaH/sarva-prastutiH").is_dir()),
+  reason="Converted Kumbhakonam / Daxinatya corpus not present",
+)
 def test_generated_corpus_spot_check():
-  sample = next(ksp.TARGET_SARVA_DIR.rglob("004_*.md"), None)
+  base_dir = (
+    ksp.TARGET_SARVA_DIR
+    if ksp.TARGET_SARVA_DIR.is_dir()
+    else (ksp.VYASA_DIR / "dAxinAtya-pAThaH/sarva-prastutiH")
+  )
+  sample = next(base_dir.rglob("004_*.md"), None)
   if sample is None:
     pytest.skip("Sample chapter not yet generated")
   text = sample.read_text(encoding="utf-8")

@@ -1043,19 +1043,32 @@ def build_merge_plan(
 
 
 def _hyphenate_pm_text(text: str) -> str:
-  """Hyphenate Sanskrit text for extra/standalone ``विश्वास-प्रस्तुतिः`` using local ``hyphene``."""
+  """Hyphenate Sanskrit text for extra/standalone ``विश्वास-प्रस्तुतिः`` using local ``hyphene``.
+
+  Separates fused danda/verse-number punctuation first so ``hyphene`` sees clean
+  final syllables, then applies ``guards.rejoin_merger_violations`` to prevent
+  erroneous inline dīrgha/guṇa/vṛddhi splits while normalizing ``॥ N ॥`` spacing.
+  """
   if not text.strip():
     return ""
+  from doc_curation.llm.proofreader import guards
   from doc_curation.sanskrit.hyphenator import hyphene
 
   clean = _SARVA_TAG_RE.sub("", _clean_pm_text(text))
+  clean = re.sub(r"([^\s।॥])([।॥])", r"\1 \2", clean)
+  clean = re.sub(r"([।॥])(?=[०-९0-9\u0900-\u097f])", r"\1 ", clean)
+  clean = re.sub(r"॥\s*([०-९0-9]+)\s*॥", r"॥ \1 ॥", clean)
+  clean = re.sub(r"[ \t]{2,}", " ", clean)
   out_lines: List[str] = []
   for ln in clean.splitlines():
     s = ln.strip()
     if not s:
       continue
     h = hyphene(s, clause_newlines=False).strip()
+    h = guards.rejoin_merger_violations(s, h)
     h = sarva_merger._collapse_devanagari_word_per_line_runs(h)
+    h = re.sub(r"\s+([।॥])", r" \1", h)
+    h = re.sub(r"॥\s*([०-९0-9]+)\s*॥", r"॥ \1 ॥", h)
     out_lines.append(h)
   return "  \n".join(out_lines)
 
@@ -1818,6 +1831,58 @@ def fold_leaked_colophon_clusters_in_text(raw_markdown: str) -> Tuple[str, int]:
   out = fm + re.sub(r"\n{4,}", "\n\n\n", "".join(b.raw if b is not None else s for b, s in rep_pieces))
   assert details_common.has_balanced_details(out)
   return out, len(leaked_colophons)
+
+
+_EXTRA_PAIR_RE = re.compile(
+  r"(<details open><summary>" + re.escape(VP_EXTRA_PM_TITLE) + r"</summary>\s*)(.*?)(\s*</details>\s*"
+  r"<details><summary>सर्वाष् टीकाः</summary>\s*<details><summary>" + re.escape(PM_MULA_TITLE) + r"</summary>\s*)(.*?)(\s*</details>)",
+  re.S,
+)
+
+
+def _refine_extra_pm_worker(path_s: str) -> Tuple[str, int, bool]:
+  from doc_curation.llm.proofreader import guards
+
+  p = Path(path_s)
+  txt = p.read_text(encoding="utf-8")
+  if VP_EXTRA_PM_TITLE not in txt:
+    return (path_s, 0, True)
+
+  updated = 0
+
+  def _repl(m: re.Match) -> str:
+    nonlocal updated
+    old_vp = m.group(2).strip()
+    mula = m.group(4).strip()
+    clean_mula = _SARVA_TAG_RE.sub("", _clean_pm_text(mula)).strip()
+    new_vp = _hyphenate_pm_text(mula)
+    if new_vp and new_vp != old_vp and guards.canonical_sandhi_skeleton(clean_mula) == guards.canonical_sandhi_skeleton(new_vp):
+      updated += 1
+      return f"{m.group(1)}{new_vp}{m.group(3)}{mula}{m.group(5)}"
+    return m.group(0)
+
+  new_txt = _EXTRA_PAIR_RE.sub(_repl, txt)
+  if updated > 0:
+    if not details_common.has_balanced_details(new_txt):
+      return (path_s, 0, False)
+    p.write_text(new_txt, encoding="utf-8")
+  return (path_s, updated, True)
+
+
+def refine_extra_pm_hyphenation(sarva_dir: Path, *, max_workers: int = 3) -> Dict[str, int]:
+  """Re-hyphenate all ``विश्वास-प्रस्तुतिः - अधिकः पाठः (पालिमारु-पाठः)`` blocks cleanly."""
+  md_paths = [str(p) for p in sorted(sarva_dir.rglob("*.md")) if p.name != "_index.md"]
+  mod_files = 0
+  mod_blocks = 0
+  unbal = 0
+  with ProcessPoolExecutor(max_workers=max(1, max_workers)) as pool:
+    for _, n_upd, ok in pool.map(_refine_extra_pm_worker, md_paths, chunksize=32):
+      if not ok:
+        unbal += 1
+      elif n_upd > 0:
+        mod_files += 1
+        mod_blocks += n_upd
+  return {"modified_files": mod_files, "modified_blocks": mod_blocks, "unbalanced": unbal}
 
 
 def fold_leaked_colophon_clusters(sarva_dir: Path) -> Dict[str, int]:

@@ -282,7 +282,7 @@ title = "००१"
   )
 
 
-def test_standalone_pm_chapter_and_index_tatparya():
+def test_standalone_pm_chapter_and_index_tatparya(tmp_path: Path):
   pm_only = """+++
 title = "२५८"
 +++
@@ -379,6 +379,19 @@ title = "३००"
   assert dm.VP_EXTRA_PM_TITLE not in folded_md
   assert "आरणेयपर्वणि मृगान्वेषणे" in folded_md
   assert details_common.has_balanced_details(folded_md)
+  # Spacing + merger-veto safety in _hyphenate_pm_text
+  hy = dm._hyphenate_pm_text("धर्मार्थकामाः पाण्डवाः॥१८॥")
+  assert " ॥ १८ ॥" in hy
+  assert "धर्म-अर्थ" not in hy
+  p_sarva = tmp_path / "sarva_tag.md"
+  p_sarva.write_text(
+    f"+++\ntitle = 'test'\n+++\n\n<details open><summary>{dm.VP_EXTRA_PM_TITLE}</summary>\n\n"
+    f"तं(सर्व)॥८४॥\n</details>\n\n<details><summary>सर्वाष् टीकाः</summary>\n"
+    f"<details><summary>{dm.PM_MULA_TITLE}</summary>\n\nतं (सर्व)॥८४॥\n</details>\n</details>\n",
+    encoding="utf-8",
+  )
+  assert dm._refine_extra_pm_worker(str(p_sarva)) == (str(p_sarva), 1, True)
+  assert "तं ॥ ८४ ॥" in p_sarva.read_text(encoding="utf-8")
 
 
 def test_end_to_end_run_pipeline(tmp_path: Path):
