@@ -73,3 +73,14 @@ def test_align_sa_comm_monotonic_and_render_audit(tmp_path: Path):
     assert rep.ok, rep.summary_line("test")
     assert rep.files == 2
     assert rep.blocks == 6  # 1 attribution + 1 vp + 1 en + 1 sarva-tika + 1 mula + 1 comm
+
+
+def test_insert_after_frontmatter_and_audit_catches_broken_fm(tmp_path: Path):
+    src = '+++\ntitle = "०१"\n+++\n\nBody text\n'
+    out = ib.insert_after_frontmatter(src, "<details><summary>Intro</summary>\n\nHi\n</details>")
+    assert out.startswith('+++\ntitle = "०१"\n+++\n\n<details>')
+    (tmp_path / "good.md").write_text(out, encoding="utf-8")
+    assert ib.audit_markdown_tree(tmp_path).ok
+
+    (tmp_path / "bad.md").write_text('+++\n<details><summary>X</summary>\nHi\n</details>\ntitle = "०१"\n+++\n', encoding="utf-8")
+    assert ib.audit_markdown_tree(tmp_path).bad == 1

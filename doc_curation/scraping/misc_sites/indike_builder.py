@@ -352,6 +352,14 @@ class AuditReport:
         )
 
 
+def insert_after_frontmatter(text: str, block: str) -> str:
+    """Insert ``block`` immediately after the closing TOML (+++) or YAML (---) frontmatter fence."""
+    m = re.match(r"^(\+\+\+\n.*?\n\+\+\+|---\n.*?\n---)[ \t]*\n?", text, flags=re.S)
+    if m:
+        return m.group(1) + "\n\n" + block.strip() + "\n\n" + text[m.end():].lstrip("\n")
+    return block.strip() + "\n\n" + text
+
+
 def audit_markdown_tree(target_dir: Path, *, allow_math_sup: bool = False) -> AuditReport:
     """Audit all Markdown files under ``target_dir`` for details balance and text hygiene."""
     rep = AuditReport()
@@ -371,6 +379,8 @@ def audit_markdown_tree(target_dir: Path, *, allow_math_sup: bool = False) -> Au
             rep.sup += 1
         if re.search(r"ऽ[अआइईउऊऋएऐओऔ]|[अ-ह्ा-ौ]ऽ(?:[\s.,।॥)\]]|$)", t):
             rep.qrem += 1
-        if re.search(r"<script|javascript:|footnote\{|Upload an image", t):
+        # Flag broken TOML frontmatter containing <details> or known bad scrape leftovers
+        fm = re.match(r"^\+\+\+\n(.*?)\n\+\+\+", t, flags=re.S)
+        if (fm and "<details" in fm.group(1)) or re.search(r"<script|javascript:|footnote\{|Upload an image", t):
             rep.bad += 1
     return rep
