@@ -12,10 +12,14 @@ from .keys import (
     _MAX_QUOTA_WAIT,
     _get_retry_delay,
     _is_dead_credential_error,
+    _is_high_capacity,
     _key_usability,
+    _load_usage,
     _mark_key_status,
     _quota_cooldown_seconds,
     _status_kind,
+    record_key_usage,
+    record_observed_limit,
 )
 from doc_curation.llm.pdf_chunker import process_pdf_chunks
 from doc_curation.llm.text_chunker import process_text_chunks
@@ -152,6 +156,7 @@ def _call_with_keys(
     *args,
     api_key_path="gemini_friends",
     cred_path=None,
+    usage_path=None,
     max_attempts=None,
     max_transient_retries=8,
     product="Gemini",
@@ -166,18 +171,32 @@ def _call_with_keys(
     raise ValueError(f"No API keys found in {api_key_path}")
   keys = list(table.keys())
 
-  # Honor statuses recorded by earlier runs: DEAD keys never run; QUOTA
-  # EXCEEDED keys run again once their cooldown has passed.
+  # Honor statuses, schedule windows, and capacity-reserve caps recorded for keys.
   now = datetime.now(timezone.utc)
-  usable, flagged, cooling = [], {}, []
+  usage_data = _load_usage(usage_path)
+  usable, flagged, cooling, outside_hours, capacity_capped = [], {}, [], [], []
   for name in keys:
-    ok, reason, retry_at = _key_usability(name, table.get(name), now)
-    if _status_kind(table.get(name).get("status") if isinstance(table.get(name), dict) else None) is not None:
+    entry = table.get(name)
+    full_id = f"{api_key_path}.{name}"
+    try:
+      ok, reason, retry_at = _key_usability(
+        name, entry, now, full_key_id=full_id, usage_data=usage_data,
+      )
+    except TypeError:
+      ok, reason, retry_at = _key_usability(name, entry, now)
+    if _status_kind(entry.get("status") if isinstance(entry, dict) else None) is not None:
       flagged[name] = True
     if ok:
       usable.append(name)
     elif reason == "dead":
       logging.warning(f"Skipping dead key {api_key_path}.{name} (status set by an earlier run).")
+    elif reason == "outside-hours":
+      logging.info(f"Skipping key {api_key_path}.{name} outside usable hours (usable at {retry_at.astimezone().strftime('%H:%M')}).")
+      outside_hours.append((name, retry_at))
+    elif reason == "capacity-cap":
+      until_str = retry_at.astimezone().strftime('%Y-%m-%d %H:%M') if retry_at else "later"
+      logging.info(f"Skipping key {api_key_path}.{name} (capacity-reserve cap reached until {until_str}).")
+      capacity_capped.append((name, retry_at))
     else:
       cooling.append((name, retry_at))
   if not usable and cooling and len(cooling) == len(keys):
@@ -189,7 +208,7 @@ def _call_with_keys(
     raise AllQuotaExhaustedError(
       f"All Gemini API keys quota-exhausted under {api_key_path}: {'; '.join(details)}"
     )
-  if not usable and cooling:
+  if not usable and cooling and not outside_hours and not capacity_capped:
     soonest_name, soonest_at = min(cooling, key=lambda item: item[1])
     wait = (soonest_at - datetime.now(timezone.utc)).total_seconds()
     if wait <= _MAX_QUOTA_WAIT:
@@ -208,15 +227,42 @@ def _call_with_keys(
       # flagged intentionally left intact: a subsequent success clears the
       # stale file status.
   if not usable:
-    details = [f"{name} (dead)" for name in keys if name not in [c[0] for c in cooling]]
+    cooling_names = {c[0] for c in cooling}
+    outside_names = {o[0] for o in outside_hours}
+    capped_names = {c[0] for c in capacity_capped}
+    details = [
+      f"{name} (dead)"
+      for name in keys
+      if name not in cooling_names and name not in outside_names and name not in capped_names
+    ]
+    details += [
+      f"{name} (outside usable hours until {retry_at.astimezone().strftime('%Y-%m-%dT%H:%M')})"
+      for name, retry_at in outside_hours
+    ]
+    details += [
+      f"{name} (capacity-cap until {retry_at.astimezone().strftime('%Y-%m-%dT%H:%M') if retry_at else 'later'})"
+      for name, retry_at in capacity_capped
+    ]
     details += [
       f"{name} (quota until {retry_at.strftime('%Y-%m-%dT%H:%M:%SZ')})"
       for name, retry_at in cooling
     ]
+    if capacity_capped and not [d for d in details if "(dead)" in d] and not outside_hours:
+      raise AllQuotaExhaustedError(
+        f"No usable Gemini API keys under {api_key_path}: {'; '.join(details)}"
+      )
     raise RuntimeError(f"No usable Gemini API keys under {api_key_path}: {'; '.join(details)}")
-  keys = usable
 
-  i = random.randrange(len(keys))
+  high_cap = [name for name in usable if _is_high_capacity(table.get(name))]
+  if high_cap:
+    regular = [name for name in usable if not _is_high_capacity(table.get(name))]
+    random.shuffle(high_cap)
+    random.shuffle(regular)
+    keys = high_cap + regular
+    i = 0
+  else:
+    keys = usable
+    i = random.randrange(len(keys))
 
   if max_attempts is None:
     max_attempts = len(keys)
@@ -256,6 +302,10 @@ def _call_with_keys(
           cred_path=keys_file,
           **kwargs,
         )
+        try:
+          record_key_usage(key, usage_path=usage_path)
+        except Exception as usage_error:
+          logging.warning(f"Could not record usage for {key}: {usage_error}")
         if key_name in flagged:
           # The key works again: drop its stale status flag.
           try:
@@ -321,6 +371,10 @@ def _call_with_keys(
         if _should_rotate_key(e):
           banned.add(key_name)
           quota_banned.add(key_name)
+          try:
+            record_observed_limit(key, exc=e, usage_path=usage_path)
+          except Exception as usage_error:
+            logging.warning(f"Could not record observed limit for {key}: {usage_error}")
           try:
             _mark_key_status(keys_file, api_key_path, key_name, "QUOTA EXCEEDED",
                              retry_after=_quota_cooldown_seconds(e))

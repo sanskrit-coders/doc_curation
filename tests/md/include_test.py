@@ -2026,4 +2026,20 @@ def test_fix_include_heading_levels_tree_prefill_and_exclusions(tmp_path):
   assert excl.read_text(encoding="utf-8") == mid_orig
 
 
+def test_inline_backtick_does_not_span_paragraphs_in_tag_balance():
+  md = (
+    "<details><summary>सायण-टीका</summary>\n\n"
+    "text `unclosed ocr quote\n"
+    "</details>\n\n"
+    '<div class="js_include" url="/a.md">\n'
+    "body\n"
+    "</div>\n\n"
+    "<details><summary>अन्या टीका</summary>\n\n"
+    "other `quote\n"
+    "</details>\n"
+  )
+  assert include_helper.has_balanced_tags(md)
+
+
+
 

@@ -30,7 +30,7 @@ Run custom or Kaggle/Colab VLM OCR when explicitly directed or when Drive/PDF ex
 ### Choosing an open-weights vision / OCR model
 
 - **Multi-script Indic + Latin/English + tables/layouts (90–111 languages):**
-  - `PaddlePaddle/PaddleOCR-VL-1.5` (`0.9B`, Apache-2.0): ultra-fast on `1×T4`, 111 languages (incl. Devanagari, Tamil, Telugu, and Bengali added in v1.5), handles tables & skewed/warped scans.
+  - `PaddlePaddle/PaddleOCR-VL-1.5` (`0.9B`, Apache-2.0): ultra-fast on `1×T4`, 111 languages (incl. Devanagari, Tamil, Telugu, and Bengali added in v1.5), handles tables & skewed/warped scans. Observed to hallucinates tamil.
   - `datalab-to/surya-ocr-2` (`~0.65B`, `qwen3_5`, OpenRAIL): compact `1×T4` layout analysis + multi-script OCR across 90+ languages.
   - `datalab-to/chandra-ocr-2` (`~5.3B`, `qwen3_5`, OpenRAIL): 90+ languages → Markdown/HTML/JSON with strong tables/forms/handwriting (tight on 16 GB `T4` — keep single-page batches or run quantized/`2×T4`).
 - **Mixed scripts (English + Roman IAST diacritics + Devanagari), complex footnotes, or scan diff QA:** **`Qwen/Qwen3-VL`** — via `doc_curation.pdf.ocr.qwen_vl` (`infer_qwen_vl.py`) or `doc_curation/llm/proofreader/kaggle_jobs/infer_vlm_footnotes.py` (`unsloth/Qwen3-VL-30B-A3B-Instruct-GGUF` `Q4_K_M` via `llama.cpp` across `2×T4`, falling back to `unsloth/Qwen3-VL-8B-Instruct-GGUF` on `1×T4`), `Qwen/Qwen3-VL-4B-Instruct` (FP16 on `1×T4`), or `diabolic6045/Sanskrit-Qwen2.5-VL-7B-Instruct-OCR`.

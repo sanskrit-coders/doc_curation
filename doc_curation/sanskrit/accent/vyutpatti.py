@@ -170,7 +170,7 @@ PANINI_61214_STEMS: frozenset[str] = frozenset({
 # पा॰ ६.२.१४० उभे वनस्पत्यादिषु युगपत्.
 VANASPATYADI_PREFIXES: tuple[str, ...] = (
   "वनस्पत", "वनस्-पत", "वन-स्पत", "बृहस्पत", "बृहस्-पत", "बृह-स्पत",
-  "शचीपत", "शची-पत", "तनूनपा", "तनू-नपा", "नराशंस", "नरा-शंस", "नराशँस", "नरा-शँस",
+  "शचीपत", "शची-पत", "तनूनपा", "तनू-नपा", "तनूनप्त", "तनू-नप्त", "नराशंस", "नरा-शंस", "नराशँस", "नरा-शँस",
   "शुनःशेप", "शुनः-शेप", "तन्वा", "सदसस्पत", "सदसस्-पत", "सदस-स्पत",
   "नभानेदिष्ठ", "नभा-नेदिष्ठ", "अपान्नपा", "अपां-नपा",
 )
@@ -184,7 +184,7 @@ DEVATA_DVANDVA_PREFIXES: tuple[str, ...] = (
   "मित्रावरुण", "मित्रा-वरुण", "मित्रवरुण", "मित्र-वरुण",
   "द्यावापृथिव", "द्यावा-पृथिव", "द्यावाक्षाम", "द्यावा-क्षाम",
   "द्यावाभूम", "द्यावा-भूम", "उषसानक्त", "उषासानक्त", "उषसा-नक्त", "उषासा-नक्त",
-  "नक्तोषास", "नक्तो-षास", "सोमारुद्र", "सोमा-रुद्र", "सोमापूष", "सोमा-पूष",
+  "नक्तोषास", "नक्तो-षास", "नक्तोषस", "नक्तो-षस", "सोमारुद्र", "सोमा-रुद्र", "सोमापूष", "सोमा-पूष",
   "अग्नीषोम", "अग्नी-षोम", "अग्नी-सोम", "अग्नीवरुण", "अग्नी-वरुण",
   "अग्नाविष्ण", "अग्ना-विष्ण", "सूर्याचन्द्रम", "सूर्या-चन्द्रम",
   "वातापर्जन्य", "वाता-पर्जन्य", "शण्डामर्क", "शण्डा-मर्क",
@@ -546,89 +546,316 @@ _TS_UPASARGA_ITI: dict[str, str] = {
 }
 
 
+_ITI_TYV_VOWEL_MAP: dict[str, str] = {
+  "": "अ", "ा": "आ", "ु": "उ", "ू": "ऊ", "ृ": "ऋ", "ॄ": "ॠ",
+  "े": "ए", "ै": "ऐ", "ो": "ओ", "ौ": "औ",
+}
+_VIRAMA_TRAIL_ACC_RE = regex.compile(r"((?:[क-ह]्)+)([\u0951\u0952]+)(?=$|[\s\-ऽ।॥])")
+
+
 def _strip_all_accents(s: str) -> str:
   return _ALL_ACCENTS_RE.sub("", s)
 
 
-def _restore_iti_merged_vowel(conn: str, right: str, acc: str) -> str:
-  right_bare = _strip_all_accents(right)
-  if conn == "इत्य" and right_bare.startswith(("आ", "ा")):
-    return ("आ" + acc + right[1:]) if right.startswith("ा") else right
-  if conn in ("इत्य", "इती", "इत्यु") and not right_bare.startswith(_ITI_INIT_VOWELS):
-    if right_bare and right_bare[0] in _ITI_MATRA_TO_VOWEL:
-      v = ("आ" if conn == "इत्य" else "इ") if right_bare[0] == "ा" else _ITI_MATRA_TO_VOWEL[right_bare[0]]
-      return v + acc + right[1:]
-    init_v = {"इति": "", "इत्य": "अ", "इती": "इ", "इत्यु": "उ"}[conn]
-    return init_v + acc + right
-  return right
+def _fix_virama_trailing_accents(s: str) -> str:
+  """Move classical accent marks placed after a virāma-consonant (`यमान्॑`) onto the preceding vowel (`यमा॑न्`)."""
+  return _VIRAMA_TRAIL_ACC_RE.sub(r"\2\1", s)
 
 
-def _resolve_trad_iti_gloss(raw_tok: str) -> str:
-  """Resolve padapāṭha ``X इति Y`` / ``Xरिति`` / pragṛhya ``X इति`` markers."""
+def _preclean_trad_pp_token(raw_tok: str) -> str:
   tok = regex.sub(r"\[[^\]]*\]", "", raw_tok)
+  tok = tok.replace("\u200d", "").replace("\u200c", "")
+  tok = tok.replace("᳡", _CL_SVARITA).replace("\u1cd6", _CL_SVARITA)
+  tok = tok.replace("ᳫँ", "ँ").replace("ᳫं", "ं")
+  # Repair OCR duplicate matra typo `इति॑ि` -> `इति॑`
+  tok = regex.sub(r"(ति[\u0951\u0952]+)ि", r"\1", tok)
+  # Repair ASCII colon `:` immediately after Devanagari -> visarga `ः`
+  tok = regex.sub(r"([\u0900-\u097f]):", r"\1ः", tok)
   tok = regex.sub(r"\s+", " ", tok).strip()
+  tok = re.sub(r"^[०-९0-9]+\s+", "", tok)
+  tok = re.sub(r"\s+[०-९0-9]+$", "", tok)
+  return tok
+
+
+def _classical_word_to_us_marks(
+  raw_word: str,
+  *,
+  start_in_pracaya: bool = False,
+  allow_non_jatya_svarita_after_l: bool = False,
+) -> tuple[str, ...] | None:
+  """Convert one classical-accented padapāṭha segment to US syllable marks.
+
+  When ``start_in_pracaya=True`` (e.g. immediately following ``इति॑``), leading unmarked
+  syllables are *pracaya* (anudātta ``""``) until reset by ``॒`` (sannatara).
+  """
+  s = _fix_virama_trailing_accents(raw_word.strip()).replace("ऽ", "").replace("-", "")
+  if not s or not _DEVA_LETTER_RE.search(s):
+    return None
+  scanned = ss._fast_scan_deva_syllables(s)
+  n_syl = len(scanned)
+  if n_syl == 0:
+    return None
+
+  raw_marks: list[str] = []
+  for mks, _ in scanned:
+    has_l = _CL_ANUDATTA in mks
+    has_s = _CL_SVARITA in mks
+    raw_marks.append("LS" if (has_l and has_s) else ("L" if has_l else ("S" if has_s else "")))
+
+  if n_syl == 1:
+    m0 = raw_marks[0]
+    if m0 == "L":
+      return ("",)
+    if m0 in ("S", "LS"):
+      return ("S",) if scanned[0][1] else ("U",)
+    return ("",) if start_in_pracaya else ("U",)
+
+  if all(m == "L" for m in raw_marks):
+    return tuple("" for _ in range(n_syl))
+
+  us_list: list[str] = []
+  in_pracaya = start_in_pracaya
+  for idx, mk in enumerate(raw_marks):
+    if mk == "L":
+      us_list.append("")
+      in_pracaya = False
+    elif mk in ("S", "LS"):
+      if idx > 0 and us_list[idx - 1] == "U":
+        us_list.append("")
+      else:
+        if scanned[idx][1]:
+          us_list.append("S")
+        elif allow_non_jatya_svarita_after_l and idx > 0 and raw_marks[idx - 1] == "L":
+          us_list.append("U")
+        else:
+          return None
+      in_pracaya = True
+    else:
+      us_list.append("" if in_pracaya else "U")
+  return tuple(us_list)
+
+
+def _iti_left_right_compatible(left_pre: str, right: str, *, fused_both: bool = False) -> bool:
+  """Verify that `<LEFT>` and `<RIGHT>` around an `इति` marker represent the same pada."""
+  lb = regex.sub(r"[\u0951\u0952\u1cd0-\u1cffऽ\-०-९0-9\s:ःँं]", "", left_pre)
+  rb = regex.sub(r"[\u0951\u0952\u1cd0-\u1cffऽ\-०-९0-9\s:ःँं]", "", right)
+  if not lb or not rb:
+    return False
+  # Guard against ordinary words like `आदित्यः` / `आदित्याः` / `आदित्येभ्यः` / `समितीः`
+  if fused_both:
+    if len(rb) < 2 or ss._fast_syllable_count(rb) < 2:
+      return False
+    if len(lb) == 1 and len(rb) >= 3:
+      return False
+    if "-" not in right and "ऽ" not in right:
+      # Require ordered consonant/character overlap when right has no avagraha/hyphen
+      it = iter(rb)
+      shared = sum(1 for ch in lb if ch in it)
+      if shared < max(2, min(len(lb), len(rb)) // 2):
+        return False
+  elif len(lb) == 1 and len(rb) >= 3:
+    return False
+
+  if lb[0] == rb[0]:
+    return True
+  vowels = "अआइईउऊऋॠएऐओऔ"
+  if lb[0] in vowels and rb[0] in vowels:
+    if len(lb) >= 2 and len(rb) >= 2 and (lb[1] == rb[1] or (len(rb) >= 3 and lb[1] == rb[2])):
+      return True
+    if len(lb) == 1 and len(rb) <= 2:
+      # Require same vowel quality for monosyllabic vowel pragṛhyas (`ऊँ`/`उँ` vs `ऊँ`, not `आ` vs `अ`)
+      same_v = (
+        (lb[0] in "अआ" and rb[0] in "अआ" and lb[0] == rb[0])
+        or (lb[0] in "इई" and rb[0] in "इई")
+        or (lb[0] in "उऊ" and rb[0] in "उऊ")
+      )
+      return same_v
+    if lb[0] in "ओऔएऐ" and rb[0] in "अआ":
+      return True
+    return False
+  if (lb[0] == "व" and rb[0] in "उऊओ") or (lb[0] == "य" and rb[0] in "इईए"):
+    return True
+  if len(lb) >= 2 and len(rb) >= 2 and lb[:2] == rb[:2]:
+    return True
+  return False
+
+
+def _parse_iti_right_gloss(
+  right_str: str,
+  *,
+  start_in_pracaya: bool,
+  left_part: str,
+  is_space_iti: bool,
+) -> str | None:
+  """Convert the `<RIGHT>` gloss of `<LEFT> <ITI> <RIGHT>` to US-accented form.
+
+  Handles both:
+  - Taittirīya avagraha (`-`): `P1` inherits ``start_in_pracaya`` from `इति॑`, while each
+    subsequent avagraha-separated member (`P2`, ...) starts fresh (`start_in_pracaya=False`).
+  - Śākala / Śaunaka (`ऽ` or unsplit): continuous accent contour starting with ``start_in_pracaya``.
+  """
+  has_pluta = bool(re.search(r"[३3]|\([०-९0-9]+\)", right_str))
+  r = re.sub(r"\([०-९0-9]+\)", "", right_str)
+  r = re.sub(r"[०-९0-9\[\];,.]+", "", r).replace("।", "").replace("॥", "").strip()
+  r = _fix_virama_trailing_accents(r)
+  if not r or not _DEVA_LETTER_RE.search(r):
+    return None
+
+  # Already carries US accents (e.g. `स्व॒रिति॒ स्वः᳙`) -> preserve directly!
+  if US_UDATTA in r or US_SVARITA in r:
+    return r.replace("ऽ", "-")
+
+  if "-" in r:
+    parts = [p for p in r.split("-") if p]
+    if not parts:
+      return None
+    part_marks: list[tuple[str, ...]] | None = []
+    for i, p in enumerate(parts):
+      m_p = _classical_word_to_us_marks(
+        p, start_in_pracaya=(start_in_pracaya if i == 0 else False), allow_non_jatya_svarita_after_l=True
+      )
+      if m_p is None and i == 0 and start_in_pracaya:
+        m_p = _classical_word_to_us_marks(p, start_in_pracaya=False, allow_non_jatya_svarita_after_l=True)
+      if m_p is None:
+        part_marks = None
+        break
+      part_marks.append(m_p)
+    if part_marks is not None:
+      marks = tuple(m for pm in part_marks for m in pm)
+      hyph_bare = _strip_all_accents(r)
+      clean_bare = hyph_bare.replace("-", "")
+      n_acc = sum(1 for m in marks if m)
+      # TS pattern (`प्रोक्षि॑त॒ इति॒ प्र-उक्षि॑तः`, `सो॒मा॒रौ॒द्रमिति॒ सोमा-रौ॒द्रम्`):
+      # P1 has ZERO classical marks (got spurious U from `इति॒`), while P2 carries explicit marks & accent.
+      if n_acc >= 2 and not has_pluta and not _is_valid_dual_accent(hyph_bare, clean_bare, marks):
+        p0_has_cl = bool(regex.search(r"[\u0951\u0952]", parts[0]))
+        p1_has_cl = any(regex.search(r"[\u0951\u0952]", p) for p in parts[1:])
+        p0_acc = sum(1 for m in part_marks[0] if m)
+        rest_acc = sum(1 for pm in part_marks[1:] for m in pm if m)
+        if (not p0_has_cl) and p0_acc >= 1 and p1_has_cl and rest_acc == 1:
+          part_marks[0] = tuple("" for _ in part_marks[0])
+          marks = tuple(m for pm in part_marks for m in pm)
+          n_acc = 1
+      if n_acc <= 1 or (n_acc == 2 and (has_pluta or _is_valid_dual_accent(hyph_bare, clean_bare, marks))):
+        # Guard for unfused `<LEFT> इति॑ <P1>-<mono_P2>` with zero marks on right when `<LEFT>` is all-anudātta.
+        if not regex.search(r"[\u0951\u0952]", r) and n_acc == 1 and is_space_iti:
+          lu = accent.to_US_accents(left_part)
+          if US_UDATTA not in lu and US_SVARITA not in lu and _CL_ANUDATTA in left_part:
+            marks = tuple("" for _ in marks)
+        return _apply_us_marks_to_hyph(hyph_bare, marks)
+    # Fallback: continuous accent contour across `-` (e.g. `सम्-अ॑ष्ट्यै`, `प्राङ्-इ॑व`, `प्रजा-प॑तिः`, `अव॑-अरुन्द्ध`).
+
+  marks_c = _classical_word_to_us_marks(
+    r, start_in_pracaya=start_in_pracaya, allow_non_jatya_svarita_after_l=True
+  )
+  # Fallback when source wrote typo `इति॑` instead of `इति॒` before an ādyudātta right (`महि॑ऽव्रते`, `सुऽकृ॑ताः`)
+  if marks_c is None and start_in_pracaya:
+    marks_c = _classical_word_to_us_marks(r, start_in_pracaya=False, allow_non_jatya_svarita_after_l=True)
+  if marks_c is None:
+    return None
+  hyph_bare = _strip_all_accents(r.replace("ऽ", "-"))
+  clean_bare = hyph_bare.replace("-", "")
+  n_acc = sum(1 for m in marks_c if m)
+  if n_acc > 2 or (n_acc == 2 and not has_pluta and not _is_valid_dual_accent(hyph_bare, clean_bare, marks_c)):
+    return None
+  return _apply_us_marks_to_hyph(hyph_bare, marks_c)
+
+
+def _resolve_trad_iti_gloss(raw_tok: str) -> tuple[str, bool]:
+  """Resolve padapāṭha ``X इति Y`` / ``Xरिति`` / pragṛhya ``X इति`` markers.
+
+  Returns ``(resolved_token, already_us)``. When ``already_us=True``, the returned string is
+  already in US accent notation (so zero US marks unambiguously means an all-anudātta pada,
+  never an unaccented source word).
+  """
+  tok = _preclean_trad_pp_token(raw_tok)
   if not tok:
-    return ""
+    return "", False
   bare = _strip_all_accents(tok)
   if bare == "इति":
-    return tok
+    return tok, False
   if bare in _TS_UPASARGA_ITI and regex.search(r"[\u0951\u0952\u1cd0-\u1cff]", tok):
     # Preserve unaccented `प्रेति` only if actually all-anudātta (`प्रे॒ति॒`).
     us_check = accent.to_US_accents(tok)
     if US_UDATTA not in us_check and US_SVARITA not in us_check and _CL_ANUDATTA in tok:
-      return _strip_all_accents(_TS_UPASARGA_ITI[bare])
-    return _TS_UPASARGA_ITI[bare]
+      return _strip_all_accents(_TS_UPASARGA_ITI[bare]), True
+    return _TS_UPASARGA_ITI[bare], True
 
-  # Case 1: "<left> इति <right>"
-  m_sp = regex.match(r"^(\S+)\s+इति[\u0951\u0952\u1cd0-\u1cff]*\s+(\S+)$", tok)
-  if m_sp:
-    left, right = m_sp.group(1), m_sp.group(2)
-    if regex.search(r"[\u0951\u0952\u1cd0-\u1cff]", right):
-      return right
-    left_us = accent.to_US_accents(left)
-    if US_UDATTA not in left_us and US_SVARITA not in left_us:
-      return _strip_all_accents(right)
-    return right
-
-  # Case 2: fused "<left>(रिति|तीति|ेति|इत्य|इती|इत्यु) <right>"
-  m_fus = regex.match(
-    r"^(\S+?)(?:रिति[\u0951\u0952]*\s+|(?:तीति|ेति|ीति)[\u0951\u0952]*\s+|(?:इ|े|ी)[\u0951\u0952]?त(्य|ी|्यु)([\u0951\u0952]*)\s*)(\S+)$",
+  # Case 1: "<left> (space/ऽ + इति | ेति | ीति | Cिति)<acc> <right>"
+  m1 = regex.match(
+    r"^(.+)(?:([\sऽ]+)इ[\u0951\u0952]*ति([\u0951\u0952]*)|([ेी])[\u0951\u0952]*ति([\u0951\u0952]*)|([क-ह])ि[\u0951\u0952]*ति([\u0951\u0952]*))\s+(\S+)$",
     tok,
   )
-  if m_fus and "ऽइत्य" not in tok:
-    left_stem, conn_tail, conn_acc, right = m_fus.group(1), m_fus.group(2), m_fus.group(3) or "", m_fus.group(4)
-    if conn_tail:
-      conn = {"्य": "इत्य", "ी": "इती", "्यु": "इत्यु"}[conn_tail]
-      right = _restore_iti_merged_vowel(conn, right, conn_acc)
-    l_b = regex.sub(r"[\u0951\u0952\u1cd0-\u1cffऽ\-१२३123]", "", left_stem)
-    r_b = regex.sub(r"[\u0951\u0952\u1cd0-\u1cffऽ\-१२३123]", "", right)
-    if l_b and r_b and (
-      l_b[0] == r_b[0]
-      or (l_b[0] in "अआइईउऊऋएओ" and r_b[0] in "अआइईउऊऋएओ")
-      or (len(l_b) >= 2 and l_b[:2] == r_b[:2])
-    ):
-      if regex.search(r"[\u0951\u0952\u1cd0-\u1cff]", right):
-        return right
-      left_us = accent.to_US_accents(left_stem)
-      if US_UDATTA not in left_us and US_SVARITA not in left_us:
-        return _strip_all_accents(right)
-      return right
+  if m1:
+    left_pre = m1.group(1)
+    is_space_iti = m1.group(2) is not None
+    is_fused_v = m1.group(4) is not None
+    iti_acc = m1.group(3) if is_space_iti else (m1.group(5) if is_fused_v else m1.group(7))
+    right = m1.group(8)
+    if _iti_left_right_compatible(left_pre, right, fused_both=False):
+      # If `इति` has `॒` (even alongside `॑`, e.g. `इति॒॑`), the following syllable is udātta (not pracaya).
+      start_prac = (_CL_SVARITA in (iti_acc or "")) and (_CL_ANUDATTA not in (iti_acc or ""))
+      us_right = _parse_iti_right_gloss(
+        right, start_in_pracaya=start_prac, left_part=left_pre, is_space_iti=is_space_iti
+      )
+      if us_right is not None:
+        return us_right, True
 
-  # Case 3: trailing pragṛhya "<pada> इति"
-  if regex.search(r"\s+इति[\u0951\u0952]*$", tok):
-    us = accent.to_US_accents(tok)
-    return regex.sub(r"\s+इ[\u1cd3\u1cd9]?ति[\u1cd3\u1cd9]?$", "", us).strip()
+  # Case 2: vowel-fused right "<left>(space/ऽ+इ | े | ी | Cि)<pre_acc>(त्य<matra><nasal> | ती<nasal>)<acc2><right_tail>"
+  # Use non-accent start for right_tail (or empty tail for monosyllabic pragṛhyas like `ऊँ॒ऽइत्यूँ॑`)
+  # so `acc2` never backtracks a trailing `॑`/`॒` into `right_tail`.
+  m2 = regex.match(
+    r"^(.+)(?:([\sऽ]*)इ|[ेी]|[क-ह]ि)([\u0951\u0952]*)(?:त्य([ाुूृॄेैोौ]?)|ती)([ँं]?)([\u0951\u0952]*)(?:([^\s\u0951\u0952]\S*))?$",
+    tok,
+  )
+  if m2:
+    left_pre, sp_sep, pre_acc, matra, nasal, acc2, right_tail = (
+      m2.group(1),
+      m2.group(2),
+      m2.group(3) or "",
+      m2.group(4),
+      m2.group(5) or "",
+      m2.group(6) or "",
+      m2.group(7) or "",
+    )
+    if matra is None:
+      lb = _strip_all_accents(left_pre)
+      init_v = ("ई" if lb.startswith("ई") else "इ") + nasal
+    else:
+      init_v = _ITI_TYV_VOWEL_MAP[matra] + nasal
+    if _CL_ANUDATTA in acc2:
+      right = init_v + _CL_ANUDATTA + right_tail
+      start_prac = False
+    elif _CL_SVARITA in acc2 or (_CL_SVARITA in pre_acc and not acc2):
+      right = init_v + right_tail
+      start_prac = True
+    else:
+      right = init_v + right_tail
+      start_prac = False
+    if _iti_left_right_compatible(left_pre, right, fused_both=(sp_sep is None)):
+      us_right = _parse_iti_right_gloss(
+        right, start_in_pracaya=start_prac, left_part=left_pre, is_space_iti=False
+      )
+      if us_right is not None:
+        return us_right, True
+
+  # Case 3: trailing pragṛhya "<pada> इति" or "<pada>ऽइति"
+  if regex.search(r"(?:\s+|ऽ)इ[\u0951\u0952]*ति[\u0951\u0952]*$", tok):
+    if regex.search(r"[\u0951\u0952\u1cd0-\u1cff]", tok):
+      us = accent.to_US_accents(tok)
+      cleaned = regex.sub(r"(?:\s+|ऽ)इ[\u1cd3\u1cd9]?ति[\u1cd3\u1cd9]?$", "", us).strip()
+      return cleaned, True
+    return regex.sub(r"(?:\s+|ऽ)इति$", "", tok).strip(), False
 
   # Case 4: standalone "<stem>रिति" without gloss -> "<stem>ः"
-  if regex.search(r"रिति[\u0951\u0952]?$", tok) and " " not in tok:
-    us = accent.to_US_accents(tok)
-    return regex.sub(r"रि[\u1cd3\u1cd9]?ति$", "ः", us)
+  if regex.search(r"रि[\u0951\u0952]*ति[\u0951\u0952]*$", tok) and " " not in tok:
+    if regex.search(r"[\u0951\u0952\u1cd0-\u1cff]", tok):
+      us = accent.to_US_accents(tok)
+      cleaned = regex.sub(r"रि[\u1cd3\u1cd9]?ति[\u1cd3\u1cd9]?$", "ः", us)
+      return cleaned, True
+    return regex.sub(r"रिति$", "ः", tok), False
 
-  # Case 5: "<pada>ऽइति"
-  if regex.search(r"ऽइति[\u0951\u0952]*$", tok):
-    return regex.sub(r"ऽइति[\u0951\u0952]*$", "", tok)
-
-  return tok
+  return tok, False
 
 
 def _apply_us_marks_to_hyph(hyph_bare: str, marks: Sequence[str]) -> str:
@@ -647,13 +874,14 @@ def _apply_us_marks_to_hyph(hyph_bare: str, marks: Sequence[str]) -> str:
 
 def normalize_trad_pp_token(raw_tok: str, *, is_pada_start: bool = False) -> TradPada | None:
   """Normalize one ``।``-delimited traditional padapāṭha token to a :class:`TradPada`."""
-  tok = _resolve_trad_iti_gloss(raw_tok)
+  has_pluta = bool(re.search(r"[३3]|\(३\)|\(3\)", raw_tok))
+  tok, already_us = _resolve_trad_iti_gloss(raw_tok)
   if not tok:
     return None
   tok = tok.replace("\u200d", "").replace("\u200c", "")
   tok = tok.replace("᳡", _CL_SVARITA).replace("\u1cd6", _CL_SVARITA)
   tok = tok.replace("ᳫँ", "ँ").replace("ᳫं", "ं")
-  has_pluta = bool(re.search(r"[३3]|\(३\)|\(3\)", tok))
+  has_pluta = has_pluta or bool(re.search(r"[३3]|\(३\)|\(3\)", tok))
   tok = re.sub(r"\([०-९0-9]+\)", "", tok)
   tok = re.sub(r"[०-९0-9\[\]:;,.]+", "", tok)
   tok = tok.replace("।", "").replace("॥", "").strip()
@@ -671,8 +899,8 @@ def normalize_trad_pp_token(raw_tok: str, *, is_pada_start: bool = False) -> Tra
   if n_syl == 0:
     return None
 
-  # Already US-accented (from pragṛhya/r-stem or TS upasarga+iti)?
-  if US_UDATTA in tok or US_SVARITA in tok:
+  # Already US-accented (from `इति` gloss, pragṛhya/r-stem, or TS upasarga+iti)?
+  if already_us or US_UDATTA in tok or US_SVARITA in tok:
     syls = ss._fast_scan_deva_syllables(tok.replace("-", ""))
     if len(syls) != n_syl:
       return None
@@ -682,6 +910,8 @@ def normalize_trad_pp_token(raw_tok: str, *, is_pada_start: bool = False) -> Tra
     )
     us_form = _apply_us_marks_to_hyph(hyph_bare, marks)
     return TradPada(us_form, hyph_bare, clean_bare, marks, is_pada_start, has_pluta)
+
+  tok = _fix_virama_trailing_accents(tok)
 
   # Pure classical dependent accents -> convert via shatapatha_solver.classical_padapatha_to_us
   has_classical = (_CL_ANUDATTA in tok) or (_CL_SVARITA in tok)
@@ -744,6 +974,11 @@ def _is_valid_dual_accent(hyph_bare: str, clean_bare: str, marks: Sequence[str])
   return False
 
 
+_STRAY_ITI_CONT_RE = regex.compile(
+  r"^इ[\u0951\u0952]*(?:ति[\u0951\u0952]*\s+\S+|(?:त्य[ाुूृॄेैोौ]?|ती)[ँं]?[\u0951\u0952]*\S+)$"
+)
+
+
 def parse_trad_padapatha(pp_body: str) -> list[TradPada]:
   """Parse a traditional padapāṭha Markdown body into normalized :class:`TradPada` items."""
   out: list[TradPada] = []
@@ -752,21 +987,38 @@ def parse_trad_padapatha(pp_body: str) -> list[TradPada]:
   for line_idx, line in enumerate(lines):
     # Split on `।` or `॥`, preserving delimiter to detect `॥` boundaries.
     chunks = regex.split(r"([।॥]+)", line)
+    # Rejoin stray single-daṇḍa-split `इति` glosses like `उ॒प॒मा । इत्यु॑प॒माः` -> `उ॒प॒मा इत्यु॑प॒माः`.
+    merged: list[tuple[str, bool]] = []  # (chunk_text, is_pada_start)
     next_is_start = True  # Every line in traditional padapāṭha starts a pāda/hemistich.
+    had_double_danda = False
     for ch in chunks:
       if not ch or not ch.strip():
         continue
-      if regex.fullmatch(r"[।॥]+", ch.strip()):
-        if "॥" in ch:
+      ch_s = ch.strip()
+      if regex.fullmatch(r"[।॥]+", ch_s):
+        if "॥" in ch_s:
           next_is_start = True
+          had_double_danda = True
         continue
       # Skip pure verse numbers like `११०.१` or `१`
-      if not _DEVA_LETTER_RE.search(ch):
+      if not _DEVA_LETTER_RE.search(ch_s):
         continue
-      tp = normalize_trad_pp_token(ch, is_pada_start=next_is_start)
+      ch_pre = _preclean_trad_pp_token(ch_s)
+      if merged and not had_double_danda and _STRAY_ITI_CONT_RE.match(ch_pre):
+        prev_ch, prev_start = merged[-1]
+        cand_merged = prev_ch + " " + ch_s
+        _, cand_is_us = _resolve_trad_iti_gloss(cand_merged)
+        if cand_is_us:
+          merged[-1] = (cand_merged, prev_start)
+          continue
+      merged.append((ch_s, next_is_start))
+      next_is_start = False
+      had_double_danda = False
+
+    for ch_s, is_start in merged:
+      tp = normalize_trad_pp_token(ch_s, is_pada_start=is_start)
       if tp is not None:
         out.append(tp)
-        next_is_start = False
   return out
 
 

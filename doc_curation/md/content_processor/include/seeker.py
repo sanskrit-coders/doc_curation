@@ -21,7 +21,7 @@ _FENCED_CODE_RE = regex.compile(
   r"(?ms)^[ \t]*(?P<fence>\x60{3,}|~{3,})[^\n]*\r?\n.*?(?:^[ \t]*(?P=fence)(?:\x60|~)*[ \t]*(?:\r?\n|\Z)|\Z)"
 )
 _INLINE_CODE_RE = regex.compile(
-  r"(?s)(?P<ticks>\x60+)(?![\x60]).*?(?<![\x60])(?P=ticks)(?![\x60])"
+  r"(?s)(?P<ticks>\x60+)(?![\x60])(?:(?!\r?\n[ \t]*\r?\n).)*?(?<![\x60])(?P=ticks)(?![\x60])"
 )
 _HTML_CODE_RE = regex.compile(r"(?is)<(pre|code)\b[^>]*>.*?</\1>")
 

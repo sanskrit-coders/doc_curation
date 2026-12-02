@@ -77,6 +77,7 @@ from indic_transliteration.font_converter.tamil import (
   INAI_FONT_FAMILIES,
   InaiTamilConverter,
   LATHA_GLYPH_NAME_MAP,
+  LATHA_PDF_LIGATURE_MAP,
   MYLAI_SRI_FONT_FAMILIES,
   NIRMALA_TAMIL_GLYPH_MAP,
   TAM_CHAR_MAP,
@@ -87,6 +88,7 @@ from indic_transliteration.font_converter.tamil import (
   decode_inai_tamil,
   decode_inai_tamil_runs,
   decode_latha_glyph_name,
+  decode_latha_pdf_tamil,
   decode_mylai_sri_tamil,
   decode_tam_tamil,
   reorder_inai_tamil_sentinels,
@@ -178,6 +180,66 @@ def decode_transindic_combining(text: str) -> str:
   out = out.replace("o¥Ô", "ō").replace("o¥", "ō").replace("e¥", "ē")
   out = out.replace("\x04", "").replace("\x06", "")
   return out
+
+
+_OVERPRINT_MACRON_MAP = {
+  "a": "ā", "A": "Ā", "i": "ī", "I": "Ī", "u": "ū", "U": "Ū", "e": "ē", "o": "ō",
+}
+_OVERPRINT_ACUTE_MAP = {"s": "ś", "S": "Ś"}
+
+
+def fold_overprinted_latin_diacritics(
+  chars: Sequence[Tuple[str, Tuple[float, float, float, float]]],
+  *,
+  x_pad_left: float = 2.0,
+  x_pad_right: float = 2.5,
+  macron_max_dy: float = -2.0,
+  underdot_min_dy: float = 0.8,
+) -> str:
+  """Fold geometrically overprinted ASCII diacritics (``-``, ``.``, ``´``) into Unicode IAST.
+
+  Many legacy press-proof PDFs (e.g. ``Helvetica`` / PageMaker) compose IAST letters by
+  overprinting a raised ``-`` (macron), a lowered ``.`` (underdot), or a raised ``´``
+  (acute) onto the preceding Latin base letter. Given ``(char, (x0, y0, x1, y1))`` items
+  in upright visual reading coordinates on a single text line, folds only marks whose
+  horizontal center overlaps the preceding base letter and whose vertical shift matches
+  an overprinted diacritic (leaving normal hyphens and periods untouched).
+  """
+  if not chars:
+    return ""
+  # Sort left-to-right, placing base letters before overlapping diacritic marks at the same x0.
+  ordered = sorted(
+    chars,
+    key=lambda item: (round(item[1][0], 2), 1 if item[0] in "-.´" else 0),
+  )
+  out: List[List] = []  # [char, (x0, y0, x1, y1)]
+  for ch, bbox in ordered:
+    if ch in "-.´" and out:
+      x0, y0, x1, _ = bbox
+      xm = 0.5 * (x0 + x1)
+      matched = False
+      for back in range(len(out) - 1, max(-1, len(out) - 3), -1):
+        prev_ch, (px0, py0, px1, _) = out[back]
+        if prev_ch == " ":
+          continue
+        dy = y0 - py0
+        x_ov = (px0 - x_pad_left <= xm <= px1 + x_pad_right)
+        if ch == "-" and x_ov and dy <= macron_max_dy and prev_ch in _OVERPRINT_MACRON_MAP:
+          out[back][0] = _OVERPRINT_MACRON_MAP[prev_ch]
+          matched = True
+          break
+        if ch == "." and x_ov and dy >= underdot_min_dy and prev_ch in _UNDERDOT_MAP:
+          out[back][0] = _UNDERDOT_MAP[prev_ch]
+          matched = True
+          break
+        if ch == "´" and (x_ov or abs(x0 - px1) < 2.0) and prev_ch in _OVERPRINT_ACUTE_MAP:
+          out[back][0] = _OVERPRINT_ACUTE_MAP[prev_ch]
+          matched = True
+          break
+      if matched:
+        continue
+    out.append([ch, bbox])
+  return "".join(item[0] for item in out)
 
 
 # Supplemental ``Deva`` glyph map used for rare Sanskrit conjuncts paired with ``SD-TTSurekh``.
@@ -791,9 +853,13 @@ class PdfFontExtractor:
       pmap = self._get_pua_map(font_name) if has_pua else None
       if pmap or has_deva:
         return decode_devanagari_visual(text, pmap)
-    if "arialunicode" in strip_subset_prefix(font_name).lower():
+    low_font = strip_subset_prefix(font_name).lower()
+    if "arialunicode" in low_font:
       if any((0x0B80 <= ord(ch) <= 0x0BFF) or (ch in ARIAL_UNICODE_TAMIL_GLYPH_MAP) for ch in text):
         return decode_arial_unicode_tamil(text)
+    if "latha" in low_font:
+      if any((0x0B80 <= ord(ch) <= 0x0BFF) or (ch in LATHA_PDF_LIGATURE_MAP) for ch in text):
+        return decode_latha_pdf_tamil(text)
     return text
 
   def extract_page_lines(

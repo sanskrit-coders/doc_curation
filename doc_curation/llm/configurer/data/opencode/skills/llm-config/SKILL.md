@@ -56,12 +56,18 @@ Two standalone prompts in `dyumatsyAH` (read by `doc_curation.llm.get_prompt(pat
 
 ## Inspecting session transcripts and thought chains
 
-JetBrains Air exports agent sessions as `.airsession` archives (zip files containing `manifest.json` and `events.jsonl`, or extracted directories). `doc_curation.llm.session` parses them to inspect the agent's thought chain, tool invocations, and interactions:
+JetBrains Air exports agent sessions as `.airsession` archives (zip files containing `manifest.json` and `events.jsonl`, or extracted directories). `doc_curation.llm.session` parses them (including queued follow-up prompts from `FollowUpQueueMutationApplied`) to inspect the agent's thought chain, tool invocations, and interactions:
 
 - **CLI Usage**:
   ```bash
-  # Extract thought chain, tool calls, and user prompts to a Markdown file:
-  ~/gitland/python_venv/bin/python -m doc_curation.llm.session /path/to/session.airsession --dest /path/to/transcript.md --user --tools
+  # Fast high-level index of all user prompts (with turn/tool/thought counts):
+  ~/gitland/python_venv/bin/python -m doc_curation.llm.session /path/to/session.airsession --list-prompts
+
+  # Group turns by user prompt (with Prompt Index TOC) and filter by regex or prompt range:
+  ~/gitland/python_venv/bin/python -m doc_curation.llm.session /path/to/session.airsession \
+    --group-by-user --prompt-filter "intra word" --user --tools --no-agent
+  ~/gitland/python_venv/bin/python -m doc_curation.llm.session /path/to/session.airsession \
+    --group-by-user --turns "1,3-5" --user --tools --dest /path/to/transcript.md
 
   # Include everything (user, tool calls, thinking, and agent messages):
   ~/gitland/python_venv/bin/python -m doc_curation.llm.session /path/to/session.airsession --dest /path/to/transcript.md --all
@@ -71,6 +77,10 @@ JetBrains Air exports agent sessions as `.airsession` archives (zip files contai
   ```python
   from doc_curation.llm import session
 
+  # Compact prompt index:
+  index_md = session.list_airsession_prompts("/path/to/session.airsession")
+
+  # Filtered, grouped transcript:
   transcript = session.airsession_to_transcript(
       session_path="/path/to/session.airsession",
       dest_path="transcript.md",
@@ -78,6 +88,10 @@ JetBrains Air exports agent sessions as `.airsession` archives (zip files contai
       include_tool_calls=True,
       include_thoughts=True,
       include_agent=False,
+      group_by_user=True,
+      prompt_filter="intra word",  # optional case-insensitive regex
+      turns="1-5",                 # optional 1-based range/index spec
+      turn_ids=None,               # optional turnId or prefix list
   )
   ```
 

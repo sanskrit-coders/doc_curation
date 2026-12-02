@@ -22,6 +22,7 @@ from doc_curation.pdf.font_decoder import (
   dedupe_overlapping_spans,
   detect_hidden_space_glyphs,
   find_system_font,
+  fold_overprinted_latin_diacritics,
   merge_orphan_superscript_lines,
   merge_same_y_lines,
   normalize_font_family,
@@ -509,6 +510,29 @@ def test_extract_arial_unicode_tamil_pdf():
   assert "சிறப்புப்பாயிரம்" in p15
   assert "முருகவிழ் தென்திரு மாலிருஞ் சோலை மலை முகுந்தற்கு" in p15
   assert "ஒருகவி கற்கினும் ஞானமும் வீடும் உதவிடுமே." in p15
+
+
+def test_tscu_latha_pdf_and_overprinted_latin_diacritics():
+  ext = PdfFontExtractor("dummy.pdf")
+  assert ext.decode_span_text(1, "EZUGLF+TSCu_Paranar", "«Ãí¸Á¡¿¸ÃÁ÷ó¾¡§É.") == "அரங்கமாநகரமர்ந்தானே."
+  assert ext.decode_span_text(1, "ABCDEF+Latha-Bold", "சிறப்© பாயிரம் எம்ெப¯மானார் ¢தி") == "சிறப்பு பாயிரம் எம்பெருமானார் துதி"
+
+  # Geometric overprinted IAST diacritics (raised '-', raised '´', lowered '.') vs real period/hyphen
+  chars = [
+    ("S", (10.0, 20.0, 17.0, 32.0)),
+    ("´", (11.0, 17.5, 15.0, 29.5)),
+    ("a", (17.0, 20.0, 23.0, 32.0)),
+    ("-", (18.0, 15.5, 22.0, 27.5)),
+    ("s", (23.0, 20.0, 28.0, 32.0)),
+    (".", (24.5, 22.0, 27.0, 34.0)),
+    ("t", (28.0, 20.0, 32.0, 32.0)),
+    ("a", (32.0, 20.0, 38.0, 32.0)),
+    ("-", (39.0, 20.0, 43.0, 32.0)),  # normal hyphen (no x-overlap, dy=0)
+    ("M", (43.0, 20.0, 51.0, 32.0)),
+    (".", (52.0, 20.0, 55.0, 32.0)),  # normal period (no x-overlap, dy=0)
+  ]
+  assert fold_overprinted_latin_diacritics(chars) == "Śāṣta-M."
+
 
 
 
