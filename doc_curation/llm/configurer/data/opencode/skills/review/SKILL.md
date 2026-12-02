@@ -1,6 +1,6 @@
 ---
 name: review
-description: Reviews code and Sanskrit text diffs for correctness, modularity, and regressions, and documents/invokes the diff_san review tools (local-diff-san, pull_requests_san, pada_svara). Use when a diff, PR, Vedic accent review, or set of edits needs review, verification, or diff tooling before merging or handing off.
+description: Reviews code and Sanskrit text diffs for correctness, modularity, and regressions, and documents/invokes the diff_san review and editor tools (local-diff-san, pull_requests_san, pada_svara, edit-core-comm). Use when a diff, PR, Vedic accent review, core/commentary editing, or set of edits needs review, verification, or diff tooling before merging or handing off.
 ---
 
 Review the current changes. List findings in severity order with file and line references.
@@ -50,8 +50,15 @@ Tools are installed editable in `~/gitland/python_venv/bin/` (web bundles live a
   - `~/gitland/python_venv/bin/pada_svara --dir <path> [-n CONTEXT_LINES] [--port 8765] [--no-browser] [--restart]`
 - **Capabilities**: Pairs `विश्वास-प्रस्तुतिः` (US accents `᳓`/`᳙`) and `सर्वाष् टीकाः` / `पद-पाठः (यान्त्रिकः)` blocks (`2`-leaf expanded card header tree, active `विश्वास-प्रस्तुतिः` sidebar highlight), `Accept`/`Reject`/`Feedback` (`Alt+1`/`Alt+2`/`Alt+3`, `Enter`, `Ctrl+Enter`), per-block **Accept All** (`Alt+Shift+1`), `Ctrl+Z` undo, `Ctrl+R` rescan, `js_include` prefill sync, `ashtadhyayi.com/sutraani/<a>/<p>/<n>` Pāṇini sūtra links, GoldenDict chips, IntelliJ IDEA & `[V]` VS Code links, and scoped `git commit --only` (`Ctrl+A`).
 
+### 4. `edit-core-comm` — Core (`विश्वास-प्रस्तुतिः`) & commentary editor
+
+- **Package / code**: `~/gitland/sanskrit-coders/diff_san/edit_core_comm` (`edit-core-comm` / `~/gitland/python_venv/bin/python -m edit_core_comm`, default port `8774`).
+- **Invocations**:
+  - `~/gitland/python_venv/bin/edit-core-comm <file-or-dir> [-c COMMENTARY]... [--port 8774] [--no-browser] [--restart]`
+- **Capabilities**: Shows `विश्वास-प्रस्तुतिः` and selected commentary blocks (default stacked layout toggleable via `Alt+W` to side-by-side, drag-reorderable commentary picker), presents subtree files in a collapsible LCP directory tree (`Ctrl+PgUp`/`PgDn`), saves edits surgically back into canonical/static/included files while refreshing host `js_include` prefills and 409 conflict checks, optionally runs local `hyphene` (`Alt+H`, when `doc_curation.sanskrit.hyphenator` ONNX model is installed), supports codepoint-exact Find (`Ctrl+F`, `Ctrl+G`/`Ctrl+Shift+G` across textareas & headings) and `स्|स` virama cursor stepping in Devanagari conjuncts, GoldenDict (`Alt+G`), IntelliJ IDEA / VS Code links, and launches `local-diff-san` in its dedicated `--app` browser container (`Alt+D`).
+
 ### Operations, IDE integrations & gotchas
 
 - **IDE launchers ("Github-san tools")**: JetBrains (`~/gitland/sanskrit-coders/jetbrains_san`) and VS Code / Antigravity / Cursor (`~/gitland/sanskrit-coders/vscode_san`) plugins invoke `local-diff-san` directly from editor context menus.
-- **Server lifecycle & hot reload**: All three CLIs reuse an already-running server instance by default (passing `--restart` kills other running instances of that server first). UI templates and assets (`pr_review.html`, `local_diff.html`, `diff_viewer.{css,js}`, and `pada_svara/review_gui.py` `_load_rendered_html()`) reload dynamically from disk on browser tab reload (`F5` / Reload button) — only Python backend changes outside templates/assets require `--restart`.
+- **Server lifecycle & hot reload**: All four CLIs reuse an already-running server instance by default (passing `--restart` kills other running instances of that server first). UI templates and assets (`pr_review.html`, `local_diff.html`, `edit_core_comm.html`, `diff_viewer.{css,js}`, and `pada_svara/review_gui.py` `_load_rendered_html()`) reload dynamically from disk on browser tab reload (`F5` / Reload button) — only Python backend changes outside templates/assets require `--restart`.
 - **Static docs & `.gitignore` note**: Regenerate GitHub Pages bundles with `--export-static docs/{local_diff,pull_requests}/index.html`. Global `.gitignore` ignores `local_diff` on bare `git`/`rg` commands, so use `rg -u` and `git add -u` when touching `local_diff/` or `docs/local_diff/`.
