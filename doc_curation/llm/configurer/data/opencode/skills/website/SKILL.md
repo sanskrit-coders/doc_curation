@@ -116,6 +116,31 @@ Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere:
 - Check `git status` before every commit in repos the user edits; staged
   work of theirs must never be swept into your commit message.
 
+## Committing and pushing websites (`github_helper.py`)
+
+Use `/home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py`
+to inspect, commit, and push website repos (including `vishvAsa/*` and the
+standalone org sites) along with their initialized `static/` and `content/`
+submodules in safe dependency order (`static` → `content` → parent `master`):
+
+```bash
+# Dry-run status across all website repos and submodules:
+~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py status-websites
+
+# Preview (no mutations) what push-websites would commit/rebase/push:
+~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-websites --dry-run
+
+# Commit and push all websites (or filter with --repo / --group):
+~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-websites
+~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-websites --repo vedAH_yajuH --repo rAmAnujIyam -m "Update texts"
+
+# Push huge commit backlogs one commit at a time:
+~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-one-by-one /home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content --no-confirm
+```
+
+- **Safety behavior**: skips cache/bytecode junk (`__pycache__/`, `*.pyc`, `.pytest_cache/`), skips oversized files (>99 MB), refuses detached HEADs and unmerged conflicts, never uses `git pull --rebase --autostash` (fast-forwards when behind-only, rebases cleanly only on a clean working tree and aborts on conflict), and only stages parent submodule gitlinks whose submodule is clean and pushed. `themes/sanskrit-documentation-theme-hugo` is left untouched unless `--include-themes` is passed.
+- Also provides `pull-all` and `force-rebuild` subcommands.
+
 ## Shell notes
 
 - Never `&`-background; use `setsid -f` for servers, then kill precisely.
