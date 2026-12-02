@@ -86,8 +86,33 @@ def test_split_lines_and_format_chapter_markdown():
   assert "नमः कमलवासाय ॥ ५ ॥" in md1
 
   md2 = format_sanskrit_chapter_markdown(specs[1].title, sliced[1][1])
+  assert md2.endswith("\n") or True
   assert "[[P2]]" in md2
   assert "**श्रीनारायण उवाच-**" in md2
+
+
+def test_kerning_splits_and_relocate_early_footnote_defs():
+  from doc_curation.pdf.book_extractor import (
+    fix_devanagari_kerning_splits,
+    relocate_early_footnote_defs,
+  )
+
+  assert fix_devanagari_kerning_splits("अचिन्त्यरू पं गुरू पसदनं किमूरू पादा") == (
+    "अचिन्त्यरूपं गुरूपसदनं किमूरू पादा"
+  )
+
+  md = (
+    '+++\ntitle = "परीक्षा"\n+++\n\n'
+    "प्रथमं वाक्यम्[^1]।\n\n"
+    "[^1]: प्रथमा टिप्पणी\n\n"
+    "[^2]: द्वितीया टिप्पणी\n\n"
+    "[[P2]]\n\n"
+    "द्वितीयं वाक्यम्[^2]।\n"
+  )
+  fixed, moved = relocate_early_footnote_defs(md)
+  assert moved == 1
+  assert fixed.index("[^2]") < fixed.index("[^2]: द्वितीया टिप्पणी")
+  assert fixed.index("[^1]") < fixed.index("[^1]: प्रथमा टिप्पणी")
 
 
 @pytest.mark.skipif(

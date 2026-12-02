@@ -23,6 +23,8 @@ from pathlib import Path
 from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from doc_curation.pdf.font_decoder import (
+  APS_DV_FONT_FAMILIES,
+  BALARAM_FONT_FAMILIES,
   DV_TT_FONT_FAMILIES,
   ExtractedLine,
   KRUTIDEV_FONT_FAMILIES,
@@ -30,6 +32,7 @@ from doc_curation.pdf.font_decoder import (
   SD_TT_FONT_FAMILIES,
   SHREE_DEV7_FONT_FAMILIES,
   TAM_FONT_FAMILIES,
+  WALKMAN_CHANAKYA_FONT_FAMILIES,
   normalize_font_family,
   strip_subset_prefix,
 )
@@ -51,12 +54,18 @@ VISARGA_COMPOUND_PREFIXES: Tuple[str, ...] = (
 # handled directly by PdfFontExtractor without OCR.
 DECODABLE_FONT_TOKENS: Tuple[str, ...] = (
   "sanskrit2003",
+  "sanskrit 2003",
+  "sanskrit99",
+  "sanskrit 99",
   "grantamil",
   *TAM_FONT_FAMILIES,
   *KRUTIDEV_FONT_FAMILIES,
   *DV_TT_FONT_FAMILIES,
   *SD_TT_FONT_FAMILIES,
   *SHREE_DEV7_FONT_FAMILIES,
+  *APS_DV_FONT_FAMILIES,
+  *WALKMAN_CHANAKYA_FONT_FAMILIES,
+  *BALARAM_FONT_FAMILIES,
 )
 
 _SPEAKER_RE = re.compile(r"(?:उवाच|ोवाच|ुवाच|ऊचुः|ऊचतुः)\s*[-–—:।]*$")
@@ -405,3 +414,82 @@ def format_sanskrit_chapter_markdown(
 
   text = "\n".join(out)
   return re.sub(r"\n{3,}", "\n\n", text).rstrip() + "\n"
+
+
+def detect_footnote_separator_y(
+  page,
+  *,
+  left_margin: float,
+  min_width: float = 100.0,
+  max_height: float = 4.0,
+  x_tolerance: float = 25.0,
+  min_y: float = 150.0,
+  bottom_margin: float = 60.0,
+) -> Optional[float]:
+  """Return the ``y`` coordinate of the horizontal footnote separator rule on a PyMuPDF page.
+
+  Picks the lowest qualifying horizontal rule starting near ``left_margin`` so
+  mid-page text underlines above the footnote block are ignored.
+  """
+  max_y = float(page.rect.height) - bottom_margin
+  ys = sorted(
+    float(dr["rect"].y0)
+    for dr in page.get_drawings()
+    if dr["rect"].width >= min_width
+    and dr["rect"].height < max_height
+    and dr["rect"].x0 <= left_margin + x_tolerance
+    and min_y < dr["rect"].y0 < max_y
+  )
+  return ys[-1] if ys else None
+
+
+def fix_devanagari_kerning_splits(text: str) -> str:
+  """Fix known legacy-font kerning splits inside Devanāgarī words (e.g. ``DV-TT`` ``रू प`` -> ``रूप``)."""
+  return re.sub(r"(?<!किमू)रू\s+प", "रूप", text)
+
+
+_FN_DEF_LINE_RE = re.compile(r"^\[\^(\d+)\]:")
+_FN_CALL_INLINE_RE = re.compile(r"\[\^(\d+)\](?!:)")
+
+
+def relocate_early_footnote_defs(md_text: str) -> Tuple[str, int]:
+  """Ensure every ``[^k]:`` definition block appears after the block containing ``[^k]``.
+
+  Returns ``(updated_markdown, moved_count)``.
+  """
+  m_fm = re.match(r"(\+\+\+\n.*?\n\+\+\+\n+)", md_text, re.S)
+  fm = m_fm.group(1) if m_fm else ""
+  body = md_text[len(fm):]
+
+  blocks = [b for b in re.split(r"\n\n+", body.strip()) if b.strip()]
+  call_block_idx: Dict[str, int] = {}
+  for idx, blk in enumerate(blocks):
+    if _FN_DEF_LINE_RE.match(blk):
+      continue
+    for fid in _FN_CALL_INLINE_RE.findall(blk):
+      call_block_idx.setdefault(fid, idx)
+
+  early_defs: Dict[int, List[str]] = {}
+  kept: List[Tuple[int, str]] = []
+  moved = 0
+  for idx, blk in enumerate(blocks):
+    m = _FN_DEF_LINE_RE.match(blk)
+    if m:
+      c_idx = call_block_idx.get(m.group(1))
+      if c_idx is not None and idx < c_idx:
+        early_defs.setdefault(c_idx, []).append(blk)
+        moved += 1
+        continue
+    kept.append((idx, blk))
+
+  if moved == 0:
+    return md_text, 0
+
+  out_blocks: List[str] = []
+  for orig_idx, blk in kept:
+    out_blocks.append(blk)
+    if orig_idx in early_defs:
+      out_blocks.extend(early_defs[orig_idx])
+
+  return fm + "\n\n".join(out_blocks) + "\n", moved
+

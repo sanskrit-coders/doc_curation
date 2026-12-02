@@ -739,6 +739,9 @@ def _handle_space_cut(
       cuts[pos] = 0
       cuts[pos - 1] = 1
       return
+    if r_cur_sc < 10 and _stem_or_word_count(l_seg + r_seg) >= 20:
+      cuts[pos] = 0
+      return
   if (
     ch == "m"
     and pos + 1 < next_cut - 1
@@ -753,6 +756,26 @@ def _handle_space_cut(
       cuts[pos] = 0
       cuts[pos + 1] = 1
       return
+  if (
+    ch == "m"
+    and len(l_seg) >= 5
+    and r_seg.startswith(("ayam", "ayaH", "ayA", "ayI", "aye", "ayo"))
+    and (_stem_or_word_count(l_seg + r_seg) >= 2 or word_count_slp1(l_seg[:-1] + "maya") >= 2)
+  ):
+    cuts[pos] = 0
+    return
+  if (
+    ch == "s"
+    and pos + 2 < next_cut - 1
+    and r_seg.startswith("tu")
+    and len(r_seg) >= 4
+    and _stem_or_word_count(r_seg) == 0
+    and _stem_or_word_count(l_seg + "tu") >= 20
+    and _stem_or_word_count(r_seg[2:]) >= 2
+  ):
+    cuts[pos] = 0
+    cuts[pos + 2] = 1
+    return
   if (
     ch == "d"
     and word_count_slp1(l_seg) == 0

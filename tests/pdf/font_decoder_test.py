@@ -12,12 +12,15 @@ from doc_curation.pdf.font_decoder import (
   _REPH_SENTINEL,
   _VATTU_SENTINEL,
   build_opentype_devanagari_pua_map,
+  decode_balaram_iast,
   decode_devanagari_visual,
   decode_egrantamil,
   decode_latha_glyph_name,
   decode_tam_tamil,
+  dedupe_overlapping_spans,
   detect_hidden_space_glyphs,
   find_system_font,
+  merge_orphan_superscript_lines,
   merge_same_y_lines,
   normalize_font_family,
   reorder_tamil_visual,
@@ -133,6 +136,30 @@ def test_unwrap_two_up_lines():
   assert [ln.text for ln in left] == ["वाम-पृष्ठम्", "205"]
   assert [ln.text for ln in right] == ["दक्षिण-पृष्ठम्", "206"]
   assert right[0].bbox[0] == pytest.approx(470.0 - 421.0)
+
+
+def test_balaram_dedupe_orphan_superscript_and_new_decoders():
+  assert decode_balaram_iast("Caëòamäruta Mahäcärya Viçiñöädvaita") == "Caṇḍamāruta Mahācārya Viśiṣṭādvaita"
+
+  sp1 = ExtractedSpan("Times", 14.0, 0, "Critically Edited by", (100.0, 80.0, 220.0, 94.0))
+  sp2 = ExtractedSpan("Times", 14.0, 0, "Critically Edited by", (101.0, 80.5, 221.0, 94.5))
+  deduped = dedupe_overlapping_spans([ExtractedLine(sp1.text + sp2.text, sp1.bbox, [sp1, sp2])])
+  assert [ln.text for ln in deduped] == ["Critically Edited by"]
+
+  sup = ExtractedSpan("DV", 11.5, 0, "4", (150.0, 537.0, 156.0, 548.0))
+  body_a = ExtractedSpan("DV", 18.0, 0, "किञ्चैवं ", (108.0, 540.5, 148.0, 558.5))
+  body_b = ExtractedSpan("DV", 18.0, 0, "आत्मादेशः", (158.0, 540.5, 240.0, 558.5))
+  merged = merge_orphan_superscript_lines([
+    ExtractedLine("4", sup.bbox, [sup]),
+    ExtractedLine("किञ्चैवं आत्मादेशः", (108.0, 540.5, 240.0, 558.5), [body_a, body_b]),
+  ])
+  assert len(merged) == 1
+  assert [s.text for s in merged[0].spans] == ["किञ्चैवं ", "4", "आत्मादेशः"]
+
+  ext = PdfFontExtractor("dummy.pdf")
+  assert ext.decode_span_text(1, "EOZSTF+APS-DV-Stardust", "~~ vecees jeIeJeeÙe ~~") == "॥ नमो राघवाय ॥"
+  assert ext.decode_span_text(1, "ZLDUMZ+Walkman-Chanakya905Normal", "iwQyksa osQ fy,") == "फूलों के लिए"
+  assert ext.decode_span_text(1, "ABCDEF+Tamal", "Çré Rämänuja") == "Śrī Rāmānuja"
 
 
 @pytest.mark.skipif(not os.path.exists(SANSKRIT2003_PATH), reason="Sanskrit2003.ttf not installed")

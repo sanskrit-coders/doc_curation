@@ -25,6 +25,11 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from indic_transliteration.font_converter.aps_dv import (
+  APS_DV_FONT_FAMILIES,
+  ApsDvConverter,
+  decode_aps_dv,
+)
 from indic_transliteration.font_converter.dv_tt import (
   DV_TT_FONT_FAMILIES,
   DvTtConverter,
@@ -65,11 +70,52 @@ from indic_transliteration.font_converter.tamil import (
   decode_tam_tamil,
   reorder_tamil_visual,
 )
+from indic_transliteration.font_converter.walkman_chanakya import (
+  WALKMAN_CHANAKYA_FONT_FAMILIES,
+  WalkmanChanakyaConverter,
+  decode_walkman_chanakya,
+)
 
 logger = logging.getLogger(__name__)
 
 # Known KrutiDev font family substrings (case-insensitive).
 KRUTIDEV_FONT_FAMILIES = ("krutidev", "kruti dev", "kruti_dev", "kruti-dev")
+
+# Known Balaram / Tamal / ScaGaelic IAST Roman-diacritic legacy font families.
+BALARAM_FONT_FAMILIES = ("tamal", "balaram", "scagaelic", "scadaisy")
+
+_BALARAM_IAST_MAP = str.maketrans({
+  "ä": "ā",
+  "Ä": "Ā",
+  "é": "ī",
+  "É": "Ī",
+  "ü": "ū",
+  "Ü": "Ū",
+  "å": "ṛ",
+  "Å": "Ṛ",
+  "à": "ṃ",
+  "Ç": "Ś",
+  "ç": "ś",
+  "ñ": "ṣ",
+  "Ñ": "Ṣ",
+  "ë": "ṇ",
+  "Ë": "Ṇ",
+  "ò": "ḍ",
+  "Ò": "Ḍ",
+  "ö": "ṭ",
+  "Ö": "Ṭ",
+  "ï": "ñ",
+  "ì": "ṅ",
+  "ÿ": "ḷ",
+  "ù": "ḥ",
+})
+
+
+def decode_balaram_iast(text: str) -> str:
+  """Decode Balaram / ``Tamal`` legacy Roman-diacritic encoding to Unicode IAST."""
+  if not text:
+    return text
+  return text.translate(_BALARAM_IAST_MAP)
 
 
 def build_egrantamil_map_from_pdf(pdf_path: str) -> Dict[str, str]:
@@ -254,6 +300,87 @@ def merge_same_y_lines(
   return merged
 
 
+def dedupe_overlapping_spans(
+  lines: Sequence[ExtractedLine],
+  *,
+  coord_bucket: float = 4.0,
+) -> List[ExtractedLine]:
+  """Remove drop-shadow / double-printed identical spans common on title pages."""
+  seen = set()
+  out: List[ExtractedLine] = []
+  for ln in lines:
+    kept: List[ExtractedSpan] = []
+    for sp in ln.spans:
+      stripped = sp.text.strip()
+      if stripped:
+        key = (round(sp.bbox[0] / coord_bucket), round(sp.bbox[1] / coord_bucket), stripped)
+        if key in seen:
+          continue
+        seen.add(key)
+      kept.append(sp)
+    if kept:
+      parts: List[str] = []
+      for idx, sp in enumerate(kept):
+        if idx > 0:
+          gap = sp.bbox[0] - kept[idx - 1].bbox[2]
+          if gap > 2.5 and parts and not parts[-1].endswith(" ") and not sp.text.startswith(" "):
+            parts.append(" ")
+        parts.append(sp.text)
+      bbox = (
+        min(s.bbox[0] for s in kept),
+        min(s.bbox[1] for s in kept),
+        max(s.bbox[2] for s in kept),
+        max(s.bbox[3] for s in kept),
+      )
+      out.append(ExtractedLine(text="".join(parts), bbox=bbox, spans=kept))
+  return out
+
+
+def merge_orphan_superscript_lines(
+  lines: Sequence[ExtractedLine],
+  *,
+  max_sup_size: float = 13.5,
+  min_body_size: float = 16.5,
+  max_y_gap: float = 9.0,
+) -> List[ExtractedLine]:
+  """Merge standalone superscript footnote-number lines into the following body line at ``x0``."""
+  out: List[ExtractedLine] = []
+  i = 0
+  n = len(lines)
+  while i < n:
+    ln = lines[i]
+    txt = ln.text.strip()
+    if (
+      i + 1 < n
+      and len(ln.spans) == 1
+      and ln.spans[0].size <= max_sup_size
+      and re.fullmatch(r"\d{1,2}", txt)
+      and 0.0 <= (lines[i + 1].bbox[1] - ln.bbox[1]) <= max_y_gap
+      and lines[i + 1].max_size >= min_body_size
+    ):
+      nxt = lines[i + 1]
+      merged_spans = sorted(list(nxt.spans) + [ln.spans[0]], key=lambda s: s.bbox[0])
+      parts: List[str] = []
+      for idx, sp in enumerate(merged_spans):
+        if idx > 0:
+          gap = sp.bbox[0] - merged_spans[idx - 1].bbox[2]
+          if gap > 2.5 and parts and not parts[-1].endswith(" ") and not sp.text.startswith(" "):
+            parts.append(" ")
+        parts.append(sp.text)
+      bbox = (
+        min(s.bbox[0] for s in merged_spans),
+        min(s.bbox[1] for s in merged_spans),
+        max(s.bbox[2] for s in merged_spans),
+        max(s.bbox[3] for s in merged_spans),
+      )
+      out.append(ExtractedLine(text="".join(parts), bbox=bbox, spans=merged_spans))
+      i += 2
+      continue
+    out.append(ln)
+    i += 1
+  return out
+
+
 def unwrap_two_up_lines(
   lines: Sequence[ExtractedLine],
   split_x: float,
@@ -403,6 +530,21 @@ class PdfFontExtractor:
     low = strip_subset_prefix(font_name).lower()
     return any(tok in low for tok in SHREE_DEV7_FONT_FAMILIES)
 
+  @staticmethod
+  def _is_aps_dv_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in APS_DV_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_walkman_chanakya_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in WALKMAN_CHANAKYA_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_balaram_font(font_name: str) -> bool:
+    low = strip_subset_prefix(font_name).lower()
+    return any(tok in low for tok in BALARAM_FONT_FAMILIES)
+
   def _is_combining_or_reph(self, ch: str, pmap: Optional[Dict[str, str]]) -> bool:
     cp = ord(ch)
     # Note: U+093F (short-i matra) sits visually BEFORE its syllable in OpenType
@@ -478,6 +620,12 @@ class PdfFontExtractor:
       return decode_sd_tt(text)
     if self._is_shree_dev7_font(font_name):
       return decode_shree_dev7(text)
+    if self._is_aps_dv_font(font_name):
+      return decode_aps_dv(text)
+    if self._is_walkman_chanakya_font(font_name):
+      return decode_walkman_chanakya(text)
+    if self._is_balaram_font(font_name):
+      return decode_balaram_iast(text)
     if self._is_tam_font(font_name):
       return decode_tam_tamil(text)
     if self._is_egrantamil_font(font_name):
