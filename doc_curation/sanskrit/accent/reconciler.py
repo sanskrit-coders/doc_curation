@@ -119,14 +119,15 @@ def has_us_accents(text: str) -> bool:
 
 @functools.lru_cache(maxsize=65536)
 def sanitize_us_accents(text: str) -> str:
-  """Collapse duplicate adjacent Vedic accent marks without removing distinct ones."""
-  return re.sub(r"[\u1cd0-\u1cff\u0951\u0952]+", lambda m: "".join(dict.fromkeys(m.group(0))), text)
+  """Collapse duplicate adjacent Vedic accent marks without removing distinct ones or ᳵ/ᳶ yogavāhas."""
+  return re.sub(r"[\u1cd0-\u1cf4\u1cf7-\u1cff\u0951\u0952]+", lambda m: "".join(dict.fromkeys(m.group(0))), text)
 
 
 @functools.lru_cache(maxsize=65536)
 def bare_devanagari(text: str) -> str:
-  """Strip accents and non-Devanagari characters for strict bare-form equality checks."""
-  return re.sub(r"[^\u0900-\u097f]", "", accent.strip_accents(text))
+  """Strip accents and non-Devanagari characters for strict bare-form equality checks (mapping ᳵ/ᳶ -> ः)."""
+  norm = accent.strip_accents(text).replace("ᳵ", "ः").replace("ᳶ", "ः")
+  return re.sub(r"[^\u0900-\u097f]", "", norm)
 
 
 @functools.lru_cache(maxsize=65536)
@@ -174,7 +175,7 @@ def apply_marks_to_token(tok: str, new_marks: Sequence[str]) -> str:
     if not lt:
       continue
     if lt[0] in DEVANAGARI_VOWELS and si < len(new_marks):
-      base = re.sub(r"[\u1cd0-\u1cff\u0951\u0952]", "", lt)
+      base = re.sub(r"[\u1cd0-\u1cf4\u1cf7-\u1cff\u0951\u0952]", "", lt)
       mk = new_marks[si]
       u_char = US_UDATTA if mk == "U" else (US_SVARITA if mk == "S" else "")
       out.append(base + u_char)

@@ -550,5 +550,46 @@ def test_prune_unverified_bare_corpus_tags_and_fallback():
   assert "- अ᳓ज्ञातम् (Weber-पाठः)" in out
 
 
+def test_backfill_populate_bare_padas():
+  from doc_curation.sanskrit.accent.provenance import backfill_corpora_in_padapatha_markdown
+
+  c = VedicCorpusCounter()
+  for corp, word, freq in [
+    ("TS", "देवः᳓", 66),
+    ("TS", "देवाः᳓", 100),
+    ("RV", "देवः᳓", 210),
+    ("AV", "इह᳓", 262),
+  ]:
+    km = word_to_key_and_marks(word)
+    assert km is not None
+    c._add(corp, km[0], km[1], freq=freq)
+  c._finalize_secondary_tables()
+
+  md = (
+    "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n"
+    "- देवः᳓\n"
+    "- इह᳓ +++(check!!)+++\n"
+    "- अ᳓नाम्नातम्\n"
+    "- देवः᳓ (*RV*-210)\n"
+    "</details>\n"
+  )
+  # Default (populate_bare_padas=False) leaves bare bullets untouched.
+  unchanged = backfill_corpora_in_padapatha_markdown(md, c, corpora=("AV", "TS", "RV"))
+  assert "\n- देवः᳓\n" in unchanged
+  assert "\n- इह᳓ +++(check!!)+++\n" in unchanged
+  assert "- देवः᳓ (*TS*-66/166, *RV*-210)" in unchanged
+
+  # populate_bare_padas=True fills bare bullets in canonical corpus order, preserves trailing comments, skips 0-hit padas.
+  pop = backfill_corpora_in_padapatha_markdown(
+    md, c, corpora=("AV", "TS", "RV"), populate_bare_padas=True
+  )
+  assert "- देवः᳓ (*TS*-66/166, *RV*-210)\n" in pop
+  assert "- इह᳓ (*AV*-262) +++(check!!)+++\n" in pop
+  assert "- अ᳓नाम्नातम्\n" in pop
+  # Idempotent
+  assert backfill_corpora_in_padapatha_markdown(pop, c, corpora=("AV", "TS", "RV"), populate_bare_padas=True) == pop
+
+
+
 
 

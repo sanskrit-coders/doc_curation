@@ -84,3 +84,10 @@ def test_reference_sentences(case):
 @pytest.mark.parametrize("text", _HYPHENATIONS["idempotence"]["texts"])
 def test_idempotent(text):
   assert hyphene(text) == text
+
+
+def test_preserves_correction_old_side():
+  inp = "इति [[बृहद्बृह्मसंहितायां|बृहद्ब्रह्मसंहितायां]] कथितम्।"
+  out = hyphene(inp)
+  assert "[[बृहद्बृह्मसंहितायां|" in out
+  assert out.endswith("कथितम्।")

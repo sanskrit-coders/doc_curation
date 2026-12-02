@@ -290,7 +290,7 @@ def _padapatha_avagraha_sandhi_key(raw_with_avagraha: str) -> str | None:
   """Join internal ``ऽ`` seams with standard compound sandhi (e.g. ``अप्ऽभिः`` → ``अद्भिः``, ``निःऽऋतिम्`` → ``निरृतिम्``)."""
   if "ऽ" not in raw_with_avagraha:
     return None
-  bare = re.sub(r"[\u0951-\u0957\u1cd0-\u1cff]", "", raw_with_avagraha).strip("।॥,. ;:+")
+  bare = re.sub(r"[\u0951-\u0957\u1cd0-\u1cf4\u1cf7-\u1cff]", "", raw_with_avagraha).replace("ᳵ", "ः").replace("ᳶ", "ः").strip("।॥,. ;:+")
   parts = [p for p in bare.split("ऽ") if p]
   if len(parts) < 2:
     return None
@@ -315,10 +315,10 @@ def word_to_key_and_marks(word: str) -> tuple[str, tuple[str, ...]] | None:
   # Remove pluta numeral 3 (`हा३᳓` -> `हा᳓`) and normalize Taittirīya `[वयलर]्ँ` -> `ं` BEFORE syllable scanning
   # so a trailing US accent mark (`मेधाव्ँ᳓`) stays attached to the preceding vowel instead of being skipped!
   s_clean = re.sub(r"[३3]", "", s)
-  s_clean = re.sub(r"[वयलर]्ँ", "ं", s_clean).replace("\ua8f3", "ं")
+  s_clean = re.sub(r"[वयलर]्ँ", "ं", s_clean).replace("\ua8f3", "ं").replace("ᳵ", "ः").replace("ᳶ", "ः")
   # Apply internal compound sandhi across `-` (`उत्-धृतः` -> `उद्धृतः`, `उत्-मुच्य` -> `उन्मुच्य`)
   if "-" in s_clean:
-    bare_parts = [re.sub(r"[\u0951-\u0957\u1cd0-\u1cff]", "", p) for p in s_clean.split("-") if p]
+    bare_parts = [re.sub(r"[\u0951-\u0957\u1cd0-\u1cf4\u1cf7-\u1cff]", "", p) for p in s_clean.split("-") if p]
     if len(bare_parts) >= 2:
       sandhi_joined = bare_parts[0]
       for nxt in bare_parts[1:]:
@@ -2416,8 +2416,14 @@ def backfill_corpora_in_padapatha_line(
   line: str,
   counter: VedicCorpusCounter,
   corpora: Sequence[str] = ("SB-K", "VS-K"),
+  *,
+  populate_bare_padas: bool = False,
 ) -> str:
-  """Insert or update ONLY ``corpora`` counts on one ``पद-पाठः`` bullet line without modifying any other tag or prose."""
+  """Insert or update ONLY ``corpora`` counts on one ``पद-पाठः`` bullet line without modifying any other tag or prose.
+
+  When ``populate_bare_padas=True``, bare ``- <pada>`` bullets lacking any ``(...)``
+  provenance also receive positive corpus counts across ``corpora`` in canonical order.
+  """
   stripped = line.lstrip()
   if not stripped.startswith("- "):
     return line
@@ -2426,9 +2432,26 @@ def backfill_corpora_in_padapatha_line(
   if not items:
     return line
   it = items[0]
-  if not it.prov or "?" in it.ref:
+  if "?" in it.ref:
     return line
   stripped_core, comment_tail = split_padapatha_line_comment(stripped)
+  if not it.prov:
+    if not populate_bare_padas:
+      return line
+    order_idx = {cp: i for i, cp in enumerate(CORPUS_TAGS)}
+    ordered_corpora = sorted(dict.fromkeys(corpora), key=lambda cp: order_idx.get(cp, 999))
+    allow_stem_ref = is_declinable_nominal(it.ref, "")
+    extras: list[str] = []
+    for cp in ordered_corpora:
+      m_c, n_c = counter.count_with_stem(it.ref, cp, allow_stem=allow_stem_ref)
+      fmt = format_corpus_count(cp, m_c, n_c)
+      if fmt is not None:
+        extras.append(fmt)
+    if not extras:
+      return line
+    bare_head = stripped_core.rstrip()
+    trail_ws = stripped_core[len(bare_head) :]
+    return f"{indent}{bare_head} ({', '.join(extras)}){trail_ws}{comment_tail}"
   p_idx = stripped_core.find("(")
   if p_idx < 0 or not stripped_core.rstrip().endswith(")"):
     return line
@@ -2652,6 +2675,7 @@ def backfill_corpora_in_padapatha_markdown(
   corpora: Sequence[str] = ("SB-K", "VS-K"),
   *,
   skip_js_includes: bool = True,
+  populate_bare_padas: bool = False,
 ) -> str:
   """Insert or update ONLY ``corpora`` counts across all ``पद-पाठः (यान्त्रिकः...)`` blocks without touching other tags."""
   def _sub_block(blk) -> str:
@@ -2666,7 +2690,12 @@ def backfill_corpora_in_padapatha_markdown(
       nl = "\n" if ln.endswith("\n") else ""
       core = ln[:-1] if nl else ln
       if core.lstrip().startswith("- "):
-        out_lines.append(backfill_corpora_in_padapatha_line(core, counter, corpora=corpora) + nl)
+        out_lines.append(
+          backfill_corpora_in_padapatha_line(
+            core, counter, corpora=corpora, populate_bare_padas=populate_bare_padas
+          )
+          + nl
+        )
       else:
         out_lines.append(ln)
     return prefix + "".join(out_lines) + suffix

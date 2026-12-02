@@ -1070,6 +1070,23 @@ def test_detail_content_pattern_and_filtering_before_second_order_includes(tmp_p
     """),
     encoding="utf-8",
   )
+  (static_dir / "sarva_leaf.md").write_text(
+    textwrap.dedent("""\
+      +++
+      title = "Sarva Leaf"
+      +++
+      <details><summary>गङ्गानथ-मूलानुवादः</summary>
+
+      Defiling a maiden, selling a tank.
+      </details>
+
+      <details><summary>मेधातिथिः</summary>
+
+      कन्याया दूषणम्।
+      </details>
+    """),
+    encoding="utf-8",
+  )
   (static_dir / "parent.md").write_text(
     textwrap.dedent("""\
       +++
@@ -1101,7 +1118,7 @@ def test_detail_content_pattern_and_filtering_before_second_order_includes(tmp_p
       <p></p>
       </details>
 
-      <div class="js_include collapsed" newlevelforh1="4" title="सर्वाष् टीकाः" url="/notes/sub/child_alpha.md">
+      <div class="js_include collapsed" newlevelforh1="4" title="सर्वाष् टीकाः" url="/notes/sub/sarva_leaf.md">
       <details><summary><h4>सर्वाष् टीकाः …{Loading}…</h4></summary>
       <details><summary>गङ्गानथ-मूलानुवादः</summary>
 
@@ -1541,3 +1558,472 @@ def test_prefill_does_not_touch_code_blocks(tmp_path):
     hugo_base_dir=str(tmp_path),
   )
   assert soup_code_only == code_only_content
+
+
+def test_recursive_include_filters_and_composition(tmp_path):
+  """Verify recursive detailsPattern/detailContentPattern across nested js_includes & stacked filter composition."""
+  static_dir = tmp_path / "vedAH_yajuH" / "static" / "mantra"
+  static_dir.mkdir(parents=True)
+  # 1. Bare VP leaf + commentary leaf (like TS 3.1.10.35 nested inside AyuShya-sUkta)
+  (static_dir / "vp_leaf.md").write_text(
+    '+++\ntitle = "३५ विष्णो"\n+++\nवि᳓ष्णो त्व᳓न् नो अ᳓न्तमः ॥\n',
+    encoding="utf-8",
+  )
+  (static_dir / "st_leaf.md").write_text(
+    textwrap.dedent("""\
+      +++
+      title = "३५ विष्णो"
+      +++
+      <details><summary>मूलम्</summary>
+
+      विष्णो॒ त्वन्नो॒ अन्त॑मः ॥
+      </details>
+
+      <details><summary>भट्टभास्कर-टीका</summary>
+
+      हे विष्णो यज्ञात्मन् सोम।
+      </details>
+    """),
+    encoding="utf-8",
+  )
+  # 2. Multi-verse leaf for filter stacking tests
+  (static_dir / "verses_leaf.md").write_text(
+    textwrap.dedent("""\
+      +++
+      title = "Verses"
+      +++
+      <details open><summary>विश्वास-प्रस्तुतिः - ०१ अग्निम्</summary>
+
+      अ᳓ग्निम् ईळे पुरो᳓हितम् ॥ १ ॥
+      </details>
+
+      <details><summary>सर्वाष् टीकाः - ०१ अग्निम्</summary>
+
+      सायणः ०१।
+      </details>
+
+      <details open><summary>विश्वास-प्रस्तुतिः - ०२ वायुम्</summary>
+
+      वा᳓यवा᳓ याहि UNIQUE_TOKEN ॥ २ ॥
+      </details>
+
+      <details><summary>सर्वाष् टीकाः - ०२ वायुम्</summary>
+
+      सायणः ०२ UNIQUE_TOKEN।
+      </details>
+    """),
+    encoding="utf-8",
+  )
+
+  content_dir = tmp_path / "vedAH_yajuH" / "content" / "suktam"
+  content_dir.mkdir(parents=True)
+  # AyuShya-style mixed page: direct <details> + nested titled VP & ST js_includes
+  (content_dir / "ayushya.md").write_text(
+    textwrap.dedent("""\
+      +++
+      title = "आयुष्य-सूक्तम्"
+      +++
+      <details open><summary>विश्वास-प्रस्तुतिः - ०१ यो ब्रह्मा (यन्त्र-स्वरः)</summary>
+
+      यो᳓ ब्रह्मा᳓ ब्रह्म᳓ण उज्जहा᳓र ॥ १ ॥
+      </details>
+
+      <details><summary>सर्वाष् टीकाः</summary>
+
+      <details><summary>मूलम्</summary>
+
+      यो ब्रह्मा ब्रह्मण उज्जहार ॥ १ ॥
+      </details>
+      </details>
+
+      <div class="js_include" newlevelforh1="4" title="विश्वास-प्रस्तुतिः" unfilled url="/vedAH_yajuH/mantra/vp_leaf.md">
+      <details open><summary><h4>विश्वास-प्रस्तुतिः …{Loading}…</h4></summary>
+
+      वि᳓ष्णो त्व᳓न् नो अ᳓न्तमः ॥
+      </details>
+      </div>
+
+      <div class="js_include" newlevelforh1="4" title="सर्वाष् टीकाः" unfilled url="/vedAH_yajuH/mantra/st_leaf.md">
+      <details open><summary><h4>सर्वाष् टीकाः …{Loading}…</h4></summary>
+      <details><summary>मूलम्</summary>
+
+      विष्णो॒ त्वन्नो॒ अन्त॑मः ॥
+      </details>
+      </details>
+      </div>
+    """),
+    encoding="utf-8",
+  )
+  # Intermediate page that ALREADY filters verses_leaf.md by ^विश्वास-प्रस्तुतिः.*
+  (content_dir / "mid_vp_only.md").write_text(
+    '+++\ntitle = "Mid VP"\n+++\n'
+    '<div class="js_include" includetitle="false" newlevelforh1="4" detailsPattern="^विश्वास-प्रस्तुतिः.*" url="/vedAH_yajuH/mantra/verses_leaf.md"></div>\n',
+    encoding="utf-8",
+  )
+  # Intermediate page that filters verses_leaf.md by ^सर्वाष् टीकाः.*
+  (content_dir / "mid_st_only.md").write_text(
+    '+++\ntitle = "Mid ST"\n+++\n'
+    '<div class="js_include" includetitle="false" newlevelforh1="4" detailsPattern="^सर्वाष् टीकाः.*" url="/vedAH_yajuH/mantra/verses_leaf.md"></div>\n',
+    encoding="utf-8",
+  )
+  # 3-level deep page: outer -> grand -> mid_vp_only -> verses_leaf.md
+  (content_dir / "grand.md").write_text(
+    '+++\ntitle = "Grand"\n+++\n'
+    '<div class="js_include" includetitle="false" newlevelforh1="4" url="/vedAH_yajuH/suktam/mid_vp_only"></div>\n',
+    encoding="utf-8",
+  )
+
+  host = content_dir / "host.md"
+  host_txt = textwrap.dedent("""\
+    +++
+    title = "Host"
+    +++
+    ## Case 1: AyuShya with VP filter keeps direct VP + nested VP include, drops direct ST + nested ST include
+    <div id="c1" class="js_include" includetitle="false" newlevelforh1="5" detailsPattern="^विश्वास-प्रस्तुतिः.*" url="/vedAH_yajuH/suktam/ayushya"></div>
+
+    ## Case 2: AyuShya with nested commentary filter extracts भट्टभास्कर-टीका from inside nested ST include
+    <div id="c2" class="js_include" includetitle="false" newlevelforh1="5" detailsPattern="^सर्वाष् टीकाः.*/भट्टभास्कर-टीका$" url="/vedAH_yajuH/suktam/ayushya"></div>
+
+    ## Case 3: Stacked detailsPattern (outer ०१ on top of inner ^विश्वास-प्रस्तुतिः.*)
+    <div id="c3" class="js_include" includetitle="false" newlevelforh1="5" detailsPattern="०१" url="/vedAH_yajuH/suktam/mid_vp_only"></div>
+
+    ## Case 4: Stacked detailContentPattern (outer UNIQUE_TOKEN on top of inner ^विश्वास-प्रस्तुतिः.*)
+    <div id="c4" class="js_include" includetitle="false" newlevelforh1="5" detailContentPattern="UNIQUE_TOKEN" url="/vedAH_yajuH/suktam/mid_vp_only"></div>
+
+    ## Case 5: Non-intersecting stacked filters (outer ^विश्वास-प्रस्तुतिः.* on top of inner ^सर्वाष् टीकाः.*) -> empty
+    <div id="c5" class="js_include" includetitle="false" newlevelforh1="5" detailsPattern="^विश्वास-प्रस्तुतिः.*" url="/vedAH_yajuH/suktam/mid_st_only"></div>
+
+    ## Case 6: 3-level recursive filter (host -> grand -> mid_vp_only -> verses_leaf)
+    <div id="c6" class="js_include" includetitle="false" newlevelforh1="5" detailsPattern="०२" url="/vedAH_yajuH/suktam/grand"></div>
+  """)
+
+  def _extract_div(txt: str, div_id: str) -> str:
+    for blk in include_helper.parse_js_includes(txt, recursive=False):
+      if f'id="{div_id}"' in blk.open_tag:
+        return blk.body_raw
+    raise AssertionError(f"div {div_id} not found")
+
+  # Verify surgical_prefill_content
+  surg_out, n = include_helper.surgical_prefill_content(host_txt, str(host), hugo_base_dir=str(tmp_path))
+  assert n >= 5
+  assert include_helper.has_balanced_tags(surg_out)
+
+  c1 = _extract_div(surg_out, "c1")
+  assert "यो᳓ ब्रह्मा᳓" in c1
+  assert "वि᳓ष्णो त्व᳓न् नो अ᳓न्तमः" in c1
+  assert "vp_leaf.md" in c1
+  assert "st_leaf.md" not in c1
+  assert "भट्टभास्कर" not in c1
+  assert "<summary>मूलम्</summary>" not in c1
+
+  c2 = _extract_div(surg_out, "c2")
+  assert "हे विष्णो यज्ञात्मन् सोम।" in c2
+  assert "भट्टभास्कर-टीका" in c2
+  assert "वि᳓ष्णो त्व᳓न् नो" not in c2
+  assert "यो᳓ ब्रह्मा᳓" not in c2
+  assert "<h4>सर्वाष् टीकाः" not in c2
+
+  c3 = _extract_div(surg_out, "c3")
+  assert "अ᳓ग्निम् ईळे" in c3
+  assert "वा᳓यवा᳓ याहि" not in c3
+  assert "सायणः ०१" not in c3
+
+  c4 = _extract_div(surg_out, "c4")
+  assert "वा᳓यवा᳓ याहि UNIQUE_TOKEN" in c4
+  assert "अ᳓ग्निम् ईळे" not in c4
+  assert "सायणः ०२" not in c4
+
+  c5 = _extract_div(surg_out, "c5")
+  assert c5.strip() == ""
+
+  c6 = _extract_div(surg_out, "c6")
+  assert "वा᳓यवा᳓ याहि UNIQUE_TOKEN" in c6
+  assert "अ᳓ग्निम् ईळे" not in c6
+  assert "सायणः ०२" not in c6
+
+  # Verify BeautifulSoup prefill_includes parity
+  host.write_text(host_txt, encoding="utf-8")
+  include_helper.prefill_includes(dir_path=str(host), hugo_base_dir=str(tmp_path))
+  bs_out = host.read_text(encoding="utf-8")
+  assert include_helper.has_balanced_tags(bs_out)
+  bs_c1 = _extract_div(bs_out, "c1")
+  assert "यो᳓ ब्रह्मा᳓" in bs_c1 and "वि᳓ष्णो त्व᳓न् नो" in bs_c1 and "भट्टभास्कर" not in bs_c1
+  bs_c3 = _extract_div(bs_out, "c3")
+  assert "अ᳓ग्निम् ईळे" in bs_c3 and "वा᳓यवा᳓ याहि" not in bs_c3 and "सायणः ०१" not in bs_c3
+  bs_c4 = _extract_div(bs_out, "c4")
+  assert "वा᳓यवा᳓ याहि UNIQUE_TOKEN" in bs_c4 and "सायणः ०२" not in bs_c4
+  bs_c5 = _extract_div(bs_out, "c5")
+  assert bs_c5.strip() == ""
+  bs_c6 = _extract_div(bs_out, "c6")
+  assert "वा᳓यवा᳓ याहि UNIQUE_TOKEN" in bs_c6 and "अ᳓ग्निम् ईळे" not in bs_c6
+
+  # Verify no &quot; HTML escapes appear in surgical or BeautifulSoup prefill output
+  assert "&quot;" not in surg_out
+  assert "&quot;" not in bs_out
+  assert "data-inherited-filters='[{" in surg_out
+  assert "data-inherited-filters='[{" in bs_out
+
+  # Verify nested <summary><hN> syncing matches shifted newlevelforh1
+  assert "<summary><h4>विश्वास-प्रस्तुतिः …{Loading}…</h4></summary>" not in surg_out or 'newlevelforh1="4"' in surg_out
+  (static_dir / "nested_wrap_child.md").write_text(
+    '+++\ntitle = "Child"\n+++\n<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nNested text\n</details>\n',
+    encoding="utf-8",
+  )
+  (content_dir / "mid_loaded_child.md").write_text(
+    textwrap.dedent("""\
+      +++
+      title = "Mid Loaded"
+      +++
+      <div class="js_include" newlevelforh1="2" title="विश्वास-प्रस्तुतिः" unfilled url="/vedAH_yajuH/mantra/nested_wrap_child.md">
+      <details open><summary><h2>विश्वास-प्रस्तुतिः …{Loading}…</h2></summary>
+
+      stale
+      </details>
+      </div>
+    """),
+    encoding="utf-8",
+  )
+  wrap_host = content_dir / "wrap_host.md"
+  wrap_txt = (
+    '+++\ntitle = "Wrap Host"\n+++\n'
+    '<div class="js_include" includetitle="false" newlevelforh1="5" detailsPattern="^विश्वास-प्रस्तुतिः.*" url="/vedAH_yajuH/suktam/mid_loaded_child"></div>\n'
+  )
+  wrap_out, _ = include_helper.surgical_prefill_content(wrap_txt, str(wrap_host), hugo_base_dir=str(tmp_path))
+  assert 'newlevelforh1="6"' in wrap_out
+  assert "<summary><h6>विश्वास-प्रस्तुतिः …{Loading}…</h6></summary>" in wrap_out
+
+  # Verify deinclude_content parity on Case 3 (stacked filters stay attached on inner js_include, no &quot;)
+  deinc_c3, _ = include_helper.deinclude_content(
+    '<div class="js_include" includetitle="false" newlevelforh1="5" detailsPattern="०१" url="/vedAH_yajuH/suktam/mid_vp_only"></div>\n',
+    str(host),
+    prefill=True,
+    hugo_base_dir=str(tmp_path),
+  )
+  assert "अ᳓ग्निम् ईळे" in deinc_c3
+  assert "वा᳓यवा᳓ याहि" not in deinc_c3
+  assert "सायणः ०१" not in deinc_c3
+  assert "data-inherited-filters='[{\"detailsPattern\":\"०१\"}]'" in deinc_c3
+  assert "&quot;" not in deinc_c3
+
+  # Special characters (single-quote, <, >, &) inside filter pattern remain JSON-safe inside single-quoted attr
+  (content_dir / "special_mid.md").write_text(
+    '+++\ntitle = "Special"\n+++\n<div class="js_include" includetitle="false" newlevelforh1="2" url="/vedAH_yajuH/mantra/verses_leaf.md"></div>\n',
+    encoding="utf-8",
+  )
+  spec_out, _ = include_helper.surgical_prefill_content(
+    '<div class="js_include" includetitle="false" newlevelforh1="3" detailsPattern="a\'b|विश्वास" url="/vedAH_yajuH/suktam/special_mid"></div>\n',
+    str(host),
+    hugo_base_dir=str(tmp_path),
+  )
+  assert "&quot;" not in spec_out
+  assert "\\u0027" in spec_out
+  spec_resurg, _ = include_helper.surgical_prefill_content(spec_out, str(host), hugo_base_dir=str(tmp_path))
+  assert include_helper.has_balanced_tags(spec_resurg)
+  assert "अ᳓ग्निम् ईळे" in spec_resurg
+
+
+def test_audit_and_fix_include_heading_levels(tmp_path):
+  """Verify audit_include_heading_levels & fix_include_heading_levels_in_content across shallow, deep, invalid, clamped, and intra-sUkta cases."""
+  # 1. Target pages
+  sukta_dir = tmp_path / "vedAH_Rk" / "content" / "shAkalam" / "saMhitA" / "vishvAsa-prastutiH" / "04" / "004_kRNuShva_pAjaH"
+  sukta_dir.mkdir(parents=True)
+  (sukta_dir / "_index.md").write_text(
+    textwrap.dedent("""\
+      +++
+      title = "००४ कृणुष्व पाजः"
+      +++
+      ## आह्वानम्
+      Body 1
+
+      ### उपविभागः
+      Body 2
+    """),
+    encoding="utf-8",
+  )
+
+  chapter_dir = tmp_path / "notes" / "content" / "angAni" / "barhir"
+  chapter_dir.mkdir(parents=True)
+  (chapter_dir / "_index.md").write_text(
+    textwrap.dedent("""\
+      +++
+      title = "बर्हिराहरणम्"
+      +++
+      ## पशुकर्म
+      Text A
+
+      ## देवबर्हिः
+      Text B
+    """),
+    encoding="utf-8",
+  )
+
+  details_only_dir = tmp_path / "vedAH_yajuH" / "static" / "mantra"
+  details_only_dir.mkdir(parents=True)
+  (details_only_dir / "vp_only.md").write_text(
+    textwrap.dedent("""\
+      +++
+      title = "01"
+      +++
+      <details><summary>मूलम्</summary>
+
+      ## Heading Inside Details Should Not Leak
+      </details>
+
+      ओम् ।
+    """),
+    encoding="utf-8",
+  )
+
+  upanishad_dir = tmp_path / "vedAH_yajuH" / "content" / "taittirIyam" / "sArasvata-vibhAgaH" / "AraNyakam" / "06_mahA-nArAyaNopaniShat"
+  upanishad_dir.mkdir(parents=True)
+  (upanishad_dir / "01.md").write_text(
+    textwrap.dedent("""\
+      +++
+      title = "प्रथमः पाठः"
+      +++
+      ## अनुवाकः
+      Text U
+    """),
+    encoding="utf-8",
+  )
+
+  host = tmp_path / "notes" / "content" / "host.md"
+  host_txt = textwrap.dedent("""\
+    +++
+    title = "Host"
+    +++
+    <div id="mirror" class="js_include" includetitle="true" newlevelforh1="1" url="/notes/angAni/barhir/"></div>
+
+    <div id="bad_zero" class="js_include" newlevelforh1="0" title="विश्वास-प्रस्तुतिः" url="/vedAH_yajuH/mantra/vp_only.md">
+    <details open><summary><h0>विश्वास-प्रस्तुतिः …{Loading}…</h0></summary>
+
+    ओम् ।
+    </details>
+    </div>
+
+    <div id="top_deep" class="js_include" includetitle="false" newlevelforh1="5" url="/notes/angAni/barhir/">
+    ##### पशुकर्म
+    </div>
+
+    <div id="sandhi_paniShat" class="js_include" includetitle="true" newlevelforh1="4" url="/vedAH_yajuH/taittirIyam/sArasvata-vibhAgaH/AraNyakam/06_mahA-nArAyaNopaniShat/01.md"></div>
+
+    ## असिदकर्म
+    <div id="shallow_titled_tgt" class="js_include" includetitle="true" newlevelforh1="1" url="/notes/angAni/barhir/"></div>
+
+    <div id="shallow_title_only" class="js_include" newlevelforh1="2" title="विश्वास-प्रस्तुतिः" url="/vedAH_yajuH/mantra/vp_only.md">
+    <details open><summary><h2>विश्वास-प्रस्तुतिः …{Loading}…</h2></summary>
+
+    ओम् ।
+    </details>
+    </div>
+
+    <div id="shallow_untitled_tgt" class="js_include" includetitle="false" newlevelforh1="1" url="/notes/angAni/barhir/"></div>
+
+    ### कृणुष्व पाज इत्यनुवाकः
+    <div id="sukta_deep" class="js_include" includetitle="false" newlevelforh1="4" url="/vedAH_Rk/shAkalam/saMhitA/vishvAsa-prastutiH/04/004_kRNuShva_pAjaH/">
+    ##### आह्वानम्
+    Body 1
+
+    ###### उपविभागः
+    Body 2
+    </div>
+
+    <div id="ok_chapter" class="js_include" includetitle="false" newlevelforh1="3" url="/notes/angAni/barhir/"></div>
+
+    ###### अतिगभीरम्
+    <div id="clamped_h6" class="js_include" includetitle="true" newlevelforh1="5" url="/notes/angAni/barhir/"></div>
+  """)
+
+  # Mirror page is skipped by default, enabled with fix_top_h1_mirrors=True
+  issues = include_helper.audit_include_heading_levels_in_content(host_txt, str(host), hugo_base_dir=str(tmp_path))
+  by_url = {(i.line_number, i.reason): i for i in issues}
+  reasons = [i.reason for i in issues]
+  assert len(issues) == 8
+  assert reasons == [
+    "invalid_new_level",
+    "deep_target_headings",
+    "deep_target_headings",
+    "shallow_target_headings",
+    "shallow_title",
+    "shallow_target_headings",
+    "deep_target_headings",
+    "shallow_target_headings",
+  ]
+  assert [i.suggested_new_level for i in issues] == ["2", "1", "2", "3", "3", "2", "b[]", "b[]"]
+
+  mirror_issues = include_helper.audit_include_heading_levels_in_content(
+    host_txt, str(host), hugo_base_dir=str(tmp_path), fix_top_h1_mirrors=True
+  )
+  assert len(mirror_issues) == 9
+  assert mirror_issues[0].suggested_new_level == "2"
+
+  # Fix and verify sync_prefill refreshes ##### -> **आह्वानम्** and <h0>/<h2> -> <h2>/<h3>, while empty divs stay empty
+  updated, changes = include_helper.fix_include_heading_levels_in_content(
+    host_txt, str(host), hugo_base_dir=str(tmp_path)
+  )
+  assert len(changes) == 8
+  assert include_helper.has_balanced_tags(updated)
+  assert '<div id="mirror" class="js_include" includetitle="true" newlevelforh1="1"' in updated
+  assert '<div id="bad_zero" class="js_include" newlevelforh1="2" title="विश्वास-प्रस्तुतिः"' in updated
+  assert "<summary><h2>विश्वास-प्रस्तुतिः …{Loading}…</h2></summary>" in updated
+  assert '<div id="top_deep" class="js_include" includetitle="false" newlevelforh1="1"' in updated
+  assert "\n## पशुकर्म\n" in updated and "\n##### पशुकर्म\n" not in updated
+  assert '<div id="sandhi_paniShat" class="js_include" includetitle="true" newlevelforh1="2"' in updated
+  assert '<div id="shallow_titled_tgt" class="js_include" includetitle="true" newlevelforh1="3" url="/notes/angAni/barhir/"></div>' in updated
+  assert '<div id="shallow_title_only" class="js_include" newlevelforh1="3" title="विश्वास-प्रस्तुतिः"' in updated
+  assert "<summary><h3>विश्वास-प्रस्तुतिः …{Loading}…</h3></summary>" in updated
+  assert '<div id="shallow_untitled_tgt" class="js_include" includetitle="false" newlevelforh1="2"' in updated
+  assert '<div id="sukta_deep" class="js_include" includetitle="false" newlevelforh1="b[]"' in updated
+  assert "**आह्वानम्**" in updated and "##### आह्वानम्" not in updated
+  assert '<div id="ok_chapter" class="js_include" includetitle="false" newlevelforh1="3"' in updated
+  assert '<div id="clamped_h6" class="js_include" includetitle="true" newlevelforh1="b[]"' in updated
+
+  # Idempotent on re-run
+  again, changes2 = include_helper.fix_include_heading_levels_in_content(
+    updated, str(host), hugo_base_dir=str(tmp_path)
+  )
+  assert changes2 == [] and again == updated
+
+
+def test_fix_include_heading_levels_tree_prefill_and_exclusions(tmp_path):
+  """Verify fix_include_heading_levels dry_run, transitive propagation, and excluded paths."""
+  notes_dir = tmp_path / "notes" / "content"
+  static_dir = tmp_path / "notes" / "static" / "chap"
+  notes_dir.mkdir(parents=True)
+  static_dir.mkdir(parents=True)
+  (static_dir / "sec.md").write_text("+++\ntitle = 'Sec'\n+++\n## Sub\nText\n", encoding="utf-8")
+
+  mid = notes_dir / "mid.md"
+  mid_orig = '+++\ntitle = "Mid"\n+++\n## Section\n<div class="js_include" includetitle="true" newlevelforh1="1" url="/notes/chap/sec.md">\nstale sec\n</div>\n'
+  mid.write_text(mid_orig, encoding="utf-8")
+
+  excl = notes_dir / "skip_me.md"
+  excl.write_text(mid_orig, encoding="utf-8")
+
+  outer = notes_dir / "outer.md"
+  outer_orig = '+++\ntitle = "Outer"\n+++\n## Wrapper\n<div class="js_include" includetitle="false" newlevelforh1="2" url="/notes/mid.md">\nstale\n</div>\n'
+  outer.write_text(outer_orig, encoding="utf-8")
+
+  dry = include_helper.fix_include_heading_levels(
+    notes_dir, hugo_base_dir=str(tmp_path), dry_run=True, exclude_path_substrings=("skip_me.md",)
+  )
+  assert set(dry.changed_files) == {str(mid)}
+  assert len(dry.issues) == 1 and dry.issues[0].suggested_new_level == "3"
+  assert mid.read_text(encoding="utf-8") == mid_orig
+
+  rep = include_helper.fix_include_heading_levels(
+    notes_dir,
+    hugo_base_dir=str(tmp_path),
+    dry_run=False,
+    propagate_transitive=True,
+    exclude_path_substrings=("skip_me.md",),
+  )
+  assert set(rep.changed_files) == {str(mid)}
+  assert str(outer) in rep.propagated_files
+  assert 'newlevelforh1="3"' in mid.read_text(encoding="utf-8")
+  # Outer shifted mid's child newlevelforh1="3" by (3-1)+2 = 4 inside outer's prefill
+  assert 'newlevelforh1="4"' in outer.read_text(encoding="utf-8")
+  assert excl.read_text(encoding="utf-8") == mid_orig
+
+
+

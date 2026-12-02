@@ -328,12 +328,106 @@ def _compile_optional_detail_pattern(pattern: str | None, attr_name: str):
     raise ValueError(exc) from exc
 
 
-def filter_details_by_pattern(
+def _is_trivial_detail_filter(details_pattern: str | None, detail_content_pattern: str | None) -> bool:
+  dp_trivial = not details_pattern or details_pattern.strip() == ".*"
+  dcp_trivial = not detail_content_pattern or detail_content_pattern.strip() == ".*"
+  return dp_trivial and dcp_trivial
+
+
+def _parse_inherited_filters_attr(raw: str | None) -> list[dict[str, str]]:
+  if not raw:
+    return []
+  try:
+    parsed = json.loads(html.unescape(raw))
+  except (ValueError, TypeError):
+    return []
+  if not isinstance(parsed, list):
+    return []
+  out: list[dict[str, str]] = []
+  for item in parsed:
+    if isinstance(item, dict):
+      out.append({
+        "detailsPattern": str(item.get("detailsPattern") or ".*"),
+        "detailContentPattern": str(item.get("detailContentPattern") or ".*"),
+        "summaryPrefix": str(item.get("summaryPrefix") or ""),
+      })
+  return out
+
+
+def _encode_inherited_filters_attr(filters: list[dict[str, str]]) -> str:
+  """Serialize inherited filters as compact JSON safe inside single-quoted HTML attributes without ``&quot;`` escapes."""
+  compact: list[dict[str, str]] = []
+  for flt in filters:
+    dp = str(flt.get("detailsPattern") or ".*")
+    dcp = str(flt.get("detailContentPattern") or ".*")
+    sp = str(flt.get("summaryPrefix") or "")
+    entry: dict[str, str] = {}
+    if dp != ".*" or (dcp == ".*" and not sp):
+      entry["detailsPattern"] = dp
+    if dcp != ".*":
+      entry["detailContentPattern"] = dcp
+    if sp:
+      entry["summaryPrefix"] = sp
+    compact.append(entry)
+  raw_json = json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
+  return (
+    raw_json
+    .replace("'", "\\u0027")
+    .replace("<", "\\u003c")
+    .replace(">", "\\u003e")
+    .replace("&", "\\u0026")
+  )
+
+
+def _append_inherited_filter_to_open_tag(
+  open_tag: str,
+  flt_spec: dict[str, str],
+  *,
+  suppress_title: bool = False,
+) -> str:
+  tag_attrs = parse_open_tag_attrs(open_tag)
+  existing = _parse_inherited_filters_attr(get_tag_attr(tag_attrs, "data-inherited-filters"))
+  existing.append({
+    "detailsPattern": str(flt_spec.get("detailsPattern") or ".*"),
+    "detailContentPattern": str(flt_spec.get("detailContentPattern") or ".*"),
+    "summaryPrefix": str(flt_spec.get("summaryPrefix") or ""),
+  })
+  tag_attrs = set_tag_attr(tag_attrs, "data-inherited-filters", _encode_inherited_filters_attr(existing))
+  if suppress_title:
+    tag_attrs = set_tag_attr(tag_attrs, "title", None)
+    tag_attrs = set_tag_attr(tag_attrs, "includetitle", "false")
+  return format_open_tag(tag_attrs)
+
+
+def _get_explicit_include_title(attrs: dict[str, str]) -> str:
+  inc_title_attr = attrs.get("includetitle")
+  if inc_title_attr is not None and str(inc_title_attr).strip().lower() == "false":
+    return ""
+  return (attrs.get("title") or "").strip()
+
+
+def _parse_top_level_details_and_includes(text: str) -> list[tuple[str, object]]:
+  """Return disjoint top-level ``("details", DetailBlock)`` and ``("include", JsIncludeBlock)`` items in order."""
+  details_blocks = details_common.parse_details(text, recursive=False, require_summary=False, skip_js_includes=True)
+  detail_spans = [(b.start, b.end) for b in details_blocks]
+  inc_blocks = [
+    ib for ib in parse_js_includes(text, recursive=False, require_url=False)
+    if not any(ds <= ib.start and ib.end <= de for ds, de in detail_spans)
+  ]
+  items: list[tuple[str, object]] = [("details", b) for b in details_blocks] + [("include", b) for b in inc_blocks]
+  items.sort(key=lambda pair: pair[1].start)
+  return items
+
+
+def _filter_markdown_with_includes(
   content: str,
   details_pattern: str | None = None,
   detail_content_pattern: str | None = None,
+  *,
+  summary_prefix: str = "",
+  resolve_include_fn=None,
 ) -> str:
-  """Keep only ``<details>`` blocks whose ``<summary>`` and content match ``details_pattern`` and ``detail_content_pattern``."""
+  """Filter ``<details>`` blocks and recursively propagate filters into nested ``js_include`` blocks."""
   try:
     details_pat = _compile_optional_detail_pattern(details_pattern, "detailsPattern")
     content_pat = _compile_optional_detail_pattern(detail_content_pattern, "detailContentPattern")
@@ -343,36 +437,101 @@ def filter_details_by_pattern(
     return content
 
   use_summary_path = bool(details_pat is not None and details_pattern and "/" in details_pattern)
+  norm_dp = details_pattern or ".*"
+  norm_dcp = detail_content_pattern or ".*"
 
-  def _collect(text: str, out: list[str], summary_prefix: str = "") -> None:
-    for block_obj in details_common.parse_details(text, recursive=False, require_summary=False):
-      block = block_obj.raw
-      summary_raw = block_obj.title_raw
-      summary_text = _INNER_HTML_TAG_RE.sub("", summary_raw).strip()
-      summary_path = (
-        (f"{summary_prefix}/{summary_text}" if summary_text else summary_prefix)
-        if summary_prefix
-        else summary_text
-      )
-      body_raw = block_obj.body_raw
-      summary_matches = (
-        details_pat is None
-        or bool(details_pat.search(summary_text))
-        or (use_summary_path and bool(details_pat.search(summary_path)))
-      )
-      content_matches = (
-        True
-        if not summary_matches or content_pat is None
-        else bool(content_pat.search(_extract_detail_content_text(body_raw)))
-      )
-      if summary_matches and content_matches:
-        out.append(block)
-      elif body_raw:
-        _collect(body_raw, out, summary_path)
+  def _collect(text: str, out: list[str], cur_prefix: str, inside_rejected_details: bool) -> None:
+    for kind, item in _parse_top_level_details_and_includes(text):
+      if kind == "details":
+        block = item.raw
+        summary_raw = item.title_raw
+        summary_text = _INNER_HTML_TAG_RE.sub("", summary_raw).strip()
+        summary_path = (
+          (f"{cur_prefix}/{summary_text}" if summary_text else cur_prefix)
+          if cur_prefix
+          else summary_text
+        )
+        body_raw = item.body_raw
+        summary_matches = (
+          details_pat is None
+          or bool(details_pat.search(summary_text))
+          or (use_summary_path and bool(details_pat.search(summary_path)))
+        )
+        content_matches = (
+          True
+          if not summary_matches or content_pat is None
+          else bool(content_pat.search(_extract_detail_content_text(body_raw)))
+        )
+        if summary_matches and content_matches:
+          out.append(block)
+        elif body_raw:
+          _collect(body_raw, out, summary_path, True)
+      else:
+        inc_attrs = _extract_open_tag_attrs(item.open_tag)
+        inc_title = _get_explicit_include_title(inc_attrs)
+        inc_path = (
+          (f"{cur_prefix}/{inc_title}" if inc_title else cur_prefix)
+          if cur_prefix
+          else inc_title
+        )
+        if inside_rejected_details:
+          if details_pat is None or not inc_title:
+            continue
+          if not details_pat.search(inc_title) and not (use_summary_path and details_pat.search(inc_path)):
+            continue
+        flt_spec = {
+          "detailsPattern": norm_dp,
+          "detailContentPattern": norm_dcp,
+          "summaryPrefix": cur_prefix,
+        }
+        if resolve_include_fn is not None:
+          resolved_html = resolve_include_fn(item, inc_attrs, flt_spec)
+          if resolved_html and resolved_html.strip():
+            out.append(resolved_html.strip())
+        else:
+          # Pure string fallback (no file resolution): match explicit title or recurse into prefilled body.
+          inner_body, existing_summary, _, _ = _extract_existing_wrapper(item.body_raw)
+          eff_title = inc_title or existing_summary
+          eff_path = (
+            (f"{cur_prefix}/{eff_title}" if eff_title else cur_prefix)
+            if cur_prefix
+            else eff_title
+          )
+          title_matches = bool(
+            eff_title and (
+              details_pat is None
+              or details_pat.search(eff_title)
+              or (use_summary_path and details_pat.search(eff_path))
+            )
+          )
+          content_matches = title_matches and (
+            content_pat is None or bool(content_pat.search(_extract_detail_content_text(inner_body)))
+          )
+          if title_matches and content_matches:
+            out.append(item.raw)
+          elif inner_body:
+            _collect(inner_body, out, eff_path if eff_title else cur_prefix, False)
 
   matched: list[str] = []
-  _collect(content, matched)
+  _collect(content, matched, summary_prefix or "", False)
   return "\n\n".join(matched)
+
+
+def filter_details_by_pattern(
+  content: str,
+  details_pattern: str | None = None,
+  detail_content_pattern: str | None = None,
+  *,
+  summary_prefix: str = "",
+) -> str:
+  """Keep only ``<details>`` blocks whose ``<summary>`` and content match ``details_pattern`` and ``detail_content_pattern``."""
+  return _filter_markdown_with_includes(
+    content,
+    details_pattern=details_pattern,
+    detail_content_pattern=detail_content_pattern,
+    summary_prefix=summary_prefix,
+    resolve_include_fn=None,
+  )
 
 
 def _format_metadata_detail(metadata: dict, detail_name: str) -> str:
@@ -436,6 +595,53 @@ def _resolve_title_from_attrs(attrs: dict[str, str], inc_meta: dict, fallback_ti
   return resolved, is_plain
 
 
+def _set_summary_heading_level(text: str, target_h1_level) -> str:
+  """Update ``<summary><hN>...</hN></summary>`` wrapper headings to match ``target_h1_level`` (``1..6`` or ``"b[]"``)."""
+  def _repl(match):
+    prefix, _lvl, attr_tail, inner, suffix = match.groups()
+    if target_h1_level == "b[]":
+      return f"{prefix}{inner}{suffix}"
+    lvl = max(1, min(6, int(target_h1_level)))
+    return f"{prefix}<h{lvl}{attr_tail}>{inner}</h{lvl}>{suffix}"
+
+  return regex.sub(
+    r"(<summary\b[^>]*>\s*)<h(\d+)(\b[^>]*)>(.*?)</h\2>(\s*</summary>)",
+    _repl,
+    text,
+    flags=regex.S | regex.IGNORECASE,
+  )
+
+
+def _shift_summary_headings(text: str, parent_h1_level) -> str:
+  """Shift ``<summary><hN>...</hN></summary>`` headings in included HTML by ``parent_h1_level``."""
+  if parent_h1_level == "b[]":
+    return _set_summary_heading_level(text, "b[]")
+  if not isinstance(parent_h1_level, int) or parent_h1_level <= 0:
+    return text
+
+  def _repl(match):
+    prefix, lvl_str, attr_tail, inner, suffix = match.groups()
+    shifted = _effective_h1_level(int(lvl_str), h1_level_offset=parent_h1_level)
+    return f"{prefix}<h{shifted}{attr_tail}>{inner}</h{shifted}>{suffix}"
+
+  return regex.sub(
+    r"(<summary\b[^>]*>\s*)<h([1-6])(\b[^>]*)>(.*?)</h\2>(\s*</summary>)",
+    _repl,
+    text,
+    flags=regex.S | regex.IGNORECASE,
+  )
+
+
+def _normalize_open_tag_inherited_filters(attrs: list[tuple[str, str | None, str]]) -> list[tuple[str, str | None, str]]:
+  raw_inherited = get_tag_attr(attrs, "data-inherited-filters")
+  if raw_inherited is None:
+    return attrs
+  parsed = _parse_inherited_filters_attr(raw_inherited)
+  if not parsed:
+    return attrs
+  return set_tag_attr(attrs, "data-inherited-filters", _encode_inherited_filters_attr(parsed))
+
+
 def _relativize_html_attrs(content: str, from_path: str, to_path: str, parent_h1_level=None) -> str:
   """Relativize HTML ``src``, nested ``js_include`` ``url``/``newLevelForH1``, and Markdown links/images."""
   content = fix_rel_urls(content=content, from_path=from_path, to_path=to_path)
@@ -463,14 +669,235 @@ def _relativize_html_attrs(content: str, from_path: str, to_path: str, parent_h1
     orig_url = get_tag_attr(attrs, "url")
     if orig_url is not None:
       attrs = set_tag_attr(attrs, "url", _relativize(orig_url))
-    if isinstance(parent_h1_level, int) and parent_h1_level > 0:
+    if parent_h1_level == "b[]":
+      if get_tag_attr(attrs, "newLevelForH1") is not None:
+        attrs = set_tag_attr(attrs, "newLevelForH1", "b[]")
+    elif isinstance(parent_h1_level, int) and parent_h1_level > 0:
       raw_nl = get_tag_attr(attrs, "newLevelForH1")
       if raw_nl is not None and raw_nl.strip().isdigit():
         shifted = min(6, (int(raw_nl.strip()) - 1) + parent_h1_level)
         attrs = set_tag_attr(attrs, "newLevelForH1", str(shifted))
+    attrs = _normalize_open_tag_inherited_filters(attrs)
     return format_open_tag(attrs)
 
-  return _OPEN_DIV_RE.sub(_fix_nested_inc, content)
+  content = _OPEN_DIV_RE.sub(_fix_nested_inc, content)
+  return _shift_summary_headings(content, parent_h1_level)
+
+
+def _wrap_child_include_block(
+  inc_blk: JsIncludeBlock,
+  inc_attrs: dict[str, str],
+  child_meta: dict,
+  child_body: str,
+  child_h1_level,
+  *,
+  suppress_wrapper: bool,
+  flt_spec: dict[str, str],
+  dynamic_loading: bool = True,
+) -> str:
+  """Render a resolved nested ``js_include`` block after recursive filtering."""
+  if not child_body.strip():
+    return ""
+  child_quote_level = _parse_quote_level(inc_attrs.get("quote"))
+  if suppress_wrapper:
+    had_title = bool(_resolve_title_from_attrs(inc_attrs, child_meta, fallback_title="")[0])
+    new_open_tag = _append_inherited_filter_to_open_tag(
+      inc_blk.open_tag,
+      flt_spec,
+      suppress_title=had_title,
+    )
+    inner = child_body.strip()
+    if child_quote_level > 0:
+      inner = _quote_markdown(inner, child_quote_level)
+    return f"{new_open_tag}\n{inner}\n</div>"
+
+  # Title wrapper satisfied the filter: keep open_tag and preserve/build {Loading} wrapper.
+  unquoted_prev, _ = _strip_leading_blockquote(inc_blk.body_raw)
+  loading_match = _match_loading_details_wrapper(unquoted_prev)
+  m_hash = None if loading_match else _HASH_LOADING_RE.match(unquoted_prev)
+  if loading_match:
+    blk, _, _ = loading_match
+    wrap_head = _set_summary_heading_level(unquoted_prev[:blk.body_start], child_h1_level)
+    old_inner = blk.body_raw
+    wrap_tail = unquoted_prev[blk.close_start:]
+    lead_ws = old_inner[: len(old_inner) - len(old_inner.lstrip())] or "\n\n"
+    trail_ws = old_inner[len(old_inner.rstrip()) :] or "\n"
+    wrapped = wrap_head + lead_ws + child_body.strip() + trail_ws + wrap_tail
+  elif m_hash:
+    wrap_head, _, old_inner = m_hash.group(1), m_hash.group(2), m_hash.group(3)
+    lead_ws = old_inner[: len(old_inner) - len(old_inner.lstrip())] or "\n"
+    trail_ws = old_inner[len(old_inner.rstrip()) :] or "\n\n"
+    wrapped = wrap_head + lead_ws + child_body.strip() + trail_ws
+  else:
+    child_title, is_plain = _resolve_title_from_attrs(inc_attrs, child_meta, fallback_title="")
+    if child_title:
+      disp_title = f"{child_title} …{{Loading}}…" if dynamic_loading else child_title
+      if is_plain or child_h1_level == "b[]":
+        summary_html = disp_title
+      else:
+        summary_html = f"<h{child_h1_level}>{disp_title}</h{child_h1_level}>"
+      classes = inc_attrs.get("class", "").split()
+      open_attr = " open" if "collapsed" not in classes else ""
+      wrapped = f"<details{open_attr}><summary>{summary_html}</summary>\n\n{child_body.strip()}\n</details>"
+    else:
+      wrapped = child_body.strip()
+
+  if child_quote_level > 0:
+    wrapped = _quote_markdown(wrapped.strip("\n"), child_quote_level)
+  return f"{inc_blk.open_tag}\n{wrapped.strip()}\n</div>"
+
+
+def _render_included_markdown(
+  inc_meta,
+  inc_content,
+  attrs,
+  url,
+  target_fp,
+  container_fp,
+  h1_level,
+  *,
+  inherited_filters=(),
+  strip_rel_url_shift=False,
+  prefill_nested=False,
+  hugo_base_dir="/home/vvasuki/gitland/vishvAsa",
+  visited_paths: frozenset[str] = frozenset(),
+  dynamic_loading: bool = True,
+) -> tuple[str, bool]:
+  """Apply frontmatter, own filters, recursive inherited filters, optional nested prefill, headers, and URL relativization.
+
+  Returns ``(rendered_markdown, suppress_wrapper)``.
+  """
+  rendered = _apply_md_frontmatter_options(inc_meta, inc_content, attrs, url)
+  own_dp = attrs.get("detailspattern")
+  own_dcp = attrs.get("detailcontentpattern")
+  all_inherited = _parse_inherited_filters_attr(attrs.get("data-inherited-filters")) + list(inherited_filters)
+  abs_target = os.path.abspath(str(target_fp))
+  next_visited = visited_paths | {abs_target}
+
+  def _make_child_resolver():
+    def _resolve_child(inc_blk: JsIncludeBlock, inc_attrs: dict[str, str], flt_spec: dict[str, str]) -> str:
+      child_url = inc_attrs.get("url", "")
+      clean_child_url = child_url.split("#", 1)[0].split("?", 1)[0]
+      child_fp = resolve_include_file_path(
+        url=clean_child_url,
+        hugo_base_dir=hugo_base_dir,
+        current_file_path=str(target_fp),
+      ) if clean_child_url else None
+      if (
+        not child_fp
+        or not os.path.isfile(child_fp)
+        or os.path.abspath(child_fp) in next_visited
+      ):
+        # Fallback to string-only filtering on prefilled snapshot if target file is missing/circular.
+        return _filter_markdown_with_includes(
+          inc_blk.raw,
+          details_pattern=flt_spec.get("detailsPattern"),
+          detail_content_pattern=flt_spec.get("detailContentPattern"),
+          summary_prefix=flt_spec.get("summaryPrefix", ""),
+          resolve_include_fn=None,
+        )
+      child_meta, child_content = MdFile(file_path=child_fp).read()
+      child_h1 = _effective_h1_level(inc_attrs.get("newlevelforh1"), default_level=2)
+      child_body, child_suppress = _render_included_markdown(
+        child_meta,
+        child_content,
+        inc_attrs,
+        child_url,
+        child_fp,
+        target_fp,
+        child_h1,
+        inherited_filters=[flt_spec],
+        strip_rel_url_shift=False,
+        prefill_nested=prefill_nested,
+        hugo_base_dir=hugo_base_dir,
+        visited_paths=next_visited,
+        dynamic_loading=dynamic_loading,
+      )
+      return _wrap_child_include_block(
+        inc_blk,
+        inc_attrs,
+        child_meta,
+        child_body,
+        child_h1,
+        suppress_wrapper=child_suppress,
+        flt_spec=flt_spec,
+        dynamic_loading=dynamic_loading,
+      )
+    return _resolve_child
+
+  child_resolver = _make_child_resolver()
+
+  # 1. Apply this include's own detailsPattern / detailContentPattern first (before 2nd-order includes inside rejected <details>).
+  if not _is_trivial_detail_filter(own_dp, own_dcp):
+    rendered = _filter_markdown_with_includes(
+      rendered,
+      details_pattern=own_dp,
+      detail_content_pattern=own_dcp,
+      summary_prefix="",
+      resolve_include_fn=child_resolver,
+    )
+
+  # 2. Apply inherited ancestor filters sequentially ON TOP of this include's own filtered output.
+  own_title, _ = _resolve_title_from_attrs(attrs, inc_meta, fallback_title="")
+  suppress_wrapper = False
+  for flt in all_inherited:
+    if not rendered.strip():
+      suppress_wrapper = True
+      break
+    f_dp = flt.get("detailsPattern") or ".*"
+    f_dcp = flt.get("detailContentPattern") or ".*"
+    f_prefix = flt.get("summaryPrefix") or ""
+    try:
+      f_details_pat = _compile_optional_detail_pattern(f_dp, "detailsPattern")
+      f_content_pat = _compile_optional_detail_pattern(f_dcp, "detailContentPattern")
+    except ValueError:
+      continue
+    if f_details_pat is None and f_content_pat is None:
+      continue
+    f_use_path = bool(f_details_pat is not None and "/" in f_dp)
+    own_path = (f"{f_prefix}/{own_title}" if own_title else f_prefix) if f_prefix else own_title
+    title_matches = bool(
+      not suppress_wrapper
+      and own_title
+      and (
+        f_details_pat is None
+        or f_details_pat.search(own_title)
+        or (f_use_path and f_details_pat.search(own_path))
+      )
+    )
+    content_matches = title_matches and (
+      f_content_pat is None or bool(f_content_pat.search(_extract_detail_content_text(rendered)))
+    )
+    if title_matches and content_matches:
+      continue
+    next_prefix = own_path if (not suppress_wrapper and own_title) else f_prefix
+    suppress_wrapper = True
+    rendered = _filter_markdown_with_includes(
+      rendered,
+      details_pattern=f_dp,
+      detail_content_pattern=f_dcp,
+      summary_prefix=next_prefix,
+      resolve_include_fn=child_resolver,
+    )
+
+  if not rendered.strip():
+    return "", (suppress_wrapper or bool(all_inherited))
+
+  if prefill_nested and "js_include" in rendered:
+    rendered, _ = surgical_prefill_content(
+      rendered,
+      target_fp,
+      hugo_base_dir=hugo_base_dir,
+    )
+  rendered = fix_headers(rendered, h1_level)
+  if os.path.abspath(str(target_fp)) != os.path.abspath(str(container_fp)):
+    rendered = _relativize_html_attrs(
+      rendered,
+      from_path=target_fp,
+      to_path=str(container_fp),
+      parent_h1_level=None if strip_rel_url_shift else h1_level,
+    )
+  return rendered, suppress_wrapper
 
 
 def _prepare_included_content(
@@ -485,26 +912,18 @@ def _prepare_included_content(
   prefill_nested=False,
   hugo_base_dir="/home/vvasuki/gitland/vishvAsa",
 ):
-  """Apply JS-equivalent ``js_include`` transforms (frontmatter fields/details, ``detailsPattern``, ``detailContentPattern``, optional nested prefill, headers, relative URLs)."""
-  rendered = _apply_md_frontmatter_options(inc_meta, inc_content, attrs, url)
-  # Filter before handling 2nd-order includes so dropped <details> never fetch/expand nested includes.
-  rendered = filter_details_by_pattern(
-    rendered,
-    attrs.get("detailspattern"),
-    attrs.get("detailcontentpattern"),
-  )
-  if prefill_nested and "js_include" in rendered:
-    rendered, _ = surgical_prefill_content(
-      rendered,
-      target_fp,
-      hugo_base_dir=hugo_base_dir,
-    )
-  rendered = fix_headers(rendered, h1_level)
-  rendered = _relativize_html_attrs(
-    rendered,
-    from_path=target_fp,
-    to_path=str(container_fp),
-    parent_h1_level=None if strip_rel_url_shift else h1_level,
+  """Apply JS-equivalent ``js_include`` transforms (frontmatter fields/details, recursive ``detailsPattern``/``detailContentPattern``, optional nested prefill, headers, relative URLs)."""
+  rendered, _ = _render_included_markdown(
+    inc_meta,
+    inc_content,
+    attrs,
+    url,
+    target_fp,
+    container_fp,
+    h1_level,
+    strip_rel_url_shift=strip_rel_url_shift,
+    prefill_nested=prefill_nested,
+    hugo_base_dir=hugo_base_dir,
   )
   return rendered
 
@@ -587,18 +1006,49 @@ def prefill_include(inc, container_file_path, h1_level_offset=0, hugo_base_dir="
     logging.fatal(f"Circular include in {container_file_path}")
     return
 
-  content = _apply_md_frontmatter_options(metadata, content, attrs, url)
-  content = filter_details_by_pattern(
-    content,
-    attrs.get("detailspattern"),
-    attrs.get("detailcontentpattern"),
+  has_filters = (
+    not _is_trivial_detail_filter(attrs.get("detailspattern"), attrs.get("detailcontentpattern"))
+    or bool(_parse_inherited_filters_attr(attrs.get("data-inherited-filters")))
   )
-  content = fix_headers(content, h1_level)
-  content = transform_includes_with_soup(content=content, metadata=metadata, h1_level_offset=h1_level, transformer=prefill_include, dynamic_loading=dynamic_loading, hugo_base_dir=hugo_base_dir)
-  # TODO: Handle spreadsheets in includes
-  content = _relativize_html_attrs(content=content, from_path=file_path, to_path=container_file_path, parent_h1_level=None)
+  suppress_wrapper = False
+  if has_filters:
+    content, suppress_wrapper = _render_included_markdown(
+      metadata,
+      content,
+      attrs,
+      url,
+      file_path,
+      file_path,
+      h1_level,
+      strip_rel_url_shift=True,
+      prefill_nested=False,
+      hugo_base_dir=hugo_base_dir,
+      dynamic_loading=dynamic_loading,
+    )
+    if suppress_wrapper and not content.strip():
+      inc.decompose()
+      return
+    # Prefill any remaining nested includes inside matched <details> (e.g., Beta's child) relative to file_path.
+    if "js_include" in content:
+      content = transform_includes_with_soup(
+        content=content,
+        metadata=metadata,
+        h1_level_offset=h1_level,
+        transformer=prefill_include,
+        dynamic_loading=dynamic_loading,
+        hugo_base_dir=hugo_base_dir,
+      )
+    content = _relativize_html_attrs(content=content, from_path=file_path, to_path=container_file_path, parent_h1_level=None)
+  else:
+    content = _apply_md_frontmatter_options(metadata, content, attrs, url)
+    content = fix_headers(content, h1_level)
+    content = transform_includes_with_soup(content=content, metadata=metadata, h1_level_offset=h1_level, transformer=prefill_include, dynamic_loading=dynamic_loading, hugo_base_dir=hugo_base_dir)
+    # TODO: Handle spreadsheets in includes
+    content = _relativize_html_attrs(content=content, from_path=file_path, to_path=container_file_path, parent_h1_level=None)
 
   title, is_plain = _resolve_title_from_attrs(attrs, metadata, fallback_title="UNKNOWN_TITLE")
+  if suppress_wrapper:
+    title = ""
   if title == "UNKNOWN_TITLE":
     logging.warning(f"Could not get title for {file_path} in {container_file_path}")
   if title != "" and dynamic_loading:
@@ -759,7 +1209,12 @@ def surgical_prefill_content(
     covered.append((d[0], d[4]))
 
   edits = []
-  for (_, _, b_start, b_end, _, open_tok), url, attrs, target_fp in target_divs:
+  for (d_start, open_end, b_start, b_end, _, open_tok), url, attrs, target_fp in target_divs:
+    if "data-inherited-filters" in attrs:
+      norm_attrs = _normalize_open_tag_inherited_filters(parse_open_tag_attrs(open_tok))
+      norm_open_tok = format_open_tag(norm_attrs)
+      if norm_open_tok != open_tok:
+        edits.append((d_start, open_end, norm_open_tok))
     inc_meta, inc_content = MdFile(file_path=target_fp).read()
     cur_body = content[b_start:b_end]
     unquoted_body, stripped_levels = _strip_leading_blockquote(cur_body)
@@ -768,25 +1223,36 @@ def surgical_prefill_content(
     m_hash = None if loading_match else _HASH_LOADING_RE.match(body_for_match)
     if loading_match:
       blk, h_lvl_str, _inner_title = loading_match
-      wrap_head = body_for_match[:blk.body_start]
       old_inner = blk.body_raw
       wrap_tail = body_for_match[blk.close_start:]
-      raw_nl = h_lvl_str if h_lvl_str else attrs.get("newlevelforh1")
+      raw_nl = attrs.get("newlevelforh1") if attrs.get("newlevelforh1") is not None else h_lvl_str
       h1_level = _effective_h1_level(raw_nl, default_level=2)
-      rendered = _prepare_included_content(inc_meta, inc_content, attrs, url, target_fp, container_file_path, h1_level)
+      wrap_head = _set_summary_heading_level(body_for_match[:blk.body_start], h1_level)
+      rendered = _prepare_included_content(
+        inc_meta, inc_content, attrs, url, target_fp, container_file_path, h1_level, hugo_base_dir=hugo_base_dir
+      )
       lead_ws = old_inner[: len(old_inner) - len(old_inner.lstrip())] or "\n\n"
       trail_ws = old_inner[len(old_inner.rstrip()) :] or "\n"
       new_body = wrap_head + lead_ws + rendered.strip() + trail_ws + wrap_tail
     elif m_hash:
       wrap_head, hashes, old_inner = m_hash.group(1), m_hash.group(2), m_hash.group(3)
-      h1_level = _effective_h1_level(len(hashes), default_level=2)
-      rendered = _prepare_included_content(inc_meta, inc_content, attrs, url, target_fp, container_file_path, h1_level)
+      raw_nl = attrs.get("newlevelforh1") if attrs.get("newlevelforh1") is not None else len(hashes)
+      h1_level = _effective_h1_level(raw_nl, default_level=2)
+      if isinstance(h1_level, int) and h1_level != len(hashes):
+        wrap_head = regex.sub(r"^(#+)(\s+)", ("#" * h1_level) + r"\2", wrap_head)
+      elif h1_level == "b[]":
+        wrap_head = regex.sub(r"^#+\s+(.+?)\s*$", r"**\1**\n", wrap_head)
+      rendered = _prepare_included_content(
+        inc_meta, inc_content, attrs, url, target_fp, container_file_path, h1_level, hugo_base_dir=hugo_base_dir
+      )
       lead_ws = old_inner[: len(old_inner) - len(old_inner.lstrip())] or "\n"
       trail_ws = old_inner[len(old_inner.rstrip()) :] or "\n\n"
       new_body = wrap_head + lead_ws + rendered.strip() + trail_ws
     else:
       h1_level = _effective_h1_level(attrs.get("newlevelforh1"), default_level=2)
-      rendered = _prepare_included_content(inc_meta, inc_content, attrs, url, target_fp, container_file_path, h1_level)
+      rendered = _prepare_included_content(
+        inc_meta, inc_content, attrs, url, target_fp, container_file_path, h1_level, hugo_base_dir=hugo_base_dir
+      )
       new_body = "\n" + rendered.strip() + "\n"
 
     quote_level = _parse_quote_level(attrs.get("quote"))

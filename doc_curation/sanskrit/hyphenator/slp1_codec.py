@@ -81,6 +81,9 @@ _VOICELESS_CONSONANTS = frozenset("kKcCwWtTpPSzs")
 _R_STEM_WORDS = ("punar", "prAtar", "antar", "svar", "ahar")
 _ACCENT_RE = regex.compile(r"[\u0951-\u0954\u1cd0-\u1cff]")
 _ANNO_RE = regex.compile(r"\+\+\+\(.*?\)\+\+\+", regex.DOTALL)
+# Mask the verbatim source (OLD) side of `[[OLD|NEW]]` correction markers during
+# inference so `OLD` is never hyphenated/mutated while `NEW` is still hyphenated.
+_CORRECTION_OLD_RE = regex.compile(r"\[\[[^|\]]+\|")
 _DEV_SPAN_RE = regex.compile(r"[\u0900-\u0963\u0966-\u097f\u1cd0-\u1cff\-–—]+")
 _IAST_DIACRITIC_RE = regex.compile(r"[āīūṛṝḷḹṅñṭḍṇśṣṃḥĀĪŪṚṜḶḸṄÑṬḌṆŚṢṂḤ]")
 _IAST_WORD_RE = regex.compile(r"[A-Za-zāīūṛṝḷḹṅñṭḍṇśṣṃḥĀĪŪṚṜḶḸṄÑṬḌṆŚṢṂḤ'’\-–]+")
@@ -521,11 +524,17 @@ def _handle_hyphen_cut(
     and (word_count_slp1(r_seg) < 5 or word_count_slp1(l_seg) == 0)
   ):
     l_prev, r_prev = slp_tok[prev_cut:pos], slp_tok[pos:next_cut]
-    l_prev_tails = (l_prev, l_prev[-8:], l_prev[-6:], l_prev[-5:])
-    if any(is_valid_member_slp1(lt, is_right=True) for lt in l_prev_tails if len(lt) >= 4) and _is_valid_right_piece(r_prev):
-      cuts[pos] = 0
-      cuts[pos - 1] = 3
-      return
+    l_cur_sc, r_cur_sc = _stem_or_word_count(l_seg), _stem_or_word_count(r_seg)
+    r_prev_sc = _stem_or_word_count(r_prev)
+    # Never shift a valid compound hyphen like Brama-rUpatvAt / niyama-sidDiH / pariRAma-vAdaH
+    # left into a spurious accusative split (Bram arUpatvAt / niyam asidDiH / pariRAm avAdaH).
+    keep_compound = l_cur_sc >= 2 and r_cur_sc >= 5 and r_prev_sc <= r_cur_sc * 2
+    if not keep_compound:
+      l_prev_tails = (l_prev, l_prev[-8:], l_prev[-6:], l_prev[-5:])
+      if any(is_valid_member_slp1(lt, is_right=True) for lt in l_prev_tails if len(lt) >= 4) and _is_valid_right_piece(r_prev):
+        cuts[pos] = 0
+        cuts[pos - 1] = 3
+        return
   if ch in ("a", "A") and pos >= prev_cut + 3 and slp_tok[pos - 1] == "r" and word_count_slp1(l_seg) == 0:
     l_prev, r_prev = slp_tok[prev_cut:pos], slp_tok[pos:next_cut]
     if slp_tok[pos - 2] not in ("a", "A") or any(l_prev.endswith(rw) for rw in _R_STEM_WORDS):
@@ -576,6 +585,9 @@ def _handle_hyphen_cut(
       ):
         cuts[pos] = 0
         return
+  if ch == "s" and word_count_slp1(l_seg + r_seg) >= 500:
+    cuts[pos] = 0
+    return
   if "or" in slp_tok[pos + 1:] and l_seg == "prARa" and "Atmanor" in slp_tok:
     cuts[pos] = 0
 
@@ -676,6 +688,48 @@ def _handle_space_cut(
       cuts[pos] = 0
       return
   if ch == "r" and l_seg.endswith("Atmanor") and word_count_slp1(r_seg) >= 5 and r_seg not in prons and r_seg not in parts:
+    cuts[pos] = 0
+    return
+  # Guard against SLP1 Ca -> C + a false space-splits where shifting 1 char gives
+  # a dramatically stronger compound (e.g. Baktir asatva -> Bakti-rasatva,
+  # Suktir ajata -> Sukti-rajata, pariRAm avAdaH -> pariRAma-vAdaH, Bram asTale -> Brama-sTale).
+  if (
+    ch == "r"
+    and pos > prev_cut + 2
+    and slp_tok[pos + 1] in ("a", "A")
+    and r_seg not in parts
+    and r_seg not in prons
+    and word_count_slp1(l_seg) == 0
+  ):
+    l_sh, r_sh = l_seg[:-1], "r" + r_seg
+    l_sh_sc, r_sh_sc = _stem_or_word_count(l_sh), _stem_or_word_count(r_sh)
+    r_cur_sc = _stem_or_word_count(r_seg)
+    if l_sh_sc >= 20 and r_sh_sc >= max(20, r_cur_sc * 5):
+      cuts[pos] = 0
+      cuts[pos - 1] = 1
+      return
+  if (
+    ch == "m"
+    and pos + 1 < next_cut - 1
+    and slp_tok[pos + 1] == "a"
+    and r_seg not in parts
+    and r_seg not in prons
+  ):
+    l_sh, r_sh = l_seg + "a", r_seg[1:]
+    l_sh_sc, r_sh_sc = _stem_or_word_count(l_sh), _stem_or_word_count(r_sh)
+    r_cur_sc = _stem_or_word_count(r_seg)
+    if l_sh_sc >= 20 and r_sh_sc >= max(20, r_cur_sc * 5):
+      cuts[pos] = 0
+      cuts[pos + 1] = 1
+      return
+  if (
+    ch == "d"
+    and word_count_slp1(l_seg) == 0
+    and r_seg not in parts
+    and r_seg not in prons
+    and _stem_or_word_count(l_seg[-3:] + r_seg) >= 10
+    and word_count_slp1(l_seg[:-1] + "t") == 0
+  ):
     cuts[pos] = 0
 
 
@@ -896,6 +950,7 @@ def apply_slp1_predictions_to_paragraph(
     return k
 
   work = _ANNO_RE.sub(_mask_anno, para)
+  work = _CORRECTION_OLD_RE.sub(_mask_anno, work)
   spans: list[tuple[int, int, str, str, bool]] = []
   for m in _DEV_SPAN_RE.finditer(work):
     tok = m.group(0)

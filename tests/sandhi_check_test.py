@@ -71,3 +71,16 @@ def test_word_to_slp_options_compound_sandhi():
   opts = word_to_slp_options("ज्योतिः-भाः")
   assert "jyotirBAH" in opts or "jyotirBAs" in opts
   assert "satkftam" in word_to_slp_options("सत्-कृतम्")
+
+
+def test_verify_mantra_sandhi_vedic_natva():
+  padas = ["इह᳓", "आ᳓युषे", "नः", "घृत᳓म्", "अत्तु", "देवः᳓"]
+  mula = "इहायुषेणो घृतम् अत्तु देवः ॥"
+  ok_default, _, _, _ = verify_mantra_sandhi(padas, mula)
+  assert ok_default is True
+  ok_strict, _, _, _ = verify_mantra_sandhi(padas, mula, allow_vedic_natva=False)
+  assert ok_strict is False
+  # Non-retroflex trigger must NOT spuriously allow ṇatva on `नः`.
+  ok_bad, _, _, _ = verify_mantra_sandhi(["सः", "नः", "दधातु"], "स णो दधातु")
+  assert ok_bad is False
+

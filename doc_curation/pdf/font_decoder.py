@@ -254,6 +254,71 @@ def merge_same_y_lines(
   return merged
 
 
+def unwrap_two_up_lines(
+  lines: Sequence[ExtractedLine],
+  split_x: float,
+  *,
+  y_tolerance: Optional[float] = None,
+) -> Tuple[List[ExtractedLine], List[ExtractedLine]]:
+  """Split lines from a wide 2-up spread at ``split_x`` into left and right pages.
+
+  Spans whose horizontal midpoint lies left of ``split_x`` go to the left page;
+  spans at or right of ``split_x`` go to the right page with their ``x`` coordinates
+  shifted by ``-split_x``. Each half is sorted top-to-bottom (and optionally merged
+  by ``y_tolerance`` independently so text never merges across the center gutter).
+  """
+  left_lines: List[ExtractedLine] = []
+  right_lines: List[ExtractedLine] = []
+
+  def _shift_span(sp: ExtractedSpan, dx: float) -> ExtractedSpan:
+    b = sp.bbox
+    return ExtractedSpan(
+      font=sp.font,
+      size=sp.size,
+      flags=sp.flags,
+      text=sp.text,
+      bbox=(b[0] + dx, b[1], b[2] + dx, b[3]),
+    )
+
+  def _bbox_of(sps: Sequence[ExtractedSpan]) -> Tuple[float, float, float, float]:
+    return (
+      min(s.bbox[0] for s in sps),
+      min(s.bbox[1] for s in sps),
+      max(s.bbox[2] for s in sps),
+      max(s.bbox[3] for s in sps),
+    )
+
+  for ln in lines:
+    if not ln.spans:
+      mid_x = 0.5 * (ln.bbox[0] + ln.bbox[2])
+      if mid_x < split_x:
+        left_lines.append(ln)
+      else:
+        b = ln.bbox
+        right_lines.append(
+          ExtractedLine(text=ln.text, bbox=(b[0] - split_x, b[1], b[2] - split_x, b[3]), spans=[])
+        )
+      continue
+    l_sps = [sp for sp in ln.spans if 0.5 * (sp.bbox[0] + sp.bbox[2]) < split_x]
+    r_sps = [_shift_span(sp, -split_x) for sp in ln.spans if 0.5 * (sp.bbox[0] + sp.bbox[2]) >= split_x]
+    if l_sps:
+      left_lines.append(
+        ExtractedLine(text="".join(s.text for s in l_sps), bbox=_bbox_of(l_sps), spans=l_sps)
+      )
+    if r_sps:
+      right_lines.append(
+        ExtractedLine(text="".join(s.text for s in r_sps), bbox=_bbox_of(r_sps), spans=r_sps)
+      )
+
+  if y_tolerance is not None:
+    left_lines = merge_same_y_lines(left_lines, y_tolerance=y_tolerance)
+    right_lines = merge_same_y_lines(right_lines, y_tolerance=y_tolerance)
+  else:
+    left_lines.sort(key=lambda ln: (ln.bbox[1], ln.bbox[0]))
+    right_lines.sort(key=lambda ln: (ln.bbox[1], ln.bbox[0]))
+  return left_lines, right_lines
+
+
 class PdfFontExtractor:
   """Font-aware PDF text extractor dispatching spans to ``indic_transliteration.font_converter``."""
 
@@ -266,6 +331,7 @@ class PdfFontExtractor:
     merge_same_y_tolerance: Optional[float] = None,
     min_char_gap_space: Optional[float] = None,
     custom_span_decoder: Optional[Callable[[int, str, str], Optional[str]]] = None,
+    normalize_rotation: bool = True,
   ):
     self.pdf_path = str(pdf_path)
     self.extra_font_dirs = tuple(extra_font_dirs)
@@ -273,6 +339,7 @@ class PdfFontExtractor:
     self.merge_same_y_tolerance = merge_same_y_tolerance
     self.min_char_gap_space = min_char_gap_space
     self.custom_span_decoder = custom_span_decoder
+    self.normalize_rotation = normalize_rotation
     self._pua_maps: Dict[str, Dict[str, str]] = {}
     self._explicit_font_paths: Dict[str, str] = {
       normalize_font_family(k).lower(): v for k, v in (font_paths or {}).items()
@@ -352,7 +419,15 @@ class PdfFontExtractor:
         return True
     return False
 
-  def _extract_span_raw_text(self, span: dict, font_name: str = "") -> str:
+  @staticmethod
+  def _transform_bbox(bbox: Tuple[float, float, float, float], rot_matrix) -> Tuple[float, float, float, float]:
+    if rot_matrix is None:
+      return tuple(bbox)
+    import pymupdf
+    r = pymupdf.Rect(bbox) * rot_matrix
+    return (float(r.x0), float(r.y0), float(r.x1), float(r.y1))
+
+  def _extract_span_raw_text(self, span: dict, font_name: str = "", rot_matrix=None) -> str:
     chars = span.get("chars")
     if not chars:
       return span.get("text", "")
@@ -361,13 +436,14 @@ class PdfFontExtractor:
     pmap = self._get_pua_map(font_name) if (self.min_char_gap_space is not None and font_name) else None
     out = []
     n = len(chars)
+    bboxes = [self._transform_bbox(c["bbox"], rot_matrix) for c in chars]
     for i, c in enumerate(chars):
       ch = c["c"]
       if (
         self.strip_zero_width_spaces
         and ch == " "
         and i + 1 < n
-        and abs(c["bbox"][0] - chars[i + 1]["bbox"][0]) < 0.5
+        and abs(bboxes[i][0] - bboxes[i + 1][0]) < 0.5
       ):
         continue
       if (
@@ -377,7 +453,7 @@ class PdfFontExtractor:
         and ch != " "
         and i > 0
       ):
-        gap = c["bbox"][0] - chars[i - 1]["bbox"][2]
+        gap = bboxes[i][0] - bboxes[i - 1][2]
         if gap >= self.min_char_gap_space and not self._is_combining_or_reph(ch, pmap):
           out.append(" ")
       out.append(ch)
@@ -415,10 +491,22 @@ class PdfFontExtractor:
         return decode_devanagari_visual(text, pmap)
     return text
 
-  def extract_page_lines(self, doc, page_index: int) -> List[ExtractedLine]:
-    """Extract decoded :class:`ExtractedLine` objects from a 0-based ``pymupdf`` page."""
+  def extract_page_lines(
+    self,
+    doc,
+    page_index: int,
+    *,
+    apply_merge: bool = True,
+  ) -> List[ExtractedLine]:
+    """Extract decoded :class:`ExtractedLine` objects from a 0-based ``pymupdf`` page.
+
+    When ``self.normalize_rotation`` is True and ``page.rotation != 0`` (e.g.
+    270-degree rotated PageMaker PDFs), all span/line bounding boxes are mapped
+    into upright visual reading coordinates via ``page.rotation_matrix``.
+    """
     page = doc[page_index]
     page_num = page_index + 1
+    rot_matrix = page.rotation_matrix if (self.normalize_rotation and page.rotation) else None
     raw = page.get_text("rawdict")
     lines: List[ExtractedLine] = []
     for block in raw.get("blocks", []):
@@ -434,8 +522,8 @@ class PdfFontExtractor:
           font = s.get("font", "")
           size = float(s.get("size", 0.0))
           flags = int(s.get("flags", 0))
-          bbox = tuple(s.get("bbox", (0.0, 0.0, 0.0, 0.0)))
-          raw_txt = self._extract_span_raw_text(s, font)
+          bbox = self._transform_bbox(s.get("bbox", (0.0, 0.0, 0.0, 0.0)), rot_matrix)
+          raw_txt = self._extract_span_raw_text(s, font, rot_matrix=rot_matrix)
           is_dv_group = self._is_dv_tt_font(font) or self._is_sd_tt_font(font)
           if self._is_sd_tt_font(font):
             raw_txt = decode_sd_tt(raw_txt)
@@ -456,8 +544,8 @@ class PdfFontExtractor:
               and abs(float(nxt.get("size", 0.0)) - size) < 1.5
             )
             if same_style or dv_sd_pair:
-              nxt_txt = self._extract_span_raw_text(nxt, nxt_font)
-              nb = nxt.get("bbox", bbox)
+              nxt_txt = self._extract_span_raw_text(nxt, nxt_font, rot_matrix=rot_matrix)
+              nb = self._transform_bbox(nxt.get("bbox", bbox), rot_matrix)
               if (
                 self.min_char_gap_space is not None
                 and raw_txt
@@ -485,12 +573,60 @@ class PdfFontExtractor:
         line_text = "".join(pieces)
         lines.append(ExtractedLine(
           text=line_text,
-          bbox=tuple(line.get("bbox", (0.0, 0.0, 0.0, 0.0))),
+          bbox=self._transform_bbox(line.get("bbox", (0.0, 0.0, 0.0, 0.0)), rot_matrix),
           spans=spans_out,
         ))
-    if self.merge_same_y_tolerance is not None:
+    if apply_merge and self.merge_same_y_tolerance is not None:
       lines = merge_same_y_lines(lines, y_tolerance=self.merge_same_y_tolerance)
+    elif rot_matrix is not None and apply_merge:
+      lines.sort(key=lambda ln: (ln.bbox[1], ln.bbox[0]))
     return lines
+
+  def extract_logical_pages(
+    self,
+    start_page: int = 1,
+    end_page: Optional[int] = None,
+    *,
+    split_two_up_width: Optional[float] = None,
+    split_two_up_ratio: Optional[float] = 1.5,
+  ) -> List[Tuple[int, int, List[ExtractedLine]]]:
+    """Extract logical pages as ``(pdf_page_1based, half_idx, lines)``, unwrapping 2-up spreads.
+
+    When ``split_two_up_width`` is provided (or when ``split_two_up_ratio`` is set
+    and a page's visual width exceeds ``median_width * split_two_up_ratio``), wide
+    2-up pages are split into left (``half_idx=0``) and right (``half_idx=1``) halves
+    with ``x`` coordinates normalized to ``[0, page_width/2]``.
+    """
+    import pymupdf
+
+    results: List[Tuple[int, int, List[ExtractedLine]]] = []
+    with pymupdf.open(self.pdf_path) as doc:
+      total = len(doc)
+      last = total if end_page is None else min(end_page, total)
+      threshold = split_two_up_width
+      if threshold is None and split_two_up_ratio is not None and total > 0:
+        widths = sorted(float(doc[i].rect.width) for i in range(total))
+        median_w = widths[len(widths) // 2]
+        threshold = median_w * split_two_up_ratio
+
+      for p in range(max(1, start_page), last + 1):
+        page = doc[p - 1]
+        page_w = float(page.rect.width)
+        is_two_up = threshold is not None and page_w > threshold
+        if is_two_up:
+          raw_lines = self.extract_page_lines(doc, p - 1, apply_merge=False)
+          left, right = unwrap_two_up_lines(
+            raw_lines,
+            split_x=page_w / 2.0,
+            y_tolerance=self.merge_same_y_tolerance,
+          )
+          if left:
+            results.append((p, 0, left))
+          if right:
+            results.append((p, 1, right))
+        else:
+          results.append((p, 0, self.extract_page_lines(doc, p - 1)))
+    return results
 
   def extract_pages(
     self,

@@ -185,7 +185,9 @@ def list_ramanujIya_source_files() -> list[str]:
 
 
 def stem_base_slp1(slp_w: str) -> str | None:
-  """Return a declension-compatible attested stem for ``slp_w``, if any."""
+  """Return the highest-attested declension-compatible stem for ``slp_w``, if any."""
+  best_cand: str | None = None
+  best_count = 0
   for tail, finals in _INFLECTED_TAIL_FINALS:
     if slp_w.endswith(tail) and len(slp_w) >= len(tail) + 2:
       pre = slp_w[:-len(tail)]
@@ -195,8 +197,13 @@ def stem_base_slp1(slp_w: str) -> str | None:
         if fin and fin[0] in _VOWELS_SLP and pre[-1] in _VOWELS_SLP:
           continue
         cand = pre + fin
-        if len(cand) >= 2 and word_count_slp1(cand) >= 2:
-          return cand
+        if len(cand) >= 2:
+          cnt = word_count_slp1(cand)
+          if cnt >= 2 and cnt > best_count:
+            best_count = cnt
+            best_cand = cand
+      if best_cand is not None:
+        return best_cand
   return None
 
 

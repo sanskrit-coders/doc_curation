@@ -1293,16 +1293,58 @@ def test_non_lit_61193_antipattern():
   assert not any("आ-का᳓शम्" in f.line for f in bad)
 
 
+def test_secondary_qualified_padapatha_inherits_cluster_vp_in_combined_file():
+  md = """## ०१ हिरण्यवर्णां
+
+<details open><summary>विश्वास-प्रस्तुतिः - ०१ ऋक्</summary>
+
+हि᳓रण्य-वर्णां ह᳓रिणीं सुवर्ण-रजत᳓-स्रजाम् ।  
+चन्द्रां᳓ हिरण्म᳓यीं लक्ष्मीं᳓  
+जा᳓तवेदो म᳓मा᳓ वह ॥ १ ॥
+</details>
+
+<details><summary>सर्वाष् टीकाः</summary>
+
+<details><summary>मूलम्</summary>
+
+हिर॑ण्यवर्णां॒ हरि॑णीं सुवर्णरज॒तस्र॑जाम् ।  
+च॒न्द्रां हि॑र॒ण्मयीं॑ ल॒क्ष्मीं जात॑वेदो॒ ममा व॑ह ॥ १ ॥
+</details>
+
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- जा᳓त-वेदः (पादादिः आमन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८, *RV*-11)
+</details>
+
+<details><summary>मूलम् - शाकल-खिलम्</summary>
+
+हि᳓रण्यवर्णां᳓ ह᳓रिणीं सुव᳓र्णरजत᳓स्रजाम् ।  
+चन्द्रां᳓ हिर᳓ण्मयीं लक्ष्मीं᳓ जा᳓तवेदो म᳓मा᳓ वह ॥ १ ॥
+</details>
+
+<details><summary>पद-पाठः (यान्त्रिकः - शाकल-खिलम्)</summary>
+
+- जा᳓त-वेदः (पादादिः आमन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८, *RV*-11)
+</details>
+</details>
+"""
+  findings, nb = audit_padapatha_markdown(md, path="combined_multi.md", include_validator_issues=False)
+  assert nb == 2
+  assert not [f for f in findings if f.category == "non_initial_61198_vocative"]
 
 
+def test_ekadesha_multi_accent_ar_skips_consonant_final_pada():
+  md = """<details><summary>मूलम्</summary>
 
+छ्रियामा् आ॑दधा॒ति ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - 3/3 व्यत्यस्त-स्वराः)</summary>
 
-
-
-
-
-
-
-
-
+- श्रि᳓या᳓म् → **श्रिया᳓म्** (अनेकोदात्त-दोषः पा॰ ६.१.१५८, *SB-M*-4/28)
+- आ → **आ᳓** (उपसर्गः, *TS*-1105)
+- दधाति᳓ → **दधाति** (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-400)
+</details>
+"""
+  findings, _ = audit_padapatha_markdown(md, path="halanta_ekadesha.md", include_validator_issues=False)
+  assert not [f for f in findings if f.category == "ekadesha_multi_accent_ar"]
 

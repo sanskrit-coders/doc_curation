@@ -483,20 +483,31 @@ def extract_canonical_padapatha_blocks(
     if summary_include_substring and summary_include_substring not in summ:
       continue
     pp_body = m.body_raw
+    pp_shAkha = reconciler.parse_padapatha_header(summ)[0]
     mula = ""
     mula_fallback = ""
     vp = vp_paired_clean
-    for j in range(idx - 1, max(-1, idx - 6), -1):
+    seen_prior_pp = False
+    lookback = 12 if pp_shAkha is not None else 6
+    for j in range(idx - 1, max(-1, idx - lookback), -1):
+      if "\n##" in own_txt[blocks[j].end : m.start]:
+        break
       ps = blocks[j].title
       if ps.startswith("मूलम्"):
-        if "विस्वर" in ps:
-          if not mula_fallback:
-            mula_fallback = blocks[j].body
-        elif not mula:
-          mula = blocks[j].body
+        if not seen_prior_pp:
+          if "विस्वर" in ps:
+            if not mula_fallback:
+              mula_fallback = blocks[j].body
+          elif not mula:
+            mula = blocks[j].body
       elif "विश्वास-प्रस्तुतिः" in ps and vp is None:
         vp = blocks[j].body
+        if seen_prior_pp:
+          break
       elif PP_SUMMARY_RE.match(ps):
+        if pp_shAkha is not None and vp is None:
+          seen_prior_pp = True
+          continue
         break
     if not mula:
       mula = mula_fallback
@@ -1074,8 +1085,9 @@ def audit_padapatha_markdown(
 
       # 3. False dual-udātta / ekādeśa boundary check
       if is_arrow and len(SVARA_MARK_RE.findall(ar)) >= 2:
+        cur_bare = _strip_marks_for_probe(ref)
         nxt = flat[idx_it + 1][1] if idx_it + 1 < len(flat) else None
-        if nxt is not None:
+        if nxt is not None and cur_bare and not cur_bare.endswith("्"):
           nxt_bare = _strip_marks_for_probe(nxt.ref)
           if nxt_bare and nxt_bare[0] in "अआइईउऊऋॠएऐओऔ" and not SVARA_MARK_RE.search(nxt.ar):
             findings.append(

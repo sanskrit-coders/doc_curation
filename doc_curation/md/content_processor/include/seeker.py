@@ -77,6 +77,15 @@ def parse_open_tag_attrs(open_tag: str) -> list[tuple[str, str | None, str]]:
   return attrs
 
 
+def _pick_attr_quote(value: str, preferred: str = '"') -> str:
+  q = preferred or '"'
+  if q in value:
+    alt = "'" if q == '"' else '"'
+    if alt not in value:
+      return alt
+  return q
+
+
 def format_open_tag(attrs: Sequence[tuple[str, str | None, str]]) -> str:
   """Serialize parsed attribute tuples back into an opening ``<div ...>`` tag."""
   parts = ["<div"]
@@ -84,7 +93,7 @@ def format_open_tag(attrs: Sequence[tuple[str, str | None, str]]) -> str:
     if val is None:
       parts.append(key)
     else:
-      q = quote or '"'
+      q = quote or _pick_attr_quote(val)
       parts.append(f"{key}={q}{val}{q}")
   return " ".join(parts) + ">"
 
@@ -112,20 +121,21 @@ def set_tag_attr(
     if key.lower() == lname:
       found = True
       if value is not None:
-        out.append((name if key.lower() in ("title", "includetitle", "class") else key, value, quote or '"'))
+        out.append((name if key.lower() in ("title", "includetitle", "class") else key, value, _pick_attr_quote(value, quote or '"')))
     else:
       out.append((key, val, quote))
   if found or value is None:
     return out
   inserted = False
+  attr_quote = _pick_attr_quote(value)
   ordered: list[tuple[str, str | None, str]] = []
   for item in out:
     if not inserted and item[0].lower() in ("unfilled", "url"):
-      ordered.append((name, value, '"'))
+      ordered.append((name, value, attr_quote))
       inserted = True
     ordered.append(item)
   if not inserted:
-    ordered.append((name, value, '"'))
+    ordered.append((name, value, attr_quote))
   return ordered
 
 

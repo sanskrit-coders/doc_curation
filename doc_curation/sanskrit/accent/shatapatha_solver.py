@@ -418,7 +418,7 @@ class SolveResult:
 # ---------------------------------------------------------------------------
 
 
-_ALL_ACCENT_MARKS_RE = re.compile(r"[\u0951-\u0957\u1cd0-\u1cff]")
+_ALL_ACCENT_MARKS_RE = re.compile(r"[\u0951-\u0957\u1cd0-\u1cf4\u1cf7-\u1cff]")
 
 
 _DEVA_IND_TO_MATRA: dict[str, str] = {
@@ -438,6 +438,7 @@ def _normalize_lookup_key(word_deva: str) -> str:
   w = _ALL_ACCENT_MARKS_RE.sub("", word_deva).replace("-", "").replace("ऽ", "").strip()
   w = _join_virama_vowels(w)
   for src, dst in (
+    ("ᳵ", "ः"), ("ᳶ", "ः"),
     ("ᳫँ᳭", "ं"), ("ᳫं᳭", "ं"), ("ᳫँ", "ं"), ("ᳫं", "ं"), ("ᳫ", "ं"), ("\ua8f3", "ं"),
     ("᳭", ""), ("ᳮ", ""), ("᳟", ""),
     ("व्ँ", "ं"), ("य्ँ", "ं"), ("ल्ँ", "ं"), ("ँ", "ं"),

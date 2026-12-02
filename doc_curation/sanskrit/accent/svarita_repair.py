@@ -24,7 +24,7 @@ _CLASSICAL_MARKS_RE = re.compile(r"[\u0951\u0952\u1ce1१३]")
 
 
 def _bare_no_marks(text: str) -> str:
-  return re.sub(r"[\u0951-\u0957\u1cd0-\u1cff]", "", text)
+  return re.sub(r"[\u0951-\u0957\u1cd0-\u1cf4\u1cf7-\u1cff]", "", text)
 
 
 def _norm_match_key(text: str) -> str:

@@ -110,11 +110,17 @@ assert not parsed.unhandled_lines  # audit 100% of commentary lines before mergi
 idxs, scores = sarva_merger.align_items_dp(parsed.items_by_author["श्रीधरः"], clusters)
 # Also available: parse_wrapped_host_clusters + insert_commentaries_into_wrapped_host
 # (non-destructive merge into already-wrapped सर्वाष् टीकाः hosts, with optional
-# idempotent sampradāya subgroup wrapping via group_details_in_wrapper_body /
-# subgroup_classifier + subgroup_order), parse_verse_delimited_multi_commentator
-# (॥ SK.CH.V ॥ multi-chapter/author editions), parse_bbt_verse_markdown
-# (## Text N + ### Synonyms/Translation/Purport), parse_interleaved_mula_commentary,
-# parse_shloka_header_lecture, align_lecture_runs_dp, and reconcile_commentary_sources.
+# idempotent sampradāya/anuvāda subgroup wrapping via group_details_in_wrapper_body /
+# subgroup_classifier + subgroup_order + pre_leading_predicate + leading_predicate + wrappers_after_leading,
+# rename_details_titles_recursive, and strip_shloka_number_headings),
+# parse_verse_delimited_multi_commentator (॥ SK.CH.V ॥ multi-chapter/author editions),
+# parse_details_mula_multi_commentator + align_items_sparse_dp + render_standalone_commentary_chapter
+# (whole-skandha alignment across recensions with differing chapter divisions and standalone extra chapters), parse_pothi_commentary_chapters
+# (pothi scans with embedded bold/unbolded mūla boxes and per-page footnotes),
+# parse_bbt_verse_markdown (## Text N + ### Synonyms/Translation/Purport),
+# parse_interleaved_mula_commentary, parse_shloka_header_lecture, align_lecture_runs_dp,
+# clean_lecture_pdf_artifacts, transform_details_bodies_recursive, and
+# reconcile_commentary_sources.
 merged = sarva_merger.assemble_and_wrap_chapter(
     fm, tokens, [("श्रीधरः", by_cluster)], mula_summary="मूलम् (गोरक्षपुरम्)",
 )

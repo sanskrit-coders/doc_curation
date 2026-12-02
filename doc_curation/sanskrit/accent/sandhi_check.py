@@ -113,6 +113,7 @@ def clean_deva_for_sandhi(text: str) -> str:
   s = re.sub(r"(?<=[\u0900-\u097f\u1cd0-\u1cff\ua8f3]):", "ः", s)
   # Normalize Taittirīya and Śatapatha (Mādhyandina `ᳫ`, Kāṇva `ꣳ`) anunāsika marks to anusvāra.
   for src, dst in (
+    ("ᳵ", "ः"), ("ᳶ", "ः"),
     ("ᳫँ᳭", "ं"), ("ᳫं᳭", "ं"), ("ᳫँ", "ं"), ("ᳫं", "ं"), ("ᳫ", "ं"), ("\ua8f3", "ं"),
     ("᳭", ""), ("ᳮ", ""), ("᳟", ""),
     ("व्विं", "ंवि"), ("य्यिं", "ंयि"), ("व्वृं", "ंवृ"), ("सव्विं", "संवि"),
@@ -448,7 +449,17 @@ def _other_stop_sandhi(left: str, right: str) -> set[str]:
   return outs
 
 
-def sandhi_step(left: str, right_raw: str, is_compound: bool = False, left_word_slp: str = "") -> set[str]:
+_VEDIC_NATVA_TRIGGER_RE = re.compile(r"[rfFz][aAiIuUeEoOyvhkKgGNpPbBmM]*$")
+
+
+def sandhi_step(
+  left: str,
+  right_raw: str,
+  is_compound: bool = False,
+  left_word_slp: str = "",
+  *,
+  allow_vedic_natva: bool = True,
+) -> set[str]:
   """Compute candidate canonicalized SLP1 strings from joining ``left + right_raw``."""
   if not left:
     return {canonical_geminates(right_raw)}
@@ -462,6 +473,11 @@ def sandhi_step(left: str, right_raw: str, is_compound: bool = False, left_word_
     left.endswith(("pra", "pari", "nir", "niH", "antar", "aBIzu", "mozu", "Uzu"))
     or "r" in left[-3:]
     or "f" in left[-3:]
+    or (
+      allow_vedic_natva
+      and right_raw == "naH"
+      and bool(_VEDIC_NATVA_TRIGGER_RE.search(left_word_slp or left))
+    )
   )
 
   outs: set[str] = set()
@@ -557,12 +573,15 @@ def verify_mantra_sandhi(
   mula_text: str,
   *,
   pauses: str | None = r"[।॥;]+",
+  allow_vedic_natva: bool = True,
 ) -> tuple[bool, int, str, str]:
   """Verify whether ``padas_strs`` reconstruct ``mula_text`` under forward sandhi.
 
   By default, explicit pause punctuation (``pauses=r"[।॥;]+"``) allows avasāna
   hiatus at those clause boundaries, while daṇḍa-less line breaks (``\\n``)
-  still require external sandhi.
+  still require external sandhi. When ``allow_vedic_natva=True`` (default),
+  Vedic retroflex ṇatva of enclitic ``नः`` after ``र/ऋ/ष`` + अट्कुप्वाङ्नुम्
+  (e.g. ``आयुषे + नः → आयुषेणो``) is accepted.
 
   Returns:
     ``(ok, fail_pada_idx, target_window, matched_prefix)``.
@@ -581,7 +600,9 @@ def verify_mantra_sandhi(
     next_pluta: set[str] = set()
     for st, last_wo in state_map.items():
       for wo in w_opts:
-        cands = sandhi_step(st, wo, is_compound=False, left_word_slp=last_wo)
+        cands = sandhi_step(
+          st, wo, is_compound=False, left_word_slp=last_wo, allow_vedic_natva=allow_vedic_natva
+        )
         if st in pluta_states or (last_wo, wo) in _VERIFIED_HIATUS_SLP_PAIRS:
           # पा॰ ६.१.१२५ प्लुतप्रगृह्या अचि नित्यम्: pluta vowel (३) or verified mantra pāda-break stays in hiatus.
           cands.add(st + wo)

@@ -82,6 +82,7 @@ def backfill_corpora_in_directories(
   counter: VedicCorpusCounter | None = None,
   forbid_self_corpus: str | None = None,
   skip_js_includes: bool = True,
+  populate_bare_padas: bool = False,
   prefill_roots: Sequence[str] = (),
   hugo_base_dir: str = "/home/vvasuki/gitland/vishvAsa",
   validate_modified: bool = True,
@@ -115,7 +116,11 @@ def backfill_corpora_in_directories(
       continue
     stats.scanned += 1
     updated = backfill_corpora_in_padapatha_markdown(
-      txt, vc, corpora=corpora, skip_js_includes=skip_js_includes
+      txt,
+      vc,
+      corpora=corpora,
+      skip_js_includes=skip_js_includes,
+      populate_bare_padas=populate_bare_padas,
     )
     if updated == txt:
       continue
@@ -185,6 +190,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
   p.add_argument("--prefill-root", dest="prefill_roots", action="append", default=[], help="Container root(s) for surgical_prefill_transitive (repeatable).")
   p.add_argument("--hugo-base-dir", default="/home/vvasuki/gitland/vishvAsa", help="Hugo base directory for resolving root-relative js_include URLs.")
   p.add_argument("--include-js-includes", action="store_true", help="Also edit blocks inside js_include wrappers (default skips them).")
+  p.add_argument("--populate-bare-padas", action="store_true", help="Also populate corpus counts on bare '- <pada>' bullets lacking (...) provenance.")
   p.add_argument("--no-validate", action="store_true", help="Skip per-block validator checks after backfill.")
   p.add_argument("--dry-run", action="store_true", help="Compute changes without writing files.")
   return p
@@ -197,6 +203,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args.corpora,
     forbid_self_corpus=args.forbid_self,
     skip_js_includes=not args.include_js_includes,
+    populate_bare_padas=args.populate_bare_padas,
     prefill_roots=args.prefill_roots,
     hugo_base_dir=args.hugo_base_dir,
     validate_modified=not args.no_validate,
