@@ -4,7 +4,8 @@ Provides shared, battle-tested primitives for constructing structured
 ``sarva-prastutiH/`` trees from Pramāṇa JSON payloads:
   - Sanskrit Devanagari transliteration with avagraha-quote & GRETIL danda cleanup
   - Single-process and bounded-worker contextual hyphenation (``hyphene``)
-  - Hybrid exact-loc + unbounded-first-anchor monotonic commentary alignment
+  - Hybrid exact-loc, monotonic quote, and 4-gram + pratīka content commentary alignment
+  - Payload duplicate-copy & exact-loc shift diagnostics
   - Canonical ``विश्वास-प्रस्तुतिः`` / EN / ``सर्वाष् टीकाः`` Markdown rendering
   - Attribution ``_index.md`` writer compatible with ``indike_library`` catalog sync
   - Tree-wide structural & text quality auditor (``audit_markdown_tree``)
@@ -15,7 +16,7 @@ import os
 import re
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -86,6 +87,60 @@ def norm_sa(text: str) -> str:
     """Normalize IAST Sanskrit to a consonant/vowel skeleton for fuzzy matching."""
     s = re.sub(r"[ṃṅñṇnm]", "n", (text or "").lower())
     return re.sub(r"[^a-zāīūṛṝḷḹēōḥśṣṭḍ]", "", s)
+
+
+_ASCII_FOLD = str.maketrans({
+    "ā": "a", "ī": "i", "ū": "u", "ṛ": "r", "ṝ": "r", "ḷ": "l", "ḹ": "l",
+    "ē": "e", "ō": "o", "ṭ": "t", "ḍ": "d", "ś": "s", "ṣ": "s",
+    "ṃ": "n", "ṅ": "n", "ñ": "n", "ṇ": "n", "m": "n", "ḥ": "h",
+})
+
+
+def norm_sa_ascii(text: str) -> str:
+    """Normalize IAST or Devanagari Sanskrit to lowercase ASCII ``[a-z]`` for n-gram matching.
+
+    Strips inline ``+++(...)+++`` glosses and Vedic accent marks, transliterates
+    Devanagari to IAST when present, folds vowel length / retroflex / sibilant /
+    nasal distinctions, and removes punctuation and whitespace.
+    """
+    s = re.sub(r"\+\+\+.*?\+\+\+", "", text or "", flags=re.S)
+    if re.search(r"[\u0900-\u097F]", s):
+        from indic_transliteration import sanscript
+        s = re.sub(r"[\u0951-\u0954\u1cd0-\u1cff]", "", s)
+        s = sanscript.transliterate(s, sanscript.DEVANAGARI, sanscript.IAST)
+    s = s.lower().translate(_ASCII_FOLD)
+    return re.sub(r"[^a-z]", "", s)
+
+
+def char_ngrams(text: str, n: int = 4) -> set[str]:
+    """Return the set of overlapping ``n``-character shingles of ``text``."""
+    if len(text) < n:
+        return set()
+    return {text[i:i + n] for i in range(len(text) - n + 1)}
+
+
+def is_duplicate_payload(
+    payload_a: dict[str, Any],
+    payload_b: dict[str, Any],
+    *,
+    sample_n: int = 5,
+) -> bool:
+    """Return True if two Pramāṇa payloads contain identical opening passages (duplicate-copy bug)."""
+    def _sample(p: dict[str, Any]) -> list[str]:
+        out: list[str] = []
+        for item in p.get("passages", []):
+            nt = norm_sa_ascii(item.get("text") or "")
+            if nt:
+                out.append(nt[:120])
+                if len(out) >= sample_n:
+                    break
+        return out
+
+    sa, sb = _sample(payload_a), _sample(payload_b)
+    if not sa or not sb:
+        return False
+    k = min(len(sa), len(sb))
+    return sa[:k] == sb[:k]
 
 
 def base_loc(loc: str) -> str:
@@ -262,6 +317,278 @@ def align_sa_comm(
         if chunk:
             by_k_out[loc] = "\n\n".join(sa_deva(t) for t in chunk)
     return by_k_out, [sa_deva(t) for t in intro_raw], len(by_k_out), "mono"
+
+
+@dataclass
+class ContentAlignResult:
+    """Result of 4-gram + pratīka + monotonic content-based commentary alignment."""
+    aligned: dict[str, list[str]] = field(default_factory=dict)
+    unmatched: list[tuple[str, str]] = field(default_factory=list)
+    matches: list[tuple[str, str, float]] = field(default_factory=list)
+
+    @property
+    def matched_entries(self) -> int:
+        return len(self.matches)
+
+    @property
+    def total_entries(self) -> int:
+        return len(self.matches) + len(self.unmatched)
+
+    @property
+    def matched_roots(self) -> int:
+        return len(self.aligned)
+
+
+def _score_root_comm(
+    rnt: str,
+    rg: set[str],
+    nct: str,
+    cg: set[str],
+    head: str,
+    *,
+    pratika_long_len: int = 8,
+    pratika_long_bonus: float = 0.35,
+    pratika_short_len: int = 6,
+    pratika_short_bonus: float = 0.20,
+) -> float:
+    if not rg or not cg:
+        return 0.0
+    if len(rnt) < 12:
+        if rnt not in nct:
+            return 0.0
+        sc = 0.50
+    else:
+        sc = len(rg & cg) / len(rg)
+    if len(rnt) >= pratika_long_len and rnt[:pratika_long_len] in head:
+        sc += pratika_long_bonus
+    elif len(rnt) >= pratika_short_len and rnt[:pratika_short_len] in head:
+        sc += pratika_short_bonus
+    return sc
+
+
+def align_comm_entries_by_content(
+    r_units: Sequence[tuple[str, str]],
+    c_entries: Sequence[tuple[str, str]],
+    *,
+    ngram_n: int = 4,
+    min_score: float = 0.30,
+    head_chars: int = 180,
+    monotonic_window: int = 12,
+    monotonic_bonus: float = 0.03,
+    pratika_long_len: int = 8,
+    pratika_long_bonus: float = 0.35,
+    pratika_short_len: int = 6,
+    pratika_short_bonus: float = 0.20,
+    search_window: int | None = None,
+    convert_deva: bool = False,
+) -> ContentAlignResult:
+    """Align ordered commentary entries to root verses via 4-gram + pratīka + monotonic scoring.
+
+    Handles shifted edition verse numbers, omitted/extra verses, and mixed IAST/Devanagari
+    inputs (e.g. Pramāṇa IAST commentaries against GRETIL roots or local Devanagari files).
+    """
+    res = ContentAlignResult()
+    if not r_units or not c_entries:
+        res.unmatched = list(c_entries)
+        return res
+
+    r_index = []
+    for rloc, rt in r_units:
+        rnt = norm_sa_ascii(rt)
+        r_index.append((rloc, rnt, char_ngrams(rnt, ngram_n)))
+
+    aligned_map: dict[str, list[str]] = defaultdict(list)
+    prev_i = -1
+    n_roots = len(r_index)
+
+    for ckey, ctext in c_entries:
+        nct = norm_sa_ascii(ctext)
+        cg = char_ngrams(nct, ngram_n)
+        if not cg:
+            res.unmatched.append((ckey, ctext))
+            continue
+        head = nct[:head_chars]
+
+        if search_window is not None and prev_i >= 0:
+            lo = max(0, prev_i - 2)
+            hi = min(n_roots, prev_i + search_window + 1)
+            indices = range(lo, hi)
+        else:
+            indices = range(n_roots)
+
+        best_sc = 0.0
+        best_i = -1
+        for i in indices:
+            _, rnt, rg = r_index[i]
+            if not rg:
+                continue
+            sc = _score_root_comm(
+                rnt, rg, nct, cg, head,
+                pratika_long_len=pratika_long_len,
+                pratika_long_bonus=pratika_long_bonus,
+                pratika_short_len=pratika_short_len,
+                pratika_short_bonus=pratika_short_bonus,
+            )
+            if prev_i < i <= prev_i + monotonic_window:
+                sc += monotonic_bonus
+            if sc > best_sc:
+                best_sc = sc
+                best_i = i
+
+        if best_sc >= min_score and best_i >= 0:
+            target_loc = r_index[best_i][0]
+            aligned_map[target_loc].append(sa_deva(ctext) if convert_deva else ctext)
+            prev_i = best_i
+            res.matches.append((ckey, target_loc, round(best_sc, 4)))
+        else:
+            res.unmatched.append((ckey, ctext))
+
+    res.aligned = dict(aligned_map)
+    return res
+
+
+def group_comm_passages(
+    passages: Sequence[dict[str, Any]],
+    *,
+    section_depth: int = 1,
+) -> tuple[dict[str, list[tuple[str, str]]], dict[str, list[str]]]:
+    """Group Pramāṇa commentary passages into ordered per-verse entries and intros by section.
+
+    For ``section_depth=1`` (default, e.g. ``1.2_1``, ``1.2.p1`` -> section ``"1"``, entry ``"1.2"``):
+    merges passages sharing the same ``(section, base_verse)`` key in document order.
+    For ``section_depth=0`` (flat single-section work, e.g. ``1_1``, ``1.p1`` -> section ``""``, entry ``"1"``):
+    groups all passages under section ``""``.
+    """
+    grouped_order: dict[str, list[str]] = defaultdict(list)
+    grouped_texts: dict[tuple[str, str], list[str]] = defaultdict(list)
+    intros: dict[str, list[str]] = defaultdict(list)
+
+    for p in passages:
+        txt = (p.get("text") or "").strip()
+        loc = str(p.get("loc") or "").strip()
+        if not txt or not loc:
+            continue
+        if section_depth == 0:
+            sec = ""
+            rest = loc
+        else:
+            parts = loc.split(".")
+            if len(parts) <= section_depth:
+                sec = parts[0] if parts[0].isdigit() else ""
+                intros[sec].append(txt)
+                continue
+            sec = ".".join(parts[:section_depth])
+            rest = ".".join(parts[section_depth:])
+
+        b_rest = base_loc(rest)
+        head_tok = b_rest.split(".")[0]
+        if not head_tok or not head_tok.isdigit() or int(head_tok) == 0:
+            intros[sec].append(txt)
+            continue
+        entry_key = f"{sec}.{head_tok}" if sec else head_tok
+        k = (sec, entry_key)
+        if k not in grouped_texts:
+            grouped_order[sec].append(entry_key)
+        grouped_texts[k].append(txt)
+
+    entries_by_sec: dict[str, list[tuple[str, str]]] = {}
+    for sec, keys in grouped_order.items():
+        entries_by_sec[sec] = [(ek, "\n\n".join(grouped_texts[(sec, ek)])) for ek in keys]
+    return entries_by_sec, dict(intros)
+
+
+def align_comm_payload_by_content(
+    payload: dict[str, Any],
+    r_units_by_section: dict[str, Sequence[tuple[str, str]]],
+    *,
+    section_depth: int = 1,
+    convert_deva: bool = True,
+    **align_kwargs: Any,
+) -> tuple[dict[str, str], dict[str, list[str]], dict[str, ContentAlignResult]]:
+    """Group and content-align a Pramāṇa commentary payload section-by-section.
+
+    Returns ``(aligned_deva_by_root_loc, intros_by_section, per_section_results)``.
+    """
+    entries_by_sec, intros_raw = group_comm_passages(
+        payload.get("passages", []), section_depth=section_depth,
+    )
+    aligned_out: dict[str, str] = {}
+    intros_out: dict[str, list[str]] = {}
+    results_by_sec: dict[str, ContentAlignResult] = {}
+
+    for sec, r_units in r_units_by_section.items():
+        sec_entries = entries_by_sec.get(sec, [])
+        res = align_comm_entries_by_content(
+            r_units, sec_entries, convert_deva=False, **align_kwargs,
+        )
+        results_by_sec[sec] = res
+        for rloc, chunks in res.aligned.items():
+            joined = "\n\n".join(chunks)
+            aligned_out[rloc] = sa_deva(joined) if convert_deva else joined
+        sec_intro = list(intros_raw.get(sec, [])) + [txt for _, txt in res.unmatched]
+        if sec_intro:
+            intros_out[sec] = [sa_deva(t) if convert_deva else t for t in sec_intro]
+
+    for sec, raw_list in intros_raw.items():
+        if sec not in r_units_by_section and raw_list:
+            intros_out[sec] = [sa_deva(t) if convert_deva else t for t in raw_list]
+
+    return aligned_out, intros_out, results_by_sec
+
+
+def verify_exact_loc_content(
+    r_units: Sequence[tuple[str, str]],
+    c_by_loc: dict[str, str],
+    *,
+    sample_size: int = 30,
+    ngram_n: int = 4,
+    neighbor_radius: int = 3,
+    min_score: float = 0.25,
+    min_confirm_rate: float = 0.50,
+) -> tuple[bool, float]:
+    """Verify whether exact-loc commentary attachments actually match root verses by content.
+
+    Detects shifted edition numbering where loc strings overlap (e.g. ``1.1..1.100``)
+    but commentary ``1.k`` actually explains root ``1.(k±1)``.
+    """
+    shared_idxs = [i for i, (loc, _) in enumerate(r_units) if loc in c_by_loc]
+    if not shared_idxs:
+        return False, 0.0
+    step = max(1, len(shared_idxs) // max(1, sample_size))
+    sampled = shared_idxs[::step][:sample_size]
+
+    r_norm = []
+    for _, rt in r_units:
+        rnt = norm_sa_ascii(rt)
+        r_norm.append((rnt, char_ngrams(rnt, ngram_n)))
+
+    confirmed = 0
+    checked = 0
+    for idx in sampled:
+        loc, _ = r_units[idx]
+        nct = norm_sa_ascii(c_by_loc[loc])
+        cg = char_ngrams(nct, ngram_n)
+        if not cg or not r_norm[idx][1]:
+            continue
+        checked += 1
+        head = nct[:180]
+        own_sc = _score_root_comm(r_norm[idx][0], r_norm[idx][1], nct, cg, head)
+        best_nb = own_sc
+        lo = max(0, idx - neighbor_radius)
+        hi = min(len(r_units), idx + neighbor_radius + 1)
+        for j in range(lo, hi):
+            if j == idx or not r_norm[j][1]:
+                continue
+            sc = _score_root_comm(r_norm[j][0], r_norm[j][1], nct, cg, head)
+            if sc > best_nb:
+                best_nb = sc
+        if own_sc >= min_score and own_sc >= best_nb - 1e-6:
+            confirmed += 1
+
+    if checked == 0:
+        return False, 0.0
+    rate = confirmed / checked
+    return rate >= min_confirm_rate, round(rate, 4)
 
 
 def fmt_attribution(payload: dict[str, Any], node: str, label: str) -> str:

@@ -84,3 +84,81 @@ def test_insert_after_frontmatter_and_audit_catches_broken_fm(tmp_path: Path):
 
     (tmp_path / "bad.md").write_text('+++\n<details><summary>X</summary>\nHi\n</details>\ntitle = "०१"\n+++\n', encoding="utf-8")
     assert ib.audit_markdown_tree(tmp_path).bad == 1
+
+
+def test_norm_sa_ascii_iast_and_devanagari():
+    iast = "duḥkhatrayābhighātāj jijñāsā tadapaghātake hetau"
+    deva = "दुःख-त्रयाभिघाताज् +++(आध्यात्मिकादेः)+++ जिज्ञासा तदपघातके हेतौ"
+    assert ib.norm_sa_ascii(iast) == ib.norm_sa_ascii(deva)
+    assert len(ib.char_ngrams("abcdef", 4)) == 3
+    assert ib.char_ngrams("abc", 4) == set()
+
+
+def test_align_comm_entries_by_content_shifted_and_mixed_script():
+    # Root has an extra verse inserted at 1.2 so edition numbers shift by +1
+    r_units = [
+        ("1.1", "पुरतः प्रसृतं पयोधिमम्बुदैः समाक्रान्तं विलोक्य चातकः"),
+        ("1.2", "अतिरिक्तः श्लोकः यस्य टीका नास्ति कदाचिदपि ग्रन्थे"),
+        ("1.3", "आपातमात्रमधुरं विषयं विहाय धीराः प्रयान्ति परमां गतिम्"),
+        ("1.4", "गङ्गातरङ्गकणशीकरशीतलानि विद्याधराध्युषितचारुशिलातलानि"),
+    ]
+    c_entries = [
+        ("1.0", "अथ प्रणयप्रकाशः प्रारभ्यते गणेशाय नमः"),
+        ("1.1", "purataḥ prasṛtaṃ payodhim ambudaiḥ samākrāntam iti prathamaślokasya vyākhyā"),
+        ("1.2", "āpātamātramadhuraṃ viṣayaṃ vihāya dhīrāḥ prayānti iti dvitīyaślokārthaḥ"),
+        ("1.3", "gaṅgātaraṅgakaṇaśīkaraśītalāni vidyādharādhyuṣita iti tṛtīyasyārthaḥ"),
+    ]
+    res = ib.align_comm_entries_by_content(r_units, c_entries)
+    assert res.matched_entries == 3
+    assert res.matched_roots == 3
+    assert len(res.unmatched) == 1
+    assert res.unmatched[0][0] == "1.0"
+    assert set(res.aligned.keys()) == {"1.1", "1.3", "1.4"}
+    assert "prathamaślokasya" in res.aligned["1.1"][0]
+    assert "dvitīyaślokārthaḥ" in res.aligned["1.3"][0]
+    assert "tṛtīyasyārthaḥ" in res.aligned["1.4"][0]
+
+
+def test_align_comm_payload_by_content_and_verify_shift():
+    r_units = [
+        ("1.1", "purataḥ prasṛtaṃ payodhim ambudaiḥ samākrāntaṃ vilokya cātakaḥ"),
+        ("1.2", "atiriktaḥ śloko yasya vyākhyā nāsti kvacid api granthe"),
+        ("1.3", "āpātamātramadhuraṃ viṣayaṃ vihāya dhīrāḥ prayānti paramāṃ gatim"),
+        ("1.4", "gaṅgātaraṅgakaṇaśīkaraśītalāni vidyādharādhyuṣitacāruśilātalāni"),
+    ]
+    payload = {
+        "passages": [
+            {"loc": "1.p0", "text": "maṅgalācaraṇam śrīgaṇeśāya namaḥ"},
+            {"loc": "1.1_1", "text": "purataḥ prasṛtaṃ payodhim ambudaiḥ iti"},
+            {"loc": "1.1_2", "text": "samākrāntaṃ vilokya cātakaḥ iti śeṣaḥ"},
+            {"loc": "1.2", "text": "āpātamātramadhuraṃ viṣayaṃ vihāya dhīrāḥ prayānti"},
+            {"loc": "1.3", "text": "gaṅgātaraṅgakaṇaśīkaraśītalāni vidyādharādhyuṣita iti"},
+        ]
+    }
+    # Naive exact-loc map fails content verification because 1.2 and 1.3 are shifted!
+    naive_exact = {
+        "1.1": "purataḥ prasṛtaṃ payodhim ambudaiḥ iti",
+        "1.2": "āpātamātramadhuraṃ viṣayaṃ vihāya dhīrāḥ prayānti",
+        "1.3": "gaṅgātaraṅgakaṇaśīkaraśītalāni vidyādharādhyuṣita iti",
+    }
+    ok_naive, rate_naive = ib.verify_exact_loc_content(r_units, naive_exact)
+    assert not ok_naive
+    assert rate_naive < 0.50
+
+    aligned, intros, stats = ib.align_comm_payload_by_content(payload, {"1": r_units})
+    assert stats["1"].matched_entries == 3
+    assert set(aligned.keys()) == {"1.1", "1.3", "1.4"}
+    assert "मङ्गलाचरणम्" in intros["1"][0]
+    assert "पुरतः" in aligned["1.1"] and "शेषः" in aligned["1.1"]
+
+    ok_fixed, rate_fixed = ib.verify_exact_loc_content(r_units, aligned)
+    assert ok_fixed
+    assert rate_fixed == 1.0
+
+
+def test_is_duplicate_payload():
+    p_root = {"passages": [{"loc": "1", "text": "atha tarkāmṛtam"}, {"loc": "2", "text": "padārthāḥ sapta"}]}
+    p_dup = {"passages": [{"loc": "1", "text": "atha tarkāmṛtam"}, {"loc": "2", "text": "padārthāḥ sapta"}]}
+    p_comm = {"passages": [{"loc": "1", "text": "tarkāmṛtasya caṣakākhyā vyākhyā"}]}
+    assert ib.is_duplicate_payload(p_root, p_dup)
+    assert not ib.is_duplicate_payload(p_root, p_comm)
