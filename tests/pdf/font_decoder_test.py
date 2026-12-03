@@ -702,6 +702,28 @@ def test_build_missing_tounicode_glyf_maps_recovers_ebgaramond():
   assert maps["EBGaramond-Regular"].get("\u0320") == "ṣ"
 
 
+SAIVA_UTOPIA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/shaivaH/sivadharma-project/11_saiva-utopia.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(SAIVA_UTOPIA_PDF),
+  reason="Local Saiva Utopia Velthuis-dvng PDF unavailable",
+)
+def test_content_stream_extractor_velthuis_dvng_pdf():
+  pytest.importorskip("pymupdf")
+  pytest.importorskip("pikepdf")
+  from doc_curation.pdf.font_decoder import PdfContentStreamExtractor
+
+  cse = PdfContentStreamExtractor(SAIVA_UTOPIA_PDF)
+  pages = cse.extract_pages(start_page=80, end_page=80)
+  text = "\n".join(ln.text for ln in pages[0][1])
+  assert "एकादशोऽध्यायः" in text
+  assert "त्रिसन्ध्यमर्चयेदीशमग्निकार्यं" in text
+  assert "पूजयेच्छक्तितः" in text
+  assert "असम्पूज्य शिवं" in text
+
+
+
 def test_content_stream_extractor_winansi_latin1_fallback(tmp_path):
   """Verify single-byte fonts without ToUnicode fall back to Latin-1 (160..255) as well as WinAnsi/ASCII."""
   pikepdf = pytest.importorskip("pikepdf")

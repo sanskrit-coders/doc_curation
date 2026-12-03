@@ -112,6 +112,13 @@ from indic_transliteration.font_converter.tamil import (
   reorder_inai_tamil_sentinels,
   reorder_tamil_visual,
 )
+from indic_transliteration.font_converter.velthuis_dvng import (
+  VELTHUIS_DVNG_FONT_FAMILIES,
+  VELTHUIS_DVNG_GLYPH_NAME_MAP,
+  decode_velthuis_dvng_glyph_name,
+  decode_velthuis_dvng_glyph_names,
+  finalize_velthuis_dvng_text,
+)
 from indic_transliteration.font_converter.walkman_chanakya import (
   WALKMAN_CHANAKYA_FONT_FAMILIES,
   WalkmanChanakyaConverter,
@@ -940,7 +947,11 @@ class PdfFontExtractor:
     if self._is_dv_tt_font(font_name):
       return decode_dv_tt(text, vedic=("vedic" in font_name.lower()))
     if self._is_sd_tt_font(font_name):
-      is_short_supplement = len(text.strip()) <= 2 and "normal" in font_name.lower()
+      st = text.strip()
+      is_short_supplement = (
+        len(st) <= 2
+        and ("normal" in font_name.lower() or all(ch in SD_TT_CHAR_MAP for ch in st))
+      )
       return decode_sd_tt(text, full=not is_short_supplement)
     if self._is_shree_dev7_font(font_name):
       return decode_shree_dev7(text)
@@ -1459,7 +1470,7 @@ class PdfContentStreamExtractor:
             if c in tu:
               self._nirmala_g2u[dn] = tu[c]
         # Pool embedded cmap gid -> char across sibling Type0/Identity-H subsets
-        if is_type0_id and tt_p is not None and "GSUB" in tt_p:
+        if is_type0_id and tt_p is not None and "GSUB" in tt_p and "cmap" in tt_p:
           gorder = tt_p.getGlyphOrder()
           gn2gid = {gn: gid for gid, gn in enumerate(gorder)}
           pool = pooled_type0_cmaps.setdefault(metrics, {})
@@ -1486,6 +1497,20 @@ class PdfContentStreamExtractor:
             gid_map.setdefault(c, v)
           self._xref_decoders[xref] = ("deva", gid_map, bn, widths, True)
           continue
+
+      # 0b. Detect TeX Velthuis dvng Type1 Devanagari via BaseFont or /Differences glyph names
+      if c2d and matches_font_family(bn, VELTHUIS_DVNG_FONT_FAMILIES):
+        mp: Dict[int, str] = {}
+        for c, dn in c2d.items():
+          dec = decode_velthuis_dvng_glyph_name(dn)
+          if dec is not None:
+            mp[c] = dec
+          elif dn in _ADOBE_BASIC_GLYPHS:
+            mp[c] = _ADOBE_BASIC_GLYPHS[dn]
+          elif c in tu:
+            mp[c] = tu[c]
+        self._xref_decoders[xref] = ("velthuis_dvng", mp, bn, widths, False)
+        continue
 
       # 1. Detect Latha Tamil by /Differences glyph names or (433, 2048, 2048, -1352) metrics
       is_latha = (
@@ -1586,7 +1611,7 @@ class PdfContentStreamExtractor:
 
       # 4. Generic ToUnicode / WinAnsi / ASCII font
       mp = dict(tu)
-      if is_type0_id and tt_p is not None:
+      if is_type0_id and tt_p is not None and "cmap" in tt_p:
         gorder = tt_p.getGlyphOrder()
         gn2gid = {gn: gid for gid, gn in enumerate(gorder)}
         for cp, gn in (tt_p.getBestCmap() or {}).items():
@@ -1679,10 +1704,24 @@ class PdfContentStreamExtractor:
       st = sp.script
       buf = sp.text
       while i + 1 < n and not raw_spans[i + 1].is_superscript and raw_spans[i + 1].script == st:
+        prev_sp = raw_spans[i]
         i += 1
-        buf += raw_spans[i].text
+        nxt_sp = raw_spans[i]
+        if (
+          st == "velthuis_dvng"
+          and prev_sp.x_end > 0.0
+          and nxt_sp.x - prev_sp.x_end >= 2.2
+          and buf
+          and not buf.endswith(" ")
+          and buf[-1] not in "\u0941\u0942\u0943\u0944\u094d\u0930"
+          and not nxt_sp.text.startswith(" ")
+        ):
+          buf += " "
+        buf += nxt_sp.text
       if st == "deva":
         buf = decode_devanagari_visual(buf)
+      elif st == "velthuis_dvng":
+        buf = finalize_velthuis_dvng_text(buf)
       elif st == "tamil":
         buf = reorder_tamil_visual(buf)
       pieces.append(buf)
@@ -1842,6 +1881,8 @@ class PdfContentStreamExtractor:
                   tm_x -= (adj / 1000.0) * adv_fs
                   seg_x = tm_x
                 else:
+                  if st == "velthuis_dvng" and adj <= -180.0 and buf and not buf[-1].endswith(" "):
+                    buf.append(" ")
                   tm_x -= (adj / 1000.0) * adv_fs
             _flush_seg()
 
