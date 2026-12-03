@@ -683,6 +683,83 @@ def write_chunked_comm_dir(
     return out_dir
 
 
+def build_chunked_work_tree(
+    work_dir: Path,
+    work_title: str,
+    root_node: str,
+    root_label: str,
+    root_payload: dict[str, Any],
+    *,
+    is_prakrit: bool = False,
+    do_hyph: bool = False,
+    chunk_size: int = 250,
+    chapter_word: str = "अध्यायः",
+    max_auto_chapters: int = 24,
+    extra_comms: Sequence[tuple[str, str, str, str, dict[str, Any], bool]] | None = None,
+    comm_chunk_size: int = 250,
+) -> dict[str, AuditReport]:
+    """Build ``work_dir/sarva-prastutiH/`` + optional sibling commentary/EN dirs and audit all.
+
+    Each ``extra_comms`` tuple is ``(dir_name, node, dir_title, summary_label, payload, is_en)``.
+    Automatically splits ``sarva-prastutiH/`` by numeric top-level chapter prefix when the root
+    has ``2..max_auto_chapters`` chapters covering >=85% of passages; otherwise chunks by
+    ``chunk_size`` passages with Devanagari range titles.
+    """
+    def _fmt(txt: str) -> str:
+        if is_prakrit:
+            return prakrit_deva(txt)
+        d = clean_sa_deva(txt)
+        lines = [ln.strip() for ln in d.splitlines() if ln.strip()]
+        return "  \n".join(lines) if len(lines) > 1 else d.strip()
+
+    units = [
+        (str(p.get("loc") or ""), _fmt(p.get("text") or ""))
+        for p in root_payload.get("passages", [])
+        if (p.get("text") or "").strip()
+    ]
+    work_dir.mkdir(parents=True, exist_ok=True)
+    if not (work_dir / "_index.md").exists():
+        (work_dir / "_index.md").write_text(
+            f'+++\ntitle = "{work_title}"\nunicode_script = "devanagari"\n+++\n',
+            encoding="utf-8",
+        )
+
+    sp_dir = work_dir / "sarva-prastutiH"
+    write_root_index(sp_dir, [(root_node, root_label, root_payload)])
+    vp_list = parallel_hyph([m for _, m in units], workers=3) if do_hyph else [m for _, m in units]
+
+    by_ch: dict[int, list[tuple[str, str, str]]] = defaultdict(list)
+    for (loc, mula), vp in zip(units, vp_list):
+        c0 = loc.split(".")[0]
+        if "." in loc and c0.isdigit() and int(c0) > 0:
+            by_ch[int(c0)].append((loc, mula, vp))
+
+    if 2 <= len(by_ch) <= max_auto_chapters and sum(len(v) for v in by_ch.values()) >= len(units) * 0.85:
+        for ch in sorted(by_ch):
+            title = f"{to_deva_num(f'{ch:02d}')} {chapter_word} {to_deva_num(ch)}"
+            parts = [f'+++\ntitle = "{title}"\nunicode_script = "devanagari"\n+++\n']
+            for loc, mula, vp in by_ch[ch]:
+                parts.append(render_unit(loc, mula, vp_deva=vp, do_hyph=False, heading=to_deva_num(loc)))
+            (sp_dir / f"{ch:02d}.md").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+    else:
+        for idx, i in enumerate(range(0, len(units), chunk_size), 1):
+            sub_u = units[i:i + chunk_size]
+            sub_v = vp_list[i:i + chunk_size]
+            lo_l, hi_l = _clean_loc_label(sub_u[0][0]), _clean_loc_label(sub_u[-1][0])
+            ftitle = f"{to_deva_num(f'{idx:02d}')} भागः {to_deva_num(idx)} ({lo_l}–{hi_l})"
+            parts = [f'+++\ntitle = "{ftitle}"\nunicode_script = "devanagari"\n+++\n']
+            for (loc, mula), vp in zip(sub_u, sub_v):
+                parts.append(render_unit(loc, mula, vp_deva=vp, do_hyph=False, heading=to_deva_num(loc)))
+            (sp_dir / f"{idx:02d}.md").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+
+    reports: dict[str, AuditReport] = {"sarva-prastutiH": audit_markdown_tree(sp_dir)}
+    for dname, cnode, ctitle, clabel, cpayload, is_en in (extra_comms or []):
+        cdir = work_dir / dname
+        write_chunked_comm_dir(cdir, cnode, ctitle, clabel, cpayload, chunk_size=comm_chunk_size, is_en=is_en)
+        reports[dname] = audit_markdown_tree(cdir)
+    return reports
+
+
 def render_unit(
     vid: str,
     mula_deva: str,

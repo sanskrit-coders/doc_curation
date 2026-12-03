@@ -189,3 +189,30 @@ def test_clean_sa_deva_prakrit_and_chunked_comm(tmp_path: Path):
     md1 = (tmp_path / "01.md").read_text(encoding="utf-8")
     assert 'title = "०१ भागः १ (१–२)"' in md1
     assert ib.audit_markdown_tree(tmp_path).ok
+
+
+def test_build_chunked_work_tree_chapters_and_comm(tmp_path: Path):
+    root_payload = {
+        "source": "GRETIL",
+        "passages": [
+            {"loc": "1.1", "text": "dharmaḥ prathamaḥ"},
+            {"loc": "1.2", "text": "arthaḥ dvitīyaḥ"},
+            {"loc": "2.1", "text": "kāmaḥ tṛtīyaḥ"},
+        ],
+    }
+    comm_payload = {
+        "source": "GRETIL",
+        "passages": [{"loc": "p1", "text": "dharmasya vyākhyā"}],
+    }
+    reps = ib.build_chunked_work_tree(
+        tmp_path / "work",
+        "+ग्रन्थः",
+        "in.test.work",
+        "कर्ता (ग्रन्थः)",
+        root_payload,
+        extra_comms=[("tika", "in.test.work!tika", "+टीका", "टीकाकारः", comm_payload, False)],
+    )
+    assert all(r.ok for r in reps.values())
+    assert (tmp_path / "work" / "sarva-prastutiH" / "01.md").exists()
+    assert (tmp_path / "work" / "sarva-prastutiH" / "02.md").exists()
+    assert (tmp_path / "work" / "tika" / "01.md").exists()
