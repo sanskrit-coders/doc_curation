@@ -121,6 +121,9 @@ from indic_transliteration.font_converter.walkman_chanakya import (
 logger = logging.getLogger(__name__)
 
 
+_OVERPRINT_OVERDOT_MAP = {"n": "ṅ", "N": "Ṅ", "m": "ṁ", "M": "Ṁ"}
+
+
 def fold_overprinted_latin_diacritics(
   chars: Sequence[Tuple[str, Tuple[float, float, float, float]]],
   *,
@@ -129,25 +132,26 @@ def fold_overprinted_latin_diacritics(
   macron_max_dy: float = -2.0,
   underdot_min_dy: float = 0.8,
 ) -> str:
-  """Fold geometrically overprinted ASCII diacritics (``-``, ``.``, ``´``) into Unicode IAST.
+  """Fold geometrically overprinted ASCII/spacing diacritics (``-``, ``.``, ``´``, ``˙``) into Unicode IAST.
 
-  Many legacy press-proof PDFs (e.g. ``Helvetica`` / PageMaker) compose IAST letters by
-  overprinting a raised ``-`` (macron), a lowered ``.`` (underdot), or a raised ``´``
-  (acute) onto the preceding Latin base letter. Given ``(char, (x0, y0, x1, y1))`` items
-  in upright visual reading coordinates on a single text line, folds only marks whose
-  horizontal center overlaps the preceding base letter and whose vertical shift matches
-  an overprinted diacritic (leaving normal hyphens and periods untouched).
+  Many legacy press-proof and journal PDFs (e.g. ``Helvetica``/PageMaker or Springer
+  ``AdvTimes_new``) compose IAST letters by overprinting a raised ``-`` (macron), a
+  lowered ``.`` or ``˙`` (underdot), a raised ``˙`` (overdot ``ṅ``/``ṁ``), or a raised
+  ``´`` (acute) onto the preceding Latin base letter. Given ``(char, (x0, y0, x1, y1))``
+  items in upright visual reading coordinates on a single text line, folds only marks
+  whose horizontal center overlaps the preceding base letter and whose vertical shift
+  matches an overprinted diacritic (leaving normal hyphens and periods untouched).
   """
   if not chars:
     return ""
   # Sort left-to-right, placing base letters before overlapping diacritic marks at the same x0.
   ordered = sorted(
     chars,
-    key=lambda item: (round(item[1][0], 2), 1 if item[0] in "-.´" else 0),
+    key=lambda item: (round(item[1][0], 2), 1 if item[0] in "-.´˙" else 0),
   )
   out: List[List] = []  # [char, (x0, y0, x1, y1)]
   for ch, bbox in ordered:
-    if ch in "-.´" and out:
+    if ch in "-.´˙" and out:
       x0, y0, x1, _ = bbox
       xm = 0.5 * (x0 + x1)
       matched = False
@@ -161,8 +165,12 @@ def fold_overprinted_latin_diacritics(
           out[back][0] = _OVERPRINT_MACRON_MAP[prev_ch]
           matched = True
           break
-        if ch == "." and x_ov and dy >= underdot_min_dy and prev_ch in _UNDERDOT_MAP:
+        if ch in ".˙" and x_ov and dy >= underdot_min_dy and prev_ch in _UNDERDOT_MAP:
           out[back][0] = _UNDERDOT_MAP[prev_ch]
+          matched = True
+          break
+        if ch == "˙" and x_ov and dy < underdot_min_dy and prev_ch in _OVERPRINT_OVERDOT_MAP:
+          out[back][0] = _OVERPRINT_OVERDOT_MAP[prev_ch]
           matched = True
           break
         if ch == "´" and (x_ov or abs(x0 - px1) < 2.0) and prev_ch in _OVERPRINT_ACUTE_MAP:
@@ -691,7 +699,7 @@ class PdfFontExtractor:
 
   @staticmethod
   def _is_dv_tt_font(font_name: str) -> bool:
-    return matches_font_family(font_name, DV_TT_FONT_FAMILIES)
+    return matches_font_family(font_name, DV_TT_FONT_FAMILIES, exclude=("advtt",))
 
   @staticmethod
   def _is_sd_tt_font(font_name: str) -> bool:

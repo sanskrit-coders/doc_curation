@@ -626,6 +626,31 @@ def test_filter_diagonal_watermark_lines_preserves_midpoint_body_line():
   assert [ln.text for ln in merged] == ["नमो राघवाय"]
 
 
+def test_advtt_not_matched_as_dvtt_and_springer_overprint_dots():
+  from doc_curation.pdf.font_decoder import fold_overprinted_latin_diacritics
+
+  assert not PdfFontExtractor._is_dv_tt_font("XVDQWH+AdvTTc6ee16d2.I")
+  assert PdfFontExtractor._is_dv_tt_font("ABCDEF+DV-TTSurekh-Normal")
+  # Springer AdvTimes_new uses U+02D9 lowered (+5..+7pt) for underdot and unshifted for overdot ṅ.
+  chars = [
+    ("R", (10.0, 100.0, 16.0, 108.0)),
+    ("a", (16.0, 100.0, 20.0, 108.0)),
+    ("n", (20.0, 100.0, 25.0, 108.0)),
+    ("˙", (21.5, 99.8, 23.5, 107.8)),
+    ("g", (25.0, 100.0, 30.0, 108.0)),
+    (" ", (30.0, 100.0, 33.0, 108.0)),
+    ("V", (33.0, 100.0, 39.0, 108.0)),
+    ("i", (39.0, 100.0, 41.0, 108.0)),
+    ("s", (41.0, 100.0, 45.0, 108.0)),
+    ("˙", (42.0, 106.0, 44.0, 114.0)),
+    ("n", (45.0, 100.0, 50.0, 108.0)),
+    ("˙", (46.5, 106.0, 48.5, 114.0)),
+    ("u", (50.0, 100.0, 55.0, 108.0)),
+  ]
+  assert fold_overprinted_latin_diacritics(chars) == "Raṅg Viṣṇu"
+
+
+
 
 
 
