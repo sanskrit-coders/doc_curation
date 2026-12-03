@@ -22,7 +22,9 @@ from typing import Callable, Collection, Mapping, Sequence
 import regex
 
 
-DEFAULT_REPAIR_MODEL = "gemini-3-flash-preview"
+DEFAULT_REPAIR_MODEL = "gemini-4-neon"
+DEFAULT_AGY_MODEL = "gemini-4-neon-low"
+AGY_BIN = "/opt/ai/antigravity/bin/agy"
 _PAGE_MARKER_RE = regex.compile(r"(\[\[P[^\]]+\]\])")
 _ROMAN_VALS = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
 
@@ -218,6 +220,55 @@ def _coerce_repair_str(val, idx: int) -> str:
   return str(val)
 
 
+def agy_generate_fn(
+  _key_path: str,
+  _cred_path: str | None,
+  im,
+  prompt: str,
+  model_id: str = DEFAULT_AGY_MODEL,
+) -> str:
+  """Run Gemini Vision repair via Antigravity CLI (`agy`) on ``im`` (preferred ``gemini-4-neon-low``)."""
+  import os
+  import shutil
+  import subprocess
+  import tempfile
+
+  tmp_root = Path("/tmp/opencode/agy_repair")
+  tmp_root.mkdir(parents=True, exist_ok=True)
+  with tempfile.NamedTemporaryFile(dir=tmp_root, suffix=".png", delete=False) as tf:
+    tmp_png = Path(tf.name)
+  try:
+    im.save(tmp_png, format="PNG")
+    full_prompt = (
+      f"Read the image at {tmp_png} and follow these instructions carefully.\n"
+      f"Output ONLY the raw JSON object (no markdown fences or commentary).\n\n{prompt}"
+    )
+    agy_cmd = [
+      AGY_BIN,
+      "-p", full_prompt,
+      "--dangerously-skip-permissions",
+      "--mode", "auto",
+      "--model", model_id,
+      "--output-format", "json",
+    ]
+    if shutil.which("systemd-run"):
+      cmd = ["systemd-run", "--user", "--scope", "-p", "MemoryMax=4G", "env", "GOMEMLIMIT=3500MiB", *agy_cmd]
+      env = os.environ.copy()
+    else:
+      cmd = agy_cmd
+      env = os.environ.copy()
+      env["GOMEMLIMIT"] = "3500MiB"
+    res = subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=240, check=True)
+    outer = json.loads(res.stdout)
+    txt = str(outer.get("response") or outer.get("result") or outer.get("text") or "").strip()
+    m = regex.search(r"```(?:json)?\s*\n(.*?)\n```", txt, flags=regex.S)
+    if m:
+      txt = m.group(1).strip()
+    return txt or "{}"
+  finally:
+    tmp_png.unlink(missing_ok=True)
+
+
 def repair_pages_with_gemini(
   pdf_path: str | Path,
   targets: Sequence[RepairPageTarget],
@@ -231,6 +282,7 @@ def repair_pages_with_gemini(
   max_transient_retries: int = 4,
   extra_rules: str = "",
   limit: int = 0,
+  backend: str = "api",
   render_fn: Callable[[str | Path, int, int], object] | None = None,
   generate_fn: Callable[[str, str | None, object, str, str], str] | None = None,
 ) -> dict[str, dict]:
@@ -264,7 +316,14 @@ def repair_pages_with_gemini(
     )
     return resp.text or "{}"
 
-  gen = generate_fn or _default_generate
+  if generate_fn is not None:
+    gen = generate_fn
+  elif backend == "agy":
+    gen = agy_generate_fn
+    if model_id == DEFAULT_REPAIR_MODEL:
+      model_id = DEFAULT_AGY_MODEL
+  else:
+    gen = _default_generate
 
   def _run_one(target: RepairPageTarget) -> dict:
     im = render(pdf_path, target.pdf_page, dpi)
@@ -273,6 +332,8 @@ def repair_pages_with_gemini(
     def _call(api_key_path=api_key_path, cred_path=cred_path):
       raw = gen(api_key_path, cred_path, im, prompt, model_id)
       data = json.loads(raw)
+      if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+        data = data[0]
       if isinstance(data, list) and len(data) == len(target.garbled_indices):
         repairs = {
           str(idx): _coerce_repair_str(val, idx)
@@ -288,12 +349,15 @@ def repair_pages_with_gemini(
       return repairs, api_key_path
 
     try:
-      repairs, used_key = rotator._call_with_keys(
-        _call,
-        api_key_path=api_key_path,
-        cred_path=cred_path,
-        max_transient_retries=max_transient_retries,
-      )
+      if generate_fn is None and backend == "agy":
+        repairs, used_key = _call(api_key_path="agy", cred_path=None)
+      else:
+        repairs, used_key = rotator._call_with_keys(
+          _call,
+          api_key_path=api_key_path,
+          cred_path=cred_path,
+          max_transient_retries=max_transient_retries,
+        )
       return {
         "pid": target.page_id,
         "pdf_no": target.pdf_page,
@@ -401,6 +465,7 @@ def repair_markdown_file(
   max_workers: int = 2,
   extra_rules: str = "",
   limit: int = 0,
+  backend: str = "agy",
   transliterate_remaining_tamil: bool = False,
   dry_run: bool = False,
 ) -> dict[str, object]:
@@ -431,6 +496,7 @@ def repair_markdown_file(
     max_workers=max_workers,
     extra_rules=extra_rules,
     limit=limit,
+    backend=backend,
   )
   new_body, merged_pages = apply_gemini_repairs_to_markdown(
     body,
@@ -462,7 +528,8 @@ def main() -> None:
   ap.add_argument("--arabic-offset", type=int, default=0)
   ap.add_argument("--roman-offset", type=int, default=0)
   ap.add_argument("--page-marker-position", choices=("end", "start"), default="end")
-  ap.add_argument("--model", default=DEFAULT_REPAIR_MODEL)
+  ap.add_argument("--model", default=DEFAULT_AGY_MODEL)
+  ap.add_argument("--backend", choices=("agy", "api"), default="agy")
   ap.add_argument("--api-key-path", default="gemini")
   ap.add_argument("--workers", type=int, default=2)
   ap.add_argument("--limit", type=int, default=0)
@@ -481,6 +548,7 @@ def main() -> None:
     api_key_path=args.api_key_path,
     max_workers=args.workers,
     limit=args.limit,
+    backend=args.backend,
     transliterate_remaining_tamil=args.transliterate_tamil,
     dry_run=not args.apply,
   )

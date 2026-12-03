@@ -284,28 +284,29 @@ def run_repair(
     targets: List[Dict[str, Any]],
     out_jsonl: Path,
     *,
-    model_id: str = "gemini-3-flash-preview",
+    model_id: str = "gemini-4-neon-low",
+    backend: str = "agy",
     api_key_path: str = "gemini_friends",
     dpi: int = 190,
     max_workers: int = 2,
     limit: int = 0,
+    force_page_ids: Optional[Sequence[str]] = None,
 ) -> Dict[str, Dict[str, Any]]:
     import pymupdf
     from PIL import Image
-    from google.genai import types
-    from doc_curation.llm.gemini import rotator
-    from doc_curation.llm.gemini.keys import get_client
+    from doc_curation.pdf.ocr.gemini_repair import agy_generate_fn
 
     out_jsonl.parent.mkdir(parents=True, exist_ok=True)
     done = load_done_jsonl(out_jsonl)
-    pending = [t for t in targets if t["page_id"] not in done]
+    forced = set(force_page_ids or ())
+    pending = [t for t in targets if (t["page_id"] not in done or t["page_id"] in forced)]
     if limit > 0:
         pending = pending[:limit]
     if not pending:
         print("Nothing pending to repair.")
         return done
 
-    print(f"Running repair on {len(pending)} pages (already done: {len(done)})...")
+    print(f"Running repair ({backend}/{model_id}) on {len(pending)} pages (already done: {len(done)})...")
     pdf_locks = {v: threading.Lock() for v in (1, 2, 3)}
     pdfs = {
         v: pymupdf.open(str(PDF_DIR / f"ra-tra-sA_5-commentaries_{v}.pdf"))
@@ -317,10 +318,52 @@ def run_repair(
             pix = pdfs[vol][pdf_idx].get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB)
             return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
 
+    def _parse_json_repairs(raw_text: str, expected_keys: List[str]) -> Dict[str, str]:
+        data = json.loads(raw_text or "{}")
+        if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+            data = data[0]
+        if isinstance(data, list) and len(data) == len(expected_keys):
+            repairs = {k: _coerce_val(v, k) for k, v in zip(expected_keys, data)}
+        elif isinstance(data, dict):
+            norm_data = {str(k).strip("[]"): v for k, v in data.items()}
+            repairs = {k: _coerce_val(norm_data[k], k) for k in expected_keys if k in norm_data}
+        else:
+            raise ValueError(f"Expected dict JSON, got {type(data).__name__}")
+        if not repairs:
+            raise ValueError(f"No matching keys in JSON: {list(data.keys()) if isinstance(data, dict) else data}")
+        return repairs
+
     def _run_one(target: Dict[str, Any]) -> Dict[str, Any]:
         im = _render(target["vol"], target["pdf_idx"])
         prompt = build_prompt(target)
         expected_keys = [it["item_key"] for it in target["items"]]
+
+        if backend == "agy":
+            try:
+                raw_txt = agy_generate_fn("agy", None, im, prompt, model_id)
+                repairs = _parse_json_repairs(raw_txt, expected_keys)
+                return {
+                    "page_id": target["page_id"],
+                    "adh_num": target["adh_num"],
+                    "vol": target["vol"],
+                    "pid_dev": target["pid_dev"],
+                    "pid_ascii": target["pid_ascii"],
+                    "pdf_idx": target["pdf_idx"],
+                    "status": "ok",
+                    "model": model_id,
+                    "key": f"agy:{model_id}",
+                    "repairs": repairs,
+                }
+            except Exception as exc:
+                return {
+                    "page_id": target["page_id"],
+                    "status": "error",
+                    "error": f"{type(exc).__name__}: {str(exc)[:220]}",
+                }
+
+        from google.genai import types
+        from doc_curation.llm.gemini import rotator
+        from doc_curation.llm.gemini.keys import get_client
 
         def _call(api_key_path=api_key_path, cred_path=None):
             client = get_client(api_key_path, cred_path=cred_path)
@@ -335,19 +378,7 @@ def run_repair(
                 contents=[im, prompt],
                 config=types.GenerateContentConfig(**cfg_kw),
             )
-            data = json.loads(resp.text or "{}")
-            if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
-                data = data[0]
-            if isinstance(data, list) and len(data) == len(expected_keys):
-                repairs = {k: _coerce_val(v, k) for k, v in zip(expected_keys, data)}
-            elif isinstance(data, dict):
-                norm_data = {str(k).strip("[]"): v for k, v in data.items()}
-                repairs = {k: _coerce_val(norm_data[k], k) for k in expected_keys if k in norm_data}
-            else:
-                raise ValueError(f"Expected dict JSON, got {type(data).__name__}")
-            if not repairs:
-                raise ValueError(f"No matching keys in JSON: {list(data.keys()) if isinstance(data, dict) else data}")
-            return repairs, api_key_path
+            return _parse_json_repairs(resp.text or "{}", expected_keys), api_key_path
 
         try:
             repairs, used_key = rotator._call_with_keys(
@@ -545,9 +576,11 @@ def apply_repairs(
 def main() -> int:
     ap = argparse.ArgumentParser(description="Targeted Gemini Vision re-OCR for 5-tIkAH.")
     ap.add_argument("--adhikaras", default=None, help="Comma-separated adhikara numbers, e.g. 30,31,32")
+    ap.add_argument("--page-ids", default=None, help="Comma-separated page_id values to force-repair (e.g. v3_adh32_P702)")
     ap.add_argument("--min-severity", type=int, default=1)
     ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--model", default="gemini-3-flash-preview")
+    ap.add_argument("--backend", choices=("agy", "api"), default="agy")
+    ap.add_argument("--model", default=None)
     ap.add_argument("--api-key-path", default="gemini_friends")
     ap.add_argument("--workers", type=int, default=2)
     ap.add_argument("--jsonl", default=str(DEFAULT_JSONL))
@@ -561,6 +594,11 @@ def main() -> int:
         if args.adhikaras
         else None
     )
+    force_pids = (
+        [x.strip() for x in args.page_ids.split(",") if x.strip()]
+        if args.page_ids
+        else None
+    )
     jsonl_p = Path(args.jsonl)
 
     if args.apply:
@@ -568,19 +606,66 @@ def main() -> int:
         return 0
 
     targets = collect_targets(adhikaras=adhs, min_severity=args.min_severity)
+    if force_pids:
+        # Ensure forced pages are included even if previous pass lowered their heuristic severity
+        existing_pids = {t["page_id"] for t in targets}
+        if not existing_pids >= set(force_pids):
+            # Also collect directly from jsonl metadata if clean-flagged earlier
+            prev_done = load_done_jsonl(jsonl_p)
+            for pid in force_pids:
+                if pid not in existing_pids and pid in prev_done:
+                    # Re-scan all paragraphs on that (adh, pid_dev)
+                    rec = prev_done[pid]
+                    adh_n = int(rec["adh_num"])
+                    _, adh_info = infer_structure_from_sarva_prastuti()
+                    vib, stem, _ = adh_info[adh_n]
+                    items = []
+                    for tk, tf, _ in TIKAS:
+                        mdp = TIKA_BASE_DIR / tf / vib / f"{stem}.md"
+                        if not mdp.is_file():
+                            continue
+                        parts = _PAGE_MARKER_RE.split(mdp.read_text(encoding="utf-8"))
+                        for idx_p in range(1, len(parts), 2):
+                            if parts[idx_p][3:-2] == rec["pid_dev"]:
+                                for role, pi, _, inner in _split_page_blocks(parts[idx_p + 1]):
+                                    if f"{tk}:{role}:{pi}" in rec.get("repairs", {}) or is_true_garble(inner):
+                                        items.append({
+                                            "item_key": f"{tk}:{role}:{pi}",
+                                            "tika_key": tk,
+                                            "role": role,
+                                            "para_idx": pi,
+                                            "reason": "forced",
+                                            "severity": 50,
+                                            "text": inner,
+                                        })
+                    if items:
+                        targets.append({
+                            "page_id": pid,
+                            "adh_num": adh_n,
+                            "vol": rec["vol"],
+                            "pid_dev": rec["pid_dev"],
+                            "pid_ascii": rec["pid_ascii"],
+                            "pdf_idx": rec["pdf_idx"],
+                            "severity": 50,
+                            "items": items,
+                        })
+        targets = [t for t in targets if t["page_id"] in set(force_pids)]
     print(f"Collected {len(targets)} target pages (min_severity={args.min_severity}).")
     for t in targets[:10]:
         print(f"  {t['page_id']} (pdf_idx={t['pdf_idx']}, sev={t['severity']}, items={len(t['items'])})")
     if args.stats:
         return 0
 
+    model_id = args.model or ("gemini-4-neon-low" if args.backend == "agy" else "gemini-4-neon")
     run_repair(
         targets,
         jsonl_p,
-        model_id=args.model,
+        model_id=model_id,
+        backend=args.backend,
         api_key_path=args.api_key_path,
         max_workers=args.workers,
         limit=args.limit,
+        force_page_ids=force_pids,
     )
     return 0
 
