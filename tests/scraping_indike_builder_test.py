@@ -229,3 +229,24 @@ def test_is_clean_payload_and_pali_elision_avagraha():
     assert "ऽअ" not in out
     assert "ऽए" not in out
 
+
+def test_write_native_dir(tmp_path: Path):
+    payload = {
+        "source": "Project Madurai",
+        "passages": [
+            {"loc": "1", "text": "அகர முதல எழுத்தெல்லாம்¹"},
+            {"loc": "2", "text": "   "},
+            {"loc": "3", "text": "கற்றதனால் ஆய பயனென்கொல்"},
+        ],
+    }
+    ib.write_native_dir(
+        tmp_path, "in.sangam.test", "+திருக்குறள்", "திருக்குறள்", payload,
+        unicode_script=ib.LANG_SCRIPT_MAP["ta"], chunk_size=2,
+    )
+    assert (tmp_path / "_index.md").exists()
+    md1 = (tmp_path / "01.md").read_text(encoding="utf-8")
+    assert 'unicode_script = "tamil"' in md1
+    assert "¹" not in md1
+    assert ib.audit_markdown_tree(tmp_path).ok
+
+

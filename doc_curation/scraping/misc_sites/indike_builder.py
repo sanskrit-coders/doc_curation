@@ -851,6 +851,69 @@ def is_clean_payload(payload: dict[str, Any], *, sample_n: int = 25) -> bool:
     return not bool(_OCR_JUNK_RE.search("\n".join(ps[:sample_n])))
 
 
+LANG_SCRIPT_MAP: dict[str, str] = {
+    "kn": "kannada",
+    "ta": "tamil",
+    "te": "telugu",
+    "ml": "malayalam",
+    "bn": "bengali",
+    "as": "bengali",
+    "gu": "gujarati",
+    "or": "oriya",
+    "pa": "gurmukhi",
+    "si": "sinhala",
+    "hi": "devanagari",
+    "mr": "devanagari",
+    "mai": "devanagari",
+    "raj": "devanagari",
+    "ks": "devanagari",
+    "en": "latin",
+}
+
+
+def clean_native(text: str) -> str:
+    """Clean native-script vernacular or Latin-script Pramāṇa passage text for Markdown."""
+    s = strip_sup((text or "").strip())
+    s = s.replace(r"\[", "[").replace(r"\]", "]").replace(r"\*", "*")
+    s = re.sub(r"footnote\{([^}]+)\}", r" (\1)", s)
+    s = re.sub(r"footnote\{", " (", s)
+    lines = [ln.strip() for ln in s.splitlines() if ln.strip()]
+    return "  \n".join(lines) if len(lines) > 1 else s
+
+
+def write_native_dir(
+    out_dir: Path,
+    node: str,
+    title: str,
+    label: str,
+    payload: dict[str, Any],
+    *,
+    unicode_script: str = "devanagari",
+    chunk_size: int = 350,
+) -> Path:
+    """Write a native-script Indic (Tamil/Kannada/Telugu/etc.) or Latin-script Pramāṇa work."""
+    write_root_index(out_dir, [(node, label, payload)], title=title)
+    ps: list[tuple[str, str]] = []
+    for p in payload.get("passages", []):
+        raw = (p.get("text") or "").strip()
+        if not raw:
+            continue
+        cleaned = clean_native(raw).strip()
+        if cleaned:
+            ps.append((str(p.get("loc") or ""), cleaned))
+    for idx, i in enumerate(range(0, len(ps), chunk_size), 1):
+        sub = ps[i:i + chunk_size]
+        lo_l, hi_l = sub[0][0], sub[-1][0]
+        ftitle = f"{idx:02d} Part {idx} ({lo_l}–{hi_l})"
+        body = "\n\n".join(t for _, t in sub)
+        (out_dir / f"{idx:02d}.md").write_text(
+            f'+++\ntitle = "{ftitle}"\nunicode_script = "{unicode_script}"\n+++\n\n'
+            f"<details open><summary>{label}</summary>\n\n{body}\n</details>\n",
+            encoding="utf-8",
+        )
+    return out_dir
+
+
 def audit_markdown_tree(target_dir: Path, *, allow_math_sup: bool = False) -> AuditReport:
     """Audit all Markdown files under ``target_dir`` for details balance and text hygiene."""
     rep = AuditReport()
