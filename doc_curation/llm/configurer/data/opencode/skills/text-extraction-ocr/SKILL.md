@@ -69,6 +69,7 @@ Evaluated head-to-head on 7 hard Mahābhāṣya pages (`doc_curation_projects/vy
 | **`datalab-to/chandra-ocr-2`** (`5.3B`, `2×T4`, 1st-pass) | **3.41%** | **2.32%** | 4.07% | 9.34% | 50.48% | **85%** | 0% | 344 s (HF*) | **#1 when IAST + Devanāgarī + layout all matter** (*must use `chandra-ocr`/`vllm` or dedup bbox wrap-around) |
 | **Google Drive OCR** (`drive_ocr`, cloud) | 4.77% | 5.42% | 4.38% | 7.32% | **8.57%** | 25% | **10%** | **2.9 s** | **Default first pass** (45× faster, zero GPU quota) |
 | **`MuseMesh/sansar-ocr-2b`** (`2.2B`, `1×T4`) | *fail mixed* | **2.61%** | 269.95% | fail | 100% | 3% | 0% | 127 s (Deva) | **Pure printed Devanāgarī Sanskrit/Hindi ONLY** |
+| **`tadeva-maNipravALa-ocr`** (`script_cls.pt` + Drive OCR) | *Deva+Tamil* | — | — | *0.112 block CER* | *intra-word* | — | — | *~1.3 faux pg/pg* | **#1 bulk Devanāgarī + Tamil Maṇipravāḷa** (intra-word `dev↔tam` splits; zero GPU OCR needed) |
 | **`Qwen3-VL-30B-A3B` / `8B`** (`llama-server`) | 7.56–8.39% | 7.27–10.30% | 7.24–7.73% | 17.3–22.6% | 36–100% | **82–92%** | 0% | **37–55 s** | **English + IAST diacritics & footnote/layout diff QA** (`Q4_K_M` min) |
 | **`PaddlePaddle/PaddleOCR-VL-1.5`** (`0.9B`, `1×T4`) | 52.84% | 47.98% | 55.77% | 133% | 97.14% | 36% | 0% | 2,459 s | **Avoid** on Sanskrit/Indic (severe `ॐ`/Tamil hallucination loops) |
 
@@ -84,14 +85,24 @@ Evaluated head-to-head on 7 hard Mahābhāṣya pages (`doc_curation_projects/vy
 4. **#3 Pure printed Devanāgarī Sanskrit/Hindi books — [`MuseMesh/sansar-ocr-2b`](https://huggingface.co/MuseMesh/sansar-ocr-2b)** (`2.2B` `Qwen/Qwen3.5-2B`, `CC BY-NC 4.0`, `1×T4`):
    - Tied #1 on pure Devanāgarī (`2.61%` CER on Charudev Sanskrit+Hindi; `1.05%` median letter CER on 54 held-out Archive.org Sanskrit pages) with ready-to-use `doc_curation.pdf.ocr.sansar_ocr` (`revision="v0.1.0"`, `ocr_page.py` trims outer margins and resizes to `<= 1,800,000` px; split two-up / two-column scans first; `~115–130 s/page` in HF `bfloat16` on `T4` without `causal_conv1d`/`flash-linear-attention`; `load_sansar_ocr_results()` flags `has_repeat_loop`).
    - *Strict scope:* **Pure printed Devanāgarī ONLY.** Never run on English-mixed, IAST, or Tamil scans — it hallucinates Sanskrit Devanāgarī over English/Tamil and hits endless `max_new_tokens=3072` repeat loops (`270%` CER on Subrahmanya Sastri). Also frequently omits running heads, page numbers, footnotes, and Vedic accents (`0%`).
-5. **#4 English + Roman IAST scholarly text, footnote/layout diff QA — `Qwen/Qwen3-VL` (`llama-server`):**
+5. **Bulk Devanāgarī + Tamil Maṇipravāḷa (especially intra-word script switching) — [`~/gitland/sanskrit-coders/tadeva-maNipravALa-ocr`](~/gitland/sanskrit-coders/tadeva-maNipravALa-ocr) (`tadevaOCR`):**
+   - Purpose-built production pipeline (`training/scripts/script_cls/pipeline.py` + `training/local/script_cls.pt`, 48×48 patch CNN at `0.9921` real-page accuracy) for mixed Devanāgarī + Tamil books with intra-word script transitions (`श्रियःபதியாய்`, `पुरुषार्थलाभத்தில்`, `अर्थத்தை`) where unsplit Google Drive OCR collapses (`0.435` block CER), `sansar-ocr-2b` fails, and `chandra-ocr-2` bleeds Sanskrit into Tamil.
+   - *How it works:* pitch-based recursive line segmentation → patch script classification + ink-free intra-word `dev↔tam` splitting → same-script phrase-strip faux pages (`#T01..#T40` + 6-consonant script anchors `கஙசஞடண` / `कखगघङच` on narrow rows) → parallel `text/plain` Google Drive OCR (`drive_ocr_images.py`) with missing-tag retry → fault-tolerant line & `---` section-rule reassembly (`[[Pnnn]]`).
+   - *Benchmarks:* `0.112` block CER on verified `RTS_sb_01` Maṇipravāḷa blocks (**3.9× better** than unsplit Drive `0.435`, **2.1× better** than Kraken `devTamCharsOCR` `0.238`, **2.0× better** than script-split Tesseract `0.227`); `100%` (`568/568`) first-pass tag recovery on Vol. 1 pilot; proven across all 4 *Rahasya-traya-sāra* 5-commentary volumes (`2,970` PDF pages, `57,150+` intra-word mixed tokens via `training/scripts/script_cls/ocr_5comm_kaggle.py --push --monitor`).
+   - *Gotchas:* **Never** pass the retired `--word-classifier training/local/script_sep.pt` or `word_cls.pt` (let `pipeline.py` use the default `training/local/script_cls.pt`), and never feed isolated wordwise crops to Drive OCR (context starvation drops 76–100% of Devanāgarī). Scope is Devanāgarī + Tamil only (not English/IAST).
+   - *CLI:*
+     ```bash
+     ~/gitland/python_venv/bin/python ~/gitland/sanskrit-coders/tadeva-maNipravALa-ocr/training/scripts/script_cls/pipeline.py \
+       --pdf /path/to/book.pdf --pages 29,32,35 --out /path/to/out --workdir /path/to/work --md-dir /path/to/md --page-offset 16
+     ```
+6. **#4 English + Roman IAST scholarly text, footnote/layout diff QA — `Qwen/Qwen3-VL` (`llama-server`):**
    - Via `doc_curation.pdf.ocr.qwen_vl` (`infer_qwen_vl.py`) or `doc_curation/llm/proofreader/kaggle_jobs/infer_vlm_footnotes.py` (`unsloth/Qwen3-VL-30B-A3B-Instruct-GGUF` `Q4_K_M` on `2×T4` at `~39–125 s/page`; `unsloth/Qwen3-VL-8B-Instruct-GGUF` `Q4_K_M` on `1×T4` at `~55 s/page`).
    - Best Roman IAST diacritic fidelity (`82–92%` recall) and fast `llama-server` throughput — ideal for **English+IAST verification, footnote recovery, and scan-diff QA**, **not** primary Devanāgarī (`7.3–10.3%` pure / `17–23%` inline CER) or Tamil (`36%` at `8B Q4_K_M`). **Never quantize below `Q4_K_M` on Indic scans** (`30B UD-Q2_K_XL` hallucinated Devanāgarī over Tamil = `100%` CER). (`diabolic6045/Sanskrit-Qwen2.5-VL-7B-Instruct-OCR` reports `13.6%` CER on HF and is superseded by `surya-ocr-2` / `sansar-ocr-2b`.)
-6. **Historical manuscripts, graphic Vedic svaras, & cloud fallbacks:**
+7. **Historical manuscripts, graphic Vedic svaras, & cloud fallbacks:**
    - *Curved-baseline Devanāgarī manuscripts:* `tadad/midf-sanskrit-ocr` (Kraken BLLA v1.2 + PP-OCRv6, `3.45%` CER on `M00638`).
    - *Printed Vedic svaras:* **All open-weights VLMs scored `0%` on Vedic accent marks** — always use `doc_curation.pdf.ocr.vedic_accent_cv` for printed udātta/svarita bars (`|`, `||`) and anudātta underlines (`_`).
    - *Hosted fallbacks:* `doc_curation.pdf.google_vision_pdf` or proprietary **Sarvam Vision** API (22 Indian languages + English; no open weights).
-7. **Avoid for Sanskrit / mixed Indic — `PaddlePaddle/PaddleOCR-VL-1.5` (`0.9B`, Apache-2.0):**
+8. **Avoid for Sanskrit / mixed Indic — `PaddlePaddle/PaddleOCR-VL-1.5` (`0.9B`, Apache-2.0):**
    - **Do not use on Sanskrit or mixed Indic scans.** Despite its small size, in HF `transformers` `bfloat16` on Kaggle `T4` it averaged `2,459 s/page` (`41 min/page`) and `52.84%` overall CER — repeatedly entering 80-minute hallucination loops (emitting `ॐ` ×1,500 on Devanāgarī pages and Tamil gibberish on non-Tamil pages) and severely mangling Devanāgarī conjuncts even on non-looping pages (`248–635 s/page`).
 
 ### Token-limited / paid vision models (Gemini vs. Muse — ordered by empirical benchmark)
