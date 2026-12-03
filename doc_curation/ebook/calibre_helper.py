@@ -121,7 +121,7 @@ def to_azw3(epub_path: str, metadata={}):
 
 
 # TODO: footnotes not appearing the bottom of the page.
-def to_pdf(epub_path: str, dest_path=None, paper_size="a5", margins=None, move_toc=False):
+def to_pdf(epub_path: str, dest_path=None, paper_size="a5", margins=None, move_toc=False, overwrite: bool = True):
   from pypdf import PdfReader, PdfWriter
   logging.info(f"=========PDF {paper_size}========")
 
@@ -130,6 +130,10 @@ def to_pdf(epub_path: str, dest_path=None, paper_size="a5", margins=None, move_t
       dest_path = regex.sub("(_min.*)?.epub", f"_{paper_size}_online.pdf", epub_path)
     else:
       dest_path = regex.sub("(_min.*)?.epub", f"_{paper_size}.pdf", epub_path)
+
+  if not overwrite and os.path.exists(dest_path):
+    logging.info(f"Skipping existing PDF: {dest_path}")
+    return dest_path
 
   # Actual results -  
   # left 36 - 14.5mm, left 39.7 - 15.87mm, right 36 - 16.6mm, top 24 - 9.31mm, bottom 24 - 1.75 mm to the page number, bottom 60.94 - 8.36 to page number.

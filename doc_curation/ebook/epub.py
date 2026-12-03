@@ -177,7 +177,7 @@ def epub_from_md_file(md_path, epub_path, css_path=None, metadata={}, file_split
     overwrite = ".*"
 
 
-  if regex.match(overwrite, "pdf"):
+  if regex.match(overwrite, "pdf") or regex.match(overwrite, "missing"):
     pandoc_extra_args = _make_extra_args(file_split_level=1)
     pandoc_extra_args.remove("--toc")
     epub_path_min_notoc = epub_path.replace(".epub", "_min_notoc.epub")

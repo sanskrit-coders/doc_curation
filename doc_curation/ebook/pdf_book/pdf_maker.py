@@ -1,13 +1,33 @@
 from doc_curation.ebook import calibre_helper
 from doc_curation.md.file import MdFile
 from indic_transliteration import sanscript
-import os, regex
+import glob, json, os, regex
 
 
-def make_script_pdfs(epub_path, scripts, booklets, metadata, *args, **kwargs):
+def _manifest_released_paths(start_dir: str) -> set[str]:
+  """Collect absolute paths of files already recorded in an ancestor books_manifest.json."""
+  cur = os.path.abspath(start_dir)
+  while True:
+    manifest_path = os.path.join(cur, "books_manifest.json")
+    if os.path.exists(manifest_path):
+      try:
+        with open(manifest_path, encoding="utf-8") as f:
+          data = json.load(f)
+        return {os.path.abspath(os.path.join(cur, rel)) for rel in data.keys()}
+      except Exception:
+        return set()
+    parent = os.path.dirname(cur)
+    if parent == cur:
+      return set()
+    cur = parent
+
+
+def make_script_pdfs(epub_path, scripts, booklets, metadata, overwrite=".*", *args, **kwargs):
   # Local import: booklet_maker needs extras-only pypdf/reportlab; keep
   # `import doc_curation.ebook` working with a bare `pip install .` (as in CI).
   from doc_curation.ebook.pdf_book import booklet_maker
+  overwrite_pdf = bool(regex.match(overwrite, "pdf"))
+  released_paths = set() if overwrite_pdf else _manifest_released_paths(os.path.dirname(epub_path))
   for script in scripts:
     if script is None:
       script_dir = os.path.dirname(epub_path)
@@ -20,7 +40,9 @@ def make_script_pdfs(epub_path, scripts, booklets, metadata, *args, **kwargs):
     epub_path_min_2cols = script_epub_path.replace(".epub", "_min_notoc_2cols.epub")
     
     # A pdf for online viewing
-    calibre_helper.to_pdf(epub_path=epub_path_min, paper_size="a4")
+    online_pdf_path = regex.sub("(_min.*)?.epub", "_a4_online.pdf", epub_path_min)
+    if overwrite_pdf or (not os.path.exists(online_pdf_path) and os.path.abspath(online_pdf_path) not in released_paths):
+      calibre_helper.to_pdf(epub_path=epub_path_min, paper_size="a4", overwrite=overwrite_pdf)
 
     # Calibre's PDF engine emits a full blank page at the end of every chapter
     # file when the stylesheet uses multi-column layout. Join the 2-column
@@ -34,8 +56,12 @@ def make_script_pdfs(epub_path, scripts, booklets, metadata, *args, **kwargs):
   
     # Not moving TOC here - https://bugs.launchpad.net/calibre/+bug/2141822
     # Instead setting init_note later.
-    a4_path = calibre_helper.to_pdf(epub_path=epub_path_min_2cols, paper_size="a4", move_toc=True)
-    a5_path = calibre_helper.to_pdf(epub_path=epub_path_min_notoc, paper_size="a5", move_toc=True)
+    a4_path = regex.sub("(_min.*)?.epub", "_a4.pdf", epub_path_min_2cols)
+    if overwrite_pdf or (not os.path.exists(a4_path) and os.path.abspath(a4_path) not in released_paths):
+      a4_path = calibre_helper.to_pdf(epub_path=epub_path_min_2cols, paper_size="a4", move_toc=True, overwrite=overwrite_pdf)
+    a5_path = regex.sub("(_min.*)?.epub", "_a5.pdf", epub_path_min_notoc)
+    if overwrite_pdf or (not os.path.exists(a5_path) and os.path.abspath(a5_path) not in released_paths):
+      a5_path = calibre_helper.to_pdf(epub_path=epub_path_min_notoc, paper_size="a5", move_toc=True, overwrite=overwrite_pdf)
   
     for booklet in booklets:
       sig_pages = None
@@ -84,9 +110,13 @@ def make_script_pdfs(epub_path, scripts, booklets, metadata, *args, **kwargs):
       page_size_str = str(page_size) if page_size is not None else str(booklet)
 
       if "a4" in page_size_str:
-        booklet_maker.to_booklet(input_pdf_path=a4_path, output_pdf_path=None, sig_pages=sig_pages, split_locus=split_locus, signature_title="Part ", metadata=metadata)
+        existing_booklets = glob.glob(a4_path.replace(".pdf", "_*booklet.pdf"))
+        if overwrite_pdf or (not existing_booklets and os.path.exists(a4_path)):
+          booklet_maker.to_booklet(input_pdf_path=a4_path, output_pdf_path=None, sig_pages=sig_pages, split_locus=split_locus, signature_title="Part ", metadata=metadata)
       elif "a5" in page_size_str and dup:
-        booklet_maker.duplicated_booklet(input_pdf_path=a5_path, output_pdf_path=None, metadata=metadata)
+        dup_path = a5_path.replace(".pdf", "_dup_booklet.pdf")
+        if overwrite_pdf or (not os.path.exists(dup_path) and os.path.exists(a5_path)):
+          booklet_maker.duplicated_booklet(input_pdf_path=a5_path, output_pdf_path=None, metadata=metadata)
 
     make_deprecated = False
     if make_deprecated:
@@ -100,5 +130,5 @@ def make_script_pdfs(epub_path, scripts, booklets, metadata, *args, **kwargs):
 
 
 
-def from_epub(epub_path, scripts=[sanscript.ISO], *args, **kwargs):
-  make_script_pdfs(epub_path=epub_path, scripts=[None] + scripts, *args, **kwargs)
+def from_epub(epub_path, scripts=[sanscript.ISO], overwrite=".*", *args, **kwargs):
+  make_script_pdfs(epub_path=epub_path, scripts=[None] + scripts, overwrite=overwrite, *args, **kwargs)

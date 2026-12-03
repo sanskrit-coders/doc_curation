@@ -15,7 +15,7 @@ EN_TRANSLATION_TITLE_RE = regex.compile(
 
 
 def add_dependent_svaras_linewise(text: str) -> str:
-  """Add dependent svaras (॒ / ॑) alongside existing US accents (᳓ / ᳙) line-by-line."""
+  """Add dependent svaras (default ॒ / ᳜) alongside existing US accents (᳓ / ᳙) line-by-line."""
   out_lines = []
   for line in text.splitlines(keepends=True):
     if "᳓" in line or "᳙" in line:
@@ -27,14 +27,14 @@ def add_dependent_svaras_linewise(text: str) -> str:
         elif part.startswith("+++(") and part.endswith(")+++"):
           new_parts.append(part)
         else:
-          new_parts.append(accent.add_dependent_accents(part, DEP_SVARITA="॑", pauses=r"[।॥\n,;]+"))
+          new_parts.append(accent.add_dependent_accents(part, pauses=r"[।॥\n,;]+"))
       line = "".join(new_parts)
     out_lines.append(line)
   return "".join(out_lines)
 
 
-def filter_ekAgnikANDam_en(content: str) -> str:
-  """Keep mantra text, English translations, and corrected (→) lines of padapATha, with dependent svaras."""
+def filter_ekAgnikANDam(content: str, keep_en_translations: bool = True) -> str:
+  """Keep mantra text, optional English translations, and corrected (→) lines of padapATha, with dependent svaras."""
   soup = BeautifulSoup(content, "html.parser")
   for sarva_tag in list(soup.find_all("details")):
     summary = sarva_tag.find("summary", recursive=False)
@@ -43,7 +43,7 @@ def filter_ekAgnikANDam_en(content: str) -> str:
     for child in list(sarva_tag.find_all("details", recursive=False)):
       c_summary = child.find("summary", recursive=False)
       title = c_summary.get_text(" ", strip=True) if c_summary else ""
-      if EN_TRANSLATION_TITLE_RE.fullmatch(title):
+      if keep_en_translations and EN_TRANSLATION_TITLE_RE.fullmatch(title):
         continue
       if regex.match(r"^पद-?पाठः", title):
         body_text = "".join(str(x) for x in c_summary.next_siblings)
@@ -60,6 +60,14 @@ def filter_ekAgnikANDam_en(content: str) -> str:
     if not sarva_tag.find("details", recursive=False):
       sarva_tag.decompose()
   return add_dependent_svaras_linewise(str(soup))
+
+
+def filter_ekAgnikANDam_en(content: str) -> str:
+  return filter_ekAgnikANDam(content, keep_en_translations=True)
+
+
+def filter_ekAgnikANDam_no_tr(content: str) -> str:
+  return filter_ekAgnikANDam(content, keep_en_translations=False)
 
 
 CSS_PATH = "/home/vvasuki/gitland/sanskrit-coders/doc_curation/doc_curation/ebook/epub_style.css"
@@ -109,8 +117,9 @@ def vedAH_yajuH():
   # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-गृह्य-सूत्राणि"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", out_path=os.path.join(out_path, "gRhyam"), css_path=CSS_PATH, appendix=appendix_dg, )
   # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/karmANi", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-गृह्य-सूत्राणि - कर्म-सङ्ग्रहः"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", out_path=os.path.join(out_path, "gRhyam_karma-sangrahaH"), css_path=CSS_PATH, appendix=appendix_dg, )
   # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-गृह्य-सूत्राणि"}, file_split_level=1, detail_pattern_to_remove=r"(मूलम्|हर|सुद).*", out_path=os.path.join(out_path, "gRhyam-en"), css_path=CSS_PATH, appendix=appendix_dg, )
+  ek_src = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/ekAgnikANDam/sarva-prastutiH"
   ebook.make_all(
-    "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/ekAgnikANDam/sarva-prastutiH",
+    ek_src,
     metadata={"author": "ApastambaH", "title": "एकाग्निकाण्डम् (En)"},
     file_split_level=1,
     detail_pattern_to_extract=".*सर्वाष् .*",
@@ -122,6 +131,22 @@ def vedAH_yajuH():
     appendix=appendix_dg,
     scripts=[sanscript.ISO],
     booklets=["a4"],
+    overwrite="missing",
+  )
+  ebook.make_all(
+    ek_src,
+    metadata={"author": "ApastambaH", "title": "एकाग्निकाण्डम्"},
+    file_split_level=1,
+    detail_pattern_to_extract=".*सर्वाष् .*",
+    detail_pattern_to_remove=None,
+    details_pattern_to_prefix=r".*",
+    md_filter=filter_ekAgnikANDam_no_tr,
+    out_path=os.path.join(out_path, "ekAgnikANDam"),
+    css_path=CSS_PATH,
+    appendix=appendix_dg,
+    scripts=[sanscript.ISO],
+    booklets=["a4"],
+    overwrite="missing",
   )
   # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/shrautam/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-श्रौत-सूत्राणि"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", out_path=os.path.join(out_path, "shrautam"), css_path=CSS_PATH, appendix=appendix_dg, )
   # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/paddhatiH/shrIvaiShNavaH/DenkaNi-koTTai-shrInivAsaH", metadata={"author": "DenkaNi-koTTai-shrInivAsaH", "title": "डॆङ्कणि-कोट्टै-श्रीनिवास-पद्धतिः"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", out_path=out_path, css_path=CSS_PATH, appendix=appendix_dg, )
