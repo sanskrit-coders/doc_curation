@@ -116,6 +116,17 @@ Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere:
 - Check `git status` before every commit in repos the user edits; staged
   work of theirs must never be swept into your commit message.
 
+## Sitemaps & Google Search Console
+
+- **Hugo sites**: Every active Hugo site under `vishvAsa/*` emits `/sitemap.xml` automatically (`https://vishvasa.github.io/sitemap.xml` and `https://vishvasa.github.io/<repo>/sitemap.xml`; `dyumatsyAH` is intentionally unlisted and `rahaShTippanyaH` deploys to Bitbucket).
+- **`book-pub` (`https://vishvasa.github.io/book-pub/`)**: `vv_ebook_pub/rewrite_lfs_links.py` generates `sitemap.xml` (covering `/book-pub/` and all folder `index.html` pages) and `robots.txt` (`Sitemap: https://vishvasa.github.io/book-pub/sitemap.xml`) alongside the collapsible book tree.
+- **Google Search Console submission**: Use `curation_utils.google.search_console`:
+  ```bash
+  ~/gitland/python_venv/bin/python -m curation_utils.google.search_console --list-only
+  ~/gitland/python_venv/bin/python -m curation_utils.google.search_console
+  ```
+  It discovers all live `vishvAsa` `sitemap.xml` URLs and submits any missing feeds via the Search Console API (`https://www.googleapis.com/auth/webmasters`, OAuth token at `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/searchconsole_tokens.json`).
+
 ## Committing and pushing websites (`github_helper.py`)
 
 Use `/home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py`
