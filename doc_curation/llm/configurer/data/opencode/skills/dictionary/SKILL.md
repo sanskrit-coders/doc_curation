@@ -42,10 +42,13 @@ Repository: `~/gitland/indic-dict/dict-curation/` (run with `~/gitland/python_ve
 ### Packaging, headword expansion, CLI & CI tooling (Scala / Bash)
 Repository: `~/gitland/indic-dict/dict-tools/`:
 - `src/main/scala/stardict_sanskrit/commandInterface.scala` — CLI entrypoint (`install`, `makeIndicStardictTar`, `addStandardHeadwords`, `makeTars`, `makeStardict`, `makePerHeadwordMdFiles`, `writeTarsList`, `compressAllDicts`).
-- `src/main/scala/stardict_sanskrit/installer.scala` — Downloads `dictionaryIndices.md` → `tars.MD` feeds → `.tar.gz` files and extracts them.
-- `src/main/scala/stardict_sanskrit/batchProcessor.scala` & `DictionaryFolder.scala` — End-to-end build pipeline: `.babylon` → `.babylon_final` → StarDict binary files via `/usr/lib/stardict-tools/babylon` + `dictzip` → `.tar.gz` + `tars.MD`.
+- `src/main/scala/stardict_sanskrit/installer.scala` — Downloads `dictionaryIndices.md` → `tars.MD` feeds (whose entries point to `https://github.com/indic-dict/<repo>/releases/download/current/<dict>__<ts>__<size>MB.tar.gz`) → `.tar.gz` files and extracts them.
+- `src/main/scala/stardict_sanskrit/GithubRepo.scala` — GitHub Contents/Commits/Releases client (lists, creates, and uploads/replaces assets on the `current` release).
+- `src/main/scala/stardict_sanskrit/batchProcessor.scala` & `DictionaryFolder.scala` — End-to-end build pipeline: `.babylon` → `.babylon_final` → StarDict binary files via `/usr/lib/stardict-tools/babylon` + `dictzip` → `.tar.gz` uploaded to the `current` GitHub Release (deleting local `.tar.gz` after upload) + `tars.MD` on `gh-pages` pointing to the release download URLs.
+- `src/main/scala/stardict_sanskrit/tarProcessor.scala` — Generates `tars.MD` (`writeReleaseFilesListMd` / `writeFilesListMd`).
 - `src/main/scala/sanskritnlp/dictionary/babylonTools.scala` & `headwordTransformers.scala` — `addStandardHeadwords` generates `.babylon_final` from `.babylon` by adding non-anusvāra variants, Devanāgarī from other Indic scripts, OPTITRANS, and (for `sa-head`, `sanskrit-kAvya`, `sanskrit-vyAkaraNa`) IAST & ISO headwords.
 - `bin/bash/` — Shell wrappers (`full_build.sh`, `babylon_add_optitrans.sh`, `tsv_to_babylon.sh`, `tsv_to_stardict.sh`, `make_tarballs.sh`, `update_tars_md.sh`).
+- `bin/python/migrate_gh_pages_tars_to_releases.py` — One-shot helper to migrate any `gh-pages` `.tar.gz` tarballs into `current` GitHub Releases and rewrite `tars.MD`.
 - `bin/artifacts/dict-tools.jar` — Fat JAR built via `sbt assembly`.
 
 ### Dictionary data repositories & local mirrors
@@ -56,6 +59,6 @@ Repository: `~/gitland/indic-dict/dict-tools/`:
 
 ## 3. Build & maintenance rules
 
-- **Do NOT generate or commit `.babylon_final` files manually**: `.gitignore` in `stardict-*` repos ignores `*.babylon_final` (along with `*.ifo`, `*.idx`, `*.syn`, `*.dict.dz`). Generators should write only `<dict>.babylon` (and `README.md`).
-- **Automatic `.babylon_final` & release generation**: Each `stardict-*` repo's `makefile` + `.github/workflows/build.yml` runs `full_build.sh` (`makeIndicStardictTar`), which runs `babylonTools.addStandardHeadwords` to produce `.babylon_final`, compiles StarDict files, packages `.tar.gz`, and deploys to `gh-pages`.
+- **Do NOT generate or commit `.babylon_final` or `.tar.gz` files manually**: `.gitignore` in `stardict-*` repos ignores `*.babylon_final` (along with `*.ifo`, `*.idx`, `*.syn`, `*.dict.dz`), and built `.tar.gz` tarballs belong in GitHub Releases (`current` tag), never in git/`gh-pages` or Git LFS. Generators should write only `<dict>.babylon` (and `README.md`).
+- **Automatic `.babylon_final` & release generation**: Each `stardict-*` repo's `makefile` + `.github/workflows/build.yml` runs `full_build.sh` (`makeIndicStardictTar`), which runs `babylonTools.addStandardHeadwords` to produce `.babylon_final`, compiles StarDict files, packages `.tar.gz`, uploads updated tarballs directly to the repo's `current` GitHub Release (deleting local `.tar.gz` before deploying), and pushes `tars.MD` (pointing to `releases/download/current/...`) to `gh-pages`. Workflows must grant `contents: write` in `permissions:` so `GITHUB_TOKEN` can upload release assets.
 - **Write only to the main clone**: Generators in `dict_curation_projects/.../veda/` should write `.babylon` outputs only to the main `stardict-*` clone under `~/gitland/indic-dict/dicts/` (e.g. `stardict-sanskrit-kAvya/`), then commit and push from there to trigger CI builds. Keep secondary/local mirrors in sync by pulling from remote origin (e.g. `~/gitland/indic-dict/stardict/...`); the legacy mirror `~/gitland/sanskrit/raw_etexts/koshaH/indic-dict/` (`kAvya/`, `sanskrit/`, `vyAkaraNa/`) is **read-only** and must not be written to.
