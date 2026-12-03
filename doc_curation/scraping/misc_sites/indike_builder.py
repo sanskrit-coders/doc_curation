@@ -669,11 +669,14 @@ def write_chunked_comm_dir(
     """Write a continuous Pramāṇa commentary/translation into chunked Markdown files + ``_index.md``."""
     write_root_index(out_dir, [(node, label, payload)], title=title)
     fmt_fn = clean_en if is_en else clean_sa_deva
-    ps = [
-        (str(p.get("loc") or ""), fmt_fn(p.get("text") or ""))
-        for p in payload.get("passages", [])
-        if (p.get("text") or "").strip()
-    ]
+    ps = []
+    for p in payload.get("passages", []):
+        raw = (p.get("text") or "").strip()
+        if not raw:
+            continue
+        cleaned = fmt_fn(raw).strip()
+        if cleaned:
+            ps.append((str(p.get("loc") or ""), cleaned))
     for idx, i in enumerate(range(0, len(ps), chunk_size), 1):
         sub = ps[i:i + chunk_size]
         lo_l, hi_l = _clean_loc_label(sub[0][0]), _clean_loc_label(sub[-1][0])
@@ -716,11 +719,14 @@ def build_chunked_work_tree(
         lines = [ln.strip() for ln in d.splitlines() if ln.strip()]
         return "  \n".join(lines) if len(lines) > 1 else d.strip()
 
-    units = [
-        (str(p.get("loc") or ""), _fmt(p.get("text") or ""))
-        for p in root_payload.get("passages", [])
-        if (p.get("text") or "").strip()
-    ]
+    units = []
+    for p in root_payload.get("passages", []):
+        raw = (p.get("text") or "").strip()
+        if not raw:
+            continue
+        cleaned = _fmt(raw).strip()
+        if cleaned:
+            units.append((str(p.get("loc") or ""), cleaned))
     work_dir.mkdir(parents=True, exist_ok=True)
     if not (work_dir / "_index.md").exists():
         (work_dir / "_index.md").write_text(
