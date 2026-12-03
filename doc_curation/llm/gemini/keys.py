@@ -92,13 +92,33 @@ _QUOTA_DEFAULT_COOLDOWN = 300
 _MAX_QUOTA_WAIT = 600
 
 
+_NIGHT_DEFAULT_HOURS = "22:00-06:00"
+_DAY_DEFAULT_HOURS = "06:00-22:00"
+_PACIFIC_TZ = ZoneInfo("America/Los_Angeles")
+_IST_TZ = ZoneInfo("Asia/Kolkata")
+_USAGE_LOCK = threading.Lock()
+
+
+def _ist_now_iso():
+  return datetime.now(_IST_TZ).isoformat(timespec="seconds")
+
+
 def _utc_now_iso():
   return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _parse_iso_z(text):
+  """Parse ISO-8601 timestamps (UTC ``Z`` or offset like ``+05:30``) as UTC ``datetime``."""
+  s = str(text or "").strip()
+  if not s:
+    return None
   try:
-    return datetime.strptime(str(text).strip(), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    if s.endswith("Z"):
+      return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    dt = datetime.fromisoformat(s)
+    if dt.tzinfo is None:
+      dt = dt.replace(tzinfo=_IST_TZ)
+    return dt.astimezone(timezone.utc)
   except (ValueError, TypeError):
     return None
 
@@ -109,12 +129,6 @@ def _status_kind(status):
   if not m:
     return None
   return "dead" if m.group(1).upper() == "DEAD" else "quota"
-
-
-_NIGHT_DEFAULT_HOURS = "22:00-06:00"
-_DAY_DEFAULT_HOURS = "06:00-22:00"
-_PACIFIC_TZ = ZoneInfo("America/Los_Angeles")
-_USAGE_LOCK = threading.Lock()
 
 
 def _default_usage_path():
@@ -219,54 +233,226 @@ def _save_usage(data, usage_path=None):
   os.replace(tmp, fp)
 
 
+def _key_tier(entry):
+  if isinstance(entry, dict):
+    tier = entry.get("tier")
+    if tier:
+      return str(tier).strip().lower()
+    if entry.get("high_capacity"):
+      return "pro"
+  return "free"
+
+
+def _load_limits_table(keys_file=None):
+  fp = keys_file or _DEFAULT_TOKENS_PATH
+  if not fp or not os.path.exists(fp):
+    return {}
+  try:
+    tbl = creds.get_toml_value("limits.gemini", fp)
+    return tbl if isinstance(tbl, dict) else {}
+  except Exception:
+    return {}
+
+
+def _resolve_tier_limit(entry, limit_name, *, tier_limits=None, model_id=None):
+  """Resolve numeric limit for ``limit_name`` ('rpd' | 'window_5h' | 'weekly')."""
+  entry_field = {"rpd": "rpd_limit", "window_5h": "window_5h_limit", "weekly": "weekly_limit"}[limit_name]
+  if isinstance(entry, dict) and entry.get(entry_field) is not None:
+    return entry.get(entry_field)
+  tier_tbl = (tier_limits or {}).get(_key_tier(entry), {})
+  if not isinstance(tier_tbl, dict):
+    return None
+  if model_id:
+    norm = str(model_id).removeprefix("models/")
+    candidates = [norm]
+    if norm.endswith("-preview"):
+      candidates.append(norm[: -len("-preview")])
+    for cand in candidates:
+      sub = tier_tbl.get(cand)
+      if isinstance(sub, dict) and sub.get(limit_name) is not None:
+        return sub.get(limit_name)
+  if tier_tbl.get(limit_name) is not None:
+    return tier_tbl.get(limit_name)
+  return None
+
+
+def _event_ts(ev):
+  if isinstance(ev, dict):
+    return ev.get("ts")
+  return ev
+
+
 def _prune_events(events, utc_now):
   cutoff = utc_now - timedelta(days=7)
   kept = []
-  for ts in events or []:
+  for ev in events or []:
+    ts = _event_ts(ev)
     dt = _parse_iso_z(ts)
     if dt is not None and dt >= cutoff:
-      kept.append(dt.strftime("%Y-%m-%dT%H:%M:%SZ"))
+      stamp = dt.astimezone(_IST_TZ).isoformat(timespec="seconds")
+      if isinstance(ev, dict) and ev.get("model"):
+        kept.append({"ts": stamp, "model": ev["model"]})
+      else:
+        kept.append(stamp)
   return kept
 
 
-def record_key_usage(key_id, now=None, usage_path=None):
-  """Record one request timestamp for ``key_id`` in the rolling usage ledger."""
+def record_key_usage(key_id, now=None, model_id=None, usage_path=None):
+  """Record one request timestamp (IST) for ``key_id`` in the rolling usage ledger."""
   utc_now = _to_utc(now or datetime.now(timezone.utc))
-  stamp = utc_now.strftime("%Y-%m-%dT%H:%M:%SZ")
+  stamp = utc_now.astimezone(_IST_TZ).isoformat(timespec="seconds")
+  ev = {"ts": stamp, "model": str(model_id).removeprefix("models/")} if model_id else stamp
   with _USAGE_LOCK:
     data = _load_usage(usage_path)
     rec = data.setdefault(key_id, {})
     events = _prune_events(rec.get("events", []), utc_now)
-    events.append(stamp)
+    events.append(ev)
     rec["events"] = events
     _save_usage(data, usage_path)
 
 
-def record_observed_limit(key_id, exc=None, now=None, usage_path=None):
+def _extract_limit_from_error(text):
+  m = regex.search(r"'quotaValue'\s*:\s*'(\d+)'", text)
+  if m:
+    return int(m.group(1))
+  m = regex.search(r"\blimit\s*:\s*(\d+)\b", text)
+  if m:
+    return int(m.group(1))
+  return None
+
+
+def _extract_model_from_error(text, fallback_model=None):
+  m = regex.search(r"'model'\s*:\s*'([^']+)'", text)
+  if m:
+    return m.group(1).removeprefix("models/")
+  m = regex.search(r"\bmodel:\s*([A-Za-z0-9_.\-]+)", text)
+  if m:
+    return m.group(1).removeprefix("models/")
+  return str(fallback_model).removeprefix("models/") if fallback_model else None
+
+
+def _record_toml_limit(keys_file, tier, limit_name, value, model_id=None):
+  """Persist an observed limit into ``[limits.gemini.<tier>]`` in ``keys_file``."""
+  if not keys_file or not os.path.exists(keys_file):
+    return False
+  with open(keys_file, "r", encoding="utf-8") as f:
+    parts = f.read().split("\n")
+  orig_mode = os.stat(keys_file).st_mode & 0o777
+  section = f"limits.gemini.{tier}"
+  target = tuple(section.split("."))
+  key_lhs = f'"{model_id}"' if model_id else limit_name
+
+  current = None
+  section_start = None
+  section_end = len(parts)
+  found_idx = None
+  for idx, line in enumerate(parts):
+    header = regex.match(r"^[ \t]*\[([^\[\]]+)\][ \t]*$", line)
+    if header:
+      if current == target and section_end == len(parts):
+        section_end = idx
+      inner = header.group(1).strip()
+      current = tuple(part.strip() for part in inner.split("."))
+      if current == target:
+        section_start = idx
+      continue
+    if current == target and not line.strip().startswith("#"):
+      pat = (
+        rf'^\s*(?:"{regex.escape(model_id)}"|{regex.escape(model_id)})\s*=\s*(.*)$'
+        if model_id
+        else rf"^\s*{regex.escape(limit_name)}\s*=\s*(.*)$"
+      )
+      if regex.match(pat, line):
+        found_idx = idx
+        break
+
+  if found_idx is not None:
+    if model_id:
+      m = regex.match(r"^(\s*\S+\s*=\s*)(\{.*\})(.*)$", parts[found_idx])
+      if m:
+        extras = _parse_inline_extras(m.group(2))
+        import tomllib
+        tbl = tomllib.loads(f"x = {m.group(2)}")["x"]
+        if isinstance(tbl, dict):
+          if tbl.get(limit_name) == int(value):
+            return False
+          tbl[limit_name] = int(value)
+          fields = [f"{k} = {_format_toml_value(v)}" for k, v in tbl.items()]
+          parts[found_idx] = f"{m.group(1)}{{{', '.join(fields)}}}{m.group(3)}"
+        else:
+          parts[found_idx] = f"{key_lhs} = {{{limit_name} = {int(value)}}}"
+      else:
+        parts[found_idx] = f"{key_lhs} = {{{limit_name} = {int(value)}}}"
+    else:
+      new_line = f"{limit_name} = {int(value)}"
+      if parts[found_idx].strip() == new_line:
+        return False
+      parts[found_idx] = new_line
+  elif section_start is not None:
+    insert_line = f"{key_lhs} = {{{limit_name} = {int(value)}}}" if model_id else f"{limit_name} = {int(value)}"
+    insert_at = section_end
+    while insert_at > section_start + 1 and not parts[insert_at - 1].strip():
+      insert_at -= 1
+    parts.insert(insert_at, insert_line)
+  else:
+    if parts and parts[-1].strip():
+      parts.append("")
+    parts.append(f"[{section}]")
+    parts.append(f"{key_lhs} = {{{limit_name} = {int(value)}}}" if model_id else f"{limit_name} = {int(value)}")
+
+  tmp_path = str(keys_file) + ".tmp"
+  with open(tmp_path, "w", encoding="utf-8") as f:
+    f.write("\n".join(parts))
+  os.replace(tmp_path, keys_file)
+  os.chmod(keys_file, orig_mode)
+  return True
+
+
+def record_observed_limit(key_id, exc=None, now=None, usage_path=None, keys_file=None, entry=None, model_id=None):
   """Calibrate observed RPD / 5h / weekly request caps when a key hits 429."""
   utc_now = _to_utc(now or datetime.now(timezone.utc))
   text = str(exc or "")
+  err_limit = _extract_limit_from_error(text)
+  err_model = _extract_model_from_error(text, fallback_model=model_id)
+
+  limit_kind = None
+  if regex.search(r"per[-_ ]?day|\brpd\b", text, flags=regex.IGNORECASE):
+    limit_kind = "rpd"
+  elif regex.search(r"weekly|7[-_ ]?day", text, flags=regex.IGNORECASE):
+    limit_kind = "weekly"
+  elif regex.search(r"5[-_ ]?h", text, flags=regex.IGNORECASE):
+    limit_kind = "window_5h"
+  if limit_kind is None:
+    return
+
   with _USAGE_LOCK:
     data = _load_usage(usage_path)
     rec = data.setdefault(key_id, {})
     events = _prune_events(rec.get("events", []), utc_now)
     rec["events"] = events
-    parsed_dts = [dt for ts in events if (dt := _parse_iso_z(ts)) is not None]
-    if regex.search(r"per[-_]?day|\brpd\b", text, flags=regex.IGNORECASE):
+    parsed_dts = [dt for ev in events if (dt := _parse_iso_z(_event_ts(ev))) is not None]
+    if err_limit is not None:
+      val = err_limit
+    elif limit_kind == "rpd":
       pt_mid = _last_pacific_midnight_utc(utc_now)
-      cnt = sum(1 for dt in parsed_dts if dt >= pt_mid)
-      if cnt > 0:
-        rec["observed_rpd_limit"] = cnt
-    elif regex.search(r"weekly|7[-_ ]?day", text, flags=regex.IGNORECASE):
-      cnt = len(parsed_dts)
-      if cnt > 0:
-        rec["observed_weekly_limit"] = cnt
-    elif regex.search(r"5[-_ ]?h", text, flags=regex.IGNORECASE):
+      val = sum(1 for dt in parsed_dts if dt >= pt_mid)
+    elif limit_kind == "weekly":
+      val = len(parsed_dts)
+    else:
       cut_5h = utc_now - timedelta(hours=5)
-      cnt = sum(1 for dt in parsed_dts if dt >= cut_5h)
-      if cnt > 0:
-        rec["observed_5h_limit"] = cnt
-    _save_usage(data, usage_path)
+      val = sum(1 for dt in parsed_dts if dt >= cut_5h)
+
+    if val is not None and (val > 0 or err_limit == 0):
+      obs_key = {"rpd": "observed_rpd_limit", "weekly": "observed_weekly_limit", "window_5h": "observed_5h_limit"}[limit_kind]
+      rec[obs_key] = val
+      _save_usage(data, usage_path)
+      if keys_file is not None:
+        try:
+          _record_toml_limit(keys_file, _key_tier(entry), limit_kind, val, model_id=err_model)
+        except Exception as exc_toml:
+          logging.warning(f"Could not record {limit_kind}={val} in {keys_file}: {exc_toml}")
+    else:
+      _save_usage(data, usage_path)
 
 
 def _effective_cap(limit, pct):
@@ -275,14 +461,18 @@ def _effective_cap(limit, pct):
     p = float(pct)
   except (TypeError, ValueError):
     return None
-  if lim <= 0 or p <= 0:
-    return 0 if lim > 0 and p <= 0 else None
+  if lim == 0:
+    return 0
+  if lim < 0:
+    return None
+  if p <= 0:
+    return 0
   if p >= 100:
     return lim
   return int(lim * p / 100.0)
 
 
-def _check_capacity_cap(key_id, entry, now, usage_data=None):
+def _check_capacity_cap(key_id, entry, now, usage_data=None, tier_limits=None, model_id=None):
   """Check configured/learned weekly, 5h (day/all), and RPD percentage caps.
 
   Returns ``(capped: bool, retry_at: datetime | None, reason_detail: str | None)``.
@@ -293,19 +483,23 @@ def _check_capacity_cap(key_id, entry, now, usage_data=None):
     k in entry
     for k in ("weekly_max_pct", "day_5h_max_pct", "night_5h_max_pct", "window_5h_max_pct", "rpd_max_pct")
   )
-  if not has_cap_cfg:
+  # Also enforce explicit rpd = 0 model blocks from [limits.gemini.<tier>] even without *_max_pct
+  rpd_tier_val = _resolve_tier_limit(entry, "rpd", tier_limits=tier_limits, model_id=model_id)
+  if not has_cap_cfg and rpd_tier_val != 0:
     return False, None, None
 
   utc_now = _to_utc(now)
   local_now = now if now.tzinfo is None else now.astimezone()
   rec = (usage_data or {}).get(key_id, {})
   parsed_dts = sorted(
-    dt for ts in rec.get("events", []) if (dt := _parse_iso_z(ts)) is not None
+    dt for ev in rec.get("events", []) if (dt := _parse_iso_z(_event_ts(ev))) is not None
   )
 
   # 1. Weekly rolling cap (e.g. weekly_max_pct = 80 leaves 20% weekly capacity)
   if "weekly_max_pct" in entry:
-    w_lim = entry.get("weekly_limit") or rec.get("observed_weekly_limit")
+    w_lim = _resolve_tier_limit(entry, "weekly", tier_limits=tier_limits, model_id=model_id)
+    if w_lim is None:
+      w_lim = rec.get("observed_weekly_limit")
     cap = _effective_cap(w_lim, entry.get("weekly_max_pct"))
     if cap is not None:
       cut_7d = utc_now - timedelta(days=7)
@@ -316,12 +510,14 @@ def _check_capacity_cap(key_id, entry, now, usage_data=None):
 
   # 2. 5-hour rolling window cap (day_5h_max_pct during day_hours, else night_5h_max_pct / window_5h_max_pct)
   day_win = _parse_hours_spec(entry.get("day_hours", _DAY_DEFAULT_HOURS)) or ((6, 0), (22, 0))
-  in_day, day_start_local = _in_hhmm_window(local_now, day_win)
+  in_day, _ = _in_hhmm_window(local_now, day_win)
   pct_5h = entry.get("day_5h_max_pct") if in_day else entry.get("night_5h_max_pct")
   if pct_5h is None:
     pct_5h = entry.get("window_5h_max_pct")
   if pct_5h is not None:
-    lim_5h = entry.get("window_5h_limit") or rec.get("observed_5h_limit")
+    lim_5h = _resolve_tier_limit(entry, "window_5h", tier_limits=tier_limits, model_id=model_id)
+    if lim_5h is None:
+      lim_5h = rec.get("observed_5h_limit")
     cap = _effective_cap(lim_5h, pct_5h)
     if cap is not None:
       cut_5h = utc_now - timedelta(hours=5)
@@ -331,9 +527,9 @@ def _check_capacity_cap(key_id, entry, now, usage_data=None):
         return True, retry_5h, f"5h cap {len(in_5h)}/{cap}"
 
   # 3. RPD cap (resets at 00:00 America/Los_Angeles)
-  if "rpd_max_pct" in entry:
-    rpd_lim = entry.get("rpd_limit") or rec.get("observed_rpd_limit")
-    cap = _effective_cap(rpd_lim, entry.get("rpd_max_pct"))
+  if "rpd_max_pct" in entry or rpd_tier_val == 0:
+    rpd_lim = rpd_tier_val if rpd_tier_val is not None else rec.get("observed_rpd_limit")
+    cap = _effective_cap(rpd_lim, entry.get("rpd_max_pct", 100))
     if cap is not None:
       pt_mid = _last_pacific_midnight_utc(utc_now)
       in_day_pt = [dt for dt in parsed_dts if dt >= pt_mid]
@@ -343,7 +539,7 @@ def _check_capacity_cap(key_id, entry, now, usage_data=None):
   return False, None, None
 
 
-def _key_usability(name, entry, now, *, full_key_id=None, usage_data=None):
+def _key_usability(name, entry, now, *, full_key_id=None, usage_data=None, tier_limits=None, model_id=None):
   """Decide whether a key entry may be used: (usable, reason, retry_at).
 
   Plain strings are always usable. DEAD never is. Keys with ``usable_hours``
@@ -351,8 +547,8 @@ def _key_usability(name, entry, now, *, full_key_id=None, usage_data=None):
   local-time window. QUOTA EXCEEDED is usable once its timestamp + retry_after
   has passed; unparseable timestamps fail open (with the in-run ban still
   protecting the run). Capacity-percentage caps (``weekly_max_pct``,
-  ``day_5h_max_pct``, ``rpd_max_pct``) are checked against ``usage_data`` when
-  explicit or learned limits exist.
+  ``day_5h_max_pct``, ``rpd_max_pct``) resolve limits from per-key fields,
+  ``[limits.gemini.<tier>]``, or ``usage_data`` observed limits.
   """
   if not isinstance(entry, dict):
     return True, None, None
@@ -383,7 +579,14 @@ def _key_usability(name, entry, now, *, full_key_id=None, usage_data=None):
       if now < retry_at:
         return False, "quota-cooling", retry_at
 
-  capped, cap_retry_at, _ = _check_capacity_cap(full_key_id or name, entry, now, usage_data=usage_data)
+  capped, cap_retry_at, _ = _check_capacity_cap(
+    full_key_id or name,
+    entry,
+    now,
+    usage_data=usage_data,
+    tier_limits=tier_limits,
+    model_id=model_id,
+  )
   if capped:
     return False, "capacity-cap", cap_retry_at
 
@@ -426,13 +629,15 @@ def _get_retry_delay(exc, default_delay):
 def _quota_cooldown_seconds(exc):
   """How long a fresh quota ban should keep the key out of rotation.
 
-  Per-day quotas need ~a day (their short retryDelay notwithstanding);
-  otherwise honor the error's retryDelay, defaulting conservatively.
+  Per-day quotas honor the provider's retryDelay when present and <= 1 day
+  (matching midnight PT resets), else fall back to 86400s.
   """
   text = str(exc)
-  if regex.search(r"per[-_]?day", text, flags=regex.IGNORECASE):
-    return 86400
   delay = _get_retry_delay(exc, None)
+  if regex.search(r"per[-_ ]?day|\brpd\b", text, flags=regex.IGNORECASE):
+    if delay is not None and 0 < delay <= 86400:
+      return max(1, int(delay))
+    return 86400
   if delay is None:
     return _QUOTA_DEFAULT_COOLDOWN
   return max(1, int(delay))
@@ -515,7 +720,7 @@ def _mark_key_status(keys_file, table_path, key_name, status, retry_after=None):
           for ek, ev in extras.items():
             fields.append(f"{ek} = {_format_toml_value(ev)}")
           if status is not None:
-            fields.append(f"status = \"{status} - {_utc_now_iso()}\"")
+            fields.append(f"status = \"{status} - {_ist_now_iso()}\"")
             if retry_after is not None:
               fields.append(f"retry_after = {int(retry_after)}")
           out.append(f"{indent}{key_name} = {{{', '.join(fields)}}}{trailing}")

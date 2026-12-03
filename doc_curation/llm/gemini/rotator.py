@@ -9,11 +9,13 @@ from curation_utils import creds
 from doc_curation.llm.detail_chunker import process_details
 from .keys import (
     _DEFAULT_TOKENS_PATH,
+    _IST_TZ,
     _MAX_QUOTA_WAIT,
     _get_retry_delay,
     _is_dead_credential_error,
     _is_high_capacity,
     _key_usability,
+    _load_limits_table,
     _load_usage,
     _mark_key_status,
     _quota_cooldown_seconds,
@@ -174,6 +176,10 @@ def _call_with_keys(
   # Honor statuses, schedule windows, and capacity-reserve caps recorded for keys.
   now = datetime.now(timezone.utc)
   usage_data = _load_usage(usage_path)
+  tier_limits = _load_limits_table(keys_file)
+  model_id = kwargs.get("model_id")
+  if not model_id and kwargs.get("backend") is not None:
+    model_id = getattr(kwargs["backend"], "model", None) or getattr(kwargs["backend"], "DEFAULT_MODEL", None)
   usable, flagged, cooling, outside_hours, capacity_capped = [], {}, [], [], []
   for name in keys:
     entry = table.get(name)
@@ -181,6 +187,7 @@ def _call_with_keys(
     try:
       ok, reason, retry_at = _key_usability(
         name, entry, now, full_key_id=full_id, usage_data=usage_data,
+        tier_limits=tier_limits, model_id=model_id,
       )
     except TypeError:
       ok, reason, retry_at = _key_usability(name, entry, now)
@@ -201,7 +208,7 @@ def _call_with_keys(
       cooling.append((name, retry_at))
   if not usable and cooling and len(cooling) == len(keys):
     details = [
-      f"{name} (quota until {retry_at.strftime('%Y-%m-%dT%H:%M:%SZ')})"
+      f"{name} (quota until {retry_at.astimezone(_IST_TZ).isoformat(timespec='seconds')})"
       for name, retry_at in cooling
     ]
     logging.warning(f"All Gemini API keys quota-exhausted under {api_key_path}: {'; '.join(details)}")
@@ -244,7 +251,7 @@ def _call_with_keys(
       for name, retry_at in capacity_capped
     ]
     details += [
-      f"{name} (quota until {retry_at.strftime('%Y-%m-%dT%H:%M:%SZ')})"
+      f"{name} (quota until {retry_at.astimezone(_IST_TZ).isoformat(timespec='seconds')})"
       for name, retry_at in cooling
     ]
     if capacity_capped and not [d for d in details if "(dead)" in d] and not outside_hours:
@@ -303,7 +310,7 @@ def _call_with_keys(
           **kwargs,
         )
         try:
-          record_key_usage(key, usage_path=usage_path)
+          record_key_usage(key, model_id=model_id, usage_path=usage_path)
         except Exception as usage_error:
           logging.warning(f"Could not record usage for {key}: {usage_error}")
         if key_name in flagged:
@@ -372,7 +379,10 @@ def _call_with_keys(
           banned.add(key_name)
           quota_banned.add(key_name)
           try:
-            record_observed_limit(key, exc=e, usage_path=usage_path)
+            record_observed_limit(
+              key, exc=e, usage_path=usage_path, keys_file=keys_file,
+              entry=table.get(key_name), model_id=model_id,
+            )
           except Exception as usage_error:
             logging.warning(f"Could not record observed limit for {key}: {usage_error}")
           try:
