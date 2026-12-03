@@ -25,6 +25,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
+from indic_transliteration.font_converter._common import matches_font_family
 from indic_transliteration.font_converter.aps_dv import (
   APS_DV_FONT_FAMILIES,
   ApsDvConverter,
@@ -36,14 +37,29 @@ from indic_transliteration.font_converter.chanakya import (
   decode_chanakya,
 )
 from indic_transliteration.font_converter.dv_tt import (
+  DEVA_SUPPLEMENTAL_CHAR_MAP,
   DV_TT_FONT_FAMILIES,
   DvTtConverter,
   DvTtSurekhConverter,
   SD_TT_CHAR_MAP,
   SD_TT_FONT_FAMILIES,
+  decode_deva_supplemental,
   decode_dv_tt,
   decode_sd_tt,
 )
+from indic_transliteration.font_converter.iast_legacy import (
+  BALARAM_CHAR_MAP,
+  BALARAM_FONT_FAMILIES,
+  BalaramConverter,
+  OVERPRINT_ACUTE_MAP as _OVERPRINT_ACUTE_MAP,
+  OVERPRINT_MACRON_MAP as _OVERPRINT_MACRON_MAP,
+  TRANSINDIC_FONT_FAMILIES,
+  TransIndicConverter,
+  UNDERDOT_MAP as _UNDERDOT_MAP,
+  decode_balaram_iast,
+  decode_transindic_combining,
+)
+from indic_transliteration.font_converter.krutidev2unicode import KRUTIDEV_FONT_FAMILIES
 from indic_transliteration.font_converter.opentype_devanagari import (
   ARIAL_UNICODE_DEVANAGARI_GLYPH_MAP,
   OpenTypeDevanagariConverter,
@@ -103,91 +119,6 @@ from indic_transliteration.font_converter.walkman_chanakya import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Known KrutiDev font family substrings (case-insensitive).
-KRUTIDEV_FONT_FAMILIES = ("krutidev", "kruti dev", "kruti_dev", "kruti-dev")
-
-# Known Balaram / Tamal / ScaGaelic IAST Roman-diacritic legacy font families.
-BALARAM_FONT_FAMILIES = ("tamal", "balaram", "scagaelic", "scadaisy")
-
-_BALARAM_IAST_MAP = str.maketrans({
-  "ä": "ā",
-  "Ä": "Ā",
-  "é": "ī",
-  "É": "Ī",
-  "ü": "ū",
-  "Ü": "Ū",
-  "å": "ṛ",
-  "Å": "Ṛ",
-  "à": "ṃ",
-  "Ç": "Ś",
-  "ç": "ś",
-  "ñ": "ṣ",
-  "Ñ": "Ṣ",
-  "ë": "ṇ",
-  "Ë": "Ṇ",
-  "ò": "ḍ",
-  "Ò": "Ḍ",
-  "ö": "ṭ",
-  "Ö": "Ṭ",
-  "ï": "ñ",
-  "ì": "ṅ",
-  "ÿ": "ḷ",
-  "ù": "ḥ",
-})
-
-
-def decode_balaram_iast(text: str) -> str:
-  """Decode Balaram / ``Tamal`` legacy Roman-diacritic encoding to Unicode IAST."""
-  if not text:
-    return text
-  return text.translate(_BALARAM_IAST_MAP)
-
-
-# TransIndicLS / TransIndic combining-diacritic font families (post-base marks
-# placed in a separate span immediately after an ASCII letter in Times/Roman text).
-TRANSINDIC_FONT_FAMILIES = ("transindic",)
-
-_UNDERDOT_MAP = {
-  "n": "ṇ", "N": "Ṇ",
-  "r": "ṛ", "R": "Ṛ",
-  "t": "ṭ", "T": "Ṭ",
-  "d": "ḍ", "D": "Ḍ",
-  "s": "ṣ", "S": "Ṣ",
-  "h": "ḥ", "H": "Ḥ",
-  "l": "ḷ", "L": "Ḷ",
-  "m": "ṃ", "M": "Ṃ",
-}
-_TRANSINDIC_UNDERDOT_RE = re.compile(r"([nNrRtTdDsShHlLmM])[◊¤ﬁ»]")
-_TRANSINDIC_ANUSVARA_RE = re.compile(r"([mM])≈")
-_TRANSINDIC_VELAR_N_RE = re.compile(r"([nN])ƒ")
-_TRANSINDIC_TAMIL_ZH_RE = re.compile(r"([lL])˜")
-_TRANSINDIC_TAMIL_N_RE = re.compile(r"([nN])‰[\x04\x06]?")
-_TRANSINDIC_TAMIL_R_RE = re.compile(r"([rR])\x06")
-
-
-def decode_transindic_combining(text: str) -> str:
-  """Fold ``TransIndicLS`` post-base combining glyphs into Unicode IAST / Tamil Latin."""
-  if not text:
-    return text
-  out = _TRANSINDIC_UNDERDOT_RE.sub(lambda m: _UNDERDOT_MAP[m.group(1)], text)
-  out = _TRANSINDIC_ANUSVARA_RE.sub(lambda m: "Ṃ" if m.group(1) == "M" else "ṃ", out)
-  out = _TRANSINDIC_VELAR_N_RE.sub(lambda m: "Ṅ" if m.group(1) == "N" else "ṅ", out)
-  # Swapped combinations occasionally typed in TransIndicLS (e.g. Vedārthasan≈graha, vimƒśatyabde)
-  out = out.replace("n≈", "ṅ").replace("N≈", "Ṅ")
-  out = out.replace("mƒ", "ṃ").replace("Mƒ", "Ṃ")
-  out = _TRANSINDIC_TAMIL_ZH_RE.sub(lambda m: "Ḻ" if m.group(1) == "L" else "ḻ", out)
-  out = _TRANSINDIC_TAMIL_N_RE.sub(lambda m: "Ṉ" if m.group(1) == "N" else "ṉ", out)
-  out = _TRANSINDIC_TAMIL_R_RE.sub(lambda m: "Ṟ" if m.group(1) == "R" else "ṟ", out)
-  out = out.replace("o¥Ô", "ō").replace("o¥", "ō").replace("e¥", "ē")
-  out = out.replace("\x04", "").replace("\x06", "")
-  return out
-
-
-_OVERPRINT_MACRON_MAP = {
-  "a": "ā", "A": "Ā", "i": "ī", "I": "Ī", "u": "ū", "U": "Ū", "e": "ē", "o": "ō",
-}
-_OVERPRINT_ACUTE_MAP = {"s": "ś", "S": "Ś"}
 
 
 def fold_overprinted_latin_diacritics(
@@ -304,55 +235,6 @@ def reattach_walkman_chanakya_overprints(raw_dict: dict) -> int:
         parent_spans.remove(ov_sp)
       attached += 1
   return attached
-
-
-# Supplemental ``Deva`` glyph map used for rare Sanskrit conjuncts paired with ``SD-TTSurekh``.
-DEVA_SUPPLEMENTAL_CHAR_MAP: Dict[str, str] = {
-  "<": "इ",
-  "D": "श्ले",
-  "S": "ीक",
-  "Uø": "ङ्क्ष",
-  "Uú": "ङ्क्ष",
-  "X": "ङ्घ",
-  "Y": "ङ्म",
-  "YÛ": "ङ्मु",
-  "[": "च्च्",
-  "a": "ज्ज्",
-  "n": "ड",
-  "n:": "जडः",
-  "{": "द्ग",
-  "|": "द्ग्र",
-  "§": "श्",
-  "§Ì": "श्",
-  "©": "श्च्",
-  "©Ì": "श्च",
-  "´Ì": "स्न्",
-  "½": "ह्ल",
-  "Æ": "्",
-  "Ë": "र्ं",
-  "ÍX": "ङ्घ",
-  "Ñ": "डि",
-  "ß": "ु",
-  "ê": "्र",
-  "êý": "्र",
-  "ù": "ि",
-  "ùï": "्न",
-  "ùù": "ि",
-  "ùùš": "ि",
-  "ƒ": "द्ब्र",
-}
-
-
-def decode_deva_supplemental(text: str) -> str:
-  """Decode a short supplemental ``Deva`` conjunct span paired with ``SD-TTSurekh``."""
-  if not text:
-    return text
-  if text in DEVA_SUPPLEMENTAL_CHAR_MAP:
-    return DEVA_SUPPLEMENTAL_CHAR_MAP[text]
-  st = text.strip()
-  if st in DEVA_SUPPLEMENTAL_CHAR_MAP:
-    return text.replace(st, DEVA_SUPPLEMENTAL_CHAR_MAP[st])
-  return text
 
 
 def build_egrantamil_map_from_pdf(pdf_path: str) -> Dict[str, str]:
@@ -740,79 +622,67 @@ class PdfFontExtractor:
 
   @staticmethod
   def _is_inai_tamil_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in INAI_FONT_FAMILIES)
+    return matches_font_family(font_name, INAI_FONT_FAMILIES)
 
   @staticmethod
   def _is_mylai_sri_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in MYLAI_SRI_FONT_FAMILIES)
+    return matches_font_family(font_name, MYLAI_SRI_FONT_FAMILIES)
 
   @staticmethod
   def _is_tam_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in TAM_FONT_FAMILIES)
+    return matches_font_family(font_name, TAM_FONT_FAMILIES)
 
   @staticmethod
   def _is_egrantamil_font(font_name: str) -> bool:
-    return "grantamil" in strip_subset_prefix(font_name).lower()
+    return matches_font_family(font_name, ("grantamil",))
 
   @staticmethod
   def _is_krutidev_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in KRUTIDEV_FONT_FAMILIES)
+    return matches_font_family(font_name, KRUTIDEV_FONT_FAMILIES)
 
   @staticmethod
   def _is_dv_tt_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in DV_TT_FONT_FAMILIES)
+    return matches_font_family(font_name, DV_TT_FONT_FAMILIES)
 
   @staticmethod
   def _is_sd_tt_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in SD_TT_FONT_FAMILIES)
+    return matches_font_family(font_name, SD_TT_FONT_FAMILIES)
 
   @staticmethod
   def _is_shree_dev7_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in SHREE_DEV7_FONT_FAMILIES)
+    return matches_font_family(font_name, SHREE_DEV7_FONT_FAMILIES)
 
   @staticmethod
   def _is_sanskrit99_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in SANSKRIT99_FONT_FAMILIES)
+    return matches_font_family(font_name, SANSKRIT99_FONT_FAMILIES)
 
   @staticmethod
   def _is_sanskrit98_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in SANSKRIT98_FONT_FAMILIES)
+    return matches_font_family(font_name, SANSKRIT98_FONT_FAMILIES)
 
   @staticmethod
   def _is_aps_dv_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in APS_DV_FONT_FAMILIES)
+    return matches_font_family(font_name, APS_DV_FONT_FAMILIES)
 
   @staticmethod
   def _is_walkman_chanakya_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in WALKMAN_CHANAKYA_FONT_FAMILIES)
+    return matches_font_family(font_name, WALKMAN_CHANAKYA_FONT_FAMILIES)
 
   @staticmethod
   def _is_chanakya_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    if any(ex in low for ex in ("walkman", "bbtuni", "dv-", "dv1-", "neonatraj")):
-      return False
-    return any(tok in low for tok in CHANAKYA_FONT_FAMILIES)
+    return matches_font_family(
+      font_name,
+      CHANAKYA_FONT_FAMILIES,
+      exclude=("walkman", "bbtuni", "dv-", "dv1-", "neonatraj"),
+    )
 
   @staticmethod
   def _is_balaram_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in BALARAM_FONT_FAMILIES)
+    return matches_font_family(font_name, BALARAM_FONT_FAMILIES)
 
   @staticmethod
   def _is_transindic_font(font_name: str) -> bool:
-    low = strip_subset_prefix(font_name).lower()
-    return any(tok in low for tok in TRANSINDIC_FONT_FAMILIES)
+    return matches_font_family(font_name, TRANSINDIC_FONT_FAMILIES)
 
   def _is_combining_or_reph(self, ch: str, pmap: Optional[Dict[str, str]]) -> bool:
     cp = ord(ch)
