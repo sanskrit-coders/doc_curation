@@ -1746,8 +1746,17 @@ class PdfContentStreamExtractor:
       last = total if end_page is None else min(end_page, total)
       for pnum in range(max(1, start_page), last + 1):
         p_fitz = doc[pnum - 1]
-        res_fonts = {f[4]: f[0] for f in p_fitz.get_fonts(full=True)}
         p_pk = pk.pages[pnum - 1]
+        # Prefer the page's own /Resources/Font mapping over Form XObject fonts that may reuse
+        # the same resource name (e.g. /T1_0) with a different /Encoding /Differences table!
+        res_fonts: Dict[str, int] = {}
+        pk_res = p_pk.get("/Resources")
+        if pk_res and "/Font" in pk_res:
+          for rname, fref in pk_res["/Font"].items():
+            if hasattr(fref, "objgen") and fref.objgen[0]:
+              res_fonts[str(rname).lstrip("/")] = int(fref.objgen[0])
+        for f in p_fitz.get_fonts(full=True):
+          res_fonts.setdefault(f[4], f[0])
         cur_xref: Optional[int] = None
         cur_fs = 12.0
         tm_a, tm_b, tm_c, tm_d = 1.0, 0.0, 0.0, 1.0

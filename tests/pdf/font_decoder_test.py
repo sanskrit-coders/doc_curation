@@ -721,6 +721,11 @@ def test_content_stream_extractor_velthuis_dvng_pdf():
   assert "त्रिसन्ध्यमर्चयेदीशमग्निकार्यं" in text
   assert "पूजयेच्छक्तितः" in text
   assert "असम्पूज्य शिवं" in text
+  # Page 154 has a Form XObject that reuses /T1_0 with a different /Differences table;
+  # page-level /Resources/Font must take precedence so commentary decodes cleanly.
+  p154 = "\n".join(ln.text for ln in cse.extract_pages(start_page=154, end_page=154)[0][1])
+  assert "]]" not in p154
+  assert any(0x0900 <= ord(ch) <= 0x097F for ch in p154)
 
 
 
