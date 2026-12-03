@@ -52,7 +52,8 @@ def test_find_targets_and_apply_repairs():
   assert "अपरम्। [[P142]]" in merged
 
 
-def test_repair_pages_with_gemini_resumes_and_uses_rotator(tmp_path):
+def test_repair_pages_with_gemini_resumes_and_uses_rotator(tmp_path, monkeypatch):
+  monkeypatch.setenv("GEMINI_USAGE_FILE", str(tmp_path / "usage.json"))
   keys_file = tmp_path / "tokens.toml"
   keys_file.write_text('[gemini]\nk1 = "sec1"\n', encoding="utf-8")
 
