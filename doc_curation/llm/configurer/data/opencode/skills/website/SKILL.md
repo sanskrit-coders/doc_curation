@@ -105,7 +105,7 @@ Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere:
 
 ## Verification
 
-- `hugo` in the master checkout must build cleanly.
+- `hugo` in the master checkout must build cleanly. If a large site fails `gh-pages` deploy with `File index.xml is ... MB; this exceeds GitHub's file size limit of 100.00 MB` (precedents: `mahAbhAratam`, `vedAH_yajuH`), disable `"RSS"` in `[outputs]` in `config.toml` (`home = ["HTML", "JSON", "CSV"]`, `section = ["HTML", "JSON"]`).
 - Theme verification & 4G performance regression suite (Playwright + Hugo):
   - Fixture suite + offline `file://` check + bundle/4G budgets:
     `~/gitland/python_venv/bin/python themes/sanskrit-documentation-theme-hugo/tests/verify_theme.py`
