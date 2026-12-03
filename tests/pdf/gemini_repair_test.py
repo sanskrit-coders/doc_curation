@@ -86,3 +86,26 @@ def test_repair_pages_with_gemini_resumes_and_uses_rotator(tmp_path, monkeypatch
   assert called == [("gemini.k1", "img_30")]
   assert set(done.keys()) == {"P1", "P2"}
   assert done["P2"]["repairs"] == {p2_idx: "दूसरा शुद्धः"}
+
+
+def test_repair_pages_unwraps_nested_dict_response(tmp_path, monkeypatch):
+  monkeypatch.setenv("GEMINI_USAGE_FILE", str(tmp_path / "usage.json"))
+  keys_file = tmp_path / "tokens.toml"
+  keys_file.write_text('[gemini]\nk1 = "sec1"\n', encoding="utf-8")
+
+  targets = find_garbled_page_targets(
+    "पहिला abc\n\n[[P1]]\n",
+    arabic_offset=28,
+    page_marker_position="end",
+  )
+  idx = str(targets[0].garbled_indices[0])
+  done = repair_pages_with_gemini(
+    tmp_path / "dummy.pdf",
+    targets,
+    tmp_path / "repairs.jsonl",
+    api_key_path="gemini",
+    cred_path=str(keys_file),
+    render_fn=lambda pdf, pno, dpi: "img",
+    generate_fn=lambda kp, cp, im, prompt, m: json.dumps({idx: {idx: "पहिला शुद्धः"}}),
+  )
+  assert done["P1"]["repairs"] == {idx: "पहिला शुद्धः"}

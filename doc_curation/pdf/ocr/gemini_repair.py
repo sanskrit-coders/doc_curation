@@ -71,22 +71,25 @@ def resolve_pdf_page(
 
 def is_garbled_devanagari_paragraph(para: str) -> bool:
   """Heuristic detector for OCR-corrupted paragraphs in Devanāgarī / Maṇipravāḷa Markdown."""
-  lines = [ln.lstrip("> #") for ln in para.splitlines()]
+  if regex.match(r"^\[\^[^\]\n]+\]:", para.strip()):
+    return False
+  lines = [regex.sub(r"^\s*(?:\d+[.)]\s*)?>\s*", "", ln.lstrip("#")) for ln in para.splitlines()]
   s = "\n".join(lines)
   s = regex.sub(r"\[\[[^\]]+\]\]|\[\^[^\]]+\]|\+\+\+\([^)]*\)\+\+\+", "", s)
   if not regex.search(r"\p{Devanagari}", s):
     return False
-  s2 = regex.sub(r"\b\d+(?:\.\d+)?(?:म्|क्कुम्|क्कु|वदु)?\b", "", s)
+  s2 = regex.sub(r"\b\d+(?:[-.]\d+)*(?:म्|ल्|क्कुम्|क्कु|वदु)?\b", "", s)
+  s2 = regex.sub(r"(?:^|[\s(])(?:i{1,3}|iv|v|vi{0,3})[.)]", " ", s2)
   s2 = regex.sub(r"\bACE\b", "", s2)
   s2 = s2.replace("\\-", "-").replace("\\[", "[").replace("\\]", "]")
   return bool(
-    regex.search(r"[A-Za-z$@#~`{_]", s2)
+    regex.search(r"[A-Za-z$@#~`_]", s2)
     or regex.search(r"\p{Devanagari}\d|\d\p{Devanagari}", s2)
     or regex.search(
-      r"[^\s\p{Devanagari}\p{Kannada}\p{Latin}\d।॥,.;:!?\"'’‘“”\-–—()\[\]/*+&%=]",
+      r"[^\s\p{Devanagari}\p{Kannada}\p{Latin}\d।॥,.;:!?\"'’‘“”\-–—()\[\]{}/*+&%=]",
       s2,
     )
-    or regex.search(r"(?:^|[\s,])[:;](?!-)|\[:", s2)
+    or regex.search(r"(?:^|[\s,])[:](?!-)|\[:", s2)
   )
 
 
@@ -197,6 +200,24 @@ def load_repair_jsonl(jsonl_path: str | Path) -> dict[str, dict]:
   return done
 
 
+def _coerce_repair_str(val, idx: int) -> str:
+  """Unwrap accidental nested dict/single-item list returned by JSON mode."""
+  while isinstance(val, (dict, list)):
+    if isinstance(val, dict):
+      if str(idx) in val:
+        val = val[str(idx)]
+      elif len(val) == 1:
+        val = next(iter(val.values()))
+      else:
+        raise ValueError(f"Unexpected nested dict for index {idx}: {list(val.keys())}")
+    elif isinstance(val, list):
+      if len(val) == 1:
+        val = val[0]
+      else:
+        raise ValueError(f"Unexpected nested list for index {idx}: len={len(val)}")
+  return str(val)
+
+
 def repair_pages_with_gemini(
   pdf_path: str | Path,
   targets: Sequence[RepairPageTarget],
@@ -252,7 +273,18 @@ def repair_pages_with_gemini(
     def _call(api_key_path=api_key_path, cred_path=cred_path):
       raw = gen(api_key_path, cred_path, im, prompt, model_id)
       data = json.loads(raw)
-      repairs = {str(idx): str(data[str(idx)]) for idx in target.garbled_indices}
+      if isinstance(data, list) and len(data) == len(target.garbled_indices):
+        repairs = {
+          str(idx): _coerce_repair_str(val, idx)
+          for idx, val in zip(target.garbled_indices, data)
+        }
+      elif isinstance(data, dict):
+        repairs = {
+          str(idx): _coerce_repair_str(data[str(idx)], idx)
+          for idx in target.garbled_indices
+        }
+      else:
+        raise ValueError(f"Unexpected JSON repair shape: {type(data).__name__}")
       return repairs, api_key_path
 
     try:
