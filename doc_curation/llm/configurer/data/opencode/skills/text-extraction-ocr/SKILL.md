@@ -1,9 +1,38 @@
 ---
-name: ocr
-description: OCRs PDFs and scans to text. Default is Google Drive OCR (doc_curation pdf/drive_ocr); custom Tesseract or bulk VLM OCR jobs run unattended on Kaggle GPU, never on the local machine (and never on Colab unless explicitly requested, since Colab requires manual user intervention). Use when a PDF or scan must be OCR'd, whether standalone or as part of pdf-to-md.
+name: text-extraction-ocr
+description: Extracts text from PDFs and scans — first via font/content-stream decoders (doc_curation.pdf.font_decoder, PdfContentStreamExtractor, indic_transliteration.font_converter), falling back to OCR when extraction yields garbage or scans must be read visually (Google Drive OCR default via doc_curation.pdf.drive_ocr; custom Tesseract or bulk VLM OCR unattended on Kaggle GPU, never locally and never on Colab unless explicitly requested). Use whenever text must be extracted or OCR'd from a PDF or scan, whether standalone or as part of pdf-to-md.
 ---
 
-OCR the PDF or scan you are given.
+Extract text from the PDF or scan you are given. Always inspect the embedded text layer and fonts first before falling back to OCR. Use `~/gitland/python_venv/bin/python` for all Python tools below.
+
+## Text Extraction (Font-Aware & Content-Stream Decoders)
+
+### 1. Audit PDF Fonts, Hidden Glyphs, and Layout
+- Run `pdfinfo` / `pdftotext` for a quick sanity check on plain Unicode PDFs.
+- Audit embedded fonts and producers with `doc_curation.pdf.book_extractor.inspect_pdf_fonts(pdf_path)` and `scan_decodable_pdfs(root_dir)` — immediately skip `GlyphLessFont` (messy OCR overlays) or image-only scans if operating under a zero-OCR workflow, or fall back to the OCR section below.
+- Check for hidden non-empty glyphs mapped to `U+0020` (space) in broken `ToUnicode` CMaps (common in `Mangal`/`Latha` subsets) with `doc_curation.pdf.font_decoder.detect_hidden_space_glyphs(pdf_path)`.
+- Detect two-up spread layouts with `doc_curation.pdf.detector.detect_double_page_layout(...)` / `find_page_gutter(...)`.
+
+### 2. Font-Aware Extraction (`doc_curation.pdf.font_decoder`)
+- **`PdfFontExtractor` / `extract_pdf_text`** — primary extractor for Unicode, OpenType-PUA, and legacy Indic PDFs; dispatches spans automatically to `indic_transliteration.font_converter`:
+  - **Devanāgarī OpenType & legacy fonts:** `Sanskrit2003` (OpenType GSUB PUA inversion), `Sanskrit98`/`Sanskrit99` (with cross-span 98+99 merging), `DV-TTSurekh`/`DV-TTVedic`/`SD-TTSurekh` (with cross-span DV+SD merging), `SHREE-DEV7`, `APS-DV` (`APS-DV-Stardust`/`Prakash`/etc.), `Walkman-Chanakya` (901/905, with automatic `reattach_walkman_chanakya_overprints` for shifted `Ä`+`ï`/`õ` `ङ्क`/`ङ्ग` glyphs), Summit Indica `Chanakya`/`Natraj` (MacRoman), `KrutiDev`, and `ArialUnicodeMS` Devanāgarī GIDs (`0x1B43..0x1CF6`).
+  - **Tamil & Grantha-Tamil legacy fonts:** `TAM` (`SaiIndira`, `TSCu_Paranar`, `TMNews`, etc.), `InaiKathir`/`InaiMathi`/`Mylai-Sri` (cross-span Type0 `flags & 4 == 0` vs. WinAnsi `flags & 4 != 0` merging), `e-Grantamil` (embedded `ToUnicode` + `FontFile2` `post` glyph names), `ArialUnicodeMS` Tamil GIDs (`0x1F8A..0x1FC6`), and `Latha` PDF heading ligatures (`0xA2..0xAF`).
+  - **Roman IAST & supplemental fonts:** `Balaram`/`Tamal`/`ScaGaelic` (`decode_balaram_iast`), `TransIndicLS` (`decode_transindic_combining`), supplemental `Deva` conjuncts (`decode_deva_supplemental`).
+  - **Key options:** `normalize_rotation=True` (upright coordinates for rotated PageMaker/press-proof PDFs), `merge_same_y_tolerance=3.0`, `min_char_gap_space` (with Devanāgarī and Kannada combining-mark guards), `extract_logical_pages(...)` (automatic 2-up spread unwrapping).
+- **`PdfContentStreamExtractor`** — use when `ToUnicode` CMaps are missing or corrupted (Type0 `Nirmala UI`, `Latha`, anonymized `Sanskrit2003` GIDs). Decodes raw PDF content streams via embedded font GSUB/outline signatures, handles `q`/`Q` graphics-state save/restore, deduplicates fake-bold overprinting (`dedup_fake_bold=True`), and marks superscripts via median-baseline detection (`format_superscript=lambda s: f"[^{s}]"`).
+- **Layout & cleanup helpers (`doc_curation.pdf.font_decoder` & `doc_curation.pdf.book_extractor`):**
+  - `merge_same_y_lines`, `dedupe_overlapping_spans` (drop-shadow / double-printed title spans), `unwrap_two_up_lines`, `merge_orphan_superscript_lines`, `fold_overprinted_latin_diacritics` (geometrically overprinted IAST `-`/`.`/`´` in press-proof `Helvetica` PDFs), `reattach_walkman_chanakya_overprints`.
+  - `doc_curation.pdf.book_extractor`: `BodyLine`, `ChapterSpec`, `split_lines_into_chapters` (monotonic chapter slicing with line-coverage checks), header/footer `y`-band filtering, and Sanskrit verse-line cleanup.
+  - **Watermarks:** Filter diagonal/overlay watermark spans (e.g., copyright banners spanning `> 80pt` vertically) *before* calling `merge_same_y_lines` so body lines near the vertical midpoint are never merged onto the watermark and dropped.
+  - **Embedded Tamil quotes:** Transliterate Tamil to Devanāgarī with `aksharamukha.transliterate.process("Tamil", "Devanagari", ...)` (stripping `\u200c`/`\u200d`), and leave Tamil-origin Devanāgarī unhyphenated.
+
+### 3. Adding New Font Decoders
+- Pure font/script converters and their TOML glyph tables live in `indic_transliteration/font_converter/` (data in `indic_transliteration/font_converter/data/*.toml`); PDF-specific helpers live in `doc_curation/pdf/`.
+- When adding or modifying a converter in `indic_transliteration`, bump `setup.py`, wait for GitHub Actions CI + PyPI publication, bump `doc_curation/requirements.txt`, and run `pytest tests/pdf/font_decoder_test.py tests/optional_deps_test.py` plus `scripts/verify_clean_ci.py`.
+
+## OCR Fallback
+
+Fall back to OCR whenever text extraction yields garbage or scans must be read visually — no text layer, `GlyphLessFont` / noisy OCR, mojibake from an undecodable font, one word per line, wrong script, missing footnotes/accents, or dense `...[[??]]`.
 
 In case you have a 2-page scan, or multi-column pages, consider splitting before OCR (use and modify as needed `doc_curation.pdf.splitter` for splitting two-up scanned PDFs into single pages, or `doc_curation.md.content_processor.ocr_helper.split_two_column_image` / `split_two_column_images` for cropping two-column page images around the whitespace gutter).
 
