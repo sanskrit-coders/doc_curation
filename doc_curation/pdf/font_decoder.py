@@ -823,11 +823,14 @@ class PdfFontExtractor:
     return out
 
   @staticmethod
-  def _macroman_to_cp1252(text: str) -> str:
+  def _macroman_to_cp1252(text: str, *, is_0701: bool = False) -> str:
     """Remap pre-1998 MacRoman-decoded SHREE-DEV7 characters back to Windows-1252 codepoints."""
+    # Pre-SHREE-DEV7-0708 MacRoman SHREE-DEV-0701 maps 0x91/0x92/0xb6 to ङ्क/ङ्ख/ङ्म.
+    if is_0701:
+      text = text.replace("ë>", "ङ्क").replace("ë", "ङ्क").replace("í", "ङ्ख").replace("¶", "ङ्म")
     out = []
     for ch in text:
-      if ord(ch) < 128:
+      if ord(ch) < 128 or (0x0900 <= ord(ch) <= 0x097F):
         out.append(ch)
       elif ch == "\u00a4":
         # Pre-1998 Mac OS 8.0 MacRoman mapped byte 0xDB to /currency (¤), which is cp1252 'Û' (द्व).
@@ -1047,7 +1050,7 @@ class PdfFontExtractor:
     if self._is_shree_dev7_font(font_name):
       base_fn = strip_subset_prefix(font_name)
       if base_fn in self._get_macroman_shree_dev7_pages().get(page_num, ()):
-        text = self._macroman_to_cp1252(text)
+        text = self._macroman_to_cp1252(text, is_0701=("0701" in base_fn))
       return decode_shree_dev7(text)
     if self._is_sanskrit98_font(font_name):
       return decode_sanskrit99(text, is_sanskrit98=True)
@@ -1245,9 +1248,59 @@ class PdfFontExtractor:
       for ln in lines:
         if any(self._is_transindic_font(sp.font) for sp in ln.spans):
           ln.text = decode_transindic_combining(ln.text)
+        if any(
+          ("TeXCMMaths" in sp.font) or any(0xF761 <= ord(c) <= 0xF77A for c in sp.text)
+          for sp in ln.spans
+        ):
+          ln.text = self._fold_tex_overprint_diacritics(ln.spans)
     elif rot_matrix is not None and apply_merge:
       lines.sort(key=lambda ln: (ln.bbox[1], ln.bbox[0]))
     return lines
+
+  @staticmethod
+  def _fold_tex_overprint_diacritics(spans: Sequence[ExtractedSpan]) -> str:
+    """Fold OUP/TeX ``TeXCMMathsItalic`` (``:`` before base) and ``TeXCMMathsSymbols`` (``\\x01``
+    after base: geometric ``dy < -0.5`` -> dot-above ``ṅ``, else dot-below ``ṣ``/``ṇ``/etc.)
+    plus Adobe Expert Small Caps PUA (``\\uf761``..``\\uf77a`` -> ``a``..``z``) into NFC Unicode."""
+    import unicodedata
+
+    out: List[str] = []
+    pending_below = False
+    prev_sp: Optional[ExtractedSpan] = None
+    for sp in spans:
+      fn = strip_subset_prefix(sp.font)
+      txt = sp.text
+      # Normalize Adobe Expert Small Caps PUA (\uf761..\uf77a -> a..z)
+      if any(0xF761 <= ord(c) <= 0xF77A for c in txt):
+        txt = "".join(chr(ord(c) - 0xF700) if 0xF761 <= ord(c) <= 0xF77A else c for c in txt)
+      if fn == "TeXCMMathsItalic" and txt.strip() == ":":
+        pending_below = True
+        continue
+      if fn == "TeXCMMathsSymbols" and txt.strip() == "\x01":
+        if out and prev_sp is not None:
+          dy = sp.bbox[1] - prev_sp.bbox[1]
+          comb = "\u0307" if dy < -0.5 else "\u0323"
+          # Attach to the last non-space character in out
+          for k in range(len(out) - 1, -1, -1):
+            if out[k].strip():
+              s_k = out[k]
+              pos = len(s_k) - 1
+              while pos >= 0 and s_k[pos] == " ":
+                pos -= 1
+              if pos >= 0:
+                out[k] = unicodedata.normalize("NFC", s_k[:pos + 1] + comb + s_k[pos + 1:])
+              break
+        continue
+      if pending_below and txt:
+        # Strip leading space inserted between ':' span and base consonant; attach dot-below to first letter
+        s_strip = txt.lstrip(" ")
+        if s_strip:
+          txt = unicodedata.normalize("NFC", s_strip[0] + "\u0323" + s_strip[1:])
+          pending_below = False
+      out.append(txt)
+      if txt.strip():
+        prev_sp = sp
+    return unicodedata.normalize("NFC", "".join(out))
 
   def extract_logical_pages(
     self,
@@ -1620,6 +1673,19 @@ class PdfContentStreamExtractor:
         self._xref_decoders[xref] = ("other", mp, bn, widths, False)
         continue
 
+      # 0d. Detect Type0 /Identity-H ArialUnicodeMS Devanagari (bypass Word's buggy ToUnicode
+      # which maps both reph 0x1b45 and rakara ligatures 0x1b93..0x1bb3 identically to C+र+्)
+      if is_type0_id and "arialunicode" in strip_subset_prefix(bn).lower().replace(" ", ""):
+        has_deva = any(
+          0x0900 <= ord(ch) <= 0x097F for val in tu.values() for ch in val
+        )
+        if has_deva:
+          mp = dict(tu)
+          for ch_gid, val in ARIAL_UNICODE_DEVANAGARI_GLYPH_MAP.items():
+            mp[ord(ch_gid)] = val
+          self._xref_decoders[xref] = ("deva", mp, bn, widths, True)
+          continue
+
       # 1. Detect Latha Tamil by /Differences glyph names or (433, 2048, 2048, -1352) metrics
       is_latha = (
         metrics == (433, 2048, 2048, -1352)
@@ -1735,7 +1801,8 @@ class PdfContentStreamExtractor:
             mp[c] = dn
           elif re.fullmatch(r"uni[0-9A-Fa-f]{4}", dn):
             mp[c] = chr(int(dn[3:], 16))
-      self._xref_decoders[xref] = ("other", mp, bn, widths, is_type0_id)
+      has_deva_generic = any(0x0900 <= ord(ch) <= 0x097F for val in mp.values() for ch in val)
+      self._xref_decoders[xref] = ("deva" if has_deva_generic else "other", mp, bn, widths, is_type0_id)
 
   def _dedup_overprints(self, spans: List[ContentStreamSpan]) -> List[ContentStreamSpan]:
     if not self.dedup_fake_bold or len(spans) < 2:
@@ -1855,6 +1922,24 @@ class PdfContentStreamExtractor:
       for pnum in range(max(1, start_page), last + 1):
         p_fitz = doc[pnum - 1]
         p_pk = pk.pages[pnum - 1]
+        page_rot = int(p_fitz.rotation) % 360
+        mb = p_fitz.mediabox
+        mb_w, mb_h = float(mb.width), float(mb.height)
+        crop_clip: Optional[Tuple[float, float, float, float]] = None
+        if "/CropBox" in p_pk and "/MediaBox" in p_pk:
+          cb_vals = [float(v) for v in p_pk["/CropBox"]]
+          mb_vals = [float(v) for v in p_pk["/MediaBox"]]
+          if any(abs(a - b) > 1.0 for a, b in zip(cb_vals, mb_vals)):
+            crop_clip = (min(cb_vals[0], cb_vals[2]), min(cb_vals[1], cb_vals[3]), max(cb_vals[0], cb_vals[2]), max(cb_vals[1], cb_vals[3]))
+
+        def _rot_pt(px: float, py: float) -> Tuple[float, float]:
+          if page_rot == 90:
+            return py, mb_w - px
+          if page_rot == 180:
+            return mb_w - px, mb_h - py
+          if page_rot == 270:
+            return mb_h - py, px
+          return px, py
         # Prefer the page's own /Resources/Font mapping over Form XObject fonts that may reuse
         # the same resource name (e.g. /T1_0) with a different /Encoding /Differences table!
         res_fonts: Dict[str, int] = {}
@@ -1963,11 +2048,26 @@ class PdfContentStreamExtractor:
             def _flush_seg():
               nonlocal seg_x
               if buf:
-                px0 = seg_x * ctm[0] + lm_y * ctm[2] + ctm[4]
-                py0 = seg_x * ctm[1] + lm_y * ctm[3] + ctm[5]
-                px1 = tm_x * ctm[0] + lm_y * ctm[2] + ctm[4]
+                dx0 = seg_x - lm_x
+                dx1 = tm_x - lm_x
+                ux0 = lm_x + dx0 * (tm_a / tm_scale)
+                uy0 = lm_y + dx0 * (tm_b / tm_scale)
+                ux1 = lm_x + dx1 * (tm_a / tm_scale)
+                uy1 = lm_y + dx1 * (tm_b / tm_scale)
+                px0 = ux0 * ctm[0] + uy0 * ctm[2] + ctm[4]
+                py0 = ux0 * ctm[1] + uy0 * ctm[3] + ctm[5]
+                if crop_clip is not None and not (
+                  crop_clip[0] - 2.0 <= px0 <= crop_clip[2] + 2.0
+                  and crop_clip[1] - 2.0 <= py0 <= crop_clip[3] + 2.0
+                ):
+                  buf.clear()
+                  return
+                px1 = ux1 * ctm[0] + uy1 * ctm[2] + ctm[4]
+                py1 = ux1 * ctm[1] + uy1 * ctm[3] + ctm[5]
+                vx0, vy0 = _rot_pt(px0, py0)
+                vx1, _ = _rot_pt(px1, py1)
                 raw_spans.append(ContentStreamSpan(
-                  y=round(py0, 2), x=round(px0, 2), x_end=round(px1, 2),
+                  y=round(vy0, 2), x=round(vx0, 2), x_end=round(vx1, 2),
                   size=eff_fs, script=st, text="".join(buf),
                   is_bold=is_bold, font_name=bn,
                 ))

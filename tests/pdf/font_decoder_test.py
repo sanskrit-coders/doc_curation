@@ -779,9 +779,50 @@ def test_pdf_font_extractor_macroman_shree_dev7():
   p35 = ext.extract_text(start_page=35, end_page=35)
   assert "श्रीद्वारकानाथः" in p2
   assert "मण्डलम्" in p2
+  assert "शृङ्खलान्तर्गता" in p2
   assert "भैष्मीपरिणयचम्पूः" in p6
   assert "रत्नखेटकृतिना" in p6
   assert "अस्माकं संस्कृत-प्रकाशनानि" in p35
+
+
+PANINIYA_PRAVESHA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/vyAkaraNam/ajita-sangrahaH/TEMOLAT/paniniya_pravesha_proofread_06b.pdf"
+DUQUETTE_OUP_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/shaivaH/appayya-dIkShitaH_shaiva-sarvasvam.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(PANINIYA_PRAVESHA_PDF),
+  reason="Local ArialUnicodeMS rotated/cropped booklet PDF unavailable",
+)
+def test_content_stream_extractor_arial_unicode_rotated_cropped():
+  pytest.importorskip("pymupdf")
+  pytest.importorskip("pikepdf")
+  from doc_curation.pdf.font_decoder import PdfContentStreamExtractor
+
+  cse = PdfContentStreamExtractor(PANINIYA_PRAVESHA_PDF)
+  pages = dict(cse.extract_pages(start_page=1, end_page=2))
+  p1 = "\n".join(ln.text for ln in pages[1])
+  p2 = "\n".join(ln.text for ln in pages[2])
+  assert "पाणिनीयप्रवेशः" in p1
+  assert "वागर्थाविव" not in p1
+  assert "वागर्थाविव" in p2
+  assert "व्याकरणं प्रोक्तं" in p2
+
+
+@pytest.mark.skipif(
+  not os.path.exists(DUQUETTE_OUP_PDF),
+  reason="Local OUP TeXCMMaths overprint PDF unavailable",
+)
+def test_pdf_font_extractor_oup_tex_overprint_diacritics():
+  pytest.importorskip("pymupdf")
+  from doc_curation.pdf.font_decoder import PdfFontExtractor
+
+  ext = PdfFontExtractor(DUQUETTE_OUP_PDF, merge_same_y_tolerance=3.5)
+  p4 = ext.extract_text(start_page=4, end_page=4)
+  p16 = ext.extract_text(start_page=16, end_page=16)
+  assert "Appaya Dīkṣita" in p4
+  assert "Vaiṣṇava" in p16
+  assert "Virūpākṣa" in p16
+
 
 
 
