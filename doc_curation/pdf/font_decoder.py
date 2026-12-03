@@ -500,6 +500,51 @@ def merge_orphan_superscript_lines(
   return out
 
 
+def filter_diagonal_watermark_lines(
+  lines: Sequence[ExtractedLine],
+  *,
+  max_line_height: Optional[float] = 80.0,
+  watermark_substrings: Sequence[str] = (),
+) -> List[ExtractedLine]:
+  """Drop diagonal/overlay watermark spans and lines BEFORE ``merge_same_y_lines``.
+
+  Rotated/diagonal watermark banners (e.g. copyright overlays spanning the page)
+  have a large vertical bounding-box height (typically ``> 80pt``) whose vertical
+  midpoint can coincide with a real body line. Filtering them *before*
+  :func:`merge_same_y_lines` ensures no body line is ever merged onto a watermark
+  and lost.
+  """
+  needles = tuple(s.lower() for s in watermark_substrings if s)
+  kept: List[ExtractedLine] = []
+  for ln in lines:
+    if max_line_height is not None and (ln.bbox[3] - ln.bbox[1]) > max_line_height:
+      continue
+    if needles:
+      if ln.spans:
+        clean_spans = [
+          sp for sp in ln.spans
+          if not any(n in sp.text.lower() for n in needles)
+          and (max_line_height is None or (sp.bbox[3] - sp.bbox[1]) <= max_line_height)
+        ]
+        if not clean_spans:
+          continue
+        txt = "".join(sp.text for sp in clean_spans)
+        if not txt.strip() or any(n in txt.lower() for n in needles):
+          continue
+        bbox = (
+          min(sp.bbox[0] for sp in clean_spans),
+          min(sp.bbox[1] for sp in clean_spans),
+          max(sp.bbox[2] for sp in clean_spans),
+          max(sp.bbox[3] for sp in clean_spans),
+        )
+        kept.append(ExtractedLine(text=txt, bbox=bbox, spans=clean_spans))
+        continue
+      if any(n in ln.text.lower() for n in needles):
+        continue
+    kept.append(ln)
+  return kept
+
+
 def unwrap_two_up_lines(
   lines: Sequence[ExtractedLine],
   split_x: float,
@@ -578,6 +623,8 @@ class PdfFontExtractor:
     min_char_gap_space: Optional[float] = None,
     custom_span_decoder: Optional[Callable[[int, str, str], Optional[str]]] = None,
     normalize_rotation: bool = True,
+    max_line_height: Optional[float] = None,
+    watermark_substrings: Sequence[str] = (),
   ):
     self.pdf_path = str(pdf_path)
     self.extra_font_dirs = tuple(extra_font_dirs)
@@ -586,6 +633,8 @@ class PdfFontExtractor:
     self.min_char_gap_space = min_char_gap_space
     self.custom_span_decoder = custom_span_decoder
     self.normalize_rotation = normalize_rotation
+    self.max_line_height = max_line_height
+    self.watermark_substrings = tuple(watermark_substrings)
     self._pua_maps: Dict[str, Dict[str, str]] = {}
     self._explicit_font_paths: Dict[str, str] = {
       normalize_font_family(k).lower(): v for k, v in (font_paths or {}).items()
@@ -953,6 +1002,12 @@ class PdfFontExtractor:
           bbox=self._transform_bbox(line.get("bbox", (0.0, 0.0, 0.0, 0.0)), rot_matrix),
           spans=spans_out,
         ))
+    if self.max_line_height is not None or self.watermark_substrings:
+      lines = filter_diagonal_watermark_lines(
+        lines,
+        max_line_height=self.max_line_height,
+        watermark_substrings=self.watermark_substrings,
+      )
     if apply_merge and self.merge_same_y_tolerance is not None:
       lines = merge_same_y_lines(lines, y_tolerance=self.merge_same_y_tolerance)
       for ln in lines:

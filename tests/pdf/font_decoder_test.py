@@ -596,6 +596,37 @@ def test_extract_walkman_chanakya_overprints_pdf():
   assert "ड्ढ" not in p129
 
 
+def test_filter_diagonal_watermark_lines_preserves_midpoint_body_line():
+  from doc_curation.pdf.font_decoder import (
+    ExtractedLine,
+    ExtractedSpan,
+    filter_diagonal_watermark_lines,
+    merge_same_y_lines,
+  )
+
+  # Diagonal watermark bbox spanning y=120..650 (midpoint y=385) overlapping a body line at y=378..392.
+  wm_span = ExtractedSpan(
+    font="Helvetica", size=24.0, flags=0,
+    text="© Copyright 2011 Shri Tulsi Peeth",
+    bbox=(80.0, 120.0, 500.0, 650.0),
+  )
+  body_span = ExtractedSpan(
+    font="APS-DV-Stardust", size=18.0, flags=16,
+    text="नमो राघवाय",
+    bbox=(100.0, 378.0, 260.0, 392.0),
+  )
+  lines = [
+    ExtractedLine(text=wm_span.text, bbox=wm_span.bbox, spans=[wm_span]),
+    ExtractedLine(text=body_span.text, bbox=body_span.bbox, spans=[body_span]),
+  ]
+  filtered = filter_diagonal_watermark_lines(
+    lines, max_line_height=80.0, watermark_substrings=("Copyright",)
+  )
+  merged = merge_same_y_lines(filtered, y_tolerance=3.5)
+  assert [ln.text for ln in merged] == ["नमो राघवाय"]
+
+
+
 
 
 

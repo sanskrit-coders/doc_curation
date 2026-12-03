@@ -23,7 +23,7 @@ Extract text from the PDF or scan you are given. Always inspect the embedded tex
 - **Layout & cleanup helpers (`doc_curation.pdf.font_decoder` & `doc_curation.pdf.book_extractor`):**
   - `merge_same_y_lines`, `dedupe_overlapping_spans` (drop-shadow / double-printed title spans), `unwrap_two_up_lines`, `merge_orphan_superscript_lines`, `fold_overprinted_latin_diacritics` (geometrically overprinted IAST `-`/`.`/`´` in press-proof `Helvetica` PDFs), `reattach_walkman_chanakya_overprints`.
   - `doc_curation.pdf.book_extractor`: `BodyLine`, `ChapterSpec`, `split_lines_into_chapters` (monotonic chapter slicing with line-coverage checks), header/footer `y`-band filtering, and Sanskrit verse-line cleanup.
-  - **Watermarks:** Filter diagonal/overlay watermark spans (e.g., copyright banners spanning `> 80pt` vertically) *before* calling `merge_same_y_lines` so body lines near the vertical midpoint are never merged onto the watermark and dropped.
+  - **Watermarks:** Use `filter_diagonal_watermark_lines(...)` (or pass `max_line_height=80.0` / `watermark_substrings=(...)` to `PdfFontExtractor`) so diagonal/overlay watermark spans (e.g., copyright banners spanning `> 80pt` vertically) are filtered *before* `merge_same_y_lines` and body lines near the vertical midpoint are never merged onto the watermark and dropped.
   - **Embedded Tamil quotes:** Transliterate Tamil to Devanāgarī with `aksharamukha.transliterate.process("Tamil", "Devanagari", ...)` (stripping `\u200c`/`\u200d`), and leave Tamil-origin Devanāgarī unhyphenated.
 
 ### 3. Adding New Font Decoders
@@ -69,7 +69,7 @@ Evaluated head-to-head on 7 hard Mahābhāṣya pages (`doc_curation_projects/vy
 | **`datalab-to/chandra-ocr-2`** (`5.3B`, `2×T4`, 1st-pass) | **3.41%** | **2.32%** | 4.07% | 9.34% | 50.48% | **85%** | 0% | 344 s (HF*) | **#1 when IAST + Devanāgarī + layout all matter** (*must use `chandra-ocr`/`vllm` or dedup bbox wrap-around) |
 | **Google Drive OCR** (`drive_ocr`, cloud) | 4.77% | 5.42% | 4.38% | 7.32% | **8.57%** | 25% | **10%** | **2.9 s** | **Default first pass** (45× faster, zero GPU quota) |
 | **`MuseMesh/sansar-ocr-2b`** (`2.2B`, `1×T4`) | *fail mixed* | **2.61%** | 269.95% | fail | 100% | 3% | 0% | 127 s (Deva) | **Pure printed Devanāgarī Sanskrit/Hindi ONLY** |
-| **`tadeva-maNipravALa-ocr`** (`script_cls.pt` + Drive OCR) | *Deva+Tamil* | — | — | *0.112 block CER* | *intra-word* | — | — | *~1.3 faux pg/pg* | **#1 bulk Devanāgarī + Tamil Maṇipravāḷa** (intra-word `dev↔tam` splits; zero GPU OCR needed) |
+| **`tadeva-maNipravALa-ocr`** (`script_cls.pt` + Drive OCR) | *Deva+Tamil* | — | — | *0.45% pg / 0.112 blk* | *intra-word* | — | — | *~5 s (~1.3 faux pg)* | **#1 bulk Devanāgarī + Tamil Maṇipravāḷa** (intra-word `dev↔tam` splits; zero GPU OCR needed) |
 | **`Qwen3-VL-30B-A3B` / `8B`** (`llama-server`) | 7.56–8.39% | 7.27–10.30% | 7.24–7.73% | 17.3–22.6% | 36–100% | **82–92%** | 0% | **37–55 s** | **English + IAST diacritics & footnote/layout diff QA** (`Q4_K_M` min) |
 | **`PaddlePaddle/PaddleOCR-VL-1.5`** (`0.9B`, `1×T4`) | 52.84% | 47.98% | 55.77% | 133% | 97.14% | 36% | 0% | 2,459 s | **Avoid** on Sanskrit/Indic (severe `ॐ`/Tamil hallucination loops) |
 
@@ -88,7 +88,9 @@ Evaluated head-to-head on 7 hard Mahābhāṣya pages (`doc_curation_projects/vy
 5. **Bulk Devanāgarī + Tamil Maṇipravāḷa (especially intra-word script switching) — [`~/gitland/sanskrit-coders/tadeva-maNipravALa-ocr`](~/gitland/sanskrit-coders/tadeva-maNipravALa-ocr) (`tadevaOCR`):**
    - Purpose-built production pipeline (`training/scripts/script_cls/pipeline.py` + `training/local/script_cls.pt`, 48×48 patch CNN at `0.9921` real-page accuracy) for mixed Devanāgarī + Tamil books with intra-word script transitions (`श्रियःபதியாய்`, `पुरुषार्थलाभத்தில்`, `अर्थத்தை`) where unsplit Google Drive OCR collapses (`0.435` block CER), `sansar-ocr-2b` fails, and `chandra-ocr-2` bleeds Sanskrit into Tamil.
    - *How it works:* pitch-based recursive line segmentation → patch script classification + ink-free intra-word `dev↔tam` splitting → same-script phrase-strip faux pages (`#T01..#T40` + 6-consonant script anchors `கஙசஞடண` / `कखगघङच` on narrow rows) → parallel `text/plain` Google Drive OCR (`drive_ocr_images.py`) with missing-tag retry → fault-tolerant line & `---` section-rule reassembly (`[[Pnnn]]`).
-   - *Benchmarks:* `0.112` block CER on verified `RTS_sb_01` Maṇipravāḷa blocks (**3.9× better** than unsplit Drive `0.435`, **2.1× better** than Kraken `devTamCharsOCR` `0.238`, **2.0× better** than script-split Tesseract `0.227`); `100%` (`568/568`) first-pass tag recovery on Vol. 1 pilot; proven across all 4 *Rahasya-traya-sāra* 5-commentary volumes (`2,970` PDF pages, `57,150+` intra-word mixed tokens via `training/scripts/script_cls/ocr_5comm_kaggle.py --push --monitor`).
+   - *Benchmarks:*
+     - *Lakṣmy-upāyatva-dīpa* (printed p. 142 / PDF p. 170, mixed Tamil commentary with inline Devanāgarī citations): **`0.45%` CER (`0.0045`, `6/1,339` edits, `~5 s/page` wall clock on CPU + Drive across 3 audited pages)** vs. unsplit PDF Drive OCR **`75.65%`** (`1,013/1,339`), single-image Drive OCR **`17.92%`**, `Qwen3-VL-30B-A3B` **`15.76%`**, and `PaddleOCR-VL-1.5` **`9.86%`**.
+     - *Rahasya-traya-sāra* (`RTS_sb_01` camera-photographed Maṇipravāḷa blocks): `0.112` block CER (**3.9× better** than unsplit Drive `0.435`, **2.1× better** than Kraken `devTamCharsOCR` `0.238`, **2.0× better** than script-split Tesseract `0.227`); `0.67%` diplomatic CER (`0.0067`) on flat 300-DPI five-commentary `p00029`; `100%` (`568/568`) first-pass tag recovery on Vol. 1 pilot; proven across all 4 *Rahasya-traya-sāra* 5-commentary volumes (`2,970` PDF pages, `57,150+` intra-word mixed tokens via `training/scripts/script_cls/ocr_5comm_kaggle.py --push --monitor`).
    - *Gotchas:* **Never** pass the retired `--word-classifier training/local/script_sep.pt` or `word_cls.pt` (let `pipeline.py` use the default `training/local/script_cls.pt`), and never feed isolated wordwise crops to Drive OCR (context starvation drops 76–100% of Devanāgarī). Scope is Devanāgarī + Tamil only (not English/IAST).
    - *CLI:*
      ```bash
@@ -195,4 +197,5 @@ Do **not** package or upload Colab notebooks by default (Colab requires manual u
 
 ## Report
 
-Report the tool used (drive OCR or custom), the input paths, where the OCR output landed, and anything skipped or left ambiguous. For remote GPU jobs say which platform ran it (Kaggle kernel id / Colab session), where the batch zip and results zip live, and whether any page was left un-OCR'd or resumed.
+Report the tool used (pdf text extraction, drive OCR or custom), the input paths, where the text output landed, and anything skipped or left ambiguous.  
+For remote GPU jobs say which platform ran it (Kaggle kernel id / Colab session), where the batch zip and results zip live, and whether any page was left un-OCR'd or resumed.
