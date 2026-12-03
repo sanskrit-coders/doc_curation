@@ -752,10 +752,27 @@ def _handle_space_cut(
     l_sh, r_sh = l_seg + "a", r_seg[1:]
     l_sh_sc, r_sh_sc = _stem_or_word_count(l_sh), _stem_or_word_count(r_sh)
     r_cur_sc = _stem_or_word_count(r_seg)
-    if l_sh_sc >= 20 and r_sh_sc >= max(20, r_cur_sc * 5):
+    r_sh_prefix_ok = any(
+      word_count_slp1(r_sh[:k]) >= 20 for k in range(3, min(10, len(r_sh) + 1))
+    )
+    r_cur_prefix_ok = any(
+      word_count_slp1(r_seg[:k]) >= 20 for k in range(4, min(10, len(r_seg) + 1))
+    )
+    if l_sh_sc >= 20 and (
+      r_sh_sc >= max(20, r_cur_sc * 5)
+      or (r_cur_sc == 0 and not r_cur_prefix_ok and (r_sh_sc >= 2 or (_is_valid_right_piece(r_sh) and r_sh_prefix_ok)))
+    ):
       cuts[pos] = 0
       cuts[pos + 1] = 1
       return
+  # Bound compound-final root -sTa ("situated in") after a bare short-vowel stem is a samāsa, not a separate word.
+  if (
+    ch in _SHORT_VOWELS
+    and r_seg.startswith("sT")
+    and r_seg in ("sTa", "sTA", "sTam", "sTaM", "sTaH", "sTe", "sTAn", "sTAnAm", "sTena", "sTAt", "sTAd")
+  ):
+    cuts[pos] = 1
+    return
   if (
     ch == "m"
     and len(l_seg) >= 5
@@ -863,7 +880,7 @@ def refine_token_cuts_with_lexicon(slp_tok: str, raw_sep_preds, is_prob_matrix: 
       if (
         r_seg in parts
         or r_seg in prons
-        or r_seg in _UNHYPHENATABLE_RIGHT_PADAS
+        or (r_seg in _UNHYPHENATABLE_RIGHT_PADAS and not (r_seg == "sTa" and next_cut < n))
         or l_seg in ("tvam", "tad", "yad", "aham", "vayam", "idam", "etad", "videt", "asi")
         or (r_seg == "Di" and ch == "d")
         or (l_seg.endswith(("yEtad", "yatad", "yEtat")) and ch in ("d", "t"))
