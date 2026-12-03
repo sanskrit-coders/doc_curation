@@ -51,12 +51,15 @@ from indic_transliteration.font_converter.iast_legacy import (
   BALARAM_CHAR_MAP,
   BALARAM_FONT_FAMILIES,
   BalaramConverter,
+  INDOLOGIST_FONT_FAMILIES,
+  INDOLOGIST_GLYPH_NAME_MAP,
   OVERPRINT_ACUTE_MAP as _OVERPRINT_ACUTE_MAP,
   OVERPRINT_MACRON_MAP as _OVERPRINT_MACRON_MAP,
   TRANSINDIC_FONT_FAMILIES,
   TransIndicConverter,
   UNDERDOT_MAP as _UNDERDOT_MAP,
   decode_balaram_iast,
+  decode_indologist_glyph_name,
   decode_transindic_combining,
 )
 from indic_transliteration.font_converter.krutidev2unicode import KRUTIDEV_FONT_FAMILIES
@@ -606,6 +609,48 @@ def merge_orphan_superscript_lines(
   return out
 
 
+def dedupe_fake_bold_lines(
+  lines: Sequence[ExtractedLine],
+  *,
+  x_tolerance: float = 3.0,
+  y_tolerance: float = 2.5,
+) -> List[ExtractedLine]:
+  """Drop Word/LibreOffice fake-bold overprinted duplicate spans BEFORE ``merge_same_y_lines``.
+
+  When a PDF emulates bold by printing identical text 2–4× with ~0.2–2pt horizontal/vertical
+  offsets across separate lines, deduplicating spans with identical stripped text within
+  ``(x_tolerance, y_tolerance)`` prevents fused repetitions like ``अवतारिकाअवतारिका``.
+  """
+  seen: List[Tuple[str, float, float]] = []
+  out: List[ExtractedLine] = []
+  for ln in lines:
+    if not ln.spans:
+      out.append(ln)
+      continue
+    kept: List[ExtractedSpan] = []
+    for sp in ln.spans:
+      st = sp.text.strip()
+      if not st:
+        kept.append(sp)
+        continue
+      x0, y0 = sp.bbox[0], sp.bbox[1]
+      if any(t == st and abs(x0 - sx) <= x_tolerance and abs(y0 - sy) <= y_tolerance for t, sx, sy in seen):
+        continue
+      seen.append((st, x0, y0))
+      kept.append(sp)
+    if kept:
+      txt = "".join(s.text for s in kept)
+      if txt.strip():
+        bbox = (
+          min(s.bbox[0] for s in kept),
+          min(s.bbox[1] for s in kept),
+          max(s.bbox[2] for s in kept),
+          max(s.bbox[3] for s in kept),
+        )
+        out.append(ExtractedLine(text=txt, bbox=bbox, spans=kept))
+  return out
+
+
 def filter_diagonal_watermark_lines(
   lines: Sequence[ExtractedLine],
   *,
@@ -746,7 +791,53 @@ class PdfFontExtractor:
       normalize_font_family(k).lower(): v for k, v in (font_paths or {}).items()
     }
     self._egrantamil_map: Optional[Dict[str, str]] = None
+    self._macroman_shree_dev7_pages: Optional[Dict[int, set]] = None
     self._checked_fonts: set = set()
+
+  def _get_macroman_shree_dev7_pages(self) -> Dict[int, set]:
+    """Lazily map 0-based page index -> base font names using MacRoman ``/Differences`` for SHREE-DEV7."""
+    if self._macroman_shree_dev7_pages is not None:
+      return self._macroman_shree_dev7_pages
+    out: Dict[int, set] = {}
+    try:
+      import pikepdf
+
+      _MAC_MARKERS = {"/lessequal", "/Omega", "/approxequal", "/lozenge", "/fraction"}
+      with pikepdf.open(self.pdf_path) as pdf:
+        for pi, pg in enumerate(pdf.pages):
+          fonts = set()
+          for _, fref in pg.get("/Resources", {}).get("/Font", {}).items():
+            bf = strip_subset_prefix(str(fref.get("/BaseFont", "")).lstrip("/"))
+            if not self._is_shree_dev7_font(bf):
+              continue
+            enc = fref.get("/Encoding")
+            if isinstance(enc, pikepdf.Dictionary) and "/Differences" in enc:
+              diffs = {str(x) for x in enc["/Differences"] if isinstance(x, pikepdf.Name)}
+              if diffs & _MAC_MARKERS:
+                fonts.add(bf)
+          if fonts:
+            out[pi] = fonts
+    except Exception:
+      pass
+    self._macroman_shree_dev7_pages = out
+    return out
+
+  @staticmethod
+  def _macroman_to_cp1252(text: str) -> str:
+    """Remap pre-1998 MacRoman-decoded SHREE-DEV7 characters back to Windows-1252 codepoints."""
+    out = []
+    for ch in text:
+      if ord(ch) < 128:
+        out.append(ch)
+      elif ch == "\u00a4":
+        # Pre-1998 Mac OS 8.0 MacRoman mapped byte 0xDB to /currency (¤), which is cp1252 'Û' (द्व).
+        out.append("Û")
+      else:
+        try:
+          out.append(ch.encode("mac_roman").decode("cp1252", errors="replace"))
+        except Exception:
+          out.append(ch)
+    return "".join(out)
 
   def _get_pua_map(self, font_name: str) -> Optional[Dict[str, str]]:
     fam = normalize_font_family(font_name).lower()
@@ -954,6 +1045,9 @@ class PdfFontExtractor:
       )
       return decode_sd_tt(text, full=not is_short_supplement)
     if self._is_shree_dev7_font(font_name):
+      base_fn = strip_subset_prefix(font_name)
+      if base_fn in self._get_macroman_shree_dev7_pages().get(page_num, ()):
+        text = self._macroman_to_cp1252(text)
       return decode_shree_dev7(text)
     if self._is_sanskrit98_font(font_name):
       return decode_sanskrit99(text, is_sanskrit98=True)
@@ -1510,6 +1604,20 @@ class PdfContentStreamExtractor:
           elif c in tu:
             mp[c] = tu[c]
         self._xref_decoders[xref] = ("velthuis_dvng", mp, bn, widths, False)
+        continue
+
+      # 0c. Detect MinionIndologist / TimesIndologist Type1 IAST fonts via /Differences glyph names
+      if c2d and matches_font_family(bn, INDOLOGIST_FONT_FAMILIES):
+        mp: Dict[int, str] = dict(tu)
+        for c, dn in c2d.items():
+          dec = decode_indologist_glyph_name(dn)
+          if dec is not None:
+            mp[c] = dec
+          elif dn in _ADOBE_BASIC_GLYPHS:
+            mp[c] = _ADOBE_BASIC_GLYPHS[dn]
+          elif len(dn) == 1 and dn.isascii():
+            mp[c] = dn
+        self._xref_decoders[xref] = ("other", mp, bn, widths, False)
         continue
 
       # 1. Detect Latha Tamil by /Differences glyph names or (433, 2048, 2048, -1352) metrics

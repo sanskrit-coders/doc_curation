@@ -728,6 +728,64 @@ def test_content_stream_extractor_velthuis_dvng_pdf():
   assert any(0x0900 <= ord(ch) <= 0x097F for ch in p154)
 
 
+def test_dedupe_fake_bold_lines():
+  from doc_curation.pdf.font_decoder import ExtractedLine, ExtractedSpan, dedupe_fake_bold_lines
+
+  sp1 = ExtractedSpan("ArialUnicodeMS", 18.0, 0, "अवतारिका", (100.0, 312.0, 180.0, 330.0))
+  sp2 = ExtractedSpan("ArialUnicodeMS", 18.0, 0, "अवतारिका", (100.4, 312.0, 180.4, 330.0))
+  lines = [
+    ExtractedLine(text="अवतारिका", bbox=sp1.bbox, spans=[sp1]),
+    ExtractedLine(text="अवतारिका", bbox=sp2.bbox, spans=[sp2]),
+  ]
+  deduped = dedupe_fake_bold_lines(lines)
+  assert [ln.text for ln in deduped] == ["अवतारिका"]
+
+
+WITZEL_LOCALISATION_PDF = "/media/vvasuki/vData/text/granthasangrahaH/vedAH/witzel/localisation-of-vedic-texts-and-schools.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(WITZEL_LOCALISATION_PDF),
+  reason="Local Witzel MinionIndologist PDF unavailable",
+)
+def test_content_stream_extractor_minion_indologist_pdf():
+  pytest.importorskip("pymupdf")
+  pytest.importorskip("pikepdf")
+  from doc_curation.pdf.font_decoder import PdfContentStreamExtractor
+
+  cse = PdfContentStreamExtractor(WITZEL_LOCALISATION_PDF)
+  pages = cse.extract_pages(start_page=1, end_page=3)
+  txt = "\n".join(ln.text for _, lns in pages for ln in lns)
+  assert "Śākhās" in txt
+  assert "Gaṅgā" in txt
+  assert "Himālaya" in txt
+
+
+BHAISHMI_PDF = "/media/vvasuki/vData/text/granthasangrahaH/kAvyam/vallabhAdi/bhaiShmI-pariNaya-champUH.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(BHAISHMI_PDF),
+  reason="Local MacRoman SHREE-DEV-0701 PDF unavailable",
+)
+def test_pdf_font_extractor_macroman_shree_dev7():
+  pytest.importorskip("pymupdf")
+  pytest.importorskip("pikepdf")
+  from doc_curation.pdf.font_decoder import PdfFontExtractor
+
+  ext = PdfFontExtractor(BHAISHMI_PDF, merge_same_y_tolerance=3.0)
+  p2 = ext.extract_text(start_page=2, end_page=2)
+  p6 = ext.extract_text(start_page=6, end_page=6)
+  p35 = ext.extract_text(start_page=35, end_page=35)
+  assert "श्रीद्वारकानाथः" in p2
+  assert "मण्डलम्" in p2
+  assert "भैष्मीपरिणयचम्पूः" in p6
+  assert "रत्नखेटकृतिना" in p6
+  assert "अस्माकं संस्कृत-प्रकाशनानि" in p35
+
+
+
+
 
 def test_content_stream_extractor_winansi_latin1_fallback(tmp_path):
   """Verify single-byte fonts without ToUnicode fall back to Latin-1 (160..255) as well as WinAnsi/ASCII."""
