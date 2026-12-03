@@ -108,7 +108,7 @@ def prep_full_md(omit_pattern, md_path, overwrite: bool, source_dir, metadata, b
   return md_file
 
 
-def make_min_full_md(md_path: str, source_dir, detail_pattern_to_remove, detail_pattern_to_extract=".*सर्वाष्", details_pattern_to_prefix=None, scripts=[sanscript.ISO]):
+def make_min_full_md(md_path: str, source_dir, detail_pattern_to_remove, detail_pattern_to_extract=".*सर्वाष्", details_pattern_to_prefix=None, scripts=[sanscript.ISO], md_filter=None):
   """ This is used to make pdfs (via epubs) for printing.
   
   :param md_path: 
@@ -116,6 +116,7 @@ def make_min_full_md(md_path: str, source_dir, detail_pattern_to_remove, detail_
   :param detail_pattern_to_remove: 
   :param detail_pattern_to_extract: 
   :param details_pattern_to_prefix: 
+  :param md_filter: Optional callable(content: str) -> str applied before detail extraction/formatting.
   :return: 
   """
   logging.info("=========MD 2========")
@@ -124,11 +125,15 @@ def make_min_full_md(md_path: str, source_dir, detail_pattern_to_remove, detail_
   md_file_min = MdFile(file_path=md_path_min)
 
   def _fix_content(content, *args, **kwargs):
+    if md_filter is not None:
+      content = md_filter(content)
 
-    content = details_helper.detail_remover(content=content,title_pattern=detail_pattern_to_remove,details_css="details")
-    logging.info(f"Removed <details> {detail_pattern_to_remove} tags from {md_path_min}")
+    if detail_pattern_to_remove:
+      content = details_helper.detail_remover(content=content,title_pattern=detail_pattern_to_remove,details_css="details")
+      logging.info(f"Removed <details> {detail_pattern_to_remove} tags from {md_path_min}")
 
-    content = details_helper.dedetailsify(content, title_maker=lambda x: "", title_pattern=detail_pattern_to_extract)
+    if detail_pattern_to_extract:
+      content = details_helper.dedetailsify(content, title_maker=lambda x: "", title_pattern=detail_pattern_to_extract)
     if details_pattern_to_prefix is not None:
       content = details_helper.dedetailsify(content, title_pattern=details_pattern_to_prefix)
     # Open all details.

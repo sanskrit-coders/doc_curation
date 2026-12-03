@@ -38,7 +38,7 @@ def make_out_path(author, dir_path, out_path=f"/home/vvasuki/gitland/sanskrit/ra
 
 def make_all(source_dir, out_path, omit_pattern=None, css_path=None, metadata=None, file_split_level=4, toc_depth=6,
              overwrite=".*", appendix=None, detail_pattern_to_extract=".*सर्वाष् .*", detail_pattern_to_remove=r"मूलम्.*", details_pattern_to_prefix=r".*",
-             scripts=None, booklets=None, cleanup=True):
+             scripts=None, booklets=None, cleanup=True, md_filter=None):
 
 
 
@@ -51,19 +51,19 @@ def make_all(source_dir, out_path, omit_pattern=None, css_path=None, metadata=No
   src_full_md_path = os.path.join(source_dir, "full.md")
   epub_path = get_book_path(source_dir, out_path) + ".epub"
   md_path = get_book_path(source_dir, out_path) + ".md"
+  md_path_min = md_path.replace(".md", "_min.md")
 
   if not os.path.exists(md_path) or regex.match(overwrite, "md"):
     md_file = md_book.prep_full_md(omit_pattern=omit_pattern, md_path=md_path, overwrite=overwrite, source_dir=source_dir, metadata=metadata, base_url="https://vishvAsa.github.io", appendix=appendix)
     if cleanup:
       md_book.remove_full_mds(source_dir)
-
-
-    if not os.path.exists(md_path) or regex.match(overwrite, "min_md"):
-      md_book.make_min_full_md(md_path=md_path, source_dir=source_dir, detail_pattern_to_extract=detail_pattern_to_extract, detail_pattern_to_remove=detail_pattern_to_remove, details_pattern_to_prefix=details_pattern_to_prefix)
+    md_book.make_min_full_md(md_path=md_path, source_dir=source_dir, detail_pattern_to_extract=detail_pattern_to_extract, detail_pattern_to_remove=detail_pattern_to_remove, details_pattern_to_prefix=details_pattern_to_prefix, md_filter=md_filter)
     overwrite = ".*"
   else:
     from doc_curation.md.file import MdFile
     md_file = MdFile(md_path)
+    if not os.path.exists(md_path_min) or regex.match(overwrite, "min_md"):
+      md_book.make_min_full_md(md_path=md_path, source_dir=source_dir, detail_pattern_to_extract=detail_pattern_to_extract, detail_pattern_to_remove=detail_pattern_to_remove, details_pattern_to_prefix=details_pattern_to_prefix, md_filter=md_filter)
   metadata, _ = md_file.read()
 
 
