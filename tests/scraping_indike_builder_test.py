@@ -219,3 +219,13 @@ def test_build_chunked_work_tree_chapters_and_comm(tmp_path: Path):
     assert (tmp_path / "work" / "sarva-prastutiH" / "01.md").exists()
     assert (tmp_path / "work" / "sarva-prastutiH" / "02.md").exists()
     assert (tmp_path / "work" / "tika" / "01.md").exists()
+
+
+def test_is_clean_payload_and_pali_elision_avagraha():
+    assert ib.is_clean_payload({"passages": [{"text": "atha yogānuśāsanam"}]})
+    assert not ib.is_clean_payload({"passages": []})
+    assert not ib.is_clean_payload({"passages": [{"text": "For Private Use Only - jainelibrary.org"}]})
+    out = ib.sa_deva("vaṭṭan tesaṃ n'atthi kiñ ca c'etaṃ")
+    assert "ऽअ" not in out
+    assert "ऽए" not in out
+

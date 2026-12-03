@@ -57,6 +57,10 @@ def sa_deva(text: str) -> str:
     d = re.sub(r"(?:(?<=^)|(?<=[\s(\[—–,-]))ऽ(?=[^\n’]{1,300}’)", "‘", d, flags=re.M)
     d = re.sub(r"(?<=‘)([^’\n]{1,300})ऽ", r"\1’", d)
     d = re.sub(r"(?:(?<=^)|(?<=[\s(\[—–,-]))ऽ(?=[अआइईउऊऋएऐओऔ])", "‘", d, flags=re.M)
+    # Fix stray avagraha after halanta before vowel (e.g. Pāli n'atthi / c'etaṃ) or at word end
+    d = re.sub(r"्ऽ([अआइईउऊऋएऐओऔ])", r"् \1", d)
+    d = re.sub(r"([अ-ह्ा-ौ])ऽ(?=[\s.,।॥)\]]|$)", r"\1’", d)
+    d = re.sub(r"ऽ([अआइईउऊऋएऐओऔ])", r"’ \1", d)
     # Fix GRETIL elided-a apostrophe before hyphen (e.g. यो ’-पूर्व -> यो ऽ-पूर्व)
     d = re.sub(r"’-", "ऽ-", d)
     # Convert GRETIL ASCII dandas immediately following Devanagari / closing quote
@@ -821,6 +825,24 @@ def insert_after_frontmatter(text: str, block: str) -> str:
     if m:
         return m.group(1) + "\n\n" + block.strip() + "\n\n" + text[m.end():].lstrip("\n")
     return block.strip() + "\n\n" + text
+
+
+_OCR_JUNK_RE = re.compile(
+    r"jainelibrary\.org|egangotri|digitized by google|archive\.org/details|www\.sanskritweb",
+    re.I,
+)
+
+
+def is_clean_payload(payload: dict[str, Any], *, sample_n: int = 25) -> bool:
+    """Return True if a Pramāṇa payload has non-empty passages free of known OCR watermark junk."""
+    ps = [
+        p.get("text") or ""
+        for p in payload.get("passages", [])
+        if (p.get("text") or "").strip()
+    ]
+    if not ps:
+        return False
+    return not bool(_OCR_JUNK_RE.search("\n".join(ps[:sample_n])))
 
 
 def audit_markdown_tree(target_dir: Path, *, allow_math_sup: bool = False) -> AuditReport:
