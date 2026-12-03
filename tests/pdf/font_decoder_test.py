@@ -818,8 +818,14 @@ def test_pdf_font_extractor_oup_tex_overprint_diacritics():
 
   ext = PdfFontExtractor(DUQUETTE_OUP_PDF, merge_same_y_tolerance=3.5)
   p4 = ext.extract_text(start_page=4, end_page=4)
+  p8 = ext.extract_text(start_page=8, end_page=8)
+  p12 = ext.extract_text(start_page=12, end_page=12)
   p16 = ext.extract_text(start_page=16, end_page=16)
   assert "Appaya Dīkṣita" in p4
+  assert "Śrīkaṇṭha" in p8
+  assert "Śivakarṇāmṛta" in p8
+  assert "Brahmamīmāṃsābhāṣya" in p8
+  assert "Raṅgarājamakhin" in p12
   assert "Vaiṣṇava" in p16
   assert "Virūpākṣa" in p16
 

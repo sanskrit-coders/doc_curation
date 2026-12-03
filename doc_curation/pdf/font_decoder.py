@@ -255,6 +255,103 @@ def reattach_walkman_chanakya_overprints(raw_dict: dict) -> int:
   return attached
 
 
+def reattach_tex_cm_overprints(raw_dict: dict) -> int:
+  """Re-attach OUP/LaTeX ``TeXCMMaths`` / ``STIXTwoText`` overprinted diacritics onto their exact base chars.
+
+  Mutates ``raw_dict`` in place before line extraction:
+  - Matches ``TeXCMMathsItalic`` ``:`` and ``TeXCMMathsSymbols`` ``\\x01`` dots onto the nearest
+    base character by ``(same_line, |dx|, |dy|)`` (dot-above ``ṅ``/``Ṅ`` when ``yc_base - yc_dot > 2.0``,
+    else underdot via :data:`_UNDERDOT_MAP`).
+  - Converts ``TeXCMMathsSymbols`` ``!`` to ``→`` and ``STIXTwoText`` ``\\u0307`` onto ``n``/``N`` → ``ṅ``/``Ṅ``.
+  - Normalizes Adobe Expert PUA digits (``\\uf730``..``\\uf739`` -> ``0``..``9``) and small-caps
+    (``\\uf761``..``\\uf77a`` -> ``a``..``z``).
+  """
+  import unicodedata
+
+  ov_dots: List[Tuple[float, float, str, int]] = []
+  base_chars: List[Tuple[int, float, float, dict]] = []
+  has_special = False
+
+  lid = 0
+  for block in raw_dict.get("blocks", []):
+    if block.get("type", 0) != 0:
+      continue
+    for line in block.get("lines", []):
+      lid += 1
+      for sp in line.get("spans", []):
+        fn = strip_subset_prefix(sp.get("font", ""))
+        chars = sp.get("chars")
+        if not chars:
+          continue
+        if "TeXCMMaths" in fn or "STIXTwoText" in fn:
+          has_special = True
+          kept = []
+          for c in chars:
+            ch = c["c"]
+            bb = c["bbox"]
+            xc = 0.5 * (bb[0] + bb[2])
+            yc = 0.5 * (bb[1] + bb[3])
+            if "TeXCMMaths" in fn:
+              if ch in (":", "\x01"):
+                ov_dots.append((xc, yc, ch, lid))
+                continue
+              if not ch.strip():
+                continue
+              if ch == "!":
+                c["c"] = "→"
+                kept.append(c)
+                continue
+            elif "STIXTwoText" in fn and ch == "\u0307":
+              for blid, _, _, bc in reversed(base_chars):
+                if blid == lid and bc["c"] in ("n", "N"):
+                  bc["c"] = "ṅ" if bc["c"] == "n" else "Ṅ"
+                  break
+              continue
+            kept.append(c)
+          sp["chars"] = kept
+          continue
+        for c in chars:
+          o = ord(c["c"])
+          if 0xF730 <= o <= 0xF739 or 0xF761 <= o <= 0xF77A:
+            c["c"] = chr(o - 0xF700)
+          bb = c["bbox"]
+          base_chars.append((lid, 0.5 * (bb[0] + bb[2]), 0.5 * (bb[1] + bb[3]), c))
+
+  if not has_special or not ov_dots:
+    return 0
+
+  attached = 0
+  for ux, uy, uch, ulid in ov_dots:
+    best = None
+    best_key = (2, 999.0, 999.0)
+    best_dy = 0.0
+    for blid, bxc, byc, bc in base_chars:
+      ch = bc["c"]
+      if not ch.strip():
+        continue
+      dx = abs(bxc - ux)
+      dy = byc - uy
+      if dx < 3.5 and -5.0 < dy < 7.0:
+        key = (0 if blid == ulid else 1, dx, abs(dy))
+        if key < best_key:
+          best_key = key
+          best = bc
+          best_dy = dy
+    if best is None:
+      continue
+    ch = best["c"]
+    if best_dy > 2.0 and ch in ("n", "N", "m", "M"):
+      best["c"] = unicodedata.normalize("NFC", ch + "\u0307")
+      attached += 1
+    elif ch in _UNDERDOT_MAP:
+      best["c"] = _UNDERDOT_MAP[ch]
+      attached += 1
+    elif ch.isalpha():
+      best["c"] = unicodedata.normalize("NFC", ch + "\u0323")
+      attached += 1
+  return attached
+
+
 def build_missing_tounicode_glyf_maps(pdf_path: str) -> Dict[str, Dict[str, str]]:
   """Recover ``{chr(gid): unicode_str}`` maps for embedded TrueType subsets lacking ``/ToUnicode``.
 
@@ -1109,6 +1206,7 @@ class PdfFontExtractor:
     rot_matrix = page.rotation_matrix if (self.normalize_rotation and page.rotation) else None
     raw = page.get_text("rawdict")
     reattach_walkman_chanakya_overprints(raw)
+    reattach_tex_cm_overprints(raw)
     lines: List[ExtractedLine] = []
     for block in raw.get("blocks", []):
       if block.get("type", 0) != 0:
@@ -1248,59 +1346,9 @@ class PdfFontExtractor:
       for ln in lines:
         if any(self._is_transindic_font(sp.font) for sp in ln.spans):
           ln.text = decode_transindic_combining(ln.text)
-        if any(
-          ("TeXCMMaths" in sp.font) or any(0xF761 <= ord(c) <= 0xF77A for c in sp.text)
-          for sp in ln.spans
-        ):
-          ln.text = self._fold_tex_overprint_diacritics(ln.spans)
     elif rot_matrix is not None and apply_merge:
       lines.sort(key=lambda ln: (ln.bbox[1], ln.bbox[0]))
     return lines
-
-  @staticmethod
-  def _fold_tex_overprint_diacritics(spans: Sequence[ExtractedSpan]) -> str:
-    """Fold OUP/TeX ``TeXCMMathsItalic`` (``:`` before base) and ``TeXCMMathsSymbols`` (``\\x01``
-    after base: geometric ``dy < -0.5`` -> dot-above ``ṅ``, else dot-below ``ṣ``/``ṇ``/etc.)
-    plus Adobe Expert Small Caps PUA (``\\uf761``..``\\uf77a`` -> ``a``..``z``) into NFC Unicode."""
-    import unicodedata
-
-    out: List[str] = []
-    pending_below = False
-    prev_sp: Optional[ExtractedSpan] = None
-    for sp in spans:
-      fn = strip_subset_prefix(sp.font)
-      txt = sp.text
-      # Normalize Adobe Expert Small Caps PUA (\uf761..\uf77a -> a..z)
-      if any(0xF761 <= ord(c) <= 0xF77A for c in txt):
-        txt = "".join(chr(ord(c) - 0xF700) if 0xF761 <= ord(c) <= 0xF77A else c for c in txt)
-      if fn == "TeXCMMathsItalic" and txt.strip() == ":":
-        pending_below = True
-        continue
-      if fn == "TeXCMMathsSymbols" and txt.strip() == "\x01":
-        if out and prev_sp is not None:
-          dy = sp.bbox[1] - prev_sp.bbox[1]
-          comb = "\u0307" if dy < -0.5 else "\u0323"
-          # Attach to the last non-space character in out
-          for k in range(len(out) - 1, -1, -1):
-            if out[k].strip():
-              s_k = out[k]
-              pos = len(s_k) - 1
-              while pos >= 0 and s_k[pos] == " ":
-                pos -= 1
-              if pos >= 0:
-                out[k] = unicodedata.normalize("NFC", s_k[:pos + 1] + comb + s_k[pos + 1:])
-              break
-        continue
-      if pending_below and txt:
-        # Strip leading space inserted between ':' span and base consonant; attach dot-below to first letter
-        s_strip = txt.lstrip(" ")
-        if s_strip:
-          txt = unicodedata.normalize("NFC", s_strip[0] + "\u0323" + s_strip[1:])
-          pending_below = False
-      out.append(txt)
-      if txt.strip():
-        prev_sp = sp
-    return unicodedata.normalize("NFC", "".join(out))
 
   def extract_logical_pages(
     self,
