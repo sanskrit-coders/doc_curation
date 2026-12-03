@@ -47,13 +47,13 @@ _LEADING_LOADING_HEADING_RE = regex.compile(
   r"\A\s*(#{1,6})\s+([^\n]*?(?:\.\.\.|…)\{Loading\}(?:\.\.\.|…))\s*(?:\n+|$)"
 )
 _ASCII_TO_DEVA_DIGITS = str.maketrans("0123456789", "०१२३४५६७८९")
-_VP_ID_TOKEN_PATTERN = r"[०-९0-9]+(?:[._-][०-९0-9]+)*[अ-हa-z]?"
+_VP_ID_TOKEN_PATTERN = r"[०-९0-9]+[अ-हa-z]?(?:[._-][०-९0-9]+[अ-हa-z]?)*"
 _VP_STRICT_TITLE_RE = regex.compile(rf"^{regex.escape(DEFAULT_VP_TITLE)}(?:\s*-\s*{_VP_ID_TOKEN_PATTERN})?$")
 _VP_TITLE_WITH_ID_PREFIX_RE = regex.compile(
-  rf"^{regex.escape(DEFAULT_VP_TITLE)}\s*-\s*([०-९0-9]+(?:[._-]\s*[०-९0-9]+)*[अ-हa-z]?)(?:\s+.*)?$"
+  rf"^{regex.escape(DEFAULT_VP_TITLE)}\s*-\s*([०-९0-9]+[अ-हa-z]?(?:[._-]\s*[०-९0-9]+[अ-हa-z]?)*)(?:\s+.*)?$"
 )
-_LEADING_ID_RE = regex.compile(r"^([०-९0-9]+(?:[._-]\s*[०-९0-9]+)*[अ-हa-z]?)(?:\s|$)")
-_URL_BASENAME_ID_RE = regex.compile(r"^(\d+(?:[_.-]\s*\d+)*[a-z]?)(?:_|$)")
+_LEADING_ID_RE = regex.compile(r"^([०-९0-9]+[अ-हa-z]?(?:[._-]\s*[०-९0-9]+[अ-हa-z]?)*)(?:\s|$)")
+_URL_BASENAME_ID_RE = regex.compile(r"^(\d+[a-z]?(?:[_.-]\s*\d+[a-z]?)*)(?:_|$)")
 
 
 def _normalize_vp_id(raw_id: str) -> str:
