@@ -602,3 +602,33 @@ def parse_endnotes_lines(
   return defs
 
 
+def detect_vector_outlined_text_pages(
+  pdf_path: str,
+  *,
+  min_curve_items: int = 50,
+  start_page: int = 1,
+  end_page: Optional[int] = None,
+) -> Dict[int, int]:
+  """Flag 1-based PDF pages whose ``page.get_drawings()`` suggests vector-outlined text.
+
+  Some press/publisher PDFs (e.g. UniorPress monographs) convert selective lines or
+  characters to Bézier vector curves, making them invisible to text-layer extractors.
+  Returns ``{page_num_1based: bezier_curve_item_count}`` for pages meeting ``min_curve_items``.
+  """
+  import pymupdf
+
+  flagged: Dict[int, int] = {}
+  with pymupdf.open(str(pdf_path)) as doc:
+    last = len(doc) if end_page is None else min(end_page, len(doc))
+    for pno in range(max(1, start_page), last + 1):
+      curves = sum(
+        1
+        for dr in doc[pno - 1].get_drawings()
+        for it in dr.get("items", ())
+        if it[0] == "c"
+      )
+      if curves >= min_curve_items:
+        flagged[pno] = curves
+  return flagged
+
+

@@ -166,3 +166,20 @@ def test_inspect_and_extract_body_lines_on_sample_pdf():
   assert len(body) > 20
   assert all(bl.printed_page == bl.pdf_page - 14 for bl in body)
   assert not any("प्रथमो भागः" in bl.line.text for bl in body)
+
+
+ESSAYS_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/shaivaH/sivadharma-project/02_shivadharmAmRta_essays.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(ESSAYS_PDF),
+  reason="Local Sivadharmamrta essays PDF unavailable",
+)
+def test_detect_vector_outlined_text_pages():
+  pytest.importorskip("pymupdf")
+  from doc_curation.pdf.book_extractor import detect_vector_outlined_text_pages
+
+  flagged = detect_vector_outlined_text_pages(ESSAYS_PDF, start_page=118, end_page=121)
+  assert 119 in flagged
+  assert 118 not in flagged
+
