@@ -22,7 +22,7 @@ def _manifest_released_paths(start_dir: str) -> set[str]:
     cur = parent
 
 
-def make_script_pdfs(epub_path, scripts, booklets, metadata, overwrite=".*", *args, **kwargs):
+def make_script_pdfs(epub_path, scripts, booklets, metadata, overwrite=".*", chapter_page_breaks=True, *args, **kwargs):
   # Local import: booklet_maker needs extras-only pypdf/reportlab; keep
   # `import doc_curation.ebook` working with a bare `pip install .` (as in CI).
   from doc_curation.ebook.pdf_book import booklet_maker
@@ -42,7 +42,7 @@ def make_script_pdfs(epub_path, scripts, booklets, metadata, overwrite=".*", *ar
     # A pdf for online viewing
     online_pdf_path = regex.sub("(_min.*)?.epub", "_a4_online.pdf", epub_path_min)
     if overwrite_pdf or (not os.path.exists(online_pdf_path) and os.path.abspath(online_pdf_path) not in released_paths):
-      calibre_helper.to_pdf(epub_path=epub_path_min, paper_size="a4", overwrite=overwrite_pdf)
+      calibre_helper.to_pdf(epub_path=epub_path_min, paper_size="a4", overwrite=overwrite_pdf, chapter_page_breaks=chapter_page_breaks)
 
     # Calibre's PDF engine emits a full blank page at the end of every chapter
     # file when the stylesheet uses multi-column layout. Join the 2-column
@@ -51,17 +51,17 @@ def make_script_pdfs(epub_path, scripts, booklets, metadata, overwrite=".*", *ar
     # contains Kovid's fix (https://bugs.launchpad.net/bugs/2170285).
     # Local import avoids a circular import via doc_curation.ebook.__init__.
     from doc_curation.ebook.epub import merge_chapter_files
-    if os.path.exists(epub_path_min_2cols) and not calibre_helper.has_2170285_fix():
-      merge_chapter_files(epub_path=epub_path_min_2cols)
+    if os.path.exists(epub_path_min_2cols) and (not chapter_page_breaks or not calibre_helper.has_2170285_fix()):
+      merge_chapter_files(epub_path=epub_path_min_2cols, max_files_per_chapter=6 if chapter_page_breaks else 1000)
   
     # Not moving TOC here - https://bugs.launchpad.net/calibre/+bug/2141822
     # Instead setting init_note later.
     a4_path = regex.sub("(_min.*)?.epub", "_a4.pdf", epub_path_min_2cols)
     if overwrite_pdf or (not os.path.exists(a4_path) and os.path.abspath(a4_path) not in released_paths):
-      a4_path = calibre_helper.to_pdf(epub_path=epub_path_min_2cols, paper_size="a4", move_toc=True, overwrite=overwrite_pdf)
+      a4_path = calibre_helper.to_pdf(epub_path=epub_path_min_2cols, paper_size="a4", move_toc=True, overwrite=overwrite_pdf, chapter_page_breaks=chapter_page_breaks)
     a5_path = regex.sub("(_min.*)?.epub", "_a5.pdf", epub_path_min_notoc)
     if overwrite_pdf or (not os.path.exists(a5_path) and os.path.abspath(a5_path) not in released_paths):
-      a5_path = calibre_helper.to_pdf(epub_path=epub_path_min_notoc, paper_size="a5", move_toc=True, overwrite=overwrite_pdf)
+      a5_path = calibre_helper.to_pdf(epub_path=epub_path_min_notoc, paper_size="a5", move_toc=True, overwrite=overwrite_pdf, chapter_page_breaks=chapter_page_breaks)
   
     for booklet in booklets:
       sig_pages = None
@@ -130,5 +130,5 @@ def make_script_pdfs(epub_path, scripts, booklets, metadata, overwrite=".*", *ar
 
 
 
-def from_epub(epub_path, scripts=[sanscript.ISO], overwrite=".*", *args, **kwargs):
-  make_script_pdfs(epub_path=epub_path, scripts=[None] + scripts, overwrite=overwrite, *args, **kwargs)
+def from_epub(epub_path, scripts=[sanscript.ISO], overwrite=".*", chapter_page_breaks=True, *args, **kwargs):
+  make_script_pdfs(epub_path=epub_path, scripts=[None] + scripts, overwrite=overwrite, chapter_page_breaks=chapter_page_breaks, *args, **kwargs)

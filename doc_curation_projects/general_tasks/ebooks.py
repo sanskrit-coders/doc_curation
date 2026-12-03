@@ -34,7 +34,7 @@ def add_dependent_svaras_linewise(text: str) -> str:
 
 
 def filter_ekAgnikANDam(content: str, keep_en_translations: bool = True) -> str:
-  """Keep mantra text, optional English translations, and corrected (→) lines of padapATha, with dependent svaras."""
+  """Keep mantra text (as वि॰प्र॰ with preceding hr), optional English translations, and corrected (→) lines of padapATha."""
   soup = BeautifulSoup(content, "html.parser")
   for sarva_tag in list(soup.find_all("details")):
     summary = sarva_tag.find("summary", recursive=False)
@@ -59,6 +59,41 @@ def filter_ekAgnikANDam(content: str, keep_en_translations: bool = True) -> str:
 
     if not sarva_tag.find("details", recursive=False):
       sarva_tag.decompose()
+
+  # Unwrap section-level outer <details> wrappers (e.g. 1_02_hiraNyavarNAsh inside 1_02),
+  # drop standalone हरदत्तः blocks (e.g. from _index.md),
+  # and normalize leaf mantra <details> summaries to वि॰प्र॰ preceded by a horizontal rule.
+  for tag in list(soup.find_all("details")):
+    if tag.find_parent("details") is not None:
+      continue
+    summary = tag.find("summary", recursive=False)
+    if summary is None:
+      continue
+    title = summary.get_text(" ", strip=True)
+    if "सर्वाष् टीकाः" in title:
+      continue
+    if title == "हरदत्तः":
+      tag.decompose()
+      continue
+    for sub in list(tag.find_all("details")):
+      sub_sum = sub.find("summary", recursive=False)
+      if sub_sum is not None and sub_sum.get_text(" ", strip=True) == "हरदत्तः":
+        sub.decompose()
+    if tag.find("details"):
+      summary.decompose()
+      tag.unwrap()
+      continue
+    body_text = "".join(
+      x.get_text(" ", strip=True) if hasattr(x, "get_text") else str(x)
+      for x in summary.next_siblings
+    ).strip()
+    if not body_text:
+      tag.decompose()
+      continue
+    summary.clear()
+    summary.append("वि॰प्र॰")
+    tag.insert_before(NavigableString("\n\n---\n\n"))
+
   return add_dependent_svaras_linewise(str(soup))
 
 
@@ -118,8 +153,10 @@ def vedAH_yajuH():
   # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/karmANi", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-गृह्य-सूत्राणि - कर्म-सङ्ग्रहः"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", out_path=os.path.join(out_path, "gRhyam_karma-sangrahaH"), css_path=CSS_PATH, appendix=appendix_dg, )
   # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-गृह्य-सूत्राणि"}, file_split_level=1, detail_pattern_to_remove=r"(मूलम्|हर|सुद).*", out_path=os.path.join(out_path, "gRhyam-en"), css_path=CSS_PATH, appendix=appendix_dg, )
   ek_src = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/ekAgnikANDam/sarva-prastutiH"
+  ek_omit = r".*1_02_hiraNyavarNAsh.*"
   ebook.make_all(
     ek_src,
+    omit_pattern=ek_omit,
     metadata={"author": "ApastambaH", "title": "एकाग्निकाण्डम् (En)"},
     file_split_level=1,
     detail_pattern_to_extract=".*सर्वाष् .*",
@@ -132,9 +169,11 @@ def vedAH_yajuH():
     scripts=[sanscript.ISO],
     booklets=["a4"],
     overwrite="missing",
+    chapter_page_breaks=False,
   )
   ebook.make_all(
     ek_src,
+    omit_pattern=ek_omit,
     metadata={"author": "ApastambaH", "title": "एकाग्निकाण्डम्"},
     file_split_level=1,
     detail_pattern_to_extract=".*सर्वाष् .*",
@@ -147,6 +186,7 @@ def vedAH_yajuH():
     scripts=[sanscript.ISO],
     booklets=["a4"],
     overwrite="missing",
+    chapter_page_breaks=False,
   )
   # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/shrautam/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-श्रौत-सूत्राणि"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", out_path=os.path.join(out_path, "shrautam"), css_path=CSS_PATH, appendix=appendix_dg, )
   # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/paddhatiH/shrIvaiShNavaH/DenkaNi-koTTai-shrInivAsaH", metadata={"author": "DenkaNi-koTTai-shrInivAsaH", "title": "डॆङ्कणि-कोट्टै-श्रीनिवास-पद्धतिः"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", out_path=out_path, css_path=CSS_PATH, appendix=appendix_dg, )

@@ -38,7 +38,7 @@ def make_out_path(author, dir_path, out_path=f"/home/vvasuki/gitland/sanskrit/ra
 
 def make_all(source_dir, out_path, omit_pattern=None, css_path=None, metadata=None, file_split_level=4, toc_depth=6,
              overwrite=".*", appendix=None, detail_pattern_to_extract=".*सर्वाष् .*", detail_pattern_to_remove=r"मूलम्.*", details_pattern_to_prefix=r".*",
-             scripts=None, booklets=None, cleanup=True, md_filter=None):
+             scripts=None, booklets=None, cleanup=True, md_filter=None, chapter_page_breaks=True):
 
 
 
@@ -74,10 +74,10 @@ def make_all(source_dir, out_path, omit_pattern=None, css_path=None, metadata=No
   if os.path.exists(epub_path) and not regex.match(overwrite, "epub"):
     logging.info(f"Skipping {epub_path} as it already exists.")
   else:
-    epub_from_md_file(md_path=md_path, epub_path=epub_path, metadata=metadata, file_split_level=file_split_level, toc_depth=toc_depth, css_path=css_path, scripts=scripts, overwrite=overwrite)
+    epub_from_md_file(md_path=md_path, epub_path=epub_path, metadata=metadata, file_split_level=file_split_level, toc_depth=toc_depth, css_path=css_path, scripts=scripts, overwrite=overwrite, chapter_page_breaks=chapter_page_breaks)
     # Enable downstream artifacts recreation when EPUB was built/rebuilt
     overwrite = ".*"
 
   if regex.match(overwrite, "pdf") or regex.match(overwrite, "missing"):
-    pdf_maker.from_epub(epub_path=epub_path, scripts=scripts, booklets=booklets, metadata=metadata, overwrite=overwrite)
+    pdf_maker.from_epub(epub_path=epub_path, scripts=scripts, booklets=booklets, metadata=metadata, overwrite=overwrite, chapter_page_breaks=chapter_page_breaks)
 

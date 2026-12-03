@@ -121,7 +121,7 @@ def to_azw3(epub_path: str, metadata={}):
 
 
 # TODO: footnotes not appearing the bottom of the page.
-def to_pdf(epub_path: str, dest_path=None, paper_size="a5", margins=None, move_toc=False, overwrite: bool = True):
+def to_pdf(epub_path: str, dest_path=None, paper_size="a5", margins=None, move_toc=False, overwrite: bool = True, chapter_page_breaks: bool = True):
   from pypdf import PdfReader, PdfWriter
   logging.info(f"=========PDF {paper_size}========")
 
@@ -159,13 +159,20 @@ def to_pdf(epub_path: str, dest_path=None, paper_size="a5", margins=None, move_t
     '--pdf-page-margin-right', margins["right"],
     '--pdf-page-margin-top', margins["top"],
     '--pdf-page-margin-bottom', margins["bottom"],
-    '--chapter-mark', 'rule',
+    '--chapter-mark', 'rule' if chapter_page_breaks else 'none',
     '--pdf-add-toc',
     '--pdf-page-numbers',
     # The below fail.
     '--pdf-header-template', "<u style='width:100%; justify-content:center; font-size: 15;'>§_TITLE_ / _TOP_LEVEL_SECTION_ / _SECTION_§</u>",
     '--pdf-footer-template', "<div style='width:100%; justify-content:center; font-size: 15; text-decoration-line: overline;'>«_PAGENUM_ / _TOTAL_PAGES_»</div>"
   ]
+
+  if not chapter_page_breaks:
+    command.extend([
+      '--chapter', '/',
+      '--page-breaks-before', '/',
+      '--extra-css', 'h1 { page-break-before: auto !important; break-before: auto !important; margin-top: 1.5em !important; }',
+    ])
 
 
   if paper_size == "a4":

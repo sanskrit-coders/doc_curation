@@ -86,17 +86,18 @@ def merge_chapter_files(epub_path, keep_first_n=1, max_files_per_chapter=6):
   for run in runs:
     _rid, run_first = run[0]
     run_base = os.path.basename(run_first)
-    combined = body_inner(blobs[run_first])
+    combined = ""
     for _id, name in run[1:]:
       combined += "\n" + body_inner(blobs[name])
       removed_names.add(name)
       removed_ids.add(_id)
       redirect[os.path.basename(name)] = run_base
-    run_text = blobs[run_first].decode("utf-8")
-    # Replacement function: chapter HTML contains backslashes (e.g. \m),
-    # which re.sub would otherwise parse as escapes in the replacement.
-    run_text = re.sub(r"</body>", lambda _m: combined + "\n</body>", run_text, count=1, flags=re.IGNORECASE)
-    blobs[run_first] = run_text.encode("utf-8")
+    if combined:
+      run_text = blobs[run_first].decode("utf-8")
+      # Replacement function: chapter HTML contains backslashes (e.g. \m),
+      # which re.sub would otherwise parse as escapes in the replacement.
+      run_text = re.sub(r"</body>", lambda _m: combined + "\n</body>", run_text, count=1, flags=re.IGNORECASE)
+      blobs[run_first] = run_text.encode("utf-8")
 
   for name, blob in list(blobs.items()):
     if not name.endswith((".xhtml", ".html", ".ncx")):
@@ -153,7 +154,7 @@ def merge_chapter_files(epub_path, keep_first_n=1, max_files_per_chapter=6):
   return (len(targets), len(removed_names))
 
 
-def epub_from_md_file(md_path, epub_path, css_path=None, metadata={}, file_split_level=4, toc_depth=6, appendix=None, scripts=[sanscript.ISO], overwrite=".*"):
+def epub_from_md_file(md_path, epub_path, css_path=None, metadata={}, file_split_level=4, toc_depth=6, appendix=None, scripts=[sanscript.ISO], overwrite=".*", chapter_page_breaks=True):
   logging.info("=========EPUB 1========")
   def _make_extra_args(file_split_level, toc_depth=6, css_path=css_path):
     pandoc_extra_args = ["--toc", f"--toc-depth={toc_depth}", f"--split-level={file_split_level}"]
@@ -172,6 +173,11 @@ def epub_from_md_file(md_path, epub_path, css_path=None, metadata={}, file_split
     epub_path_min = epub_path.replace(".epub", "_min.epub")
     pandoc_extra_args = _make_extra_args(file_split_level=1)
     make_script_epubs(epub_path=epub_path_min, md_path=md_path_min, metadata=metadata, pandoc_extra_args=pandoc_extra_args, scripts=scripts)
+    if not chapter_page_breaks:
+      for script in [None] + list(scripts):
+        _epub_min = epub_path_min if script is None else os.path.join(os.path.dirname(epub_path_min), script, os.path.basename(epub_path_min))
+        if os.path.exists(_epub_min):
+          merge_chapter_files(epub_path=_epub_min, max_files_per_chapter=1000)
 
     # Enable downstream artifacts recreation
     overwrite = ".*"
@@ -182,6 +188,11 @@ def epub_from_md_file(md_path, epub_path, css_path=None, metadata={}, file_split
     pandoc_extra_args.remove("--toc")
     epub_path_min_notoc = epub_path.replace(".epub", "_min_notoc.epub")
     make_script_epubs(epub_path=epub_path_min_notoc, md_path=md_path_min, metadata=metadata, pandoc_extra_args=pandoc_extra_args, scripts=scripts)
+    if not chapter_page_breaks:
+      for script in [None] + list(scripts):
+        _epub_nt = epub_path_min_notoc if script is None else os.path.join(os.path.dirname(epub_path_min_notoc), script, os.path.basename(epub_path_min_notoc))
+        if os.path.exists(_epub_nt):
+          merge_chapter_files(epub_path=_epub_nt, max_files_per_chapter=1000)
     if css_path is not None:
       pandoc_extra_args = _make_extra_args(file_split_level=1, css_path=css_path.replace(".css", "_2col.css"))
       epub_path_min_2cols = epub_path.replace(".epub", "_min_notoc_2cols.epub")
@@ -192,16 +203,17 @@ def epub_from_md_file(md_path, epub_path, css_path=None, metadata={}, file_split
       # Join the 2-column chapters into chunked flows so no blank pages
       # appear at chapter ends. Skipped once calibre contains Kovid's fix
       # (https://bugs.launchpad.net/bugs/2170285) - see has_2170285_fix().
-      if calibre_helper.has_2170285_fix():
+      if chapter_page_breaks and calibre_helper.has_2170285_fix():
         logging.info("Skipping 2-column chapter merge, calibre already contains the 2170285 fix.")
       else:
+        max_ch = 6 if chapter_page_breaks else 1000
         for script in scripts:
           if script is None:
             _epub_2col = epub_path_min_2cols
           else:
             _epub_2col = os.path.join(os.path.dirname(epub_path_min_2cols), script, os.path.basename(epub_path_min_2cols))
           if os.path.exists(_epub_2col):
-            merge_chapter_files(epub_path=_epub_2col)
+            merge_chapter_files(epub_path=_epub_2col, max_files_per_chapter=max_ch)
 
 
   make_deprecated = False
