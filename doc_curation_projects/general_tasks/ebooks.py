@@ -13,7 +13,7 @@ EK_EN_TRANSLATIONS = (
   r"(?:C R Swaminathan|Eggeling|Gemini 3\.8 Flash|Griffith|Jamison Brereton(?! Notes)|Keith|Macdonell|Oldenberg|Whitney|Wilson)"
   r"(?:\s*\(.*\))?"
 )
-EK_KEEP_DETAILS_BASE = r"[०-९0-9]+(?:-[ ०-९0-9]+)? .*|वि॰प्र॰.*|विश्वास-प्रस्तुतिः.*|.*सर्वाष् .*|पद-पाठः.*"
+EK_KEEP_DETAILS_BASE = r"वि॰प्र॰.*|विश्वास-प्रस्तुतिः.*|.*सर्वाष् .*|पद-पाठः.*"
 EK_DETAIL_REMOVE_NO_TR = rf"(?s)(?!(?:{EK_KEEP_DETAILS_BASE})$).*"
 EK_DETAIL_REMOVE_EN = rf"(?s)(?!(?:{EK_KEEP_DETAILS_BASE}|{EK_EN_TRANSLATIONS})$).*"
 
@@ -38,7 +38,7 @@ def add_dependent_svaras_linewise(text: str) -> str:
 
 
 def filter_ekAgnikANDam(content: str) -> str:
-  """Keep only → lines in padapATha, normalize mantra summaries to --- + वि॰प्र॰, and add dependent svaras."""
+  """Keep only → lines in padapATha, add --- before top-level वि॰प्र॰ blocks, and add dependent svaras."""
   soup = BeautifulSoup(content, "html.parser")
   for tag in list(soup.find_all("details")):
     summary = tag.find("summary", recursive=False)
@@ -54,13 +54,7 @@ def filter_ekAgnikANDam(content: str) -> str:
       for node in list(summary.next_siblings):
         node.extract()
       tag.append(NavigableString("\n\n" + "\n".join(corr_lines) + "\n"))
-    elif regex.match(r"^(?:[०-९0-9]+(?:-[ ०-९0-9]+)? |वि॰प्र॰|विश्वास-प्रस्तुतिः)", title):
-      if tag.find("details"):
-        summary.decompose()
-        tag.unwrap()
-        continue
-      summary.clear()
-      summary.append("वि॰प्र॰")
+    elif tag.find_parent("details") is None and title.startswith(("वि॰प्र॰", "विश्वास-प्रस्तुतिः")):
       tag.insert_before(NavigableString("\n\n---\n\n"))
   return add_dependent_svaras_linewise(str(soup))
 

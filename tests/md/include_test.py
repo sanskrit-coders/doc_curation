@@ -2041,5 +2041,94 @@ def test_inline_backtick_does_not_span_paragraphs_in_tag_balance():
   assert include_helper.has_balanced_tags(md)
 
 
+def test_sarva_vp_title_id_only_and_audit(tmp_path):
+  sarva_dir = tmp_path / "vedAH_yajuH" / "content" / "demo" / "sarva-prastutiH"
+  sarva_dir.mkdir(parents=True)
+  doc = sarva_dir / "01.md"
+  raw = textwrap.dedent("""\
+    +++
+    title = "०१"
+    +++
+
+    <div class="js_include" includetitle="true" newlevelforh1="2" unfilled url="/vedAH_yajuH/demo/vishvAsa-prastutiH/01_adite.md">
+    <details open><summary><h2>०१ अदितेऽनु मन्यस्व ...{Loading}...</h2></summary>
+
+    अ᳓दितेऽनु मन्यस्व।
+    </details>
+    </div>
+
+    <div class="js_include" includetitle="true" newlevelforh1="3" unfilled url="/vedAH_yajuH/demo/vishvAsa-prastutiH/02_athAto.md">
+
+    ### 02 अथातो दर्शपूर्णमासौ …{Loading}…
+
+    अथातो दर्शपूर्णमासौ २
+    </div>
+
+    <div class="js_include" includetitle="false" newlevelforh1="3" unfilled url="/vedAH_yajuH/demo/vishvAsa-prastutiH/01_03_atha.md">
+
+    अथ कर्माण्य्।
+    </div>
+
+    <div class="js_include" newlevelforh1="3" title="विश्वास-प्रस्तुतिः - ०४ आपः पादावनेजनीः" unfilled url="/vedAH_yajuH/other/vishvAsa-prastutiH/14_ApaH.md">
+    आ᳓पः पादावने᳓जनीः।
+    </div>
+
+    <div class="js_include" newlevelforh1="4" title="विश्वास-प्रस्तुतिः (स्वराः पूर्याः)" unfilled url="/vedAH_yajuH/demo/vishvAsa-prastutiH/05_tagged.md">
+    <details open><summary><h4>विश्वास-प्रस्तुतिः (स्वराः पूर्याः) …{Loading}…</h4></summary>
+
+    अश्वक्रान्ते।
+    </details>
+    </div>
+
+    <details open><summary>विश्वास-प्रस्तुतिः</summary>
+    <div class="js_include" includetitle="false" newlevelforh1="5" url="/vedAH_yajuH/demo/vishvAsa-prastutiH/nested.md">
+    Nested text
+    </div>
+    </details>
+
+    <div class="js_include" includetitle="false" newlevelforh1="5" quote="1" url="/vedAH_yajuH/demo/vishvAsa-prastutiH/quoted.md">
+    > Quoted mantra
+    </div>
+  """)
+  doc.write_text(raw, encoding="utf-8")
+
+  # Audit before fixing finds all 5 top-level violations and skips 2 nested/quoted includes.
+  before = include_helper.audit_vp_include_titles(tmp_path)
+  assert before.checked_includes == 5
+  assert before.skipped_in_details_or_quoted == 2
+  assert [v.reason for v in before.violations] == [
+    "MISSING_TITLE_IT_TRUE",
+    "MISSING_TITLE_IT_TRUE",
+    "MISSING_TITLE_IT_FALSE",
+    "VP_TITLE_HAS_INCIPIT",
+    "VP_TITLE_NON_STANDARD",
+  ]
+
+  report = include_helper.fix_include_titles(
+    tmp_path,
+    enforce_sarva_vp_title_id_only=True,
+    dry_run=False,
+  )
+  assert len(report.changed_files) == 1
+  fixed = doc.read_text(encoding="utf-8")
+  assert 'title="विश्वास-प्रस्तुतिः - ०१"' in fixed
+  assert '<details open><summary><h2>विश्वास-प्रस्तुतिः - ०१ …{Loading}…</h2></summary>' in fixed
+  assert 'title="विश्वास-प्रस्तुतिः - ०२"' in fixed
+  assert '<details open><summary><h3>विश्वास-प्रस्तुतिः - ०२ …{Loading}…</h3></summary>' in fixed
+  assert "### 02 अथातो" not in fixed
+  assert 'title="विश्वास-प्रस्तुतिः - ०१.०३"' in fixed
+  assert 'title="विश्वास-प्रस्तुतिः - ०४"' in fixed
+  assert "आपः पादावनेजनीः" not in fixed
+  # Nested and quoted includes remain untouched
+  assert 'url="/vedAH_yajuH/demo/vishvAsa-prastutiH/nested.md"' in fixed
+  assert 'quote="1"' in fixed
+
+  # Audit after fixing explicitly reports only the non-ID accent-tag note.
+  after = include_helper.audit_vp_include_titles(tmp_path)
+  assert [v.reason for v in after.violations] == ["VP_TITLE_NON_STANDARD"]
+  assert after.violations[0].title == "विश्वास-प्रस्तुतिः (स्वराः पूर्याः)"
+
+
+
 
 

@@ -35,6 +35,7 @@ DEFAULT_SARVA_TITLE = "सर्वाष् टीकाः"
 DEFAULT_VP_TITLE = "विश्वास-प्रस्तुतिः"
 DEFAULT_SARVA_SEGMENT = "/sarvASh_TIkAH/"
 DEFAULT_VP_SEGMENT = "/vishvAsa-prastutiH/"
+DEFAULT_SARVA_HOST_SEGMENT = "/sarva-prastutiH/"
 DEFAULT_SARVA_TITLE_ALIASES = frozenset({"सर्वाः टीकाः", "सर्वाष्टीकाः", "सर्वाः टीकाः।", "सर्वाष् टीकाः।"})
 DEFAULT_VP_TITLE_ALIASES = frozenset({"विश्वासप्रस्तुतिः", "विश्वासः प्रस्तुतिः"})
 
@@ -42,6 +43,84 @@ _DEFAULT_EXCLUDE_DIR_NAMES = (".git", "public", "themes", "resources", "node_mod
 _DEFAULT_EXCLUDE_DIR_PREFIXES = ("build_",)
 
 _LOADING_SUFFIX_RE = regex.compile(r"\s*(?:\.\.\.|…)\{Loading\}(?:\.\.\.|…)\s*$")
+_LEADING_LOADING_HEADING_RE = regex.compile(
+  r"\A\s*(#{1,6})\s+([^\n]*?(?:\.\.\.|…)\{Loading\}(?:\.\.\.|…))\s*(?:\n+|$)"
+)
+_ASCII_TO_DEVA_DIGITS = str.maketrans("0123456789", "०१२३४५६७८९")
+_VP_ID_TOKEN_PATTERN = r"[०-९0-9]+(?:[._-][०-९0-9]+)*[अ-हa-z]?"
+_VP_STRICT_TITLE_RE = regex.compile(rf"^{regex.escape(DEFAULT_VP_TITLE)}(?:\s*-\s*{_VP_ID_TOKEN_PATTERN})?$")
+_VP_TITLE_WITH_ID_PREFIX_RE = regex.compile(
+  rf"^{regex.escape(DEFAULT_VP_TITLE)}\s*-\s*([०-९0-9]+(?:[._-]\s*[०-९0-9]+)*[अ-हa-z]?)(?:\s+.*)?$"
+)
+_LEADING_ID_RE = regex.compile(r"^([०-९0-9]+(?:[._-]\s*[०-९0-9]+)*[अ-हa-z]?)(?:\s|$)")
+_URL_BASENAME_ID_RE = regex.compile(r"^(\d+(?:[_.-]\s*\d+)*[a-z]?)(?:_|$)")
+
+
+def _normalize_vp_id(raw_id: str) -> str:
+  cleaned = regex.sub(r"\s+", "", raw_id.strip())
+  cleaned = cleaned.replace("_", ".")
+  cleaned = regex.sub(r"\.{2,}", ".", cleaned).strip("._-")
+  cleaned = cleaned.translate(_ASCII_TO_DEVA_DIGITS)
+  return cleaned
+
+
+def _extract_vp_include_id(title: str | None, body: str, url: str) -> str | None:
+  """Extract the canonical Devanagari unit ID for a ``vishvAsa-prastutiH`` include."""
+  if title:
+    m = _VP_TITLE_WITH_ID_PREFIX_RE.fullmatch(title.strip())
+    if m:
+      return _normalize_vp_id(m.group(1))
+  matched = _match_wrapper_details(body)
+  if matched is not None:
+    raw_sum = matched[1].strip()
+    m = _LEADING_ID_RE.match(raw_sum)
+    if m:
+      return _normalize_vp_id(m.group(1))
+  hm = _LEADING_LOADING_HEADING_RE.match(body)
+  if hm is not None:
+    raw_h = _LOADING_SUFFIX_RE.sub("", hm.group(2)).strip()
+    m = _LEADING_ID_RE.match(raw_h)
+    if m:
+      return _normalize_vp_id(m.group(1))
+  clean_url = url.split("#", 1)[0].split("?", 1)[0].rstrip("/")
+  bn = os.path.basename(clean_url)
+  if bn.endswith(".md"):
+    bn = bn[:-3]
+  m = _URL_BASENAME_ID_RE.match(bn)
+  if m:
+    return _normalize_vp_id(m.group(1))
+  return None
+
+
+def _is_valid_vp_include_title(title: str | None, vp_title: str = DEFAULT_VP_TITLE) -> bool:
+  if not title:
+    return False
+  t = title.strip()
+  if vp_title == DEFAULT_VP_TITLE:
+    return bool(_VP_STRICT_TITLE_RE.fullmatch(t))
+  return bool(regex.fullmatch(rf"^{regex.escape(vp_title)}(?:\s*-\s*{_VP_ID_TOKEN_PATTERN})?$", t))
+
+
+@dataclasses.dataclass(frozen=True)
+class VpIncludeTitleViolation:
+  """One ``vishvAsa-prastutiH`` include inside a ``sarva-prastutiH`` file violating the title rule."""
+
+  file_path: str
+  url: str
+  reason: str
+  title: str | None
+  includetitle: str | None
+  suggested_title: str
+
+
+@dataclasses.dataclass(frozen=True)
+class VpIncludeTitleAuditReport:
+  """Aggregate audit report for ``vishvAsa-prastutiH`` includes inside ``sarva-prastutiH`` files."""
+
+  violations: tuple[VpIncludeTitleViolation, ...]
+  scanned_files: int = 0
+  checked_includes: int = 0
+  skipped_in_details_or_quoted: int = 0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -129,6 +208,12 @@ def _wrap_or_update_details_wrapper(
 
   if not wrap_plain_body:
     return body
+  hm = _LEADING_LOADING_HEADING_RE.match(body)
+  if hm is not None:
+    h_lvl = str(len(hm.group(1)))
+    inner_s = body[hm.end():].strip()
+    sep = "\n" if inner_s.startswith("<details") else "\n\n"
+    return f"\n<details{open_attr}><summary><h{h_lvl}>{title} …{{Loading}}…</h{h_lvl}></summary>{sep}{inner_s}\n</details>\n"
   inner_s = body.strip()
   sep = "\n" if inner_s.startswith("<details") else "\n\n"
   return f"\n<details{open_attr}><summary><h{fallback_lvl}>{title} …{{Loading}}…</h{fallback_lvl}></summary>{sep}{inner_s}\n</details>\n"
@@ -199,18 +284,23 @@ def _fix_nested_vp_div(
 def _fix_host_vp_div(
   attrs: list[tuple[str, str | None, str]],
   body: str,
+  clean_url: str = "",
   *,
   vp_title: str,
   vp_title_aliases: Collection[str],
   sarva_title: str,
   sarva_title_aliases: Collection[str],
   fix_missing_vp_title: bool,
+  enforce_sarva_vp_title_id_only: bool = False,
+  in_sarva_host: bool = False,
+  in_details: bool = False,
   update_prefill_wrappers: bool,
 ) -> tuple[str | None, list[tuple[str, str | None, str]], str]:
   title = _get_attr(attrs, "title")
   it = _get_attr(attrs, "includetitle")
   it_low = it.strip().lower() if it is not None else None
   nl = _get_attr(attrs, "newlevelforh1")
+  quote_lvl = _parse_quote_level(_get_attr(attrs, "quote"))
   wrong_titles = {sarva_title, *sarva_title_aliases, *vp_title_aliases}
 
   if title in wrong_titles:
@@ -225,6 +315,42 @@ def _fix_host_vp_div(
       else body
     )
     return "HOST_VP_FIX_TITLE", new_attrs, new_body
+
+  if enforce_sarva_vp_title_id_only and in_sarva_host and not in_details and quote_lvl == 0:
+    if _is_valid_vp_include_title(title, vp_title=vp_title) and it is None:
+      return None, attrs, body
+    if title is not None and title.strip() != "":
+      m = _VP_TITLE_WITH_ID_PREFIX_RE.fullmatch(title.strip())
+      if m:
+        unit_id = _normalize_vp_id(m.group(1))
+        target_title = f"{vp_title} - {unit_id}"
+        if target_title != title or it is not None:
+          new_attrs = _set_attr(attrs, "title", target_title)
+          new_attrs = _set_attr(new_attrs, "includetitle", None)
+          new_attrs = _set_collapsed_class(new_attrs, False)
+          new_body = (
+            _wrap_or_update_details_wrapper(
+              body, target_title, nl, collapsed=False, known_heading_titles=wrong_titles | {title}
+            )
+            if update_prefill_wrappers
+            else body
+          )
+          return "SARVA_VP_STRIP_INCIPIT", new_attrs, new_body
+      return None, attrs, body
+    unit_id = _extract_vp_include_id(title, body, clean_url)
+    target_title = f"{vp_title} - {unit_id}" if unit_id else vp_title
+    new_attrs = _set_attr(attrs, "title", target_title)
+    new_attrs = _set_attr(new_attrs, "includetitle", None)
+    new_attrs = _set_collapsed_class(new_attrs, False)
+    new_body = (
+      _wrap_or_update_details_wrapper(
+        body, target_title, nl, collapsed=False, known_heading_titles=wrong_titles
+      )
+      if update_prefill_wrappers
+      else body
+    )
+    reason = "SARVA_VP_SET_TITLE_FROM_IT" if it is not None else "SARVA_VP_ADD_TITLE"
+    return reason, new_attrs, new_body
 
   if title == "":
     new_attrs = _set_attr(attrs, "title", None)
@@ -392,6 +518,8 @@ def fix_include_titles_in_content(
   collapse_sarva_leaves: bool = True,
   ensure_sarva_collapsed: bool = False,
   fix_missing_vp_title: bool = False,
+  enforce_sarva_vp_title_id_only: bool = False,
+  sarva_host_segment: str = DEFAULT_SARVA_HOST_SEGMENT,
   fix_nested_vp_missing_includetitle: bool = True,
   fix_nested_vp_includetitle_true: bool = False,
   unwrap_nested_vp_details: bool = True,
@@ -410,6 +538,11 @@ def fix_include_titles_in_content(
   norm_path = str(file_path).replace("\\", "/")
   in_vp_file = bool(vp_segment and vp_segment in norm_path)
   in_sarva_file = bool(sarva_segment and sarva_segment in norm_path)
+  in_sarva_host = bool(sarva_host_segment and sarva_host_segment in norm_path)
+  det_spans: list[tuple[int, int]] = []
+  if enforce_sarva_vp_title_id_only and in_sarva_host:
+    from doc_curation.md.content_processor.details.common import get_top_level_detail_spans
+    det_spans = get_top_level_detail_spans(content, skip_js_includes=True)
 
   edits: list[tuple[int, int, str]] = []
   changes: list[IncludeTitleChange] = []
@@ -447,14 +580,19 @@ def fix_include_titles_in_content(
           update_prefill_wrappers=update_prefill_wrappers,
         )
       else:
+        in_details = any(ds <= a_start and e_end <= de for ds, de in det_spans)
         reason, new_attrs, new_body = _fix_host_vp_div(
           attrs,
           body,
+          clean_url,
           vp_title=vp_title,
           vp_title_aliases=vp_title_aliases,
           sarva_title=sarva_title,
           sarva_title_aliases=sarva_title_aliases,
           fix_missing_vp_title=fix_missing_vp_title,
+          enforce_sarva_vp_title_id_only=enforce_sarva_vp_title_id_only,
+          in_sarva_host=in_sarva_host,
+          in_details=in_details,
           update_prefill_wrappers=update_prefill_wrappers,
         )
     elif sarva_segment and sarva_segment in clean_url and not in_sarva_file:
@@ -588,4 +726,118 @@ def fix_include_titles(
     changes=tuple(all_changes),
     propagated_files=tuple(propagated),
     scanned_files=scanned,
+  )
+
+
+def audit_vp_include_titles_in_content(
+  content: str,
+  file_path: str = "",
+  *,
+  vp_title: str = DEFAULT_VP_TITLE,
+  vp_segment: str = DEFAULT_VP_SEGMENT,
+  sarva_host_segment: str = DEFAULT_SARVA_HOST_SEGMENT,
+) -> tuple[list[VpIncludeTitleViolation], int, int]:
+  """Audit ``vishvAsa-prastutiH`` includes inside a ``sarva-prastutiH`` file.
+
+  Returns ``(violations, checked_includes, skipped_in_details_or_quoted)``.
+  """
+  norm_path = str(file_path).replace("\\", "/")
+  if (sarva_host_segment and sarva_host_segment not in norm_path) or "js_include" not in content:
+    return [], 0, 0
+
+  outer_divs = _outermost_js_include_divs(content)
+  if not outer_divs:
+    return [], 0, 0
+
+  from doc_curation.md.content_processor.details.common import get_top_level_detail_spans
+
+  det_spans = get_top_level_detail_spans(content, skip_js_includes=True)
+  violations: list[VpIncludeTitleViolation] = []
+  checked = 0
+  skipped = 0
+
+  for a_start, _e_open, b_start, b_end, e_end, open_tok in outer_divs:
+    attrs = _parse_open_tag_attrs(open_tok)
+    url = _get_attr(attrs, "url") or ""
+    clean_url = url.split("#", 1)[0].split("?", 1)[0]
+    if not (vp_segment and vp_segment in clean_url):
+      continue
+    in_details = any(ds <= a_start and e_end <= de for ds, de in det_spans)
+    quote_lvl = _parse_quote_level(_get_attr(attrs, "quote"))
+    if in_details or quote_lvl > 0:
+      skipped += 1
+      continue
+    checked += 1
+    title = _get_attr(attrs, "title")
+    it = _get_attr(attrs, "includetitle")
+    if _is_valid_vp_include_title(title, vp_title=vp_title) and it is None:
+      continue
+    body = content[b_start:b_end]
+    unit_id = _extract_vp_include_id(title, body, clean_url)
+    suggested = f"{vp_title} - {unit_id}" if unit_id else vp_title
+    if not title:
+      reason = f"MISSING_TITLE_IT_{(it or 'NONE').upper()}"
+    elif it is not None:
+      reason = "HAS_INCLUDETITLE_ATTR"
+    elif _VP_TITLE_WITH_ID_PREFIX_RE.fullmatch(title.strip()):
+      reason = "VP_TITLE_HAS_INCIPIT"
+    else:
+      reason = "VP_TITLE_NON_STANDARD"
+    violations.append(
+      VpIncludeTitleViolation(
+        file_path=file_path,
+        url=url,
+        reason=reason,
+        title=title,
+        includetitle=it,
+        suggested_title=suggested,
+      )
+    )
+  return violations, checked, skipped
+
+
+def audit_vp_include_titles(
+  dir_paths: str | os.PathLike[str] | Iterable[str | os.PathLike[str]],
+  *,
+  file_name_filter: Callable[[str], bool] | str | None = None,
+  exclude_dir_names=_DEFAULT_EXCLUDE_DIR_NAMES,
+  exclude_dir_prefixes=_DEFAULT_EXCLUDE_DIR_PREFIXES,
+  **kwargs,
+) -> VpIncludeTitleAuditReport:
+  """Audit ``vishvAsa-prastutiH`` include titles across ``sarva-prastutiH`` files."""
+  if hasattr(dir_paths, "file_path"):
+    dir_paths = dir_paths.file_path
+
+  sarva_host_segment = kwargs.get("sarva_host_segment", DEFAULT_SARVA_HOST_SEGMENT)
+  violations: list[VpIncludeTitleViolation] = []
+  scanned = 0
+  checked_total = 0
+  skipped_total = 0
+
+  for fp in _iter_markdown_files(dir_paths, exclude_dir_names, exclude_dir_prefixes):
+    norm_fp = fp.replace("\\", "/")
+    if sarva_host_segment and sarva_host_segment not in norm_fp:
+      continue
+    if file_name_filter is not None:
+      matched = file_name_filter(fp) if callable(file_name_filter) else bool(regex.search(file_name_filter, fp))
+      if not matched:
+        continue
+    scanned += 1
+    try:
+      with open(fp, encoding="utf-8") as f:
+        text = f.read()
+    except UnicodeDecodeError:
+      continue
+    if "js_include" not in text:
+      continue
+    v, c, s = audit_vp_include_titles_in_content(text, file_path=fp, **kwargs)
+    violations.extend(v)
+    checked_total += c
+    skipped_total += s
+
+  return VpIncludeTitleAuditReport(
+    violations=tuple(violations),
+    scanned_files=scanned,
+    checked_includes=checked_total,
+    skipped_in_details_or_quoted=skipped_total,
   )

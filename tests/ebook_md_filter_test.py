@@ -19,7 +19,7 @@ Intro verse
 </details>
 </details>
 
-<details open><summary><h2>०३ सरस्-वतेऽनु मन्यस्व</h2></summary>
+<details open><summary>वि॰प्र॰ - ०३</summary>
 
 स᳓रस्-वते᳓ ऽनु मन्यस्व।
 
@@ -71,9 +71,8 @@ def test_make_min_full_md_applies_md_filter(tmp_path: Path):
   )
 
   min_txt = (tmp_path / "book_min.md").read_text(encoding="utf-8")
-  assert "---\n\n**वि॰प्र॰**—" in min_txt
+  assert "---\n\n**वि॰प्र॰ - ०३**—" in min_txt
   assert "Intro verse" not in min_txt
-  assert "०३ सरस्-वतेऽनु मन्यस्व" not in min_txt
   assert "स᳓र᳜स्-व॒ते᳓ ऽनु᳜ मन्यस्व" in min_txt
   assert "स᳓र॒स्-व᳓ते᳜ → **स᳓र᳜स्-वते**" in min_txt
   assert "May Sarasvati approve!" in min_txt
@@ -98,9 +97,8 @@ def test_filter_ekAgnikANDam_no_tr(tmp_path: Path):
   )
 
   min_txt = (tmp_path / "book_min.md").read_text(encoding="utf-8")
-  assert "---\n\n**वि॰प्र॰**—" in min_txt
+  assert "---\n\n**वि॰प्र॰ - ०३**—" in min_txt
   assert "Intro verse" not in min_txt
-  assert "०३ सरस्-वतेऽनु मन्यस्व" not in min_txt
   assert "स᳓र᳜स्-व॒ते᳓ ऽनु᳜ मन्यस्व" in min_txt
   assert "स᳓र॒स्-व᳓ते᳜ → **स᳓र᳜स्-वते**" in min_txt
   assert "May Sarasvati approve!" not in min_txt
