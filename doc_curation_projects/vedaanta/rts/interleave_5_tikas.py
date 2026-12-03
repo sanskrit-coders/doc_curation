@@ -39,14 +39,23 @@ from doc_curation_projects.vedaanta.rts.split_5_tikas import (
 )
 
 TIKA_SUMMARY_TITLES: Dict[str, str] = {
-    "dIpikA": "सार-दीपिका",
-    "AsvAdinI": "सारास्वादिनी",
-    "prakAshikA": "सार-प्रकाशिका",
-    "vivaraNI": "सार-विवरणी",
-    "sangrahaH": "सार-प्रकाशिका-सङ्ग्रहः",
+    "dIpikA": "श्रीनिवासः - सार-दीपिका",
+    "AsvAdinI": "गोपाल-देशिकः - सारास्वादिनी",
+    "prakAshikA": "भारद्वाज-श्रीनिवासः - सार-प्रकाशिका",
+    "vivaraNI": "श्रीशैल-श्रीनिवासः - सार-विवरणी",
+    "sangrahaH": "परकाल-यतिः - सार-प्रकाशिका-सङ्ग्रहः",
 }
 
-TIKA_ALIAS_SET = set(TIKA_SUMMARY_TITLES.values()) | {"सा - सं"}
+LEGACY_TIKA_TITLE_MAP: Dict[str, str] = {
+    "सार-दीपिका": "श्रीनिवासः - सार-दीपिका",
+    "सारास्वादिनी": "गोपाल-देशिकः - सारास्वादिनी",
+    "सार-प्रकाशिका": "भारद्वाज-श्रीनिवासः - सार-प्रकाशिका",
+    "सार-विवरणी": "श्रीशैल-श्रीनिवासः - सार-विवरणी",
+    "सार-प्रकाशिका-सङ्ग्रहः": "परकाल-यतिः - सार-प्रकाशिका-सङ्ग्रहः",
+    "सा - सं": "परकाल-यतिः - सार-प्रकाशिका-सङ्ग्रहः",
+}
+
+TIKA_ALIAS_SET = set(TIKA_SUMMARY_TITLES.values()) | set(LEGACY_TIKA_TITLE_MAP.keys())
 
 _COMM_PREFIX_RE = regex.compile(
     r"^\s*(?:[१२३४५६1-6]\.\s*)?(?:\(?\s*(?:सां?|स|ना|पा|स्वा)[\s\.\:\,\;\-\u0903।]*(?:दी|दि|धी|स्वा|स्व|सा|वा|प्र|प|का|वि|बि|सं|स)[\s\.\:\,\;\-\u0903।]*\)?\s*)"
@@ -146,7 +155,7 @@ def _parse_sarva_host_file(md_path: Path, cluster_offset: int, *, replace_auto: 
             elif title.startswith("४२तमाहोबिल"):
                 cur_anchor_tok_idx = tok_idx
             elif title in TIKA_ALIAS_SET:
-                norm_t = "सार-प्रकाशिका-सङ्ग्रहः" if title == "सा - सं" else title
+                norm_t = LEGACY_TIKA_TITLE_MAP.get(title, title)
                 cur_existing_tikas.add(norm_t)
                 cur_anchor_tok_idx = tok_idx
 
