@@ -24,6 +24,17 @@ Evaluates open-weights vision OCR models listed in the `ocr` skill alongside Goo
 
 *\*`chandra-ocr-2` wrapped back to top-of-page in raw HF greedy decoding (`180.41%` CER raw before 1st-pass block dedup); run via `chandra-ocr`/`vllm` or dedup repeated `data-bbox` passes.*
 
+## Token-Limited / Paid Vision Models (same 7 pages, 2026-12-03)
+
+| Model | All CER | Charu (Deva) | Sub (Mixed) | Inline Deva | Tamil | IAST Recall | Svara | `s/pg` | Notes |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `Gemini 4 Neon` (`antigravity-gemini-4-neon-low`) | **1.03%** | **1.16%** | **0.95%** | **0.35%** | 2.86% | **100%** | **100%** | ~8 | #1 overall; only model with 100% Vedic svara |
+| `Gemini 4 Hydrogen` (`antigravity-gemini-4-hydrogen-low`) | **1.44%** | 2.17% | 1.01% | **0.35%** | **0.00%** | **100%** | **96%** | ~6 | Best cost/quality sweet spot (half Neon's list price) |
+| `Muse (muse-wonder-1.0)` (4/7, dedup) | **1.53%** | **1.95%** | **0.77%** | **0.32%** | 1.90% | **100%** | 0% | ~38 | Superb non-Vedic accuracy; 5-hr quota hit after ~5 pages (`429`); plain stdout duplicated long pages (use `--json`) |
+| `Gemini 3 Flash Preview` (`gemini_friends`, 1/7 Deva) | 2.55% | 2.55% | — | — | — | — | — | backoff | Free-tier rotated keys (`gemini-2.5-flash` returned 404 retired) |
+| `Muse (muse-ember-1.0)` (1/7) | 2.90% | — | 2.90% | 3.97% | 10.48% | 90% | 0% | ~21 | Weaker than Wonder on same quota window |
+| `Gemini 3.5 Flash Lite` (`antigravity-gemini-3.5-flash-lite`) | 3.50% | 5.13% | 2.52% | 4.85% | 15.24% | 80% | 40% | ~5 | Cheapest paid tier for mixed English+IAST+Deva |
+
 ## Pull & Score
 
 ```bash

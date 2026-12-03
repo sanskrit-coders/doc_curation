@@ -65,6 +65,26 @@ Evaluated head-to-head on 7 hard Mahābhāṣya pages (`doc_curation_projects/vy
 7. **Avoid for Sanskrit / mixed Indic — `PaddlePaddle/PaddleOCR-VL-1.5` (`0.9B`, Apache-2.0):**
    - **Do not use on Sanskrit or mixed Indic scans.** Despite its small size, in HF `transformers` `bfloat16` on Kaggle `T4` it averaged `2,459 s/page` (`41 min/page`) and `52.84%` overall CER — repeatedly entering 80-minute hallucination loops (emitting `ॐ` ×1,500 on Devanāgarī pages and Tamil gibberish on non-Tamil pages) and severely mangling Devanāgarī conjuncts even on non-looping pages (`248–635 s/page`).
 
+### Token-limited / paid vision models (Gemini vs. Muse — ordered by empirical benchmark)
+
+Evaluated on the **same 7 hard Mahābhāṣya pages** (`doc_curation_projects/vyaakaraNa/ocr_eval_kaggle/`). Use these for **targeted hard pages, Vedic-accented scans, or paragraph-level repair** (`doc_curation.pdf.ocr.gemini_repair` sends only garbled paragraphs) rather than burning token/window quotas on bulk 500-page books (use `drive_ocr` or Kaggle `datalab_ocr` for bulk):
+
+| Rank | Model | Cost / Quota | Overall CER | Pure Deva | Mixed Eng+Deva | Inline Deva | Tamil | IAST Recall | Vedic Svara | Speed | Best Use & Caveats |
+|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| 1 | **`Gemini 4 Neon`** (`gemini-4-neon` / Antigravity) | `$3/$15` per 1M (or Antigravity quota) | **1.03%** | **1.16%** | **0.95%** | **0.35%** | 2.86% | **100%** | **100%** | ~8 s/pg | **Highest accuracy overall & only model with 100% Vedic svara recovery.** Use for critical Vedic-accented or severely degraded pages. |
+| 2 | **`Gemini 4 Hydrogen`** (`gemini-4-hydrogen` / Antigravity) | `$1.50/$7.50` per 1M (half of Neon) | **1.44%** | 2.17% | 1.01% | **0.35%** | **0.00%** | **100%** | **96%** | ~6 s/pg | **Best paid cost/quality sweet spot:** matches Neon on mixed English+IAST+Deva, 100% exact Tamil, `96%` Vedic svara at half Neon's cost. |
+| 3 | **`Muse (muse-wonder-1.0)`** (`muse exec --image … --json`) | Subscription 5-hr rolling window (very tight) | **1.53%** *(4/7, dedup)* | **1.95%** | **0.77%** | **0.32%** | 1.90% | **100%** | **0%** | ~23–53 s/pg | **Near-Neon accuracy on non-Vedic pages** (beats Hydrogen on pure Deva & mixed), **but** `0%` Vedic svara, exhausts 5-hr window in ~5 dense pages (`429`), and plain stdout can print text twice on long pages (use `--json` → `run_terminal.text`). |
+| 4 | **`Gemini 3 Flash Preview`** (`gemini-3-flash-preview`) | Free-tier rotated keys (`gemini_repair.py`) | 2.55% *(1/7 Deva)* | 2.55% | — | — | — | — | — | backoff-bound | Default for `doc_curation.pdf.ocr.gemini_repair` with key rotation; `gemini-2.5-flash` is retired (`404` on new keys; Google directs to `gemini-3.5-flash-lite`). |
+| 5 | **`Muse (muse-ember-1.0)`** | Same Muse rolling window | 2.90% *(1/7)* | — | 2.90% | 3.97% | 10.48% | 90% | 0% | ~21 s/pg | Measurably weaker on Indic/Tamil while burning the same tight Muse window — prefer `muse-wonder-1.0` when using Muse. |
+| 6 | **`Gemini 3.5 Flash Lite`** (`gemini-3.5-flash-lite` / Antigravity) | `$0.30/$2.50` per 1M (10× cheaper than Neon) | 3.50% | 5.13% | 2.52% | 4.85% | 15.24% | 80% | 40% | ~5 s/pg | **Cheapest paid tier for bulk mixed English+IAST+Deva repair** (`2.52%` mixed, `80%` IAST, `40%` svara). On pure Devanāgarī (`5.13%`), free Kaggle `surya-ocr-2`/`sansar-ocr-2b` (`2.61%`) beat it. |
+
+**Gemini vs. Muse decision guide:**
+
+1. **Default paid/token-limited choice — `Gemini 4 Hydrogen`** (`google/antigravity-gemini-4-hydrogen-low` or API): best balance of accuracy (`1.44%` CER, `0.00%` Tamil, `100%` IAST, `96%` Vedic svara), speed (`~6 s/pg`), and cost/quota headroom. Escalate to **`Gemini 4 Neon`** (`1.03%` CER, `100%` Vedic svara) only on the hardest/faintest pages.
+2. **Budget bulk mixed-script repair — `Gemini 3.5 Flash Lite`** (or `gemini-3-flash-preview` / `gemini-3.8-flash` via `doc_curation.pdf.ocr.gemini_repair`): use when fixing Drive OCR's garbled inline Devanāgarī/IAST paragraphs across many pages (avoids sending clean paragraphs). Do **not** pay for `3.5-flash-lite` on pure Devanāgarī books where Kaggle `surya-ocr-2`/`sansar-ocr-2b` are both free and twice as accurate (`2.61%` vs `5.13%`).
+3. **Vedic-accented scans (`॒`/`॑`) — Gemini 4 only (never Muse or open VLMs):** `Gemini 4 Neon` (`100%`) and `Gemini 4 Hydrogen` (`96%`) are the *only* vision models that preserve printed Vedic svaras accurately (`Muse` and all open-weights VLMs scored `0%`).
+4. **Muse (`muse-wonder-1.0`) — targeted non-Vedic hard pages only:** Matches or edges `Gemini 4 Hydrogen` on clean non-Vedic Devanāgarī (`1.95%`) and mixed English+IAST+Devanāgarī (`0.77%`), **but** hits `429 Subscription quota exhausted` after ~5 dense image OCR pages in a 5-hour window, drops Vedic accents (`0%`), and runs slower (`23–53 s/pg`). Always invoke with `--json --disable-shell --disable-write --approval-mode never` and extract `run_terminal.text` (plain stdout can duplicate long pages). Skip `muse-ember-1.0` (weaker on Indic/Tamil on the same quota) and do not use Muse for bulk OCR.
+
 ### Kaggle execution
 
 **Recommended (`surya-ocr-2` / `chandra-ocr-2` via `doc_curation.pdf.ocr.datalab_ocr`):**
