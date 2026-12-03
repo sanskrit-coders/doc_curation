@@ -26,6 +26,7 @@ from doc_curation.pdf.font_decoder import (
   merge_orphan_superscript_lines,
   merge_same_y_lines,
   normalize_font_family,
+  reattach_walkman_chanakya_overprints,
   reorder_tamil_visual,
   strip_subset_prefix,
   unwrap_two_up_lines,
@@ -537,6 +538,63 @@ def test_tscu_latha_pdf_and_overprinted_latin_diacritics():
   assert ext.decode_span_text(1, "ABCDEF+Arial Unicode MS", "பூᾏலை ெசய்ᾐ") == "பூணூலை செய்து"
   assert ext._is_combining_or_reph("\u0ccd", None) is True
   assert ext._is_combining_or_reph("\u0ccb", None) is True
+
+
+def test_reattach_walkman_chanakya_overprints():
+  raw = {
+    "blocks": [
+      {
+        "type": 0,
+        "lines": [
+          {
+            "spans": [
+              {
+                "font": "WalkmanChanakya901Bold",
+                "bbox": (150.0, 130.9, 250.0, 145.9),
+                "chars": [
+                  {"c": "l", "bbox": (150.0, 130.9, 158.0, 145.9)},
+                  {"c": "Ä", "bbox": (158.0, 130.9, 174.0, 145.9)},
+                  {"c": "Y", "bbox": (174.0, 130.9, 182.0, 145.9)},
+                  {"c": "i", "bbox": (182.0, 130.9, 190.0, 145.9)},
+                ],
+              }
+            ]
+          },
+          {
+            "spans": [
+              {
+                "font": "WalkmanChanakya901Bold",
+                "bbox": (168.1, 132.4, 168.2, 147.4),
+                "chars": [{"c": "ï", "bbox": (168.1, 132.4, 168.2, 147.4)}],
+              }
+            ]
+          },
+        ],
+      }
+    ]
+  }
+  assert reattach_walkman_chanakya_overprints(raw) == 1
+  reattached = "".join(c["c"] for c in raw["blocks"][0]["lines"][0]["spans"][0]["chars"])
+  assert reattached == "lÄïYi"
+  assert raw["blocks"][0]["lines"][1]["spans"] == []
+  ext = PdfFontExtractor("dummy.pdf")
+  assert ext.decode_span_text(1, "WalkmanChanakya901Bold", reattached) == "सङ्कल्प"
+
+
+ASHTAVAKRA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/rAmAnandinaH/rAmabhadraH/aShTAvakra-bhAShyam.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(ASHTAVAKRA_PDF),
+  reason="Local WalkmanChanakya901 sample PDF unavailable",
+)
+def test_extract_walkman_chanakya_overprints_pdf():
+  pytest.importorskip("pymupdf")
+  ext = PdfFontExtractor(ASHTAVAKRA_PDF, merge_same_y_tolerance=3.0)
+  p129 = ext.extract_text(start_page=129, end_page=129)
+  assert "सङ्कल्प सर्जना का बल है" in p129
+  assert "ड्ढ" not in p129
+
 
 
 

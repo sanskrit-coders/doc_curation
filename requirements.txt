@@ -1,5 +1,5 @@
 curation_utils>=0.2.13
-indic_transliteration>=2.3.98
+indic_transliteration>=2.3.99
 wordcloud
 urllib3
 regex

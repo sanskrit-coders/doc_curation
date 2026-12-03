@@ -244,6 +244,68 @@ def fold_overprinted_latin_diacritics(
   return "".join(item[0] for item in out)
 
 
+def reattach_walkman_chanakya_overprints(raw_dict: dict) -> int:
+  """Re-attach zero-width overprinted ``ï`` (``ङ्क``) / ``õ`` (``ङ्ग``) spans onto overlapping ``Ä`` chars.
+
+  ``Walkman-Chanakya-901`` PDFs often emit the subscript ``क`` (``ï``) or ``ग`` (``õ``)
+  of ``ङ्क`` / ``ङ्ग`` as a separate narrow span shifted ~1.5pt below the baseline ``Ä``
+  (``ङ``), which causes line-order sorting to append ``ड्ढ``/``ैं`` at the end of the line.
+  Mutates ``raw_dict`` in place and returns the number of re-attached overprints.
+  """
+  overprints: List[Tuple[list, dict, float, float, str]] = []
+  base_spans: List[dict] = []
+  for block in raw_dict.get("blocks", []):
+    if block.get("type", 0) != 0:
+      continue
+    for line in block.get("lines", []):
+      spans = line.get("spans", [])
+      for sp in spans:
+        fl = strip_subset_prefix(sp.get("font", "")).lower()
+        if not any(tok in fl for tok in WALKMAN_CHANAKYA_FONT_FAMILIES):
+          continue
+        chars = sp.get("chars")
+        if not chars:
+          continue
+        st = "".join(c["c"] for c in chars).strip()
+        bx = sp.get("bbox", (0.0, 0.0, 0.0, 0.0))
+        if st in ("ï", "õ") and (bx[2] - bx[0]) <= 4.0:
+          overprints.append((
+            spans,
+            sp,
+            0.5 * (bx[0] + bx[2]),
+            0.5 * (bx[1] + bx[3]),
+            st,
+          ))
+        elif any(c["c"] == "Ä" for c in chars):
+          base_spans.append(sp)
+
+  if not overprints or not base_spans:
+    return 0
+
+  attached = 0
+  for parent_spans, ov_sp, ox, oy, och in overprints:
+    best = None
+    best_dist = 12.1
+    for sp in base_spans:
+      sb = sp.get("bbox", (0.0, 0.0, 0.0, 0.0))
+      if abs(oy - 0.5 * (sb[1] + sb[3])) > 8.0:
+        continue
+      for idx, ch_entry in enumerate(sp["chars"]):
+        if ch_entry["c"] == "Ä":
+          cb = ch_entry["bbox"]
+          dist = abs(ox - 0.5 * (cb[0] + cb[2]))
+          if dist < best_dist:
+            best_dist = dist
+            best = (sp, idx)
+    if best is not None:
+      sp, idx = best
+      sp["chars"].insert(idx + 1, {"c": och, "bbox": sp["chars"][idx]["bbox"]})
+      if ov_sp in parent_spans:
+        parent_spans.remove(ov_sp)
+      attached += 1
+  return attached
+
+
 # Supplemental ``Deva`` glyph map used for rare Sanskrit conjuncts paired with ``SD-TTSurekh``.
 DEVA_SUPPLEMENTAL_CHAR_MAP: Dict[str, str] = {
   "<": "इ",
@@ -892,6 +954,7 @@ class PdfFontExtractor:
     page_num = page_index + 1
     rot_matrix = page.rotation_matrix if (self.normalize_rotation and page.rotation) else None
     raw = page.get_text("rawdict")
+    reattach_walkman_chanakya_overprints(raw)
     lines: List[ExtractedLine] = []
     for block in raw.get("blocks", []):
       if block.get("type", 0) != 0:
