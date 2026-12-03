@@ -9,9 +9,13 @@ from doc_curation import ebook
 from doc_curation.ebook import pdf_book
 
 
-EN_TRANSLATION_TITLE_RE = regex.compile(
-  r"^(?:C R Swaminathan|Eggeling|Gemini 3\.8 Flash|Griffith|Jamison Brereton(?! Notes)|Keith|Macdonell|Oldenberg|Whitney|Wilson)(?:\s*\(.*\))?$"
+EK_EN_TRANSLATIONS = (
+  r"(?:C R Swaminathan|Eggeling|Gemini 3\.8 Flash|Griffith|Jamison Brereton(?! Notes)|Keith|Macdonell|Oldenberg|Whitney|Wilson)"
+  r"(?:\s*\(.*\))?"
 )
+EK_KEEP_DETAILS_BASE = r"[०-९0-9]+(?:-[ ०-९0-9]+)? .*|वि॰प्र॰.*|विश्वास-प्रस्तुतिः.*|.*सर्वाष् .*|पद-पाठः.*"
+EK_DETAIL_REMOVE_NO_TR = rf"(?s)(?!(?:{EK_KEEP_DETAILS_BASE})$).*"
+EK_DETAIL_REMOVE_EN = rf"(?s)(?!(?:{EK_KEEP_DETAILS_BASE}|{EK_EN_TRANSLATIONS})$).*"
 
 
 def add_dependent_svaras_linewise(text: str) -> str:
@@ -33,76 +37,32 @@ def add_dependent_svaras_linewise(text: str) -> str:
   return "".join(out_lines)
 
 
-def filter_ekAgnikANDam(content: str, keep_en_translations: bool = True) -> str:
-  """Keep mantra text (as वि॰प्र॰ with preceding hr), optional English translations, and corrected (→) lines of padapATha."""
+def filter_ekAgnikANDam(content: str) -> str:
+  """Keep only → lines in padapATha, normalize mantra summaries to --- + वि॰प्र॰, and add dependent svaras."""
   soup = BeautifulSoup(content, "html.parser")
-  for sarva_tag in list(soup.find_all("details")):
-    summary = sarva_tag.find("summary", recursive=False)
-    if summary is None or "सर्वाष् टीकाः" not in summary.get_text(" ", strip=True):
-      continue
-    for child in list(sarva_tag.find_all("details", recursive=False)):
-      c_summary = child.find("summary", recursive=False)
-      title = c_summary.get_text(" ", strip=True) if c_summary else ""
-      if keep_en_translations and EN_TRANSLATION_TITLE_RE.fullmatch(title):
-        continue
-      if regex.match(r"^पद-?पाठः", title):
-        body_text = "".join(str(x) for x in c_summary.next_siblings)
-        corr_lines = [line.strip() for line in body_text.splitlines() if "→" in line]
-        if not corr_lines:
-          child.decompose()
-          continue
-        for node in list(c_summary.next_siblings):
-          node.extract()
-        child.append(NavigableString("\n\n" + "\n".join(corr_lines) + "\n"))
-        continue
-      child.decompose()
-
-    if not sarva_tag.find("details", recursive=False):
-      sarva_tag.decompose()
-
-  # Unwrap section-level outer <details> wrappers (e.g. 1_02_hiraNyavarNAsh inside 1_02),
-  # drop standalone हरदत्तः blocks (e.g. from _index.md),
-  # and normalize leaf mantra <details> summaries to वि॰प्र॰ preceded by a horizontal rule.
   for tag in list(soup.find_all("details")):
-    if tag.find_parent("details") is not None:
-      continue
     summary = tag.find("summary", recursive=False)
     if summary is None:
       continue
     title = summary.get_text(" ", strip=True)
-    if "सर्वाष् टीकाः" in title:
-      continue
-    if title == "हरदत्तः":
-      tag.decompose()
-      continue
-    for sub in list(tag.find_all("details")):
-      sub_sum = sub.find("summary", recursive=False)
-      if sub_sum is not None and sub_sum.get_text(" ", strip=True) == "हरदत्तः":
-        sub.decompose()
-    if tag.find("details"):
-      summary.decompose()
-      tag.unwrap()
-      continue
-    body_text = "".join(
-      x.get_text(" ", strip=True) if hasattr(x, "get_text") else str(x)
-      for x in summary.next_siblings
-    ).strip()
-    if not body_text:
-      tag.decompose()
-      continue
-    summary.clear()
-    summary.append("वि॰प्र॰")
-    tag.insert_before(NavigableString("\n\n---\n\n"))
-
+    if regex.match(r"^पद-पाठः", title):
+      body_text = "".join(str(x) for x in summary.next_siblings)
+      corr_lines = [line.strip() for line in body_text.splitlines() if "→" in line]
+      if not corr_lines:
+        tag.decompose()
+        continue
+      for node in list(summary.next_siblings):
+        node.extract()
+      tag.append(NavigableString("\n\n" + "\n".join(corr_lines) + "\n"))
+    elif regex.match(r"^(?:[०-९0-9]+(?:-[ ०-९0-9]+)? |वि॰प्र॰|विश्वास-प्रस्तुतिः)", title):
+      if tag.find("details"):
+        summary.decompose()
+        tag.unwrap()
+        continue
+      summary.clear()
+      summary.append("वि॰प्र॰")
+      tag.insert_before(NavigableString("\n\n---\n\n"))
   return add_dependent_svaras_linewise(str(soup))
-
-
-def filter_ekAgnikANDam_en(content: str) -> str:
-  return filter_ekAgnikANDam(content, keep_en_translations=True)
-
-
-def filter_ekAgnikANDam_no_tr(content: str) -> str:
-  return filter_ekAgnikANDam(content, keep_en_translations=False)
 
 
 CSS_PATH = "/home/vvasuki/gitland/sanskrit-coders/doc_curation/doc_curation/ebook/epub_style.css"
@@ -160,9 +120,9 @@ def vedAH_yajuH():
     metadata={"author": "ApastambaH", "title": "एकाग्निकाण्डम् (En)"},
     file_split_level=1,
     detail_pattern_to_extract=".*सर्वाष् .*",
-    detail_pattern_to_remove=None,
+    detail_pattern_to_remove=EK_DETAIL_REMOVE_EN,
     details_pattern_to_prefix=r".*",
-    md_filter=filter_ekAgnikANDam_en,
+    md_filter=filter_ekAgnikANDam,
     out_path=os.path.join(out_path, "ekAgnikANDam-en"),
     css_path=CSS_PATH,
     appendix=appendix_dg,
@@ -177,9 +137,9 @@ def vedAH_yajuH():
     metadata={"author": "ApastambaH", "title": "एकाग्निकाण्डम्"},
     file_split_level=1,
     detail_pattern_to_extract=".*सर्वाष् .*",
-    detail_pattern_to_remove=None,
+    detail_pattern_to_remove=EK_DETAIL_REMOVE_NO_TR,
     details_pattern_to_prefix=r".*",
-    md_filter=filter_ekAgnikANDam_no_tr,
+    md_filter=filter_ekAgnikANDam,
     out_path=os.path.join(out_path, "ekAgnikANDam"),
     css_path=CSS_PATH,
     appendix=appendix_dg,

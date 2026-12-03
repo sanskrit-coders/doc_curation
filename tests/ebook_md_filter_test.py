@@ -1,7 +1,11 @@
 from pathlib import Path
 
 from doc_curation.ebook import md_book
-from doc_curation_projects.general_tasks.ebooks import filter_ekAgnikANDam_en, filter_ekAgnikANDam_no_tr
+from doc_curation_projects.general_tasks.ebooks import (
+  EK_DETAIL_REMOVE_EN,
+  EK_DETAIL_REMOVE_NO_TR,
+  filter_ekAgnikANDam,
+)
 
 
 SAMPLE_MD = """---
@@ -59,11 +63,11 @@ def test_make_min_full_md_applies_md_filter(tmp_path: Path):
   md_book.make_min_full_md(
     md_path=str(src_md),
     source_dir=str(tmp_path),
-    detail_pattern_to_remove=None,
+    detail_pattern_to_remove=EK_DETAIL_REMOVE_EN,
     detail_pattern_to_extract=".*सर्वाष् .*",
     details_pattern_to_prefix=r".*",
     scripts=[],
-    md_filter=filter_ekAgnikANDam_en,
+    md_filter=filter_ekAgnikANDam,
   )
 
   min_txt = (tmp_path / "book_min.md").read_text(encoding="utf-8")
@@ -86,11 +90,11 @@ def test_filter_ekAgnikANDam_no_tr(tmp_path: Path):
   md_book.make_min_full_md(
     md_path=str(src_md),
     source_dir=str(tmp_path),
-    detail_pattern_to_remove=None,
+    detail_pattern_to_remove=EK_DETAIL_REMOVE_NO_TR,
     detail_pattern_to_extract=".*सर्वाष् .*",
     details_pattern_to_prefix=r".*",
     scripts=[],
-    md_filter=filter_ekAgnikANDam_no_tr,
+    md_filter=filter_ekAgnikANDam,
   )
 
   min_txt = (tmp_path / "book_min.md").read_text(encoding="utf-8")
@@ -161,7 +165,7 @@ def test_pdf_maker_skips_existing_and_manifest_pdfs(tmp_path: Path, monkeypatch)
   monkeypatch.setattr(
     calibre_helper,
     "to_pdf",
-    lambda epub_path, dest_path=None, paper_size="a5", margins=None, move_toc=False, overwrite=True: (
+    lambda epub_path, dest_path=None, paper_size="a5", margins=None, move_toc=False, overwrite=True, **kwargs: (
       called_pdfs.append((paper_size, Path(epub_path).name, overwrite))
       or str(book_dir / f"sample_{paper_size}.pdf")
     ),
