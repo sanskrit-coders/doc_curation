@@ -702,6 +702,60 @@ def test_build_missing_tounicode_glyf_maps_recovers_ebgaramond():
   assert maps["EBGaramond-Regular"].get("\u0320") == "ṣ"
 
 
+def test_content_stream_extractor_winansi_latin1_fallback(tmp_path):
+  """Verify single-byte fonts without ToUnicode fall back to Latin-1 (160..255) as well as WinAnsi/ASCII."""
+  pikepdf = pytest.importorskip("pikepdf")
+  pytest.importorskip("pymupdf")
+  pdf_path = tmp_path / "winansi_latin1.pdf"
+  pdf = pikepdf.Pdf.new()
+  f1 = pdf.make_indirect(pikepdf.Dictionary(
+    Type=pikepdf.Name.Font,
+    Subtype=pikepdf.Name.Type1,
+    BaseFont=pikepdf.Name.Helvetica,
+    Encoding=pikepdf.Name.WinAnsiEncoding,
+  ))
+  stream = pikepdf.Stream(
+    pdf,
+    b"BT /F1 12 Tf 1 0 0 1 72 700 Tm (Vy\xe2kara\xf1a \x93test\x94 \xfc) Tj ET\n",
+  )
+  page = pikepdf.Dictionary(
+    Type=pikepdf.Name.Page,
+    MediaBox=pikepdf.Array([0, 0, 612, 792]),
+    Resources=pikepdf.Dictionary(Font=pikepdf.Dictionary(F1=f1)),
+    Contents=stream,
+  )
+  pdf.pages.append(pikepdf.Page(page))
+  pdf.save(str(pdf_path))
+
+  ext = PdfContentStreamExtractor(str(pdf_path))
+  _, lines = ext.extract_pages(1, 1)[0]
+  assert len(lines) == 1
+  assert lines[0].text == "Vyâkaraña “test” ü"
+
+
+MUNSI_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/nyAyaH/munsi_jayanta-on-sentence-meaning.pdf"
+
+
+@pytest.mark.skipif(
+  not (os.path.exists(MUNSI_PDF) and os.path.exists("/tmp/opencode/kokila.ttf")),
+  reason="Local Munsi thesis PDF or Kokila reference font unavailable",
+)
+def test_content_stream_extractor_type0_deva_outline_without_gsub():
+  pytest.importorskip("pymupdf")
+  ext = PdfContentStreamExtractor(
+    MUNSI_PDF,
+    devanagari_reference_fonts=("/tmp/opencode/kokila.ttf", "/tmp/opencode/kokilab.ttf", "/tmp/opencode/kokilai.ttf"),
+  )
+  _, lines = ext.extract_pages(359, 359)[0]
+  joined = "\n".join(l.text for l in lines)
+  assert "वाक्यार्थचिन्ता" in joined
+  assert "एवं पदार्थे निर्णीते वाक्यार्थश्चिन्त्यतेऽधुना।" in joined
+  assert "तत्र विप्रतिपत्तिश्च बहुरूपा विपश्चिताम्॥" in joined
+  _, bib_lines = ext.extract_pages(457, 457)[0]
+  assert any("Vyâkaraṇa-Mahābhāshya" in l.text for l in bib_lines)
+
+
+
 
 
 

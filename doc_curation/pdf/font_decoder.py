@@ -1528,6 +1528,30 @@ class PdfContentStreamExtractor:
         continue
 
       # 3. Detect OpenType Devanagari subset via flattened glyf outline matching
+      if is_type0_id and tt_p is not None and self._deva_sig2u and "glyf" in tt_p:
+        gorder = tt_p.getGlyphOrder()
+        tentative: Dict[int, str] = {}
+        deva_hits = 0
+        non_empty = 0
+        for gid, gn in enumerate(gorder):
+          g = tt_p["glyf"][gn]
+          if g.numberOfContours == 0:
+            continue
+          non_empty += 1
+          sig = flattened_glyf_signature(tt_p, gn)
+          u = self._deva_sig2u.get(sig) if sig is not None else None
+          if u is None and gn in self._deva_g2u:
+            u = self._deva_g2u[gn]
+          if u is not None:
+            tentative[gid] = u
+            if any(0x0900 <= ord(ch) <= 0x097F for ch in u):
+              deva_hits += 1
+        if deva_hits >= 5 and (non_empty == 0 or deva_hits / non_empty >= 0.25):
+          for c, v in tu.items():
+            tentative.setdefault(c, v)
+          self._xref_decoders[xref] = ("deva", tentative, bn, widths, True)
+          continue
+
       if tt_p is not None and c2d and self._deva_sig2u:
         pdf_cmap: Dict[int, str] = {}
         if "cmap" in tt_p:
@@ -1562,6 +1586,14 @@ class PdfContentStreamExtractor:
 
       # 4. Generic ToUnicode / WinAnsi / ASCII font
       mp = dict(tu)
+      if is_type0_id and tt_p is not None:
+        gorder = tt_p.getGlyphOrder()
+        gn2gid = {gn: gid for gid, gn in enumerate(gorder)}
+        for cp, gn in (tt_p.getBestCmap() or {}).items():
+          if cp >= 0x20 and not (0xE000 <= cp <= 0xF8FF):
+            gid = gn2gid.get(gn)
+            if gid is not None:
+              mp.setdefault(gid, chr(cp))
       for c, dn in c2d.items():
         if c not in mp:
           if dn in _ADOBE_BASIC_GLYPHS:
@@ -1800,7 +1832,7 @@ class PdfContentStreamExtractor:
                       buf.append(mp[b])
                     elif b in _WIN1252_EXTRA:
                       buf.append(_WIN1252_EXTRA[b])
-                    elif 32 <= b <= 126:
+                    elif 32 <= b <= 126 or 160 <= b <= 255:
                       buf.append(chr(b))
                     tm_x += (widths.get(b, 500.0) / 1000.0) * adv_fs
               elif isinstance(it, (int, float, Decimal)):
