@@ -681,6 +681,26 @@ def test_xelatex_zero_width_reph_reordering_preserves_real_final_r():
   assert ext.decode_span_text(1, "Sanskrit2003", raw2) == "योर्"
 
 
+SHIVADHARMAMRTA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/shaivaH/sivadharma-project/02_shivadharmAmRta_essays.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(SHIVADHARMAMRTA_PDF),
+  reason="Local Sivadharmamrta essays PDF unavailable",
+)
+def test_build_missing_tounicode_glyf_maps_recovers_ebgaramond():
+  pytest.importorskip("pikepdf")
+  pytest.importorskip("fontTools")
+  from doc_curation.pdf.font_decoder import build_missing_tounicode_glyf_maps
+
+  maps = build_missing_tounicode_glyf_maps(SHIVADHARMAMRTA_PDF)
+  assert "EBGaramond-Regular" in maps and "EBGaramond-Italic" in maps
+  assert maps["EBGaramond-Regular"].get("\u09f9") == " "
+  assert maps["EBGaramond-Italic"].get("\u0949") == " "
+  assert maps["EBGaramond-Regular"].get("b") == "T"
+
+
+
 
 
 

@@ -245,6 +245,90 @@ def reattach_walkman_chanakya_overprints(raw_dict: dict) -> int:
   return attached
 
 
+def build_missing_tounicode_glyf_maps(pdf_path: str) -> Dict[str, Dict[str, str]]:
+  """Recover ``{chr(gid): unicode_str}`` maps for embedded TrueType subsets lacking ``/ToUnicode``.
+
+  When a PDF embeds both a working subset of a font family (with ``/ToUnicode`` and
+  ``/FontFile2``) and another subset of the same font family without ``/ToUnicode``
+  (e.g. ``NZXCGM+EBGaramond-Regular`` alongside ``CNRUNI+EBGaramond-Regular``), PyMuPDF
+  emits raw glyph IDs as codepoints for the subset lacking ``/ToUnicode``. This helper
+  matches flattened TrueType ``glyf`` outline signatures across subsets of the same
+  normalized font name (and maps empty-outline positive-advance glyphs to ``" "``),
+  returning ``{normalized_font_name: {chr(gid): unicode_str}}``.
+  """
+  import pikepdf
+  from fontTools.ttLib import TTFont
+
+  ref_sigs: Dict[str, Dict[tuple, str]] = {}
+  missing_tts: Dict[str, TTFont] = {}
+  with pikepdf.open(pdf_path) as pdf:
+    seen = set()
+    for page in pdf.pages:
+      res = page.get("/Resources")
+      if not res or "/Font" not in res:
+        continue
+      for _, fref in res["/Font"].items():
+        oid = fref.objgen
+        if oid in seen:
+          continue
+        seen.add(oid)
+        bf = str(fref.get("/BaseFont", ""))
+        norm = strip_subset_prefix(bf.lstrip("/"))
+        if not norm:
+          continue
+        desc = fref.get("/DescendantFonts")[0] if "/DescendantFonts" in fref else fref
+        fd = desc.get("/FontDescriptor") if desc is not None else None
+        ff2 = fd.get("/FontFile2") if fd is not None else None
+        if ff2 is None:
+          continue
+        if "/ToUnicode" in fref:
+          try:
+            tt = TTFont(io.BytesIO(bytes(ff2.read_bytes())))
+          except Exception:
+            continue
+          if "glyf" not in tt:
+            continue
+          raw_tu = bytes(fref["/ToUnicode"].read_bytes()).decode("latin1", errors="replace")
+          c2u = _parse_tounicode_cmap(raw_tu)
+          gnames = tt.getGlyphOrder()
+          bucket = ref_sigs.setdefault(norm, {})
+          for cid, u in c2u.items():
+            if 0 <= cid < len(gnames):
+              sig = flattened_glyf_signature(tt, gnames[cid])
+              if sig and sig not in bucket:
+                bucket[sig] = u
+        elif norm not in missing_tts:
+          try:
+            tt = TTFont(io.BytesIO(bytes(ff2.read_bytes())))
+          except Exception:
+            continue
+          if "glyf" in tt:
+            missing_tts[norm] = tt
+
+  maps: Dict[str, Dict[str, str]] = {}
+  for norm, tt in missing_tts.items():
+    bucket = ref_sigs.get(norm)
+    if not bucket:
+      continue
+    cmap: Dict[str, str] = {}
+    gnames = tt.getGlyphOrder()
+    glyf = tt["glyf"]
+    hmtx = tt["hmtx"].metrics if "hmtx" in tt else None
+    for gid, gn in enumerate(gnames):
+      if gid == 0:
+        continue
+      sig = flattened_glyf_signature(tt, gn)
+      if sig and sig in bucket:
+        cmap[chr(gid)] = bucket[sig]
+      elif not sig and gn in glyf and getattr(glyf[gn], "numberOfContours", 0) == 0:
+        adv = hmtx[gn][0] if (hmtx is not None and gn in hmtx) else 0
+        if adv > 0:
+          cmap[chr(gid)] = " "
+    if cmap:
+      maps[norm] = cmap
+  return maps
+
+
 def build_egrantamil_map_from_pdf(pdf_path: str) -> Dict[str, str]:
   """Build a ``{char: decoded_str}`` map for embedded ``e-Grantamil`` fonts in a PDF."""
   import pikepdf
