@@ -1,0 +1,17 @@
+{
+  "id": "vishvasvasuki/mahabhashya-ocr-eval-qwen3vl",
+  "title": "mahabhashya-ocr-eval-qwen3vl",
+  "code_file": "eval_qwen3vl.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "keywords": ["gpu"],
+  "dataset_sources": ["vishvasvasuki/mahabhashya-ocr-eval"],
+  "kernel_sources": [],
+  "competition_sources": [],
+  "model_sources": [],
+  "machine_shape": "NvidiaTeslaP100"
+}

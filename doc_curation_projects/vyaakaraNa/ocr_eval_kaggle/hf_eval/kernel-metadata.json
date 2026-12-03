@@ -1,0 +1,17 @@
+{
+  "id": "vishvasvasuki/mahabhashya-ocr-eval-hf",
+  "title": "mahabhashya-ocr-eval-hf",
+  "code_file": "eval_hf_models.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "keywords": ["gpu"],
+  "dataset_sources": ["vishvasvasuki/mahabhashya-ocr-eval"],
+  "kernel_sources": [],
+  "competition_sources": [],
+  "model_sources": [],
+  "machine_shape": "NvidiaTeslaP100"
+}

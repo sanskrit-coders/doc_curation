@@ -1,6 +1,6 @@
 ---
 name: ocr
-description: OCRs PDFs and scans to text. Default is Google Drive OCR (doc_curation pdf/drive_ocr); custom Tesseract or other bulk batch jobs run on Kaggle or a Google Colab GPU, never on the local machine, and only when explicitly directed. Use when a PDF or scan must be OCR'd, whether standalone or as part of pdf-to-md.
+description: OCRs PDFs and scans to text. Default is Google Drive OCR (doc_curation pdf/drive_ocr); custom Tesseract or bulk VLM OCR jobs run unattended on Kaggle GPU, never on the local machine (and never on Colab unless explicitly requested, since Colab requires manual user intervention). Use when a PDF or scan must be OCR'd, whether standalone or as part of pdf-to-md.
 ---
 
 OCR the PDF or scan you are given.
@@ -23,23 +23,47 @@ drive_ocr.split_and_ocr_all(dir_path=..., small_pdf_pages=10, file_pattern=r"(?!
 - `google_key` defaults to the local `ocr_app_oauth.json`; OCR fails when that credential is missing or unauthorized.
 - Segment files, tmp intermediates and `clear_tmp_files(base_dir=...)` cleanup live beside the source PDFs.
 
-## Special tools — custom / bulk VLM OCR (Kaggle or Colab)
+## Special tools — custom / bulk VLM OCR (Kaggle)
 
-Run custom or Kaggle/Colab VLM OCR when explicitly directed or when Drive/PDF extraction needs vision OCR. Custom (Tesseract, Kraken) and VLM OCR batch jobs run on **a remote GPU — Kaggle or Google Colab**, never on the local machine. Kaggle is better for unattended multi-run batches (dataset + kernel push, output survives a browser close); Colab is faster to start and interactive (no Kaggle quota/verification, free `T4`), but its sessions die on ~90 min idle / ~12 h and wipe `/content`, so batch in short runs and rely on `--resume`.
+Run custom or Kaggle VLM OCR when explicitly directed or when Drive/PDF extraction needs vision OCR. Custom (Tesseract, Kraken) and VLM OCR batch jobs run **unattended on a Kaggle GPU** (`NvidiaTeslaT4`, `2×T4`), never on the local machine.
 
-### Choosing an open-weights vision / OCR model
+- **Rely on Kaggle — do NOT use Google Colab unless the user explicitly asks for Colab.** Colab requires manual user intervention (opening the notebook, selecting a GPU runtime, mounting Drive, clicking Run all) and dies on ~90 min idle / ~12 h. Keep remote GPU jobs unattended on Kaggle.
+- **Kaggle dataset readiness rule:** After `kaggle datasets create` / `version`, always wait until `kaggle datasets status <owner/slug>` reports `ready` **before** calling `kaggle kernels push` (pushing while the dataset is still processing can wedge the kernel in `QUEUED` while holding one of the 2 concurrent batch GPU slots).
 
-- **Multi-script Indic + Latin/English + tables/layouts (90–111 languages):**
-  - `PaddlePaddle/PaddleOCR-VL-1.5` (`0.9B`, Apache-2.0): ultra-fast on `1×T4`, 111 languages (incl. Devanagari, Tamil, Telugu, and Bengali added in v1.5), handles tables & skewed/warped scans. Observed to hallucinates tamil.
-  - `datalab-to/surya-ocr-2` (`~0.65B`, `qwen3_5`, OpenRAIL): compact `1×T4` layout analysis + multi-script OCR across 90+ languages.
-  - `datalab-to/chandra-ocr-2` (`~5.3B`, `qwen3_5`, OpenRAIL): 90+ languages → Markdown/HTML/JSON with strong tables/forms/handwriting (tight on 16 GB `T4` — keep single-page batches or run quantized/`2×T4`).
-- **Mixed scripts (English + Roman IAST diacritics + Devanagari), complex footnotes, or scan diff QA:** **`Qwen/Qwen3-VL`** — via `doc_curation.pdf.ocr.qwen_vl` (`infer_qwen_vl.py`) or `doc_curation/llm/proofreader/kaggle_jobs/infer_vlm_footnotes.py` (`unsloth/Qwen3-VL-30B-A3B-Instruct-GGUF` `Q4_K_M` via `llama.cpp` across `2×T4`, falling back to `unsloth/Qwen3-VL-8B-Instruct-GGUF` on `1×T4`), `Qwen/Qwen3-VL-4B-Instruct` (FP16 on `1×T4`), or `diabolic6045/Sanskrit-Qwen2.5-VL-7B-Instruct-OCR`.
-- **Printed Devanagari Sanskrit books: [`MuseMesh/sansar-ocr-2b`](https://huggingface.co/MuseMesh/sansar-ocr-2b)**
-  - `2.2B` `Qwen/Qwen3.5-2B` VLM (`CC BY-NC 4.0` weights, Apache-2.0 tokenizer & `ocr_page.py`; requires `transformers>=5.18`, `accelerate`, `pillow`, `numpy`). `1.05%` median letter CER on 54 held-out Archive.org pages vs Google Cloud Vision `1.69%` and Archive.org `9.03%`. Easily fits in one 16 GB Kaggle `T4`/`P100` **or a free Colab `T4`** via `doc_curation.pdf.ocr.sansar_ocr` (`revision="v0.1.0"`).
-  - *Preprocessing & runtime:* `ocr_page.py` trims near-white outer margins and resizes pages to `<= 1,800,000` pixels (sides multiples of 32). Split two-up / two-column scans *before* inference (`splitter.split_double_page_pdf`, `ocr_helper.split_two_column_images`) so columns do not read across. On Kaggle `NvidiaTeslaT4` (identical on a Colab `T4`), `transformers>=5.18` with `torch.bfloat16` (matching `ocr_page.py`) works cleanly (`~115–120 s/page` for ~1.1k tokens without `causal_conv1d` / `flash-linear-attention`; `infer_sansar_ocr.py` falls back to `float16` on failure), and watch for repeat-line loops hitting `max_new_tokens=3072` on degraded scans.
-  - *Important limits:* Printed Devanagari Sanskrit only (Latin/IAST rare & un-evaluated; other Indic scripts & manuscripts unsupported); frequently omits running heads, page numbers (`[[Pnnn]]`), and footnotes (`[^n]`); Vedic accents & punctuation are outside its `1.05%` letter CER metric (`overall CER 3.50%`).
-- **Historical / curved-baseline Devanagari manuscripts:** `tadad/midf-sanskrit-ocr` (Kraken BLLA v1.2 topline segmenter + PP-OCRv6 recognizer, `3.45%` CER on `M00638`).
-- **Graphic Vedic svaras & cloud APIs:** Use `doc_curation.pdf.ocr.vedic_accent_cv` for printed udātta/svarita bars (`|`, `||`) and anudātta underlines (`_`); hosted fallbacks: `doc_curation.pdf.drive_ocr` (default), `doc_curation.pdf.google_vision_pdf`, or proprietary **Sarvam Vision** API (22 Indian languages + English; no open weights).
+### Choosing an open-weights vision / OCR model (ordered by empirical benchmark)
+
+Evaluated head-to-head on 7 hard Mahābhāṣya pages (`doc_curation_projects/vyaakaraNa/ocr_eval_kaggle/` — 2 pure Devanāgarī Sanskrit+Hindi+footnote pages from Charudev Shastri, 5 mixed English+IAST+inline Devanāgarī+Vedic-accent+Tamil+footnote pages from Subrahmanya Sastri Vol. I, on Kaggle `2×T4`):
+
+| Model | Overall CER | Pure Deva | Mixed Eng+Deva | Inline Deva | Tamil | IAST Recall | Vedic Svara | Speed (`T4`) | Best Use |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| **`datalab-to/surya-ocr-2`** (`0.65B`, `1×T4`) | **3.44%** | **2.61%** | **3.93%** | **4.80%** | **8.57%** | 32% | 0% | 133 s (HF) | **#1 general multi-script VLM** (zero loops, best inline Deva + Tamil) |
+| **`datalab-to/chandra-ocr-2`** (`5.3B`, `2×T4`, 1st-pass) | **3.41%** | **2.32%** | 4.07% | 9.34% | 50.48% | **85%** | 0% | 344 s (HF*) | **#1 when IAST + Devanāgarī + layout all matter** (*must use `chandra-ocr`/`vllm` or dedup bbox wrap-around) |
+| **Google Drive OCR** (`drive_ocr`, cloud) | 4.77% | 5.42% | 4.38% | 7.32% | **8.57%** | 25% | **10%** | **2.9 s** | **Default first pass** (45× faster, zero GPU quota) |
+| **`MuseMesh/sansar-ocr-2b`** (`2.2B`, `1×T4`) | *fail mixed* | **2.61%** | 269.95% | fail | 100% | 3% | 0% | 127 s (Deva) | **Pure printed Devanāgarī Sanskrit/Hindi ONLY** |
+| **`Qwen3-VL-30B-A3B` / `8B`** (`llama-server`) | 7.56–8.39% | 7.27–10.30% | 7.24–7.73% | 17.3–22.6% | 36–100% | **82–92%** | 0% | **37–55 s** | **English + IAST diacritics & footnote/layout diff QA** (`Q4_K_M` min) |
+| **`PaddlePaddle/PaddleOCR-VL-1.5`** (`0.9B`, `1×T4`) | 52.84% | 47.98% | 55.77% | 133% | 97.14% | 36% | 0% | 2,459 s | **Avoid** on Sanskrit/Indic (severe `ॐ`/Tamil hallucination loops) |
+
+**Selection order:**
+
+1. **Default first pass — Google Drive OCR (`doc_curation.pdf.drive_ocr`):** At `2.9 s/page` and `4.77%` overall CER (with zero GPU quota), always try `drive_ocr` first (`small_pdf_pages=10`). Escalate to Kaggle VLM OCR when Drive drops short inline Devanāgarī inside English prose, strips Roman IAST diacritics, or struggles on degraded scans.
+2. **#1 General multi-script Indic + English + layouts — [`datalab-to/surya-ocr-2`](https://huggingface.co/datalab-to/surya-ocr-2)** (`~0.65B`, `qwen3_5`, OpenRAIL, `1×T4`):
+   - Best out-of-the-box open-weights VLM overall (`3.44%` CER, `0` repeat loops): beats Drive OCR by >2× on pure Devanāgarī (`2.61%` vs `5.42%`), leads on inline Devanāgarī inside English (`4.80%`), preserves footnotes & layout blocks (`<div data-label=... data-bbox=...>`), and ties Drive on Tamil (`8.57%`) without script hallucinations.
+   - *Limits & runtime:* Drops many Roman IAST macrons/underdots (`ā` → space, `32%` IAST recall) and Vedic accents (`0%`). Raw HF `transformers` without `causal_conv1d`/`vllm` runs at `~133 s/page` on `T4`; serve via `vllm` / `surya-ocr` when batching large books.
+3. **#2 Mixed English + Roman IAST + Devanāgarī + complex layouts — [`datalab-to/chandra-ocr-2`](https://huggingface.co/datalab-to/chandra-ocr-2)** (`~5.3B`, `qwen3_5`, OpenRAIL, `2×T4`):
+   - Highest first-pass accuracy on pure Devanāgarī (`2.32%` CER) and strong mixed English+IAST+Devanāgarī (`4.07%` CER, `85%` IAST recall — far ahead of `surya-ocr-2`'s `32%`).
+   - *Critical caveats:* In naive HF `transformers` greedy decoding (`do_sample=False`), it wraps back to the top of the page and loops until `max_new_tokens` on every page (`320–455 s/page`); **always** run via the official `chandra-ocr` (`vllm` / `chandra.model.hf.generate_hf`) harness or stop/deduplicate on repeated `data-bbox`/block prefixes. On trilingual pages containing Tamil, watch for Sanskrit Devanāgarī lines bleeding into Tamil script (`50.5%` Tamil CER).
+4. **#3 Pure printed Devanāgarī Sanskrit/Hindi books — [`MuseMesh/sansar-ocr-2b`](https://huggingface.co/MuseMesh/sansar-ocr-2b)** (`2.2B` `Qwen/Qwen3.5-2B`, `CC BY-NC 4.0`, `1×T4`):
+   - Tied #1 on pure Devanāgarī (`2.61%` CER on Charudev Sanskrit+Hindi; `1.05%` median letter CER on 54 held-out Archive.org Sanskrit pages) with ready-to-use `doc_curation.pdf.ocr.sansar_ocr` (`revision="v0.1.0"`, `ocr_page.py` trims outer margins and resizes to `<= 1,800,000` px; split two-up / two-column scans first; `~115–130 s/page` in HF `bfloat16` on `T4` without `causal_conv1d`/`flash-linear-attention`; `load_sansar_ocr_results()` flags `has_repeat_loop`).
+   - *Strict scope:* **Pure printed Devanāgarī ONLY.** Never run on English-mixed, IAST, or Tamil scans — it hallucinates Sanskrit Devanāgarī over English/Tamil and hits endless `max_new_tokens=3072` repeat loops (`270%` CER on Subrahmanya Sastri). Also frequently omits running heads, page numbers, footnotes, and Vedic accents (`0%`).
+5. **#4 English + Roman IAST scholarly text, footnote/layout diff QA — `Qwen/Qwen3-VL` (`llama-server`):**
+   - Via `doc_curation.pdf.ocr.qwen_vl` (`infer_qwen_vl.py`) or `doc_curation/llm/proofreader/kaggle_jobs/infer_vlm_footnotes.py` (`unsloth/Qwen3-VL-30B-A3B-Instruct-GGUF` `Q4_K_M` on `2×T4` at `~39–125 s/page`; `unsloth/Qwen3-VL-8B-Instruct-GGUF` `Q4_K_M` on `1×T4` at `~55 s/page`).
+   - Best Roman IAST diacritic fidelity (`82–92%` recall) and fast `llama-server` throughput — ideal for **English+IAST verification, footnote recovery, and scan-diff QA**, **not** primary Devanāgarī (`7.3–10.3%` pure / `17–23%` inline CER) or Tamil (`36%` at `8B Q4_K_M`). **Never quantize below `Q4_K_M` on Indic scans** (`30B UD-Q2_K_XL` hallucinated Devanāgarī over Tamil = `100%` CER). (`diabolic6045/Sanskrit-Qwen2.5-VL-7B-Instruct-OCR` reports `13.6%` CER on HF and is superseded by `surya-ocr-2` / `sansar-ocr-2b`.)
+6. **Historical manuscripts, graphic Vedic svaras, & cloud fallbacks:**
+   - *Curved-baseline Devanāgarī manuscripts:* `tadad/midf-sanskrit-ocr` (Kraken BLLA v1.2 + PP-OCRv6, `3.45%` CER on `M00638`).
+   - *Printed Vedic svaras:* **All open-weights VLMs scored `0%` on Vedic accent marks** — always use `doc_curation.pdf.ocr.vedic_accent_cv` for printed udātta/svarita bars (`|`, `||`) and anudātta underlines (`_`).
+   - *Hosted fallbacks:* `doc_curation.pdf.google_vision_pdf` or proprietary **Sarvam Vision** API (22 Indian languages + English; no open weights).
+7. **Avoid for Sanskrit / mixed Indic — `PaddlePaddle/PaddleOCR-VL-1.5` (`0.9B`, Apache-2.0):**
+   - **Do not use on Sanskrit or mixed Indic scans.** Despite its small size, in HF `transformers` `bfloat16` on Kaggle `T4` it averaged `2,459 s/page` (`41 min/page`) and `52.84%` overall CER — repeatedly entering 80-minute hallucination loops (emitting `ॐ` ×1,500 on Devanāgarī pages and Tamil gibberish on non-Tamil pages) and severely mangling Devanāgarī conjuncts even on non-looping pages (`248–635 s/page`).
 
 ### Kaggle execution
 
@@ -56,9 +80,9 @@ Run custom or Kaggle/Colab VLM OCR when explicitly directed or when Drive/PDF ex
 
 The batch staged here can be re-packaged for Colab at any time with `package-colab --staging-dir /tmp/sansar_stage`.
 
-### Colab execution (alternative to Kaggle)
+### Colab execution (only if explicitly requested by the user)
 
-`doc_curation.pdf.ocr.sansar_ocr` prepares everything Colab needs — a batch zip with the runner script inside, and a ready-to-run notebook:
+Do **not** package or upload Colab notebooks by default (Colab requires manual user intervention). Only use `doc_curation.remote_jobs` / `--colab` when the user explicitly asks to run interactively on Colab:
 
 ```bash
 # stage + zip + notebook (add --drive-upload to put both in Drive via curation_utils.google.drive)
