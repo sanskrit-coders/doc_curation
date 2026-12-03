@@ -124,14 +124,17 @@ standalone org sites) along with their initialized `static/` and `content/`
 submodules in safe dependency order (`static` → `content` → parent `master`):
 
 ```bash
-# Dry-run status across all website repos and submodules:
+# Dry-run status across all website repos and submodules (or all repos incl. doc_curation):
 ~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py status-websites
+~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py status-all
 
-# Preview (no mutations) what push-websites would commit/rebase/push:
+# Preview (no mutations) what push-websites or push-all would commit/rebase/push:
 ~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-websites --dry-run
+~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-all --dry-run
 
-# Commit and push all websites (or filter with --repo / --group):
+# Commit and push all websites, or all repos (website_repos + reg_repos incl. doc_curation):
 ~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-websites
+~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-all
 ~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-websites --repo vedAH_yajuH --repo rAmAnujIyam -m "Update texts"
 
 # Push huge commit backlogs one commit at a time:
