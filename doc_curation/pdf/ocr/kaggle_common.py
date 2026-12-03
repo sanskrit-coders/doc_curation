@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
@@ -42,7 +43,27 @@ def coerce_page_target(item: PdfPageTarget | dict[str, Any] | str | Path) -> Pdf
   return PdfPageTarget(doc_id=p.stem, source_path=p, pages=())
 
 
-def upsert_kaggle_dataset(staging_dir: str | Path, dataset_id: str, version_msg: str) -> None:
+def wait_for_dataset_ready(
+  dataset_id: str, *, timeout_s: int = 180, poll_s: float = 5.0
+) -> bool:
+  """Poll ``kaggle datasets status`` until ``ready`` (prevents wedging queued kernels)."""
+  deadline = time.monotonic() + timeout_s
+  while time.monotonic() < deadline:
+    chk = subprocess.run([KAGGLE_BIN, "datasets", "status", dataset_id], capture_output=True, text=True)
+    if chk.returncode == 0 and "ready" in chk.stdout.lower():
+      return True
+    time.sleep(poll_s)
+  return False
+
+
+def upsert_kaggle_dataset(
+  staging_dir: str | Path,
+  dataset_id: str,
+  version_msg: str,
+  *,
+  wait_ready: bool = True,
+  wait_timeout_s: int = 180,
+) -> None:
   """Create a new private Kaggle dataset or push a new version if it already exists."""
   st = Path(staging_dir)
   chk = subprocess.run([KAGGLE_BIN, "datasets", "status", dataset_id], capture_output=True, text=True)
@@ -54,6 +75,8 @@ def upsert_kaggle_dataset(staging_dir: str | Path, dataset_id: str, version_msg:
     subprocess.check_call([
       KAGGLE_BIN, "datasets", "create", "-p", str(st), "--dir-mode", "zip",
     ])
+  if wait_ready:
+    wait_for_dataset_ready(dataset_id, timeout_s=wait_timeout_s)
 
 
 def write_dataset_metadata(staging_dir: Path, dataset_id: str, *, license_name: str = "CC0-1.0") -> None:

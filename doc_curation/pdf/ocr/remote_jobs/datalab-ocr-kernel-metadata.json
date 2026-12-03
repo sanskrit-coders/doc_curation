@@ -1,0 +1,21 @@
+{
+  "id": "vishvasvasuki/datalab-ocr-infer",
+  "title": "datalab-ocr-infer",
+  "code_file": "infer_datalab_ocr.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": true,
+  "enable_tpu": false,
+  "enable_internet": true,
+  "keywords": [
+    "gpu"
+  ],
+  "dataset_sources": [
+    "vishvasvasuki/datalab-ocr-batch"
+  ],
+  "kernel_sources": [],
+  "competition_sources": [],
+  "model_sources": [],
+  "machine_shape": "NvidiaTeslaT4"
+}

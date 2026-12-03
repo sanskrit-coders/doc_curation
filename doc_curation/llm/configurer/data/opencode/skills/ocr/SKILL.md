@@ -67,6 +67,28 @@ Evaluated head-to-head on 7 hard Mahābhāṣya pages (`doc_curation_projects/vy
 
 ### Kaggle execution
 
+**Recommended (`surya-ocr-2` / `chandra-ocr-2` via `doc_curation.pdf.ocr.datalab_ocr`):**
+Tries `vllm` first on Kaggle `2×T4` for fast `qwen3_5` inference and automatically falls back to HF `transformers>=5.18` with bbox/block-repeat deduplication; `export` strips `Page-Header`/`Page-Footer` layout blocks automatically:
+
+```bash
+# 1. stage pages + push dataset (waits automatically until dataset status is 'ready')
+~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.datalab_ocr stage \
+  --model surya --doc-id my_book --source /path/to/book.pdf --pages 12-50 \
+  --staging-dir /tmp/datalab_stage --push
+# (pass --model chandra when Roman IAST diacritics + Devanāgarī + layout all matter)
+
+# 2. push GPU kernel & pull results
+~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.datalab_ocr push-kernel --kernel-dir /tmp/datalab_kernel
+~/.local/bin/kaggle kernels status vishvasvasuki/datalab-ocr-infer
+~/.local/bin/kaggle kernels output vishvasvasuki/datalab-ocr-infer -p /tmp/datalab_out
+
+# 3. export clean Markdown (headers/footers stripped via layout labels)
+~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.datalab_ocr export \
+  --jsonl /tmp/datalab_out/datalab_ocr_results.jsonl --dest /path/to/output.md --title "My Book"
+```
+
+**Pure printed Devanāgarī Sanskrit (`sansar-ocr-2b` via `doc_curation.pdf.ocr.sansar_ocr`):**
+
 ```bash
 # 1. stage pages + push the dataset; 2. stage/push the GPU kernel; 3. pull results
 ~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.sansar_ocr stage \
@@ -77,8 +99,6 @@ Evaluated head-to-head on 7 hard Mahābhāṣya pages (`doc_curation_projects/vy
 ~/.local/bin/kaggle kernels status vishvasvasuki/sansar-ocr-2b-infer
 ~/.local/bin/kaggle kernels output vishvasvasuki/sansar-ocr-2b-infer -p /tmp/sansar_out
 ```
-
-The batch staged here can be re-packaged for Colab at any time with `package-colab --staging-dir /tmp/sansar_stage`.
 
 ### Colab execution (only if explicitly requested by the user)
 
