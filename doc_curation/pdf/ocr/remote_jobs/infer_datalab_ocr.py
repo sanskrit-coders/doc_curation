@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -190,13 +191,48 @@ def _encode_jpeg_data_url(img_path: Path, max_pixels: int = 1_800_000) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def _kill_proc_group(proc: subprocess.Popen[Any]) -> None:
+  """Terminate and reap a child process along with any worker descendants."""
+  try:
+    pgid = os.getpgid(proc.pid)
+    os.killpg(pgid, signal.SIGTERM)
+  except Exception:
+    try:
+      proc.terminate()
+    except Exception:
+      pass
+  try:
+    proc.wait(timeout=10)
+  except Exception:
+    try:
+      os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except Exception:
+      try:
+        proc.kill()
+      except Exception:
+        pass
+    try:
+      proc.wait(timeout=5)
+    except Exception:
+      pass
+
+
 def _try_start_vllm_server(
-  model_id: str, gpu_count: int, max_model_len: int, port: int, log_path: Path
+  model_id: str,
+  gpu_count: int,
+  max_model_len: int,
+  port: int,
+  log_path: Path,
+  *,
+  allow_install: bool = True,
 ) -> subprocess.Popen[Any] | None:
   """Install/launch ``vllm serve`` for fast Qwen3.5 OCR inference; return None on failure."""
   try:
     import vllm  # noqa: F401
   except Exception:
+    if not allow_install:
+      print("[vllm] Not pre-installed for small batch; using HF transformers directly", flush=True)
+      return None
     print("[vllm] Installing vllm + bs4...", flush=True)
     res = subprocess.run(
       [sys.executable, "-m", "pip", "install", "-q", "vllm", "beautifulsoup4"],
@@ -221,7 +257,7 @@ def _try_start_vllm_server(
   ]
   print(f"[vllm] Launching: {' '.join(cmd)}", flush=True)
   log_fh = log_path.open("w", encoding="utf-8")
-  proc = subprocess.Popen(cmd, stdout=log_fh, stderr=subprocess.STDOUT)
+  proc = subprocess.Popen(cmd, stdout=log_fh, stderr=subprocess.STDOUT, start_new_session=True)
   t0 = time.monotonic()
   while time.monotonic() - t0 < 360:
     if proc.poll() is not None:
@@ -237,9 +273,10 @@ def _try_start_vllm_server(
     except Exception:
       pass
     time.sleep(3.0)
-  proc.terminate()
+  _kill_proc_group(proc)
   log_fh.close()
-  print("[vllm] Server startup timed out; falling back to HF transformers", flush=True)
+  tail = log_path.read_text(encoding="utf-8", errors="replace")[-2500:]
+  print(f"[vllm] Server startup timed out; killed process group. Log tail:\n{tail}", flush=True)
   return None
 
 
@@ -315,11 +352,7 @@ def _run_with_vllm(
           }, ensure_ascii=False) + "\n")
           fh.flush()
   finally:
-    proc.terminate()
-    try:
-      proc.wait(timeout=15)
-    except Exception:
-      proc.kill()
+    _kill_proc_group(proc)
 
 
 def _run_with_hf(
@@ -447,8 +480,10 @@ def main(argv: list[str] | None = None) -> int:
   gpu_count = sum(1 for ln in res.stdout.splitlines() if ln.strip().startswith("GPU "))
 
   proc = None
-  if backend in ("auto", "vllm"):
-    proc = _try_start_vllm_server(model_id, gpu_count, max_model_len, 8085, Path("/tmp/vllm_datalab.log"))
+  if backend == "vllm" or (backend == "auto" and len(items) >= 4):
+    proc = _try_start_vllm_server(
+      model_id, gpu_count, max_model_len, 8085, Path("/tmp/vllm_datalab.log"), allow_install=(backend == "vllm" or len(items) >= 4)
+    )
     if proc is None and backend == "vllm":
       raise RuntimeError("Requested backend='vllm' failed to start.")
 
