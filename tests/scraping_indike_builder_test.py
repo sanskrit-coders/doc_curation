@@ -86,6 +86,9 @@ def test_insert_after_frontmatter_and_audit_catches_broken_fm(tmp_path: Path):
     (tmp_path / "bad.md").write_text('+++\n<details><summary>X</summary>\nHi\n</details>\ntitle = "०१"\n+++\n', encoding="utf-8")
     assert ib.audit_markdown_tree(tmp_path).bad == 1
 
+    (tmp_path / "ocr_junk.md").write_text('+++\ntitle = "०२"\n+++\n\nजैनेलिब्रर्य्.ओर्ग्\n', encoding="utf-8")
+    assert ib.audit_markdown_tree(tmp_path).bad == 2
+
 
 def test_norm_sa_ascii_iast_and_devanagari():
     iast = "duḥkhatrayābhighātāj jijñāsā tadapaghātake hetau"

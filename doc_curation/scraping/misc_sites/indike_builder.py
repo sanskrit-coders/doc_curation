@@ -842,8 +842,11 @@ def audit_markdown_tree(target_dir: Path, *, allow_math_sup: bool = False) -> Au
             rep.sup += 1
         if re.search(r"ऽ[अआइईउऊऋएऐओऔ]|[अ-ह्ा-ौ]ऽ(?:[\s.,।॥)\]]|$)", t):
             rep.qrem += 1
-        # Flag broken TOML frontmatter containing <details> or known bad scrape leftovers
+        # Flag broken TOML frontmatter containing <details> or known bad scrape/OCR leftovers
         fm = re.match(r"^\+\+\+\n(.*?)\n\+\+\+", t, flags=re.S)
-        if (fm and "<details" in fm.group(1)) or re.search(r"<script|javascript:|footnote\{|Upload an image", t):
+        if (fm and "<details" in fm.group(1)) or re.search(
+            r"<script|javascript:|footnote\{|Upload an image|जैनेलिब्रर्य्|प्लचेहोल्द्|प्रिवते उसे",
+            t,
+        ):
             rep.bad += 1
     return rep
