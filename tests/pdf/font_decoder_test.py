@@ -650,6 +650,38 @@ def test_advtt_not_matched_as_dvtt_and_springer_overprint_dots():
   assert fold_overprinted_latin_diacritics(chars) == "Raṅg Viṣṇu"
 
 
+def test_xelatex_zero_width_reph_reordering_preserves_real_final_r():
+  ext = PdfFontExtractor("dummy.pdf", min_char_gap_space=1.5)
+  # Simulated XeLaTeX Sanskrit2003 span: 'वत' + zero-width 'र्' + 'येत्' ('वर्तयेत्')
+  # followed by word-final full-width 'र्' in 'उभयोर्'.
+  span_reph = {
+    "chars": [
+      {"c": "व", "bbox": (10.0, 0.0, 17.0, 12.0)},
+      {"c": "त", "bbox": (17.0, 0.0, 24.0, 12.0)},
+      {"c": "र", "bbox": (25.0, 0.0, 25.0, 12.0)},
+      {"c": "्", "bbox": (25.0, 0.0, 25.0, 12.0)},
+      {"c": "य", "bbox": (24.1, 0.0, 32.0, 12.0)},
+      {"c": "े", "bbox": (32.0, 0.0, 32.0, 12.0)},
+      {"c": "त", "bbox": (32.1, 0.0, 39.0, 12.0)},
+      {"c": "्", "bbox": (39.0, 0.0, 39.0, 12.0)},
+    ]
+  }
+  raw = ext._extract_span_raw_text(span_reph, "Sanskrit2003")
+  assert ext.decode_span_text(1, "Sanskrit2003", raw) == "वर्तयेत्"
+
+  span_final_r = {
+    "chars": [
+      {"c": "य", "bbox": (10.0, 0.0, 16.0, 12.0)},
+      {"c": "ो", "bbox": (16.0, 0.0, 18.5, 12.0)},
+      {"c": "र", "bbox": (18.6, 0.0, 22.8, 12.0)},
+      {"c": "्", "bbox": (22.8, 0.0, 22.8, 12.0)},
+    ]
+  }
+  raw2 = ext._extract_span_raw_text(span_final_r, "Sanskrit2003")
+  assert ext.decode_span_text(1, "Sanskrit2003", raw2) == "योर्"
+
+
+
 
 
 

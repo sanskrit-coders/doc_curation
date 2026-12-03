@@ -777,32 +777,60 @@ class PdfFontExtractor:
     chars = span.get("chars")
     if not chars:
       return span.get("text", "")
-    if not self.strip_zero_width_spaces and self.min_char_gap_space is None:
+    has_deva_reph = any(
+      chars[i]["c"] == "\u0930" and i + 1 < len(chars) and chars[i + 1]["c"] == "\u094d"
+      for i in range(len(chars) - 1)
+    )
+    if not self.strip_zero_width_spaces and self.min_char_gap_space is None and not has_deva_reph:
       return "".join(c["c"] for c in chars)
     pmap = self._get_pua_map(font_name) if (self.min_char_gap_space is not None and font_name) else None
     out = []
     n = len(chars)
     bboxes = [self._transform_bbox(c["bbox"], rot_matrix) for c in chars]
-    for i, c in enumerate(chars):
-      ch = c["c"]
+    prev_x1: Optional[float] = None
+    i = 0
+    while i < n:
+      ch = chars[i]["c"]
+      x0, _, x1, _ = bboxes[i]
       if (
         self.strip_zero_width_spaces
         and ch == " "
         and i + 1 < n
-        and abs(bboxes[i][0] - bboxes[i + 1][0]) < 0.5
+        and abs(x0 - bboxes[i + 1][0]) < 0.5
       ):
+        i += 1
+        continue
+      # XeLaTeX/OpenType Devanagari PDFs (e.g. Sanskrit2003) map the visually post-base
+      # zero-width reph glyph to literal 'र'+'्' (x1 - x0 < 0.5) AFTER the host syllable,
+      # whereas a real word-final 'र्' has a full consonant advance width. Convert only
+      # zero-width post-base 'र्' into _REPH_SENTINEL so decode_devanagari_visual moves it
+      # before its host cluster cleanly without disturbing real 'र्' or spacing.
+      if (
+        ch == "\u0930"
+        and i + 1 < n
+        and chars[i + 1]["c"] == "\u094d"
+        and (x1 - x0) < 0.5
+        and out
+      ):
+        out.append(_REPH_SENTINEL)
+        i += 2
         continue
       if (
         self.min_char_gap_space is not None
         and out
         and out[-1] != " "
         and ch != " "
-        and i > 0
+        and prev_x1 is not None
       ):
-        gap = bboxes[i][0] - bboxes[i - 1][2]
+        gap = x0 - prev_x1
         if gap >= self.min_char_gap_space and not self._is_combining_or_reph(ch, pmap):
           out.append(" ")
       out.append(ch)
+      if (x1 - x0) >= 0.5 or ch == " ":
+        prev_x1 = x1
+      elif prev_x1 is None:
+        prev_x1 = x1
+      i += 1
     return "".join(out)
 
   def decode_span_text(self, page_num: int, font_name: str, text: str, flags: int = 0) -> str:
