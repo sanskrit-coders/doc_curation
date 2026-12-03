@@ -260,7 +260,7 @@ def build_missing_tounicode_glyf_maps(pdf_path: str) -> Dict[str, Dict[str, str]
   from fontTools.ttLib import TTFont
 
   ref_sigs: Dict[str, Dict[tuple, str]] = {}
-  missing_tts: Dict[str, TTFont] = {}
+  missing_tts: Dict[str, List[TTFont]] = {}
   with pikepdf.open(pdf_path) as pdf:
     seen = set()
     for page in pdf.pages:
@@ -297,33 +297,40 @@ def build_missing_tounicode_glyf_maps(pdf_path: str) -> Dict[str, Dict[str, str]
               sig = flattened_glyf_signature(tt, gnames[cid])
               if sig and sig not in bucket:
                 bucket[sig] = u
-        elif norm not in missing_tts:
+        else:
           try:
             tt = TTFont(io.BytesIO(bytes(ff2.read_bytes())))
           except Exception:
             continue
           if "glyf" in tt:
-            missing_tts[norm] = tt
+            missing_tts.setdefault(norm, []).append(tt)
 
   maps: Dict[str, Dict[str, str]] = {}
-  for norm, tt in missing_tts.items():
+  for norm, tts in missing_tts.items():
     bucket = ref_sigs.get(norm)
     if not bucket:
       continue
     cmap: Dict[str, str] = {}
-    gnames = tt.getGlyphOrder()
-    glyf = tt["glyf"]
-    hmtx = tt["hmtx"].metrics if "hmtx" in tt else None
-    for gid, gn in enumerate(gnames):
-      if gid == 0:
-        continue
-      sig = flattened_glyf_signature(tt, gn)
-      if sig and sig in bucket:
-        cmap[chr(gid)] = bucket[sig]
-      elif not sig and gn in glyf and getattr(glyf[gn], "numberOfContours", 0) == 0:
-        adv = hmtx[gn][0] if (hmtx is not None and gn in hmtx) else 0
-        if adv > 0:
-          cmap[chr(gid)] = " "
+    space_candidates: set = set()
+    non_empty_gids: set = set()
+    for tt in tts:
+      gnames = tt.getGlyphOrder()
+      glyf = tt["glyf"]
+      hmtx = tt["hmtx"].metrics if "hmtx" in tt else None
+      for gid, gn in enumerate(gnames):
+        if gid == 0:
+          continue
+        sig = flattened_glyf_signature(tt, gn)
+        if sig:
+          non_empty_gids.add(gid)
+          if sig in bucket:
+            cmap[chr(gid)] = bucket[sig]
+        elif gn in glyf and getattr(glyf[gn], "numberOfContours", 0) == 0:
+          adv = hmtx[gn][0] if (hmtx is not None and gn in hmtx) else 0
+          if adv > 0:
+            space_candidates.add(gid)
+    for gid in space_candidates - non_empty_gids:
+      cmap.setdefault(chr(gid), " ")
     if cmap:
       maps[norm] = cmap
   return maps

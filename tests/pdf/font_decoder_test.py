@@ -698,6 +698,8 @@ def test_build_missing_tounicode_glyf_maps_recovers_ebgaramond():
   assert maps["EBGaramond-Regular"].get("\u09f9") == " "
   assert maps["EBGaramond-Italic"].get("\u0949") == " "
   assert maps["EBGaramond-Regular"].get("b") == "T"
+  assert maps["EBGaramond-Regular"].get("\\") == "Ś"
+  assert maps["EBGaramond-Regular"].get("\u0320") == "ṣ"
 
 
 
