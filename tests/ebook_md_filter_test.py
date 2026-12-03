@@ -60,7 +60,8 @@ def test_make_min_full_md_applies_md_filter(tmp_path: Path):
   )
 
   min_txt = (tmp_path / "book_min.md").read_text(encoding="utf-8")
-  assert "स᳓रस्-व᳓ते → **स᳓रस्-वते**" in min_txt
+  assert "स᳓र॑स्-व॒ते᳓ ऽनु॑ मन्यस्व" in min_txt
+  assert "स᳓र॒स्-व᳓ते॑ → **स᳓र॑स्-वते**" in min_txt
   assert "May Sarasvati approve!" in min_txt
   assert "अ᳓नु (*TS*-471)" not in min_txt
   assert "Sanskrit commentary" not in min_txt

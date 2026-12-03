@@ -4,6 +4,7 @@ import regex
 from bs4 import BeautifulSoup, NavigableString
 from doc_curation.ebook.pdf_book import booklet_maker
 from indic_transliteration import sanscript
+from indic_transliteration.sanscript.schemes.brahmic import accent
 from doc_curation import ebook
 from doc_curation.ebook import pdf_book
 
@@ -13,8 +14,27 @@ EN_TRANSLATION_TITLE_RE = regex.compile(
 )
 
 
+def add_dependent_svaras_linewise(text: str) -> str:
+  """Add dependent svaras (॒ / ॑) alongside existing US accents (᳓ / ᳙) line-by-line."""
+  out_lines = []
+  for line in text.splitlines(keepends=True):
+    if "᳓" in line or "᳙" in line:
+      parts = regex.split(r"(\+\+\+\(.+?\)\+\+\+|[→|\[\]])", line)
+      new_parts = []
+      for part in parts:
+        if part in ("→", "|", "[", "]"):
+          new_parts.append(part)
+        elif part.startswith("+++(") and part.endswith(")+++"):
+          new_parts.append(part)
+        else:
+          new_parts.append(accent.add_dependent_accents(part, DEP_SVARITA="॑", pauses=r"[।॥\n,;]+"))
+      line = "".join(new_parts)
+    out_lines.append(line)
+  return "".join(out_lines)
+
+
 def filter_ekAgnikANDam_en(content: str) -> str:
-  """Keep mantra text, English translations, and corrected (→) lines of padapATha."""
+  """Keep mantra text, English translations, and corrected (→) lines of padapATha, with dependent svaras."""
   soup = BeautifulSoup(content, "html.parser")
   for sarva_tag in list(soup.find_all("details")):
     summary = sarva_tag.find("summary", recursive=False)
@@ -39,7 +59,7 @@ def filter_ekAgnikANDam_en(content: str) -> str:
 
     if not sarva_tag.find("details", recursive=False):
       sarva_tag.decompose()
-  return str(soup)
+  return add_dependent_svaras_linewise(str(soup))
 
 
 CSS_PATH = "/home/vvasuki/gitland/sanskrit-coders/doc_curation/doc_curation/ebook/epub_style.css"
