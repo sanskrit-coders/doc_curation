@@ -250,3 +250,34 @@ def test_write_native_dir(tmp_path: Path):
     assert ib.audit_markdown_tree(tmp_path).ok
 
 
+def test_indike_batch_scan_and_ingest(tmp_path, monkeypatch):
+    from collections import Counter
+    from doc_curation.scraping.misc_sites import indike, indike_batch
+
+    tree = {
+        "in.test": [
+            {"path": "in.test.w1", "lang": "sa", "passages": 2, "own_text": True, "children_count": 2, "tree": {"text_docs": 2}, "title": "Śāstra"},
+            {"path": "in.test.w1~en-mt", "lang": "en", "passages": 2, "own_text": True, "children_count": 0, "tree": {"text_docs": 1}, "title": "MT"},
+        ],
+        "in.test.w1": [
+            {"path": "in.test.w1!tika", "lang": "sa", "passages": 1, "own_text": True, "children_count": 0, "tree": {"text_docs": 1}, "title": "Ṭīkā"},
+        ],
+    }
+    monkeypatch.setattr(indike, "list_node_children", lambda p: tree.get(p, []))
+    recs = indike_batch.scan_pramana_roots(["in.test"], existing_nodes=set(), max_workers=2)
+    assert [r["path"] for r in recs] == ["in.test.w1", "in.test.w1!tika"]
+
+    payloads = {
+        "in.test.w1": {"source": "GRETIL", "passages": [{"loc": "1", "text": "dharmaḥ prathamaḥ"}]},
+        "in.test.w1!tika": {"source": "GRETIL", "passages": [{"loc": "1", "text": "dharmasya vyākhyā"}]},
+    }
+    monkeypatch.setattr(indike, "fetch_doc_json", lambda p: payloads[p])
+    stats = Counter()
+    added = indike_batch.ingest_prefix_from_manifest(recs, "in.test.", tmp_path / "out", "+परीक्षा", stats=stats)
+    assert added == 2
+    assert stats["ok_nodes"] == 2
+    assert (tmp_path / "out" / "w1" / "sarva-prastutiH" / "01.md").exists()
+    assert (tmp_path / "out" / "w1" / "tika" / "01.md").exists()
+
+
+
