@@ -406,6 +406,7 @@ def run_repair(
     lock = threading.Lock()
     ok_n = 0
     err_n = 0
+    consec_err = 0
     try:
         with out_jsonl.open("a", encoding="utf-8") as fh, ThreadPoolExecutor(
             max_workers=max(1, max_workers)
@@ -419,10 +420,17 @@ def run_repair(
                 if rec.get("status") == "ok":
                     done[rec["page_id"]] = rec
                     ok_n += 1
-                    print(f"  [ok {ok_n}/{len(pending)}] {rec['page_id']} via {rec['key']}")
+                    consec_err = 0
+                    print(f"  [ok {ok_n}/{len(pending)}] {rec['page_id']} via {rec['key']}", flush=True)
                 else:
                     err_n += 1
-                    print(f"  [ERR {err_n}] {rec['page_id']}: {rec.get('error')}")
+                    consec_err += 1
+                    print(f"  [ERR {err_n}] {rec['page_id']}: {rec.get('error')}", flush=True)
+                    if consec_err >= 3:
+                        print("Aborting batch after 3 consecutive errors.", flush=True)
+                        for f in futs:
+                            f.cancel()
+                        break
     finally:
         for doc in pdfs.values():
             doc.close()
