@@ -575,11 +575,115 @@ def run(*, dry_run: bool = False):
   print(f"=== PRABANDHA INTERLEAVER {mode}: files={updated_files}, clusters={updated_clusters}, tag_errors={tag_errors} ===")
 
 
+SIDECAR_BOOK_INTROS = [
+  (
+    "02_tirup-pAvai_ANDAL_474-503/anbil-ramaswamy_en.md",
+    "02_tirup-pAvai_ANDAL_474-503/_index.md",
+    "Anbil Ramaswamy (en)",
+  ),
+  (
+    "03_nAchchiyAr_tiru-moLHi_ANDAL_504-646/06_varanamayiram_shobha_en.md",
+    "03_nAchchiyAr_tiru-moLHi_ANDAL_504-646/06_vAraNamAyiram.md",
+    "Shobha Char (en)",
+  ),
+  (
+    "04_perumAL_tiru-moLHi_kula-shEkhara_647-751/suganyA_en.md",
+    "04_perumAL_tiru-moLHi_kula-shEkhara_647-751/_index.md",
+    "Suganya Anandakichenin (en)",
+  ),
+  (
+    "07_tirup-paLLiy-eLHuchchi_toNDar-aDip-poDi-ALHvAr_917-926/sadagopan_en.md",
+    "07_tirup-paLLiy-eLHuchchi_toNDar-aDip-poDi-ALHvAr_917-926/_index.md",
+    "V. Sadagopan (en)",
+  ),
+  (
+    "11_tiruk-kurun-dANDakam_tiru-mangaiy-ALHvAr_2032-2051/sadagopan_en.md",
+    "11_tiruk-kurun-dANDakam_tiru-mangaiy-ALHvAr_2032-2051/_index.md",
+    "V. Sadagopan (en)",
+  ),
+  (
+    "12_tiru-nEDun-dANDakam_tiru-mangaiy-ALHvAr_2052_2081/sadagopan_en.md",
+    "12_tiru-nEDun-dANDakam_tiru-mangaiy-ALHvAr_2052_2081/_index.md",
+    "V. Sadagopan (en)",
+  ),
+  (
+    "16_nAn-mukhan_tiruv-antAdi_tiru-maLHisai_2382_2477/ranganathan_en.md",
+    "16_nAn-mukhan_tiruv-antAdi_tiru-maLHisai_2382_2477/_index.md",
+    "N. Ranganathan (en)",
+  ),
+  (
+    "17_tiru-viruttam-namm-ALHvAr_2478-2577/anbil-srinivasan_en.md",
+    "17_tiru-viruttam-namm-ALHvAr_2478-2577/_index.md",
+    "Anbil Srinivasan (en)",
+  ),
+  (
+    "17_tiru-viruttam-namm-ALHvAr_2478-2577/vvs_ta.md",
+    "17_tiru-viruttam-namm-ALHvAr_2478-2577/_index.md",
+    "वऴुत्तूर् श्रीधरन् (Ta) (यान्त्रिक-पाठः)",
+  ),
+  (
+    "19_periya_tiruv-antAdi_namm-ALHvAr_2585_2671/ranganathan_en.md",
+    "19_periya_tiruv-antAdi_namm-ALHvAr_2585_2671/_index.md",
+    "N. Ranganathan (en)",
+  ),
+  (
+    "20_tiruv-eLHuk-ku.Rh.Rh-irukkai_tiru-mangaiy-ALHvAr_2672/sadagopan_en.md",
+    "20_tiruv-eLHuk-ku.Rh.Rh-irukkai_tiru-mangaiy-ALHvAr_2672/_index.md",
+    "V. Sadagopan (en)",
+  ),
+]
+
+
+def ingest_sidecar_book_intros(*, dry_run: bool = False):
+  """Ingest book/decade-level sidecar files into prabandham ``_index.md`` (or ``03/06``) inside ``<details>``."""
+  updated = 0
+  for src_rel, dst_rel, summary_title in SIDECAR_BOOK_INTROS:
+    src_fp = os.path.join(SARVA_ROOT, src_rel)
+    dst_fp = os.path.join(SARVA_ROOT, dst_rel)
+    if not (os.path.exists(src_fp) and os.path.exists(dst_fp)):
+      continue
+    _, raw_src = _strip_frontmatter(open(src_fp, encoding="utf-8").read())
+    body = re.sub(r"(?m)^#{1,6}\s+(.+)$", r"**\1**", raw_src.strip())
+    new_blk = _build_details(summary_title, body)
+
+    dst_txt = open(dst_fp, encoding="utf-8").read()
+    fm, dst_body = _strip_frontmatter(dst_txt)
+    top = parse_details(dst_body, require_summary=True)
+    existing = next((b for b in top if b.title.strip() == summary_title), None)
+    if existing is not None:
+      new_dst_body = dst_body[:existing.start] + new_blk + dst_body[existing.end:]
+    else:
+      # Insert before the first ## heading or विश्वास-प्रस्तुतिः block so verse clusters remain untouched
+      first_h = re.search(r"(?m)^##\s+", dst_body)
+      first_vp = next((b for b in top if b.title.strip().startswith("विश्वास-प्रस्तुतिः")), None)
+      ins_pos = len(dst_body)
+      if first_h and first_vp:
+        ins_pos = min(first_h.start(), first_vp.start)
+      elif first_h:
+        ins_pos = first_h.start()
+      elif first_vp:
+        ins_pos = first_vp.start
+      else:
+        ins_pos = len(dst_body)
+      pre = dst_body[:ins_pos].strip()
+      post = dst_body[ins_pos:].lstrip("\n")
+      new_dst_body = (pre + "\n\n" if pre else "") + new_blk + ("\n\n" + post if post else "\n")
+
+    new_md = (fm + "\n\n" if fm else "") + new_dst_body.lstrip("\n")
+    assert new_md.count("<details") == new_md.count("</details>"), f"Tag mismatch in {dst_fp}"
+    if new_md != dst_txt:
+      updated += 1
+      if not dry_run:
+        open(dst_fp, "w", encoding="utf-8").write(new_md)
+  print(f"=== SIDECAR INTROS {'DRY-RUN' if dry_run else 'COMPLETE'}: updated={updated} ===")
+
+
 def main():
   ap = argparse.ArgumentParser()
   ap.add_argument("--dry-run", action="store_true")
   args = ap.parse_args()
   run(dry_run=args.dry_run)
+  ingest_sidecar_book_intros(dry_run=args.dry_run)
 
 
 if __name__ == "__main__":
