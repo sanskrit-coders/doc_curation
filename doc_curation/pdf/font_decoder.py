@@ -101,6 +101,9 @@ from indic_transliteration.font_converter.tamil import (
   ADHAWIN_FONT_FAMILIES,
   ARIAL_UNICODE_TAMIL_GLYPH_MAP,
   AdhawinTamilConverter,
+  BAMINI_CHAR_MAP,
+  BAMINI_FONT_FAMILIES,
+  BaminiTamilConverter,
   EGRANTAMIL_GLYPH_NAME_MAP,
   EGrantamilConverter,
   INAI_FONT_FAMILIES,
@@ -110,18 +113,33 @@ from indic_transliteration.font_converter.tamil import (
   MYLAI_SRI_FONT_FAMILIES,
   MylaiSriConverter,
   NIRMALA_TAMIL_GLYPH_MAP,
+  SUNTOMMY_CHAR_MAP,
+  SUNTOMMY_FONT_FAMILIES,
+  SunTommyTamilConverter,
   TAM_CHAR_MAP,
   TAM_FONT_FAMILIES,
+  TM_TT_CHAR_MAP,
+  TM_TT_FONT_FAMILIES,
   TamConverter,
+  TmTtTamilConverter,
+  TsciiConverter,
+  VANAVIL_CHAR_MAP,
+  VANAVIL_FONT_FAMILIES,
+  VanavilTamilConverter,
   decode_adhawin_tamil,
   decode_arial_unicode_tamil,
+  decode_bamini_tamil,
   decode_egrantamil,
   decode_inai_tamil,
   decode_inai_tamil_runs,
   decode_latha_glyph_name,
   decode_latha_pdf_tamil,
   decode_mylai_sri_tamil,
+  decode_suntommy_tamil,
   decode_tam_tamil,
+  decode_tm_tt_tamil,
+  decode_tscii_tamil,
+  decode_vanavil_tamil,
   reorder_inai_tamil_sentinels,
   reorder_tamil_visual,
 )
@@ -409,6 +427,10 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
     + INAI_FONT_FAMILIES
     + MYLAI_SRI_FONT_FAMILIES
     + ADHAWIN_FONT_FAMILIES
+    + TM_TT_FONT_FAMILIES
+    + BAMINI_FONT_FAMILIES
+    + VANAVIL_FONT_FAMILIES
+    + SUNTOMMY_FONT_FAMILIES
     + ("egrantamil", "akruti", "brh", "natraj", "indica", "latha", "nirmala", "arialunicode", "mangal")
   )
   _NON_ASCII_ACCENTS = frozenset("¯´˜˙¨˘")
@@ -1062,6 +1084,90 @@ def unwrap_two_up_lines(
   return left_lines, right_lines
 
 
+_ANON_PS_FONT_RE = re.compile(r"^TT[0-9A-Fa-f]{2,12}[tToO]00$")
+_EN_STOPWORDS = frozenset({
+  "the", "and", "of", "to", "in", "is", "for", "that", "with", "this", "from", "are",
+  "which", "their", "have", "been", "will", "not", "all", "his", "her", "our", "who",
+  "lord", "sri", "swami", "table", "contents", "introduction", "chapter", "page",
+})
+_SUNTOMMY_HIGH_CHARS = frozenset("ÜÝÞßàáâãäåæèêëìíîïðñòóôõö÷øùûüÿ£ª«¬¡‚ƒ„…†‡ˆ‰Š‹Œ˜™š›œŸ")
+_SUNTOMMY_DISJOINT = frozenset("£ª¬‚ƒˆ‰Š‹˜™œŸèêîïðñòóõù")
+_TSCII_HIGH_CHARS = frozenset("¡¢£¤¥¦§¨ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþ‚ƒ„…†‡ˆ‰Š‹Œ")
+_TSCII_DISJOINT = frozenset("¢¦§¨¸º¾ÀÁÂÃÄÅÇÉìý")
+_SANSKRIT99_MARKERS = frozenset("ï»›ù&<>àáÉÊÌÍÎÏÑÓÔÖ×ØÙÚÛÜÝÞß")
+_MYLAI_SRI_PULLI_RE = re.compile(r"[kctpmnrlyvsz]f(?:\b|[^a-z])")
+_MYLAI_SRI_GLYPHS = frozenset("^\\[]{}@`")
+
+
+def is_anonymous_ps_font(font_name: str) -> bool:
+  """Return True for anonymous Windows PostScript-driver font names like ``TTE1328A90t00`` / ``TT295t00``."""
+  base = strip_subset_prefix(font_name)
+  return bool(_ANON_PS_FONT_RE.fullmatch(base))
+
+
+def detect_anonymous_legacy_font(sample_text: str) -> Optional[str]:
+  """Infer the legacy Indic encoding of an anonymous PostScript ``TT*`` font from its text sample.
+
+  Returns one of ``"sanskrit99"``, ``"mylai_sri"``, ``"tscii"``, ``"suntommy"``, or ``None``
+  when the sample is plain English/ASCII or ambiguous. Conservative thresholds prevent false
+  positives on ordinary English fonts emitted as ``TTE*t00``.
+  """
+  if not sample_text:
+    return None
+  non_ws = [c for c in sample_text if not c.isspace()]
+  n = len(non_ws)
+  if n < 6:
+    return None
+  # Never re-decode text that already contains Indic Unicode scripts or control-byte corruption.
+  if any(0x0900 <= ord(c) <= 0x0D7F for c in non_ws):
+    return None
+  ctl_ratio = sum(1 for c in non_ws if ord(c) < 0x20 or (0x80 <= ord(c) <= 0x9F)) / n
+  if ctl_ratio > 0.03:
+    return None
+
+  # Check high-byte Tamil encodings first (SunTommy/STMZH vs TSCII 1.7)
+  high_chars = [c for c in non_ws if ord(c) >= 0xA0 or c in "‚ƒ„…†‡ˆ‰Š‹Œ˜™š›œŸ"]
+  high_ratio = len(high_chars) / n
+  if high_ratio >= 0.35:
+    st_hits = sum(1 for c in non_ws if c in _SUNTOMMY_HIGH_CHARS)
+    st_disjoint = sum(1 for c in non_ws if c in _SUNTOMMY_DISJOINT)
+    ts_hits = sum(1 for c in non_ws if c in _TSCII_HIGH_CHARS)
+    ts_disjoint = sum(1 for c in non_ws if c in _TSCII_DISJOINT)
+    if st_disjoint > ts_disjoint and st_disjoint >= 2 and st_hits / n >= 0.35:
+      return "suntommy"
+    if ts_disjoint > st_disjoint and ts_disjoint >= 2 and ts_hits / n >= 0.35:
+      return "tscii"
+
+  # Reject ordinary English prose before testing 7-bit/hybrid ASCII encodings
+  words = [w.lower() for w in re.findall(r"[A-Za-z]{2,}", sample_text)]
+  if len(words) >= 4:
+    en_ratio = sum(1 for w in words if w in _EN_STOPWORDS) / len(words)
+    if en_ratio >= 0.12:
+      return None
+
+  # Sanskrit99 signature: characteristic Latin-1/punctuation conjuncts & visarga/anusvara patterns
+  s99_char_hits = sum(1 for c in non_ws if c in _SANSKRIT99_MARKERS)
+  s99_lex = (
+    ("ïI" in sample_text)
+    or ("nm>" in sample_text)
+    or ("Aae<" in sample_text)
+    or bool(re.search(r"[a-zA-Z][mtn]!", sample_text))
+    or bool(re.search(r"[a-zA-Z]R[a-zA-Z>]", sample_text))
+  )
+  if s99_lex and (s99_char_hits >= 2 or "ïI" in sample_text or "nm>" in sample_text):
+    return "sanskrit99"
+
+  # Mylai-Sri 7-bit Tamil signature: consonant+f pulli clusters + Tamil glyph chars
+  pulli_hits = len(_MYLAI_SRI_PULLI_RE.findall(sample_text))
+  mylai_glyph_hits = sum(1 for c in non_ws if c in _MYLAI_SRI_GLYPHS)
+  if (pulli_hits >= 2 and mylai_glyph_hits >= 1) or (
+    "tiR" in sample_text and (pulli_hits >= 1 or mylai_glyph_hits >= 1)
+  ):
+    return "mylai_sri"
+
+  return None
+
+
 class PdfFontExtractor:
   """Font-aware PDF text extractor dispatching spans to ``indic_transliteration.font_converter``."""
 
@@ -1093,6 +1199,7 @@ class PdfFontExtractor:
     }
     self._egrantamil_map: Optional[Dict[str, str]] = None
     self._macroman_shree_dev7_pages: Optional[Dict[int, set]] = None
+    self._anon_font_families: Optional[Dict[str, Optional[str]]] = None
     self._checked_fonts: set = set()
 
   def _get_macroman_shree_dev7_pages(self) -> Dict[int, set]:
@@ -1181,6 +1288,62 @@ class PdfFontExtractor:
   @staticmethod
   def _is_adhawin_tamil_font(font_name: str) -> bool:
     return matches_font_family(font_name, ADHAWIN_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_tm_tt_tamil_font(font_name: str) -> bool:
+    return matches_font_family(font_name, TM_TT_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_bamini_tamil_font(font_name: str) -> bool:
+    return matches_font_family(font_name, BAMINI_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_vanavil_tamil_font(font_name: str) -> bool:
+    return matches_font_family(font_name, VANAVIL_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_suntommy_tamil_font(font_name: str) -> bool:
+    return matches_font_family(font_name, SUNTOMMY_FONT_FAMILIES)
+
+  def _resolve_anonymous_font_family(self, font_name: str, fallback_sample: str = "") -> Optional[str]:
+    """Lazily infer the legacy encoding family of an anonymous PostScript ``TT*`` font."""
+    base = strip_subset_prefix(font_name)
+    if not _ANON_PS_FONT_RE.fullmatch(base):
+      return None
+    if self._anon_font_families is None:
+      detected: Dict[str, Optional[str]] = {}
+      try:
+        import os
+        if os.path.exists(self.pdf_path):
+          import pymupdf
+          samples: Dict[str, List[str]] = {}
+          sample_lens: Dict[str, int] = {}
+          with pymupdf.open(self.pdf_path) as doc:
+            step = max(1, len(doc) // 40)
+            for p_idx in range(0, len(doc), step):
+              for block in doc[p_idx].get_text("dict").get("blocks", []):
+                if block.get("type", 0) != 0:
+                  continue
+                for line in block.get("lines", []):
+                  for sp in line.get("spans", []):
+                    bf = strip_subset_prefix(sp.get("font", ""))
+                    if not _ANON_PS_FONT_RE.fullmatch(bf):
+                      continue
+                    if sample_lens.get(bf, 0) >= 600:
+                      continue
+                    st = sp.get("text", "").strip()
+                    if st:
+                      samples.setdefault(bf, []).append(st)
+                      sample_lens[bf] = sample_lens.get(bf, 0) + len(st)
+          for bf, parts in samples.items():
+            detected[bf] = detect_anonymous_legacy_font(" ".join(parts))
+      except Exception:
+        pass
+      self._anon_font_families = detected
+    if base in self._anon_font_families:
+      return self._anon_font_families[base]
+    # Standalone decode_span_text() call without an on-disk PDF: inspect span text directly.
+    return detect_anonymous_legacy_font(fallback_sample)
 
   @staticmethod
   def _is_shusha_font(font_name: str) -> bool:
@@ -1377,6 +1540,14 @@ class PdfFontExtractor:
       return decode_shusha(text)
     if self._is_adhawin_tamil_font(font_name):
       return decode_adhawin_tamil(text)
+    if self._is_tm_tt_tamil_font(font_name):
+      return decode_tm_tt_tamil(text)
+    if self._is_bamini_tamil_font(font_name):
+      return decode_bamini_tamil(text, divya_variant=("divya" in font_name.lower()))
+    if self._is_vanavil_tamil_font(font_name):
+      return decode_vanavil_tamil(text)
+    if self._is_suntommy_tamil_font(font_name):
+      return decode_suntommy_tamil(text)
     if self._is_mylai_sri_font(font_name):
       return decode_mylai_sri_tamil(text)
     if self._is_inai_tamil_font(font_name):
@@ -1385,6 +1556,17 @@ class PdfFontExtractor:
       return decode_tam_tamil(text)
     if self._is_egrantamil_font(font_name):
       return decode_egrantamil(text, self._get_egrantamil_map())
+
+    if is_anonymous_ps_font(font_name):
+      anon_fam = self._resolve_anonymous_font_family(font_name, fallback_sample=text)
+      if anon_fam == "sanskrit99":
+        return decode_sanskrit99(text, is_sanskrit98=False)
+      if anon_fam == "mylai_sri":
+        return decode_mylai_sri_tamil(text)
+      if anon_fam == "tscii":
+        return decode_tscii_tamil(text)
+      if anon_fam == "suntommy":
+        return decode_suntommy_tamil(text)
 
     low_font = strip_subset_prefix(font_name).lower().replace(" ", "")
     if "arialunicode" in low_font:

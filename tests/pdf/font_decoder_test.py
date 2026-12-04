@@ -932,6 +932,65 @@ def test_content_stream_extractor_type0_deva_outline_without_gsub():
   assert any("Vyâkaraṇa-Mahābhāshya" in l.text for l in bib_lines)
 
 
+def test_tm_tt_bamini_vanavil_suntommy_and_anonymous_ps_detection():
+  from doc_curation.pdf.font_decoder import detect_anonymous_legacy_font, is_anonymous_ps_font
+
+  ext = PdfFontExtractor("dummy.pdf")
+  assert ext.decode_span_text(1, "ABCDEF+TM-TTValluvarNormal", "c B[YkRô¬u") == "ஸ்ரீ ஆளவந்தாரின்"
+  assert ext.decode_span_text(1, "Akarathi-Plain", "fy;g ]_j;uk; MFk;.") == "கல்ப ஸூத்ரம் ஆகும்."
+  assert ext.decode_span_text(1, "divya", "bghUslf;fk;") == "பொருளடக்கம்"
+  assert ext.decode_span_text(1, "LT-TM-Semparuthi", "$Ãâ ÞthÄ mUË¢ brŒj") == "ஸ்ரீநிதி ஸ்வாமி அருளிச் செய்த"
+  assert ext.decode_span_text(1, "SunTommy", "ðô¡èÀ‹ âOò ðKè£óƒèÀ‹") == "பலன்களும் எளிய பரிகாரங்களும்"
+  assert ext.decode_span_text(1, "TSCMylai", "Å¢§Ã¡¾¢»¡ÉòÐìÌõ") == "விரோதிஞானத்துக்கும்"
+
+  # Anonymous PostScript TT* font auto-detection (positive + plain-English negative)
+  assert is_anonymous_ps_font("TTE1328A90t00")
+  assert is_anonymous_ps_font("ABCDEF+TT295t00")
+  assert not is_anonymous_ps_font("TimesNewRomanPSMT")
+  assert detect_anonymous_legacy_font("ïImte ramanujyay nm>.") == "sanskrit99"
+  assert detect_anonymous_legacy_font("! tiRmziAcpira[f`Rqicfecyft") == "mylai_sri"
+  assert detect_anonymous_legacy_font("Å¢§Ã¡¾¢»¡ÉòÐìÌõ, ôÃ¡÷ò¾¨ÉìÌõ, ÀÃÁ À¡¸Å¾") == "tscii"
+  assert detect_anonymous_legacy_font("ðô¡èÀ‹ âOò ðKè£óƒèÀ‹ èEˆ¶ ðô¡õöƒAòõ˜") == "suntommy"
+  assert detect_anonymous_legacy_font("Table of Contents: Introduction to Sri Lakshmi Sahasram") is None
+
+  # Standalone decode_span_text auto-decodes anonymous TT* spans and leaves English untouched
+  assert ext.decode_span_text(1, "TTE1328A90t00", "ïImte ramanujyay nm>.") == "श्रीमते रामानुजयाय नमः॥"
+  assert ext.decode_span_text(1, "TTE12A6400t00", "Table of Contents: Introduction to Sri Lakshmi Sahasram") == (
+    "Table of Contents: Introduction to Sri Lakshmi Sahasram"
+  )
+
+
+HAYAGRIVA_VIMSATI_PDF = "/media/vvasuki/vData/text/granthasangrahaH/kAvyam/shrIvaiShNavakRtam/varadAchAri-shaThakopaH/villur-nadadur-karunakarachar-swamy_hayagriva-vimsati_ta.pdf"
+CHATUSLOKI_NS_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/shrIvaiShNavaH/sadagopan_org/nelvoy-svAmI_chatusloki-ns_ta.pdf"
+NAKSHATRAS_PDF = "/media/vvasuki/vData/text/granthasangrahaH/itihAsaH/india/vaiShNava/shrIvaiShNavam/sadagopan_org/nvra-raja_significance-of-nakshatras.pdf"
+AM017_PDF = "/media/vvasuki/vData/text/granthasangrahaH/kAvyam/shrIvaiShNavakRtam/venkaTAdhvarI/laxmI-sahasram_sadagopan/17_nama-vaibhava-stabakam.pdf"
+
+
+@pytest.mark.skipif(
+  not all(os.path.exists(p) for p in (HAYAGRIVA_VIMSATI_PDF, CHATUSLOKI_NS_PDF, NAKSHATRAS_PDF, AM017_PDF)),
+  reason="Local Sadagopan.org legacy Tamil/PostScript sample PDFs unavailable",
+)
+def test_extract_promoted_tamil_and_anonymous_ps_pdfs():
+  pytest.importorskip("pymupdf")
+  hv = PdfFontExtractor(HAYAGRIVA_VIMSATI_PDF).extract_text(start_page=3, end_page=6)
+  assert "ஸ்ரீநிதி ஸ்வாமி அருளிச் செய்த" in hv
+  assert "கருணாகராசார்யனுடைய விளக்கவுரையுடன்" in hv
+
+  cs = PdfFontExtractor(CHATUSLOKI_NS_PDF).extract_text(start_page=3, end_page=3)
+  assert "ஸ்ரீ ஆளவந்தாரின்" in cs
+  assert "அதைத் தழுவிய தமிழ் விளக்கமும்" in cs
+
+  nk = PdfFontExtractor(NAKSHATRAS_PDF).extract_text(start_page=53, end_page=53)
+  assert "விக்ருதி" in nk
+  assert "வருஷ பலன்" in nk
+  assert "பலன்களும் எளிய பரிகாரங்களும்" in nk
+
+  am = PdfFontExtractor(AM017_PDF).extract_text(start_page=4, end_page=5)
+  assert "श्रीमते" in am
+  assert "यष्टुं तुष्टिर्न ग्रहांस्तानतस्त्वां" in am
+  assert "Oh PadhmAsani!" in am
+
+
 
 
 
