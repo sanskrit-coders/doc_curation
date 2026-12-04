@@ -538,7 +538,7 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
         dy = ay0 - by0
         base_ch = "i" if bc["c"] == "ı" else bc["c"]
         if ach == "¯":
-          comb = "\u0331" if dy > bsz * 0.25 else "\u0304"
+          comb = "\u0304" if base_ch.lower() in ("a", "e", "i", "o", "u") else ("\u0331" if dy > bsz * 0.25 else "\u0304")
         elif ach == "˙":
           comb = "\u0323" if dy > bsz * 0.25 else "\u0307"
         elif ach == "_":
