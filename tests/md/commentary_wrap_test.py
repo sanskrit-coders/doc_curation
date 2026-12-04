@@ -203,6 +203,23 @@ def test_wrap_vedic_details_js_include_nested_inside_details_blocks():
   assert out.index("</details>\n\n<details open><summary>आन्ध्रपाठे ऽधिकाः</summary>") > out.index('url="/t/1.md"')
 
 
+def test_wrap_vedic_details_mid_run_avatarika_does_not_split_sarvash_tikah():
+  src = (
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nमन्त्र १।\n</details>\n\n"
+    "<details><summary>English</summary>\n\nEng 1.\n</details>\n\n"
+    "<details><summary>विजय-राघवः (क) - अवतारिका</summary>\n\nIntro to VR.\n</details>\n\n"
+    "<details><summary>विजय-राघवः (क)</summary>\n\nVR 1.\n</details>\n\n"
+    "<details><summary>विजय-राघवः (क) - अवतारिका</summary>\n\nIntro to VP 2.\n</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nमन्त्र २।\n</details>\n"
+  )
+  out = wrap_vedic_details(src)
+  _assert_balanced_and_idempotent(wrap_vedic_details, src, out)
+  assert out.count("<summary>सर्वाष् टीकाः</summary>") == 1
+  assert out.count("<summary>सर्वा अवतारिकाः</summary>") == 1
+  assert out.index("Intro to VR.") < out.index("VR 1.") < out.index("<summary>सर्वा अवतारिकाः</summary>") < out.index("Intro to VP 2.")
+
+
+
 def test_add_verse_ids_to_prastuti_and_nested_include_safety():
   from doc_curation.md.content_processor.commentary.helper import add_verse_ids_to_prastuti
 

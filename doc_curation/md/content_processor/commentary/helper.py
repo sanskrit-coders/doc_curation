@@ -119,10 +119,7 @@ def _classify_run_for_wrappers(
   ):
     return [avatarika_block_name] * k
 
-  labels = [
-    avatarika_block_name if rk == "AV" else (block_name if rk == "TIKA" else None)
-    for rk in raw_kinds
-  ]
+  labels = [block_name if rk == "TIKA" else None for rk in raw_kinds]
 
   # Trailing AV/LEAD suffix directly before VP/INC_VP belongs to the upcoming VP.
   if right_kind in ("VP", "INC_VP"):
@@ -143,7 +140,8 @@ def _classify_run_for_wrappers(
     if labels[idx] is None and labels[idx + 1] == avatarika_block_name:
       labels[idx] = avatarika_block_name
 
-  # Default any remaining undecided LEAD block to block_name (सर्वाष् टीकाः).
+  # Default any remaining undecided AV/LEAD block to block_name (सर्वाष् टीकाः)
+  # so mid-run blocks never split a single cluster's सर्वाष् टीकाः wrapper.
   return [lbl if lbl is not None else block_name for lbl in labels]
 
 
