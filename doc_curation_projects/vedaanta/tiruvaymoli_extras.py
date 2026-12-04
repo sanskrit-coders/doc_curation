@@ -46,6 +46,7 @@ TITLE_SM_INTRO = "Satyamurthi Ayyangar - Intro (en)"
 TITLE_DTR = "वेङ्कटनाथः - द्रमिडोपनिषत्-तात्पर्यरत्नावली"
 TITLE_VS_SANGATI = "वेङ्कट-शेषः - सङ्गतिमणिमाला"
 TITLE_VS_INTRO = "वेङ्कट-शेषः - प्रतिबिम्बलहरी (प्रवेशः)"
+TITLE_VS_PL = "वेङ्कट-शेषः - प्रतिबिम्ब-लहरी"
 
 _MISSING_SAHASRAGITI: Dict[Tuple[int, int, int], str] = {
   (2, 10, 5): (
@@ -492,6 +493,254 @@ def parse_kalki() -> Tuple[Dict[Tuple[int, int, int], str], Dict[Tuple[int, int,
   return sa_out, kn_out
 
 
+def _to_deva_norm(ta_str: str) -> str:
+  from indic_transliteration import sanscript
+  d = sanscript.transliterate(ta_str, sanscript.TAMIL, sanscript.DEVANAGARI)
+  return re.sub(r"[^अ-हऴऱऩा-ौ्]+", "", d).replace("ऩ", "न").replace("ऱ", "र").replace("ऴ", "ल")
+
+
+def parse_venkata_shesha() -> Tuple[
+  Dict[Tuple[int, int, int], str],
+  Dict[Tuple[int, int], str],
+  Dict[Tuple[int, int], str],
+]:
+  """Parse proofread ``venkaTa-sheShaH/`` + ``sangati-maNi-mAlA.md`` + ``pratibimba-laharI-sangrahaH.md``.
+
+  Returns ``(verses_pl, decade_sangati, decade_intro)``.
+  """
+  host_mula = _load_host_mula_openings()
+  verses: Dict[Tuple[int, int, int], str] = {}
+  sangati: Dict[Tuple[int, int], str] = {}
+  intros: Dict[Tuple[int, int], str] = {}
+
+  # 1. Preload Pratibimba-lahari-sangraha (1.1..1.10 v11, 3.1..3.7 v11)
+  pls_fp = os.path.join(VS_ROOT, "pratibimba-laharI-sangrahaH.md")
+  if os.path.exists(pls_fp):
+    _, pls = _strip_frontmatter(open(pls_fp, encoding="utf-8").read())
+    p_ms = list(re.finditer(r"(?m)^##\s+([०-९]+)\s*$", pls))
+    for i, cm in enumerate(p_ms):
+      c_num = int(cm.group(1).translate(_DEV_TO_ASCII))
+      end = p_ms[i + 1].start() if i + 1 < len(p_ms) else len(pls)
+      ct = pls[cm.end():end]
+      ms = list(re.finditer(r"॥\s*([०-९]+)\s*$", ct, re.M))
+      prev = 0
+      for m in ms:
+        d_num = int(m.group(1).translate(_DEV_TO_ASCII))
+        chunk = ct[prev:m.end()].strip()
+        if chunk:
+          verses[(c_num, d_num, 11)] = chunk
+        prev = m.end()
+
+  # 2. Preload Sangati-manimala.md (1.1..3.7)
+  smm_fp = os.path.join(VS_ROOT, "sangati-maNi-mAlA.md")
+  if os.path.exists(smm_fp):
+    _, smm = _strip_frontmatter(open(smm_fp, encoding="utf-8").read())
+    c_ms = list(re.finditer(r"(?m)^##\s+([०-९]+)\s*$", smm))
+    for i, cm in enumerate(c_ms):
+      c_num = int(cm.group(1).translate(_DEV_TO_ASCII))
+      if c_num == 0:
+        continue
+      end = c_ms[i + 1].start() if i + 1 < len(c_ms) else len(smm)
+      ct = smm[cm.end():end]
+      ms = list(re.finditer(r"॥\s*([०-९]+)\s*$", ct, re.M))
+      prev = 0
+      for m in ms:
+        d_num = int(m.group(1).translate(_DEV_TO_ASCII))
+        chunk = ct[prev:m.end()].strip()
+        chunk = re.sub(r"^\(\s*[^)]+\s*\)\s*", "", chunk).strip()
+        if chunk:
+          sangati[(c_num, d_num)] = chunk
+        prev = m.end()
+
+  # 3. Parse all 100 decade files under venkaTa-sheShaH/{01..10}/
+  for c in range(1, 11):
+    cd = os.path.join(VS_ROOT, f"{c:02d}")
+    if not os.path.isdir(cd):
+      continue
+    fns = sorted(f for f in os.listdir(cd) if f.endswith(".md") and f != "_index.md")
+    for d, fn in enumerate(fns, 1):
+      fp = os.path.join(cd, fn)
+      _, body = _strip_frontmatter(open(fp, encoding="utf-8").read())
+      lines = body.splitlines()
+      exp = 13 if (c == 2 and d == 7) else 11
+
+      # Collect Tamil verse chunks (excluding footer lines)
+      ta_chunks = []
+      i = 0
+      while i < len(lines):
+        s = lines[i].strip()
+        ta_cnt = len(re.findall(r"[\u0B80-\u0BFF]", s))
+        if ta_cnt >= 10 and not any(
+          w in s
+          for w in [
+            "திருவாய்மொழி", "இத்திருவாய்மொழியில்", "இத் திருவாய்மொழியில்",
+            "இருவாய்மொழி", "மஹாதேசிகஸ்வாமி", "பாவகை", "மொழிபெயர்ப்பாக",
+          ]
+        ):
+          start = i
+          buf = [s]
+          i += 1
+          while i < len(lines):
+            ns = lines[i].strip()
+            if not ns:
+              if (
+                i + 1 < len(lines)
+                and len(re.findall(r"[\u0B80-\u0BFF]", lines[i + 1])) >= 8
+                and "திருவாய்மொழி" not in lines[i + 1]
+              ):
+                i += 1
+                continue
+              break
+            if len(re.findall(r"[\u0B80-\u0BFF]", ns)) >= 6:
+              if any(w in ns for w in ["திருவாய்மொழி", "இத்திருவாய்மொழியில்", "इத் திருவாய்மொழியில்", "பாவகை"]):
+                break
+              buf.append(ns)
+              i += 1
+            else:
+              break
+          ta_chunks.append((start, i, _to_deva_norm(" ".join(buf))[:40]))
+        else:
+          i += 1
+
+      if not ta_chunks:
+        continue
+
+      # Extract top-of-file संगति-मणि-माला and intro notes before first Tamil verse
+      top_lines = lines[:ta_chunks[0][0]]
+      top_clean = [
+        l.rstrip()
+        for l in top_lines
+        if l.strip()
+        and not re.match(r"^\[\[P\d+\]\]$", l.strip())
+        and not re.match(r"^[*\s(\[॥]*सङ्गति", l.strip())
+      ]
+      if (c, d) not in sangati and top_clean:
+        # Only take top block if it contains a Sanskrit śloka
+        top_txt = "\n".join(top_clean).strip()
+        if len(re.findall(r"[\u0900-\u097F]", top_txt)) >= 30 and "प्रतिपाद्य" not in top_txt:
+          sangati[(c, d)] = top_txt
+
+      # Align Tamil chunks to canonical verses 1..exp via monotonic DP
+      if len(ta_chunks) >= exp:
+        V, K = exp, len(ta_chunks)
+        NEG = -1e9
+        dp = [[NEG] * K for _ in range(V)]
+        par = [[-1] * K for _ in range(V)]
+
+        def sc(vi: int, ki: int) -> float:
+          kt = _trigrams(host_mula.get((c, d, vi + 1), "")[:25])
+          ct = _trigrams(ta_chunks[ki][2][:30])
+          return len(kt & ct) / max(1, len(kt))
+
+        for ki in range(K):
+          dp[0][ki] = sc(0, ki)
+        for vi in range(1, V):
+          bp, bki = NEG, -1
+          for ki in range(vi, K):
+            if dp[vi - 1][ki - 1] > bp:
+              bp, bki = dp[vi - 1][ki - 1], ki - 1
+            if bki != -1:
+              dp[vi][ki] = bp + sc(vi, ki)
+              par[vi][ki] = bki
+        cur = max(range(V - 1, K), key=lambda ki: dp[V - 1][ki])
+        chosen = [0] * V
+        for vi in range(V - 1, -1, -1):
+          chosen[vi] = cur
+          cur = par[vi][cur]
+        matched = [(vi + 1, ta_chunks[ci][0], ta_chunks[ci][1]) for vi, ci in enumerate(chosen)]
+      else:
+        K, V = len(ta_chunks), exp
+        NEG = -1e9
+        dp = [[NEG] * V for _ in range(K)]
+        par = [[-1] * V for _ in range(K)]
+
+        def sc2(ki: int, vi: int) -> float:
+          kt = _trigrams(host_mula.get((c, d, vi + 1), "")[:25])
+          ct = _trigrams(ta_chunks[ki][2][:30])
+          return len(kt & ct) / max(1, len(kt))
+
+        for vi in range(V):
+          dp[0][vi] = sc2(0, vi)
+        for ki in range(1, K):
+          bp, bvi = NEG, -1
+          for vi in range(ki, V):
+            if dp[ki - 1][vi - 1] > bp:
+              bp, bvi = dp[ki - 1][vi - 1], vi - 1
+            if bvi != -1:
+              dp[ki][vi] = bp + sc2(ki, vi)
+              par[ki][vi] = bvi
+        cur = max(range(K - 1, V), key=lambda vi: dp[K - 1][vi])
+        chosen = [0] * K
+        for ki in range(K - 1, -1, -1):
+          chosen[ki] = cur
+          cur = par[ki][cur]
+        matched = [(vi + 1, ta_chunks[ki][0], ta_chunks[ki][1]) for ki, vi in enumerate(chosen)]
+
+      # Extract Sanskrit śloka for each matched verse
+      for idx, (vnum, t_start, t_end) in enumerate(matched):
+        next_t = matched[idx + 1][1] if idx + 1 < len(matched) else len(lines)
+        seg = lines[t_end:next_t]
+        out_lines: List[str] = []
+        skip_mode = False
+        for l in seg:
+          s = l.strip()
+          if not s:
+            if out_lines and out_lines[-1] != "":
+              out_lines.append("")
+            continue
+          if re.match(r"^\[\[P\d+\]\]$", s):
+            continue
+          if re.match(r"^[*\s(\[॥]*प्रतिबिम्ब[- ]*लहरी(?:[- ]*श्लोकः?)?[*\s)\]:॥]*$", s) and "वृत्त" not in s:
+            skip_mode = False
+            continue
+          if (
+            re.match(r"^[*\s(\[॥]*(?:तात्पर्य|सङ्गति|निगमनम्)", s)
+            or re.match(r"^(?:॥\s*इति|॥\s*श्रीमते|प्रतिबिम्ब-?लहरी-?वृत्त|एतद्-?दशक|इत्य्?\s*अ?ब्रूत|इति\s|अथ\s+)", s)
+            or "श्रीमद्-वेङ्कट-शेषार्य" in s
+          ):
+            skip_mode = True
+            continue
+          if any(w in s for w in ["திருவாய்மொழி", "இத்திருவாய்மொழியில்", "பாவகை", "மஹாதேசிக", "இத் திருவாய்மொழி"]):
+            skip_mode = True
+            continue
+          if skip_mode:
+            continue
+          if re.search(r"[\u0900-\u097F]", s) or "??" in s:
+            out_lines.append(l.rstrip())
+        v_body = re.sub(r"\n{3,}", "\n\n", "\n".join(out_lines).strip())
+        # Do not overwrite Pratibimba-lahari-sangraha v11 if file's v11 slot is empty
+        if v_body and (c, d, vnum) not in verses:
+          verses[(c, d, vnum)] = v_body
+
+      # Extract decade intro metadata (प्रतिबिम्बलहरी-वृत्तम्, गुणविशेषः, etc.)
+      # and trailing next-decade सङ्गति-मणि-माला (e.g. in Centum 6)
+      intro_bits: List[str] = []
+      for l in lines[:ta_chunks[0][0]] + lines[matched[-1][2]:]:
+        s = l.strip()
+        if "प्रतिबिम्ब-लहरी-वृत्त" in s or "प्रतिबिम्बलहरी-वृत्त" in s or "एतद्-दशक-प्रतिपाद्य" in s:
+          intro_bits.append(s)
+      if intro_bits:
+        intros[(c, d)] = "  \n".join(dict.fromkeys(intro_bits))
+
+      if d < 10 and (c, d + 1) not in sangati:
+        tail_lines = lines[matched[-1][2]:]
+        sm_idx = next((ti for ti, tl in enumerate(tail_lines) if "श्रीमद्-वेङ्कट-शेषार्य-महा-देशिकानुग्रहाद्" in tl or re.match(r"^[*\s(\[॥]*सङ्गति", tl.strip())), None)
+        if sm_idx is not None:
+          buf_sm = []
+          for tl in tail_lines[sm_idx + 1:]:
+            ts = tl.strip()
+            if not ts:
+              continue
+            if any(w in ts for w in ["திருவாய்மொழி", "இத்திருவாய்மொழியில்", "பாவகை", "மஹாதேசிக", "ஸ்ரீவில்லூர்"]):
+              break
+            if re.search(r"[\u0900-\u097F]", ts) and "प्रतिबिम्ब" not in ts and "शतकम्" not in ts:
+              buf_sm.append(tl.rstrip())
+          if len(buf_sm) >= 2:
+            sangati[(c, d + 1)] = "\n".join(buf_sm).strip()
+
+  return verses, sangati, intros
+
+
 def _update_pasuram_file(
   md_text: str,
   *,
@@ -499,6 +748,7 @@ def _update_pasuram_file(
   missing_hart_text: Optional[str],
   missing_sahasragiti_text: Optional[str],
   fix_02_10_05: bool,
+  vs_pl_text: Optional[str],
   sm_tr_text: Optional[str],
   sm_notes_text: Optional[str],
   kalki_sa_text: Optional[str],
@@ -512,7 +762,6 @@ def _update_pasuram_file(
 
   inner_blocks = parse_details(sarva.body, require_summary=True)
   new_inner_chunks: List[str] = []
-  sm_notes_inserted = False
 
   for ib in inner_blocks:
     t = ib.title.strip()
@@ -522,6 +771,12 @@ def _update_pasuram_file(
     if re.match(r"^कल्कि-नरसिंहः\s*-\s*[०-९]+$", t):
       if kalki_sa_text is None:
         kalki_sa_text = ib.body.strip()
+      continue
+
+    # Migrate legacy single-verse Venkata-shesha block in 01/01/01 into अनुवादाः
+    if re.match(r"^वेङ्कट-शेषः\s*-\s*[०-९]+$", t):
+      if vs_pl_text is None:
+        vs_pl_text = ib.body.strip()
       continue
 
     # Replace existing Satyamurthi Notes cleanly on re-runs
@@ -536,7 +791,7 @@ def _update_pasuram_file(
       for sb in sub_blocks:
         st = sb.title.strip()
         sraw = ib.body[sb.start:sb.end].strip()
-        if st in (TITLE_SM_TR, TITLE_KALKI_SA):
+        if st in (TITLE_SM_TR, TITLE_KALKI_SA, TITLE_VS_PL):
           continue
         if st.startswith("Hart"):
           has_hart = True
@@ -553,6 +808,8 @@ def _update_pasuram_file(
       if not has_hart and missing_hart_text:
         hart_title = f"Hart - {dp_id}" if dp_id else "Hart"
         kept_subs.append(_build_details(hart_title, missing_hart_text))
+      if vs_pl_text:
+        kept_subs.append(_build_details(TITLE_VS_PL, vs_pl_text))
       if kalki_sa_text:
         kept_subs.append(_build_details(TITLE_KALKI_SA, kalki_sa_text))
       if sm_tr_text:
@@ -567,7 +824,6 @@ def _update_pasuram_file(
     new_inner_chunks.append(_build_details(TITLE_KALKI_KN, kalki_kn_text))
   if sm_notes_text:
     new_inner_chunks.append(_build_details(TITLE_SM_NOTES, sm_notes_text))
-    sm_notes_inserted = True
 
   new_sarva = _build_details("सर्वाष् टीकाः", "\n\n".join(new_inner_chunks))
   new_body = body[:sarva.start] + new_sarva + body[sarva.end:]
@@ -580,8 +836,10 @@ def _update_decade_index(
   *,
   dtr_text: Optional[str],
   sm_intro_text: Optional[str],
+  vs_sangati_text: Optional[str],
+  vs_intro_text: Optional[str],
 ) -> str:
-  if not dtr_text and not sm_intro_text:
+  if not any([dtr_text, sm_intro_text, vs_sangati_text, vs_intro_text]):
     return md_text
   fm, body = _strip_frontmatter(md_text)
   top_blocks = parse_details(body, require_summary=True)
@@ -594,12 +852,20 @@ def _update_decade_index(
   inserted_dtr = False
   for ib in inner:
     t = ib.title.strip()
-    if t in (TITLE_DTR, TITLE_SM_INTRO):
+    if t in (TITLE_DTR, TITLE_SM_INTRO, TITLE_VS_SANGATI, TITLE_VS_INTRO):
+      continue
+    if t == "सङ्गतिमणिमाला" and vs_sangati_text:
+      continue
+    if t == "वेङ्कट-शेषः" and vs_intro_text:
       continue
     if dtr_text and not inserted_dtr and t == "वादिकेसरि-जीयर् - द्रमिडोपनिषत्-सङ्गतिः":
       kept.append(_build_details(TITLE_DTR, dtr_text))
       inserted_dtr = True
     kept.append(sarva.body[ib.start:ib.end].strip())
+  if vs_intro_text:
+    kept.insert(0, _build_details(TITLE_VS_INTRO, vs_intro_text))
+  if vs_sangati_text:
+    kept.insert(0, _build_details(TITLE_VS_SANGATI, vs_sangati_text))
   if dtr_text and not inserted_dtr:
     kept.insert(0, _build_details(TITLE_DTR, dtr_text))
   if sm_intro_text:
@@ -626,6 +892,7 @@ def run(*, dry_run: bool = False):
   sm_tr, sm_notes, sm_intros = parse_satyamurti()
   dtr_decades, dtr_centums, _ = parse_dtr()
   kalki_sa, kalki_kn = parse_kalki()
+  vs_pl, vs_sangati, vs_intros = parse_venkata_shesha()
 
   print("=== EXTRAS PARSER COVERAGE REPORT ===")
   print(f"  Hart parsed total:        {len(hart_map)}")
@@ -633,6 +900,7 @@ def run(*, dry_run: bool = False):
   print(f"  Satyamurthi Ayyangar:     intros={len(sm_intros)}/100, tr={len(sm_tr)}/1102, notes={len(sm_notes)}")
   print(f"  Dramiḍopaniṣat-tātparya:  decades={len(dtr_decades)}/100, centums={len(dtr_centums)}/10")
   print(f"  Kalki Narasiṃhācārya:     sa={len(kalki_sa)}/1102, kn={len(kalki_kn)}/1102")
+  print(f"  Veṅkaṭa Śeṣa (PBL):       verses={len(vs_pl)}/1102, sangati={len(vs_sangati)}/100, intros={len(vs_intros)}/100")
 
   if dry_run:
     return
@@ -664,6 +932,8 @@ def run(*, dry_run: bool = False):
           orig,
           dtr_text=dtr_decades.get((c, d)),
           sm_intro_text=sm_intros.get((c, d)),
+          vs_sangati_text=vs_sangati.get((c, d)),
+          vs_intro_text=vs_intros.get((c, d)),
         )
         if new_md.count("<details") != new_md.count("</details>"):
           tag_errors += 1
@@ -687,6 +957,7 @@ def run(*, dry_run: bool = False):
           missing_hart_text=hart_map.get(dp_id) if dp_id else None,
           missing_sahasragiti_text=_MISSING_SAHASRAGITI.get(key),
           fix_02_10_05=(key == (2, 10, 5)),
+          vs_pl_text=vs_pl.get(key),
           sm_tr_text=sm_tr.get(key),
           sm_notes_text=sm_notes.get(key),
           kalki_sa_text=kalki_sa.get(key),
