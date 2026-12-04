@@ -1,0 +1,225 @@
+---
+name: jyotisha
+description: Answers current and historical jyotiṣa / pañcāṅga and calendar-dating questions (such as narrowing down which year in the 1600s is Plava, matching partial inscription/chronicle dates by saṃvatsara/māsa/tithi/vāra/nakṣatra, converting between Śaka/Vikrama/Kali/Hijri/Tipu-Maulūdī/Julian/Gregorian dates, or looking up today's tithis and festivals) by querying our pre-generated calendar tables (TOML/MD/ICS under jyotisha/hugo-source/content/output) and computing on the fly with the jyotisha Python package.
+---
+
+# Skill: jyotisha
+
+Answer current and historical Indian calendar / pañcāṅga questions by querying our pre-generated calendar tables first, and falling back to the `jyotisha` Python library when a city, year, or computation system is not pre-generated.
+
+## 0. Quick CLI (`jyotisha.panchaanga.writer.generation_project.lookup`)
+
+Start here for almost any lookup — accepts Devanagari, IAST, OPTITRANS, and common English/regional aliases (`plava`, `ashvina`, `bharani`, `shukla-3`/`S3`, `saturday`/`ravi`), handles Hampi→Pune→Mysore→Bengaluru city handoffs automatically, and pre-filters TOMLs before parsing:
+
+```bash
+# See all pre-generated city/system year ranges:
+~/gitland/python_venv/bin/python -m jyotisha.panchaanga.writer.generation_project.lookup inventory
+
+# Narrow down which year(s) in a century/range match a saṃvatsara:
+~/gitland/python_venv/bin/python -m jyotisha.panchaanga.writer.generation_project.lookup samvatsara plava --years 1600s --system both
+
+# Full calendar details for a date (auto-matches both Gregorian & Julian for year <= 1800; use --mdy for M-D-YYYY, --compute if not pre-generated):
+~/gitland/python_venv/bin/python -m jyotisha.panchaanga.writer.generation_project.lookup date 2-9-1667 --system amaanta
+
+# Narrow down exact dates from partial historical clues:
+~/gitland/python_venv/bin/python -m jyotisha.panchaanga.writer.generation_project.lookup search \
+  --years 1600s --samvatsara plava --masa vaishakha --tithi shukla-3 --vaara shani --system both
+```
+
+Pass `--json` (before the subcommand) for machine-readable output, `--city <name>` or `--all-cities` to inspect specific/all cities, and `--sunrise-tithi` on `search` to restrict tithi matching to sunrise only.
+
+## 1. Where the calendar tables live (TOML spreadsheets, not `.tsv`)
+
+Our pre-generated current and historical calendar tables are **TOML files** (`[[data]]` arrays rendered as Handsontable spreadsheets on the Hugo site — only the city coordinate table `places_lat_lon_tz_db.tsv` is a `.tsv`).
+
+- **Root directory:** `~/gitland/jyotisham/jyotisha/hugo-source/content/output/`
+- **Path template:**
+  ```
+  <root>/<city>/<computation_system>/gregorian/<CC>00s/<CC>D0s/<YYYY>.toml
+  ```
+  Example: `Pune/MULTI_NEW_MOON_SIDEREAL_MONTH_ADHIKA_AMAANTA__CHITRA_AT_180/gregorian/1600s/1660s/1661.toml`
+- **Detailed daily calendars** (for recent/current years: full sunrise/sunset, kālas, rāhu/yamaghaṇṭa, planetary rāśis, yoga/karaṇa, and full festival descriptions):
+  - `<YYYY>.md`, `<YYYY>.ics`, and per-day `<YYYY>_monthly/<YYYY>-<MM>/<YYYY>-<MM>-<DD>.md`
+- **Cached annual JSONs** (full `Panchaanga` objects used by `jyotisha.panchaanga.spatio_temporal.annual`): `~/Documents/jyotisha/`
+- **Jyotiṣa background notes** (Kauṇḍinyāyana, adhika-māsa, weekday history, etc.): `~/gitland/vishvAsa/jyotiSham/content/kAla-mAnam/`
+
+### Pre-generated coverage inventory
+
+| City | Computation system | Summary `.toml` years | Detailed `.md`/`.ics` | Notes |
+|---|---|---|---|---|
+| `Hampi` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `1300..1624` | — | Vijayanagara / Deccan amānta |
+| `Pune` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `1625..1849` | — | Maratha / Deccan amānta (continues directly from Hampi!) |
+| `Mysore` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `1730..1949` | — | Includes `lunar_month_tipu` & `lunar_year (maudUdI)` in Tipu-era dumps (`1740..1809`); see gotcha below on `1730/1850/1910` |
+| `sahakAra nagar, bengaLUru` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `1950..2026` | `2020..2026` | Modern amānta (South) |
+| `sahakAra nagar, bengaLUru` | `SOLSTICE_POST_DARK_10_ADHIKA__CHITRA_AT_180` | `2010..2026` | `2020..2026` | Kauṇḍinyāyana / ārtava-cāndra |
+| `Chennai` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `2023..2026` | `2020..2021, 2023..2026` | Modern amānta (Tamil/South) |
+| `Dallas` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `2026` | `2026` | US timezone |
+| `Delhi` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `850..1250` (missing `1149`) | — | Early medieval amānta |
+| `Delhi` | `..._ADHIKA_PURNIMANTA__CHITRA_AT_180` | `924..2049` | — | North Indian pūrṇimānta (has `lunar_year (vikrama)` throughout) |
+| `Delhi` | `MULTI_FULL_MOON_SIDEREAL_MONTH_ADHIKA__CHITRA_AT_180` | `850..2099` | — | Full-moon adhika variant |
+
+*(Full prefix for `..._` above is `MULTI_NEW_MOON_SIDEREAL_MONTH_`.)*
+
+**Watch city handoffs!** For example, South/Deccan amānta coverage of the **1600s** is split across **Hampi (`1600..1624`)** and **Pune (`1625..1699`)** — querying only Pune misses `1601–1602`! For a single unbroken tree across `924..2049`, `Delhi/..._PURNIMANTA__CHITRA_AT_180` is contiguous, but remember amānta vs. pūrṇimānta differences (Section 4).
+
+## 2. Schema of each `[[data]]` row in `<YYYY>.toml`
+
+| Key | Example | Notes |
+|---|---|---|
+| `gregorian` | `"1661-04-30"` | Proleptic Gregorian civil date (`YYYY-MM-DD`) |
+| `julian` | `"1661-04-20"` | Present only for `year <= 1800` |
+| `islamic` / `islamic_month` | `"1071-08-30"` / `"Shaʿbān"` | Hijri date & month |
+| `Indian_civil` | `"1583-02-10"` | Indian National Calendar (Śaka civil) |
+| `lunar` | `"02-02"` or `"2.5-01"` | Sunrise lunar month (`1..12`, or `M.5` for adhika) and sunrise tithi (`01..15` śukla, `16..30` kṛṣṇa; `15`=paurṇamāsī, `30`=amāvāsyā) |
+| `lunar_month` | `"वैशाखः"` or `"ज्यैष्ठः-(अधिकः)"` | Devanagari month name; adhika months have `-(अधिकः)` suffix |
+| `lunar_samvatsara` | `"प्लवः"` | Devanagari Prabhavādi saṃvatsara name |
+| `"lunar_year (shaka)"` | `1583` | Elapsed Śaka year (`gregorian - 78`, adjusted before Caitra); absent in a few older Mysore files |
+| `"lunar_year (vikrama)"` | `1718` | Elapsed Caitrādi Vikrama year (`gregorian + 57`); present in newer dumps (e.g. Delhi pūrṇimānta, 2026 cities), absent in older Hampi/Pune dumps |
+| `"lunar_year (kali)"` | `4762` | Kali year (`gregorian + 3101`) |
+| `lunar_month_tipu` / `"lunar_year (maudUdI)"` | `"Yūsafī / Raḥmānī"` / `1224` | Only in Mysore 1740–1809 dumps |
+| `tropical` / `tropical_month` | `"02-10"` / `"माधवः"` | Tropical (ārtava) month & day |
+| `sidereal_solar` / `sidereal_solar_month` | `"01-17"` / `"मेषः"` | Older dumps store the rāśi name directly in `sidereal_solar` with no `sidereal_solar_month` key |
+| `vaara` | `"शनिः"` | Weekday at sunrise |
+| `tithis` | `"**तिथिः** — शुक्ल-द्वितीया►20:38; शुक्ल-तृतीया►"` | **All** tithis touched during the sunrise-to-sunrise day with end times (`>24:00` = after midnight before next sunrise) |
+| `lunar_nakshatras` | `"**नक्षत्रम्** — रोहिणी►22:46; मृगशीर्षम्►"` | All nakṣatras touched during the sunrise-to-sunrise day |
+| `festivals` | `"..."` | Comma-separated festival titles (empty in `no_fests=True` pūrṇimānta/full-moon dumps) |
+
+## 3. Exact `jyotisha` Devanagari spellings & matching pitfalls
+
+Values in `.toml` files use **`jyotisha`'s exact Devanagari names**, which differ from common modern spellings in several places:
+
+- **Months (`CHANDRA_MASA_NAMES`):** `चैत्रः`, `वैशाखः`, **`ज्यैष्ठः`** (not `ज्येष्ठः`), `आषाढः`, `श्रावणः`, `भाद्रपदः`, **`आश्वयुजः`** (not `आश्विनः`), **`कार्त्तिकः`** (double `त्त्`), `मार्गशीर्षः`, `पौषः`, `माघः`, `फाल्गुनः`. Adhika format: `ज्यैष्ठः-(अधिकः)`.
+- **Weekdays (`VARA_NAMES`):** **`भानुः`** (Sun), `सोमः` (Mon), **`मङ्गलः`** (Tue), `बुधः` (Wed), **`गुरुः`** (Thu), `शुक्रः` (Fri), `शनिः` (Sat).
+- **Tithis (`TITHI_NAMES`):** `शुक्ल-प्रथमा`..`शुक्ल-चतुर्दशी` (`प्रथमा`, not `प्रतिपदा`), **`पौर्णमासी`** (not `पूर्णिमा`), `कृष्ण-प्रथमा`..`कृष्ण-चतुर्दशी`, `अमावास्या`.
+- **Nakṣatras (`NAKSHATRA_NAMES`):** watch **`अपभरणी`**, `मृगशीर्षम्`, **`आश्रेषा`**, **`अनूराधा`**, `मूला`, **`श्रविष्ठा`**, **`पूर्वप्रोष्ठपदा`**, **`उत्तरप्रोष्ठपदा`**.
+- **Saṃvatsaras (`SAMVATSARA_NAMES`):** always include visarga where present (`प्लवः`, `प्लवङ्गः`, `नलः`, `विश्वावसुः`, `रक्ताक्षः`, etc.). **Use exact equality (`==`), never substring matching** — `"प्लव" in s` matches both `प्लवः` and `प्लवङ्गः`!
+- Whenever unsure of a spelling, inspect `jyotisha.panchaanga.temporal.names.NAMES` in `~/gitland/python_venv/bin/python` or match numeric `lunar` (`"02-03"`).
+- **Data gotcha:** Three older Mysore files (`1730.toml`, `1850.toml`, `1910.toml`) recorded `सौम्यः` (#43) as `बुधः`; check Pune (`1730`, `1850`) or Delhi (`1910`) if querying `सौम्यः` in Mysore.
+
+## 4. Recipes for answering questions
+
+Always run with `~/gitland/python_venv/bin/python` (Python 3.12, has stdlib `tomllib` and editable `jyotisha`). **Pre-filter raw file text before calling `tomllib.loads`** — scanning 100 TOMLs takes ~0.45s with pre-filtering vs. ~8s without.
+
+### A. Narrow down which year(s) in a century/range match a saṃvatsara
+
+Example: *"narrow down which year in 1600s is plava"*
+
+```python
+import glob, os, tomllib
+
+ROOT = os.path.expanduser("~/gitland/jyotisham/jyotisha/hugo-source/content/output")
+TARGET = "प्लवः"  # exact Devanagari saṃvatsara name
+
+# Combine Hampi (1300-1624) + Pune (1625-1849) for continuous amānta 1600s,
+# or use Delhi/MULTI_NEW_MOON_SIDEREAL_MONTH_ADHIKA_PURNIMANTA__CHITRA_AT_180 for pūrṇimānta.
+patterns = [
+    f"{ROOT}/Hampi/MULTI_NEW_MOON_SIDEREAL_MONTH_ADHIKA_AMAANTA__CHITRA_AT_180/gregorian/1600s/*/*.toml",
+    f"{ROOT}/Pune/MULTI_NEW_MOON_SIDEREAL_MONTH_ADHIKA_AMAANTA__CHITRA_AT_180/gregorian/1600s/*/*.toml",
+]
+rows = []
+for pat in patterns:
+    for path in sorted(glob.glob(pat)):
+        raw = open(path, encoding="utf-8").read()
+        if f'"{TARGET}"' not in raw:
+            continue
+        for r in tomllib.loads(raw)["data"]:
+            if r.get("lunar_samvatsara") == TARGET:
+                rows.append((os.path.relpath(path, ROOT).split("/")[0], r))
+
+# Group contiguous runs (each saṃvatsara spans ~Mar/Apr of year N to ~Mar/Apr of year N+1)
+from itertools import groupby
+for shaka, grp in groupby(rows, key=lambda x: x[1].get("lunar_year (shaka)")):
+    g = list(grp)
+    first, last = g[0][1], g[-1][1]
+    print(f"Śaka {shaka} (Kali {first.get('lunar_year (kali)')}) [{g[0][0]}]: "
+          f"Greg {first['gregorian']}..{last['gregorian']} | "
+          f"Jul {first.get('julian')}..{last.get('julian')} ({len(g)} days)")
+```
+
+For *"which year in 1600s is plava"*, this immediately yields both 60-year-cycle occurrences:
+- **1601–1602 CE** (Śaka 1523, Vikrama 1658, Kali 4702): amānta `1601-04-04` to `1602-03-23` (Julian `1601-03-25` to `1602-03-13`); pūrṇimānta `1601-03-19` to `1602-03-08`.
+- **1661–1662 CE** (Śaka 1583, Vikrama 1718, Kali 4762): amānta `1661-03-31` to `1662-03-20` (Julian `1661-03-21` to `1662-03-10`); pūrṇimānta `1661-03-16` to `1662-03-04`.
+
+### B. Narrow down an exact historical date from partial clues
+
+When a source gives partial details — e.g. saṃvatsara + lunar month + pakṣa/tithi + weekday (vāra) + optionally nakṣatra, eclipse, or Hijri/Julian date:
+
+1. Check **both** `lunar` (sunrise tithi) and `tithis` (all tithis touched that day) — events occurring after sunrise or on a kṣaya tithi may not be the sunrise tithi.
+2. Unless the source's regional convention is known with certainty, check **both amānta** (South/Maharashtra/Gujarat/Karnataka/Andhra/Tamil: Hampi/Pune/Mysore) **and pūrṇimānta** (North India: Delhi `..._PURNIMANTA__CHITRA_AT_180`), because kṛṣṇa pakṣa falls in adjacent month names between the two systems!
+3. Check nearby years (±1) if the source might use **elapsed (*gata*) vs. current (*vartamāna*)** Śaka/Vikrama numbers, **Kārttikādi** Vikrama (Gujarat/Western India, where the year increments in Kārttika rather than Caitra), or **Northern Bārhaspatya** (Jupiter-based) saṃvatsara numbering (which skips a saṃvatsara every ~85–86 years, unlike `jyotisha`'s Southern 60-year lunisolar cycle anchored at `1987 = प्रभवः` with no skipping).
+4. Report **both Gregorian and Julian** dates for pre-1752 sources (Catholic Europe switched to Gregorian in Oct 1582; Britain and East India Company records in India used Julian until Sep 1752).
+
+```python
+import glob, os, tomllib
+
+ROOT = os.path.expanduser("~/gitland/jyotisham/jyotisha/hugo-source/content/output")
+def search_days(glob_patterns, samvatsara=None, lunar_month=None, tithi_substr=None,
+                vaara=None, nakshatra_substr=None, festival_substr=None,
+                shaka=None, vikrama=None, islamic_prefix=None):
+    must_contain = [f'"{x}"' for x in (samvatsara, lunar_month, vaara) if x]
+    hits = []
+    for pat in glob_patterns:
+        for path in sorted(glob.glob(pat)):
+            raw = open(path, encoding="utf-8").read()
+            if any(tok not in raw for tok in must_contain):
+                continue
+            for r in tomllib.loads(raw)["data"]:
+                if samvatsara and r.get("lunar_samvatsara") != samvatsara: continue
+                if lunar_month and lunar_month not in r.get("lunar_month", ""): continue
+                if tithi_substr and tithi_substr not in r.get("tithis", ""): continue
+                if vaara and r.get("vaara") != vaara: continue
+                if nakshatra_substr and nakshatra_substr not in r.get("lunar_nakshatras", ""): continue
+                if festival_substr and festival_substr not in r.get("festivals", ""): continue
+                if shaka is not None and r.get("lunar_year (shaka)") != shaka: continue
+                if vikrama is not None and r.get("lunar_year (vikrama)") != vikrama: continue
+                if islamic_prefix and not r.get("islamic", "").startswith(islamic_prefix): continue
+                hits.append(r)
+    return hits
+```
+
+### C. Current / daily pañcāṅga & festivals lookup
+
+For 2020–2026 in Bengaluru (`sahakAra nagar, bengaLUru`, both amānta and Kauṇḍinyāyana), Chennai, or Dallas:
+- **Single day (full details: sunrise/sunset, kālas, planets, festival notes):** read `<YYYY>_monthly/<YYYY>-<MM>/<YYYY>-<MM>-<DD>.md` directly.
+- **Find when a festival or tithi falls in a year:** query `<YYYY>.toml` on `festivals` / `tithis` / `lunar_nakshatras`.
+
+### D. Computing on the fly with `jyotisha` (when not pre-generated)
+
+When a question needs a year outside the pre-generated ranges (e.g. before 850 CE or after 2099 CE), a different city, or a different `ComputationSystem` (e.g. `...__RP` Rāṣṭrīya Pañcāṅga or `SOLSTICE_POST_DARK_10_ADHIKA__CHITRA_180`):
+
+```python
+import logging
+logging.disable(logging.CRITICAL)
+from indic_transliteration import sanscript
+from jyotisha.panchaanga.spatio_temporal import City, daily, annual
+from jyotisha.panchaanga.temporal import ComputationSystem, FestivalOptions, era
+from jyotisha.panchaanga.temporal.festival.rules import RulesRepo
+from jyotisha.panchaanga.temporal.time import Date
+from jyotisha.panchaanga.temporal.zodiac import AngaType
+
+# Single day (instant, <0.1s; note: festival_id_to_instance is always empty on a lone DailyPanchaanga!)
+city = City.get_city_from_db("Ujjain")  # or City("Name", lat, lon, "Asia/Calcutta")
+dp = daily.DailyPanchaanga(city=city, date=Date(1601, 5, 5),
+                           computation_system=ComputationSystem.MULTI_NEW_MOON_SIDEREAL_MONTH_ADHIKA_AMAANTA__CHITRA_180)
+print(dp.get_samvatsara(RulesRepo.LUNAR_MONTH_DIR).get_name(sanscript.DEVANAGARI),
+      dp.get_month_str(RulesRepo.LUNAR_MONTH_DIR, sanscript.DEVANAGARI),
+      dp.get_year_number(RulesRepo.LUNAR_MONTH_DIR, era.ERA_SHAKA),
+      dp.sunrise_day_angas.get_anga_data_md(AngaType.TITHI, sanscript.DEVANAGARI, dp.julian_day_start))
+```
+
+- **Look up cities:** `~/gitland/jyotisham/jyotisha/jyotisha/panchaanga/spatio_temporal/data/places_lat_lon_tz_db.tsv` (or `City.get_city_df()`).
+- **Full year with festivals:** `annual.get_panchaanga_for_civil_year(city=city, year=..., computation_system=..., allow_precomputed=True)` checks `~/Documents/jyotisha/` first (and caches new computations there; pass `precomputed_json_dir=None` or `/tmp/opencode` to avoid writing to `~/Documents/jyotisha`).
+- **Fast annual scan without festivals:** pass a `ComputationSystem` with `FestivalOptions(no_fests=True)` (avoids evaluating 64 festival repos).
+- **Docs:** `~/gitland/jyotisham/jyotisha/docs-guide/` (`02-quickstart.md`, `03-computation-systems.md`, `04-annual-panchaanga.md`, `06-festivals.md`).
+
+## 5. Quick era-offset reference
+
+| Era | Relation to Gregorian year `Y` (after Caitra new year) | Before Caitra new year (Jan–Mar/Apr) |
+|---|---|---|
+| Śaka (elapsed) | `Y - 78` | `Y - 79` |
+| Vikrama (Caitrādi elapsed) | `Y + 57` | `Y + 56` |
+| Kali | `Y + 3101` | `Y + 3100` |
+| Tipu Maulūdī | `Y - 572` | `Y - 573` |
+| Prabhavādi saṃvatsara (Southern) | `((Y - 1987) % 60) + 1` (`1 = प्रभवः`, `35 = प्लवः`) | `((Y - 1988) % 60) + 1` |
+
+*(Always verify exact year-boundary dates from the `.toml` files or `DailyPanchaanga`, since Caitra śukla 1 / kṛṣṇa 1 moves between early March and mid-April.)*
