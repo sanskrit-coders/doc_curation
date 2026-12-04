@@ -830,6 +830,26 @@ def test_pdf_font_extractor_oup_tex_overprint_diacritics():
   assert "Virūpākṣa" in p16
 
 
+SANDERSON_SAIVA_AGE_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/shaivaH/sanderson/saiva-age.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(SANDERSON_SAIVA_AGE_PDF),
+  reason="Local Sanderson CenturySchL LaTeX PDF unavailable",
+)
+def test_pdf_font_extractor_latex_floating_accents():
+  pytest.importorskip("pymupdf")
+  from doc_curation.pdf.font_decoder import PdfFontExtractor
+
+  ext = PdfFontExtractor(SANDERSON_SAIVA_AGE_PDF, merge_same_y_tolerance=3.0)
+  p11 = ext.extract_text(start_page=11, end_page=11)
+  p13 = ext.extract_text(start_page=13, end_page=13)
+  assert "THE DOMINANCE OF ŚAIVISM" in p11
+  assert "Vākāṭaka" in p11
+  assert "Mālinīvijayavārtika" in p13
+
+
+
 
 
 

@@ -352,6 +352,135 @@ def reattach_tex_cm_overprints(raw_dict: dict) -> int:
   return attached
 
 
+_LATEX_FLOATING_ACCENT_MAP: Dict[str, str] = {
+  "¯": "\u0304",
+  "´": "\u0301",
+  "˜": "\u0303",
+  "˙": "\u0307",
+  "¨": "\u0308",
+  "˘": "\u0306",
+  "`": "\u0300",
+}
+_LATEX_UNDERDOT_BASES = frozenset("tdnsrhmlTDNSRHML")
+
+
+def reattach_latex_floating_accents(raw_dict: dict) -> int:
+  """Re-attach LaTeX/dvips floating accents (``¯``, ``´``, ``˜``, ``˙``, ``¨``, ``˘``, `` ` ``) and
+  baseline-shifted underdots (``.`` with ``origin_y - line_y >= 1.1``) onto their nearest base chars.
+
+  Also maps ``txsy`` ``|``/``∥`` to Devanāgarī dandas ``।``/``॥`` when floating LaTeX accents
+  are present. Mutates ``raw_dict`` in place before line extraction.
+  """
+  import unicodedata
+
+  # Quick check: only run on Latin/LaTeX spans (never legacy Devanagari/Tamil fonts whose glyphs
+  # reuse `, ¨, ´, ¯) when a non-ASCII floating LaTeX accent appears on the page.
+  _LEGACY_SKIP = (
+    "dv-tt", "dv1-tt", "sd-tt", "shree", "sanskrit9", "kruti", "chanakya",
+    "aps-dv", "balaram", "tamal", "mylai", "inai", "tam-", "egrantamil", "akruti", "brh",
+  )
+  _NON_ASCII_ACCENTS = frozenset("¯´˜˙¨˘")
+
+  def _is_legacy_indic(font_name: str) -> bool:
+    fl = strip_subset_prefix(font_name).lower()
+    return any(tok in fl for tok in _LEGACY_SKIP)
+
+  has_accents = False
+  for block in raw_dict.get("blocks", []):
+    if block.get("type", 0) != 0:
+      continue
+    for line in block.get("lines", []):
+      for sp in line.get("spans", []):
+        if _is_legacy_indic(sp.get("font", "")):
+          continue
+        for c in sp.get("chars") or ():
+          if c["c"] in _NON_ASCII_ACCENTS:
+            has_accents = True
+            break
+        if has_accents:
+          break
+      if has_accents:
+        break
+    if has_accents:
+      break
+  if not has_accents:
+    return 0
+
+  attached = 0
+  for block in raw_dict.get("blocks", []):
+    if block.get("type", 0) != 0:
+      continue
+    for line in block.get("lines", []):
+      line_chars: List[Tuple[dict, dict, int]] = []  # (span, char_dict, idx)
+      anchor_ys: List[float] = []
+      for sp in line.get("spans", []):
+        if _is_legacy_indic(sp.get("font", "")):
+          continue
+        chars = sp.get("chars")
+        if not chars:
+          continue
+        fn = strip_subset_prefix(sp.get("font", ""))
+        for idx, c in enumerate(chars):
+          if fn == "txsy":
+            if c["c"] == "|":
+              c["c"] = "।"
+            elif c["c"] == "∥":
+              c["c"] = "॥"
+          line_chars.append((sp, c, idx))
+          if c["c"] not in _LATEX_FLOATING_ACCENT_MAP and c["c"] != " " and sp.get("size", 10.0) > 7.0:
+            orig = c.get("origin")
+            if orig:
+              anchor_ys.append(float(orig[1]))
+      if not anchor_ys:
+        continue
+      anchor_ys.sort()
+      cy = anchor_ys[len(anchor_ys) // 2]
+
+      accents: List[Tuple[dict, dict, float, str]] = []
+      underdots: List[Tuple[dict, dict, float]] = []
+      bases: List[Tuple[dict, float, str]] = []
+      for sp, c, _ in line_chars:
+        ch = c["c"]
+        bb = c["bbox"]
+        xmid = 0.5 * (bb[0] + bb[2])
+        orig = c.get("origin")
+        oy = float(orig[1]) if orig else bb[3]
+        if ch in _LATEX_FLOATING_ACCENT_MAP:
+          accents.append((sp, c, xmid, _LATEX_FLOATING_ACCENT_MAP[ch]))
+        elif ch == "." and (oy - cy) >= 1.1:
+          underdots.append((sp, c, xmid))
+        elif ch != " ":
+          bases.append((c, xmid, ch))
+
+      if not bases or (not accents and not underdots):
+        continue
+
+      removed_ids = set()
+      for _, c, ux in underdots:
+        valid = [(bc, bx) for bc, bx, bch in bases if bch in _LATEX_UNDERDOT_BASES]
+        if not valid:
+          continue
+        bc, bx = min(valid, key=lambda item: abs(ux - item[1]))
+        if abs(ux - bx) < 7.0:
+          bc["c"] = unicodedata.normalize("NFC", bc["c"] + "\u0323")
+          removed_ids.add(id(c))
+          attached += 1
+
+      for _, c, ax, comb in accents:
+        bc, bx, _ = min(bases, key=lambda item: abs(ax - item[1]))
+        if abs(ax - bx) < 7.0:
+          base_ch = "i" if bc["c"] == "ı" else bc["c"]
+          bc["c"] = unicodedata.normalize("NFC", base_ch + comb)
+          removed_ids.add(id(c))
+          attached += 1
+
+      if removed_ids:
+        for sp in line.get("spans", []):
+          if sp.get("chars"):
+            sp["chars"] = [c for c in sp["chars"] if id(c) not in removed_ids]
+  return attached
+
+
 def build_missing_tounicode_glyf_maps(pdf_path: str) -> Dict[str, Dict[str, str]]:
   """Recover ``{chr(gid): unicode_str}`` maps for embedded TrueType subsets lacking ``/ToUnicode``.
 
@@ -1207,6 +1336,7 @@ class PdfFontExtractor:
     raw = page.get_text("rawdict")
     reattach_walkman_chanakya_overprints(raw)
     reattach_tex_cm_overprints(raw)
+    reattach_latex_floating_accents(raw)
     lines: List[ExtractedLine] = []
     for block in raw.get("blocks", []):
       if block.get("type", 0) != 0:
