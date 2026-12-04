@@ -39,8 +39,65 @@ _NOISE_LINE_RE = re.compile(
     r"^(?:श्री[:ः]|श्रीमते रामानुजाय नम[:ः]|श्री रङ्गनायगि.*|श्री पत्मावदि.*|श्री निगमान्द.*|"
     r"स्वामि वेदान्तदेशिगऩ्.*|श्रीमत् रहस्यत्रयसारम्|\(मूलम्,.*|नम्बॆरुमाळ्.*|"
     r"श्री अहोबिल तासऩ्.*|\(Email:.*|[-–—\s]*\d+\s*\.?\s*.*अदिगारम्.*|कुरुबरम्बरासारम्|"
-    r"तऩियऩ्गळ्|श्री कुरुबरम्बरासारम्|(?:\d+|[०-९]+)\s*)$"
+    r"तऩियऩ्गळ्|श्री कुरुबरम्बरासारम्)\s*$"
 )
+
+
+def _fix_weird_parens(text: str) -> str:
+    """Repair inverted/mangled parentheses in shrIdharaH source."""
+    # **)heading)** or **)heading)** -> **(heading)**
+    text = re.sub(r"\*\*\)([^()\n]+?)\)\*\*", r"**(\1)**", text)
+    text = re.sub(r"\*\*\)([^()\n]+?)\*\*", r"**(\1)**", text)
+    # Inverted )number( or ) -5 - ( -> (number)
+    text = re.sub(
+        r"\)\s*([-–—\s]*[०-९\d]+(?:\s*[-–—,]\s*[०-९\d]+)*)\s*\(",
+        lambda m: f"({re.sub(r'\\s+', ' ', m.group(1).strip())}) ",
+        text,
+    )
+    # Inverted (ref( -> (ref)
+    text = re.sub(
+        r"(\([०-९\d]+(?:\s*[-–—,]\s*[०-९\d]+)+)\s*\(",
+        r"\1)",
+        text,
+    )
+    # Leading/standalone )heading) -> (heading)
+    text = re.sub(
+        r"(?m)(?:^|(?<=–\s)|(?<=-\s)|(?<=—\s))\)\s*([^()\n]{4,120}?)\)",
+        r"(\1)",
+        text,
+    )
+    # (लक्ष्मी तन्द्रम्: १७ – ९५ , ९६ , ९७ :( -> (लक्ष्मी तन्द्रम्: १७ – ९५, ९६, ९७):
+    text = re.sub(r"(\([^()\n]{2,80}?):\(", r"\1):", text)
+    # Specific unmatched parentheses in shrIdharaH source
+    text = text.replace(
+        "कुऱिप्पु:::: कुण्डदारोबाक्यानम्", "(कुऱिप्पु: कुण्डदारोबाक्यानम्"
+    )
+    text = text.replace(
+        "कुऱिप्पु:::: मेले उळ्ळ मूलत्तिल् इवऱ्ऱुक्काऩ च्लोकङ्गळैक् कण्डु कॊळ्ग).",
+        "(कुऱिप्पु: मेले उळ्ळ मूलत्तिल् इवऱ्ऱुक्काऩ च्लोकङ्गळैक् कण्डु कॊळ्ग).",
+    )
+    text = text.replace(
+        "कुऱिप्पु: इदऱ्काऩ च्लोक वरिगळै मेले उळ्ळ मूलत्तिल् कण्डुगॊळ्वदु):",
+        "(कुऱिप्पु: इदऱ्काऩ च्लोक वरिगळै मेले उळ्ळ मूलत्तिल् कण्डुगॊळ्वदु):",
+    )
+    text = text.replace(
+        "मेले मूलत्तिल् “युवात्वादौ” ऎऩ्ऱुळ्ळ च्लोकम्)",
+        "(मेले मूलत्तिल् “युवात्वादौ” ऎऩ्ऱुळ्ळ च्लोकम्)",
+    )
+    text = text.replace("(११, १२, १३) अदिगारम्)", "(११, १२, १३ अदिगारम्)")
+    text = text.replace("हार्त्तानुगृहीत: सदादिगया -", "हार्त्तानुगृहीत: सदादिगया) -")
+    text = text.replace("कूऱियबडिये इरुत्तल्)”", "कूऱियबडिये इरुत्तल्))”")
+    text = text.replace(
+        "ताऴ्न्दु निऱ्ऱल् (कैविडामल् इरुत्तल्",
+        "ताऴ्न्दु निऱ्ऱल्) कैविडामल् इरुत्तल्",
+    )
+    text = text.replace(
+        "अगक्कण् मूलमे सर्वेच्वरऩैत् तरिचित्तु वन्दार्).",
+        "अगक्कण् मूलमे सर्वेच्वरऩैत् तरिचित्तु वन्दार्)).",
+    )
+    # Clean double spaces around newly closed parens
+    text = re.sub(r"\)\s{2,}", ") ", text)
+    return text
 
 
 def _find_adh_sarva_files(adh_num: int) -> List[Path]:
@@ -128,6 +185,7 @@ def parse_shridhara_file(md_path: Path) -> List[CommentaryItem]:
                 full_text = f"**{pending_heading}**  \n{comm_body}"
             else:
                 full_text = comm_body
+            full_text = _fix_weird_parens(full_text)
             pending_heading = next_hdr
 
             anchor_norm = " ".join(cur_anchor.splitlines()).strip()
