@@ -93,6 +93,7 @@ Audio archiving and curation live in `~/gitland/sanskrit-coders/audio_curation` 
       --output-path auto-built-feeds/kn/melkote-scholars.rss
     ```
     (Also accepts legacy `--requestJsonPath` / `--outputPath` flags and optional `podcastFromRequest` subcommand; `rss-feeds` CI installs `audio_curation` with `pip install --no-deps git+https://github.com/sanskrit-coders/audio_curation.git`.)
+  - **Podcasts catalog spreadsheet:** Whenever adding a new podcast feed or archive.org audio collection, update the Google Sheet `https://docs.google.com/spreadsheets/d/1KMhtMaHCQpucqxH3aVcmYmPvQyV9vmunvckV2ARvD4M/edit?gid=0#gid=0` (tab `Podcast-आवली`, columns `A:Q`: name, Base feed, Apple, Play, Stitcher, Tunein, File store, Archive publisher, Play Maintainer, Apple maintainer, Feed-generation site, Topic, Language, Videos, Last updated, YT conversion command, update command). Read/write via Google Sheets API v4 using OAuth token `/home/vvasuki/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/tokens.json` (`google.oauth2.credentials.Credentials.from_authorized_user_file(...)` + `googleapiclient.discovery.build("sheets", "v4", credentials=creds)`).
 
 ## Blog and mail-stream archives
 
