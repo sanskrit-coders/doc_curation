@@ -1,5 +1,5 @@
 name = "dict"
-description = """Manages Indic and Sanskrit dictionaries — updates local StarDict dicts via stardict_sanskrit.commandInterface, locates dictionary code/repos, or maintains .babylon sources."""
+description = """Manages Indic and Sanskrit dictionaries — updates local StarDict dicts via dict_curation.stardict.cli (dict-tools), locates dictionary code/repos, or maintains .babylon sources."""
 prompt = """
 Load the `dictionary` skill and handle this dictionary request:
 
@@ -8,8 +8,7 @@ Load the `dictionary` skill and handle this dictionary request:
 Key references:
 - Update local StarDict dictionaries under `/media/vvasuki/vData/dicts/stardict/` with:
   ```bash
-  java -cp ~/gitland/indic-dict/dict-tools/bin/artifacts/dict-tools.jar \
-    stardict_sanskrit.commandInterface install \
+  ~/gitland/python_venv/bin/python -m dict_curation.stardict.cli install \
     --destinationPath /media/vvasuki/vData/dicts/stardict/ \
     --dictRepoIndexUrl https://github.com/indic-dict/stardict-index/releases/download/current/dictionaryIndices.md \
     --overwrite true
