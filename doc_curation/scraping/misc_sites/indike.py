@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any, Callable, Sequence
 
 import requests
+from indic_transliteration import sanscript
 
 from doc_curation.md.content_processor.footnote import helper as footnote_helper
 
