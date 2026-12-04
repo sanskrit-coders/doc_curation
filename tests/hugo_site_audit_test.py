@@ -1,4 +1,5 @@
 from doc_curation.hugo_site.audit import (
+  audit_catalog_sync,
   audit_duplicate_pramana_urls,
   audit_hugo_collisions,
   audit_markdown_tree,
@@ -44,3 +45,23 @@ def test_audit_duplicate_pramana_urls(tmp_path):
   assert list(dups.keys()) == ["in.vedanga.kalpa.test"]
   # Parent-child re-citation under vedAH_yajuH/content/b is collapsed to the ancestor
   assert dups["in.vedanga.kalpa.test"] == [r1, r2]
+
+
+def test_audit_catalog_sync(tmp_path):
+  idx1 = tmp_path / "vedAH" / "content" / "a" / "_index.md"
+  idx2 = tmp_path / "vedAH" / "content" / "b" / "_index.md"
+  for p in (idx1, idx2):
+    p.parent.mkdir(parents=True, exist_ok=True)
+  idx1.write_text("https://indike.org/pramana/in.test.moved\n", encoding="utf-8")
+  idx2.write_text("https://indike.org/pramana/in.test.new\n", encoding="utf-8")
+
+  tsv = tmp_path / "map.tsv"
+  tsv.write_text(
+    "source_path\tarchive_urls\tsite_path\tmap_source\tPending\n"
+    "indike:in.test.moved\thttps://indike.org/pramana/in.test.moved\thttps://vishvasa.github.io/vedAH/old/\tLLM-gemini-4-neon\t\n",
+    encoding="utf-8",
+  )
+  new_rows, moved = audit_catalog_sync(tmp_path, tsv_path=tsv)
+  assert [r["source_path"] for r in new_rows] == ["indike:in.test.new"]
+  assert list(moved.keys()) == ["indike:in.test.moved"]
+  assert moved["indike:in.test.moved"][1].endswith("/vedAH/a/")

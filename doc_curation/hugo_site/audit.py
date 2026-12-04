@@ -25,6 +25,8 @@ class AuditReport:
   bad_frontmatter: list[tuple[Path, str]] = field(default_factory=list)
   unbalanced_details: list[tuple[Path, int, int]] = field(default_factory=list)
   duplicate_pramana: dict[str, list[Path]] = field(default_factory=dict)
+  catalog_new: list[dict[str, str]] = field(default_factory=list)
+  catalog_moved: dict[str, tuple[str, str]] = field(default_factory=dict)
 
   @property
   def ok(self) -> bool:
@@ -34,6 +36,8 @@ class AuditReport:
       or self.bad_frontmatter
       or self.unbalanced_details
       or self.duplicate_pramana
+      or self.catalog_new
+      or self.catalog_moved
     )
 
 
@@ -151,12 +155,30 @@ def audit_duplicate_pramana_urls(
   return dups
 
 
+def audit_catalog_sync(
+  vishvasa_dir: str | os.PathLike[str] = VISHVASA_DIR,
+  *,
+  tsv_path: str | os.PathLike[str] | None = None,
+) -> tuple[list[dict[str, str]], dict[str, tuple[str, str]]]:
+  """Check ``indike:`` mappings in ``vishvasa_dir`` against ``map.tsv``; return ``(new_rows, moved_map)``."""
+  from doc_curation.hugo_site.catalog import indike_library, tsv_store
+
+  mappings = indike_library.discover_indike_mappings(vishvasa_dir)
+  sheet = tsv_store.read_tsv(tsv_path) if tsv_path is not None else tsv_store.read_tsv()
+  rows = sheet.get("rows", [])
+  existing = {str(r.get("source_path", "")) for r in rows}
+  new_rows = indike_library.build_new_indike_rows(mappings, existing)
+  moved = indike_library.build_moved_indike_updates(mappings, rows)
+  return new_rows, moved
+
+
 def main(argv: Sequence[str] | None = None) -> int:
   ap = argparse.ArgumentParser(
-    description="Audit Hugo content directories for URL collisions, frontmatter/details integrity, and duplicate Pramāṇa citations."
+    description="Audit Hugo content directories for URL collisions, frontmatter/details integrity, duplicate Pramāṇa citations, and map.tsv catalog drift."
   )
   ap.add_argument("dirs", nargs="*", help="Content directories to audit.")
   ap.add_argument("--pramana-dups", action="store_true", help="Also check for duplicate Pramāṇa citations across vishvAsa repos.")
+  ap.add_argument("--check-catalog", action="store_true", help="Also verify indike: mappings against map.tsv for new or moved rows.")
   ap.add_argument("--vishvasa-dir", default=VISHVASA_DIR)
   ap.add_argument("--repos", nargs="*", default=None, help="Limit --pramana-dups to specific repo names.")
   args = ap.parse_args(argv)
@@ -164,11 +186,14 @@ def main(argv: Sequence[str] | None = None) -> int:
   report = audit_markdown_tree(args.dirs) if args.dirs else AuditReport()
   if args.pramana_dups:
     report.duplicate_pramana = audit_duplicate_pramana_urls(args.vishvasa_dir, repos=args.repos)
+  if args.check_catalog:
+    report.catalog_new, report.catalog_moved = audit_catalog_sync(args.vishvasa_dir)
 
   print(
     f"Audit: collisions={len(report.collisions)}, missing_index={len(report.missing_index)}, "
     f"bad_frontmatter={len(report.bad_frontmatter)}, unbalanced_details={len(report.unbalanced_details)}, "
-    f"duplicate_pramana={len(report.duplicate_pramana)}"
+    f"duplicate_pramana={len(report.duplicate_pramana)}, "
+    f"catalog_new={len(report.catalog_new)}, catalog_moved={len(report.catalog_moved)}"
   )
   for d, f in report.collisions:
     print(f"  COLLISION: {d} <-> {f}")
@@ -180,6 +205,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"  UNBALANCED <details>: {f} ({o} open vs {c} close)")
   for node, paths in list(report.duplicate_pramana.items())[:20]:
     print(f"  DUP PRAMANA {node}: {[str(p) for p in paths]}")
+  for r in report.catalog_new[:20]:
+    print(f"  CATALOG NEW {r['source_path']} -> {r['site_path']}")
+  for sp, (old_u, new_u) in list(report.catalog_moved.items())[:20]:
+    print(f"  CATALOG MOVED {sp}: {old_u} -> {new_u}")
   return 0 if report.ok else 1
 
 
