@@ -12,8 +12,13 @@ Provides shared, battle-tested primitives for constructing structured
 """
 from __future__ import annotations
 
+import json
 import os
 import re
+try:
+    import tomllib
+except ImportError:  # pragma: no cover - Python <3.11 fallback
+    tomllib = None
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
@@ -634,6 +639,11 @@ def fmt_attribution(payload: dict[str, Any], node: str, label: str) -> str:
     return f"<details><summary>{label} - विस्तारः (द्रष्टुं नोद्यम्)</summary>\n\n{body}\n</details>"
 
 
+def toml_str(value: str) -> str:
+    """Serialize ``value`` as a valid double-quoted TOML basic string."""
+    return json.dumps(str(value), ensure_ascii=False)
+
+
 def write_root_index(
     target_dir: Path,
     attributions: Sequence[tuple[str, str, dict[str, Any]]],
@@ -642,7 +652,7 @@ def write_root_index(
 ) -> Path:
     """Write ``_index.md`` with Pramāṇa source attributions for all ingested nodes."""
     target_dir.mkdir(parents=True, exist_ok=True)
-    parts = [f'+++\ntitle = "{title}"\nunicode_script = "devanagari"\n+++\n']
+    parts = [f'+++\ntitle = {toml_str(title)}\nunicode_script = "devanagari"\n+++\n']
     for node, label, payload in attributions:
         parts.append(fmt_attribution(payload, node, label))
     idx = target_dir / "_index.md"
@@ -683,7 +693,7 @@ def write_chunked_comm_dir(
         ftitle = f"{to_deva_num(f'{idx:02d}')} भागः {to_deva_num(idx)} ({lo_l}–{hi_l})"
         body = "\n\n".join(t for _, t in sub)
         (out_dir / f"{idx:02d}.md").write_text(
-            f'+++\ntitle = "{ftitle}"\nunicode_script = "devanagari"\n+++\n\n'
+            f'+++\ntitle = {toml_str(ftitle)}\nunicode_script = "devanagari"\n+++\n\n'
             f"<details open><summary>{label}</summary>\n\n{body}\n</details>\n",
             encoding="utf-8",
         )
@@ -730,7 +740,7 @@ def build_chunked_work_tree(
     work_dir.mkdir(parents=True, exist_ok=True)
     if not (work_dir / "_index.md").exists():
         (work_dir / "_index.md").write_text(
-            f'+++\ntitle = "{work_title}"\nunicode_script = "devanagari"\n+++\n',
+            f'+++\ntitle = {toml_str(work_title)}\nunicode_script = "devanagari"\n+++\n',
             encoding="utf-8",
         )
 
@@ -747,7 +757,7 @@ def build_chunked_work_tree(
     if 2 <= len(by_ch) <= max_auto_chapters and sum(len(v) for v in by_ch.values()) >= len(units) * 0.85:
         for ch in sorted(by_ch):
             title = f"{to_deva_num(f'{ch:02d}')} {chapter_word} {to_deva_num(ch)}"
-            parts = [f'+++\ntitle = "{title}"\nunicode_script = "devanagari"\n+++\n']
+            parts = [f'+++\ntitle = {toml_str(title)}\nunicode_script = "devanagari"\n+++\n']
             for loc, mula, vp in by_ch[ch]:
                 parts.append(render_unit(loc, mula, vp_deva=vp, do_hyph=False, heading=to_deva_num(loc)))
             (sp_dir / f"{ch:02d}.md").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
@@ -757,7 +767,7 @@ def build_chunked_work_tree(
             sub_v = vp_list[i:i + chunk_size]
             lo_l, hi_l = _clean_loc_label(sub_u[0][0]), _clean_loc_label(sub_u[-1][0])
             ftitle = f"{to_deva_num(f'{idx:02d}')} भागः {to_deva_num(idx)} ({lo_l}–{hi_l})"
-            parts = [f'+++\ntitle = "{ftitle}"\nunicode_script = "devanagari"\n+++\n']
+            parts = [f'+++\ntitle = {toml_str(ftitle)}\nunicode_script = "devanagari"\n+++\n']
             for (loc, mula), vp in zip(sub_u, sub_v):
                 parts.append(render_unit(loc, mula, vp_deva=vp, do_hyph=False, heading=to_deva_num(loc)))
             (sp_dir / f"{idx:02d}.md").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
@@ -907,7 +917,7 @@ def write_native_dir(
         ftitle = f"{idx:02d} Part {idx} ({lo_l}–{hi_l})"
         body = "\n\n".join(t for _, t in sub)
         (out_dir / f"{idx:02d}.md").write_text(
-            f'+++\ntitle = "{ftitle}"\nunicode_script = "{unicode_script}"\n+++\n\n'
+            f'+++\ntitle = {toml_str(ftitle)}\nunicode_script = {toml_str(unicode_script)}\n+++\n\n'
             f"<details open><summary>{label}</summary>\n\n{body}\n</details>\n",
             encoding="utf-8",
         )
@@ -933,9 +943,18 @@ def audit_markdown_tree(target_dir: Path, *, allow_math_sup: bool = False) -> Au
             rep.sup += 1
         if re.search(r"ऽ[अआइईउऊऋएऐओऔ]|[अ-ह्ा-ौ]ऽ(?:[\s.,।॥)\]]|$)", t):
             rep.qrem += 1
-        # Flag broken TOML frontmatter containing <details> or known bad scrape/OCR leftovers
+        # Flag invalid/broken TOML frontmatter or known bad scrape/OCR leftovers
         fm = re.match(r"^\+\+\+\n(.*?)\n\+\+\+", t, flags=re.S)
-        if (fm and "<details" in fm.group(1)) or re.search(
+        bad_fm = False
+        if fm:
+            if "<details" in fm.group(1):
+                bad_fm = True
+            elif tomllib is not None:
+                try:
+                    tomllib.loads(fm.group(1))
+                except tomllib.TOMLDecodeError:
+                    bad_fm = True
+        if bad_fm or re.search(
             r"<script|javascript:|footnote\{|Upload an image|जैनेलिब्रर्य्|प्लचेहोल्द्|प्रिवते उसे",
             t,
         ):

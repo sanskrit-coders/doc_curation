@@ -230,6 +230,36 @@ def test_is_clean_payload_and_pali_elision_avagraha():
     assert "ऽए" not in out
 
 
+def test_toml_str_escaping_and_audit_catches_invalid_toml(tmp_path: Path):
+    import tomllib
+
+    tricky_title = r'''+Mir-át-i 'Álam, \ of "Bakhtáwar" Khán'''
+    ib.write_root_index(tmp_path / "idx", [("in.test.work", "Label", {"source": "PD"})], title=tricky_title)
+    idx_txt = (tmp_path / "idx" / "_index.md").read_text(encoding="utf-8")
+    fm = idx_txt.split("+++")[1]
+    assert tomllib.loads(fm)["title"] == tricky_title
+    assert ib.audit_markdown_tree(tmp_path / "idx").ok
+
+    ib.write_native_dir(
+        tmp_path / "native",
+        "in.test.work",
+        tricky_title,
+        "Label",
+        {"passages": [{"loc": r'1\a', "text": "Hello world."}]},
+        unicode_script="latin",
+    )
+    assert ib.audit_markdown_tree(tmp_path / "native").ok
+
+    bad_dir = tmp_path / "bad_toml"
+    bad_dir.mkdir()
+    (bad_dir / "_index.md").write_text(
+        '+++\ntitle = "+Mir-át-i \'Álam, \\ of Bakhtáwar Khán"\n+++\n',
+        encoding="utf-8",
+    )
+    assert ib.audit_markdown_tree(bad_dir).bad == 1
+
+
+
 def test_write_native_dir(tmp_path: Path):
     payload = {
         "source": "Project Madurai",
