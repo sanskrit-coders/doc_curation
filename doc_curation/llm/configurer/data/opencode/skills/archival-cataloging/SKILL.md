@@ -1,6 +1,6 @@
 ---
 name: archival-cataloging
-description: Archives to and looks up archive.org items (ia CLI, curation_utils.archive_utility), records source-to-site-page catalog mappings for the vishvAsa Hugo site (doc_curation.hugo_site + doc_curation.hugo_site.catalog), and archives blogs and mail streams. Use when archiving scans, blogs, or mail streams, looking up an archive.org item, or updating the spreadsheet catalog of a PDF/book conversion.
+description: Archives to and looks up archive.org items (ia CLI, curation_utils.archive_utility), curates and archives audio/YouTube collections (audio_curation), records source-to-site-page catalog mappings for the vishvAsa Hugo site (doc_curation.hugo_site + doc_curation.hugo_site.catalog), and archives blogs and mail streams. Use when archiving scans, audio/YouTube channels or playlists, blogs, or mail streams, looking up an archive.org item, or updating the spreadsheet catalog of a PDF/book conversion.
 ---
 
 Archive.org work and the source-to-site-page catalog (venv: `~/gitland/python_venv`).
@@ -45,6 +45,54 @@ tsv_store.append_rows(rows)  # flock-protected, sorted, 1-line-per-row atomic wr
 
 Interact with archive.org through the `ia` command line (already configured) or
 `curation_utils.archive_utility` programmatically.
+
+## Audio curation
+
+Audio archiving and curation live in `~/gitland/sanskrit-coders/audio_curation` (editable in `~/gitland/python_venv`), built on `curation_utils.archive_utility` and `audio_utils.mp3_utility`.
+
+- **Local storage layout:**
+  - Archive staging base: `/media/vvasuki/vData/audio/curation/archive`
+  - YouTube curation staging: `/media/vvasuki/vData/audio/curation/archive/yt-curation/<slug>`
+- **YouTube channel / playlist → archive.org** (see `audio_curation_projects/shaastra_audio/archive_yt.py`, `audio_curation_projects/kannada_audio/archive_yt.py`, `audio_curation_projects/archive_yt_misc.py`):
+  ```python
+  import os
+  from audio_curation.scraping import youtube
+  from curation_utils import archive_utility
+
+  YT_BASE = "/media/vvasuki/vData/audio/curation/archive/yt-curation"
+  DESCRIPTION_BASE = (
+      "श्रवणसौकर्याय-रक्ष्यमाणम् अत्र।\n"
+      "भवद्योगदानं‌ काङ्क्ष्यते - https://sanskrit.github.io/groups/dyuganga/projects/audio/"
+  )
+
+  dest_dir = os.path.join(YT_BASE, "PISV")
+  youtube.get_all(
+      url="https://www.youtube.com/@parankushacharinstituteofvedic/videos",
+      dest_dir=dest_dir,
+      postprocessor_args={"metadata": {"albumartist": "pisvTalks"}},
+  )
+  archive_utility.update_item(
+      item_id="pisvTalks",
+      dir_path=dest_dir,
+      metadata={"title": "PISV Talks", "description": "पराङ्कुशाचार्य-वैदिक-शोध-संस्था-धारा-भाषणानि\n\n" + DESCRIPTION_BASE},
+  )
+  ```
+  - `audio_curation.scraping.youtube.get_all()` wraps `yt-dlp` (`FFmpegExtractAudio` → 32 kbps MP3, `ST_%(upload_date)s_%(title).50s` filenames, `playlistreverse`, `restrictfilenames`, 60–90 s randomized sleep intervals) and tracks downloaded IDs incrementally in `<dest_dir>/ytdl-archive.txt`.
+  - YouTube auth/anti-bot settings live in `audio_curation/scraping/youtube.py` (`cookies` at `audio_curation/scraping/.yt_cookies.local`, `extractor-args` using `youtube:player-client=tv_embedded`). Update `yt-dlp` frequently if YouTube blocks extraction.
+  - Project runners like `shaastra_audio/archive_yt.py` group channels/playlists into functions supporting `actions=["download", "upload"]` and regex filtering (`channel_pattern` / `playlist_pattern`) — add new channels/playlists there so periodic syncs stay centralized.
+  - **Archive.org new-item spam filter gotcha:** Creating a brand-new item via S3 with URLs/non-ASCII in `description` can trigger `503 ... appears to be spam`. Seed the new item first with a single file and clean ASCII metadata (`mediatype:audio`, `collection:opensource_audio`, `title`, `description`) via `ia upload`, after which `archive_utility.update_item()` uploads smoothly.
+- **Direct archive.org audio item management:** Use `audio_curation.archive_utility.ArchiveAudioItem(archive_id=..., repo_base=...)` (subclass of `curation_utils.archive_utility.ArchiveItem`) for `update_from_dir(dry_run=...)`, `update_metadata(...)`, `update_mp3_metadata(...)`, `download_original_files(...)`, `delete_unaccounted_for_files(...)`, and `delete_matching(pattern=..., dry_run=...)` (see `naaTTeri()` in `archive_yt.py`).
+- **Git-backed & normalized audio repos:** For curated collections needing ID3 tag normalization, loudness normalization, or speed variants (`audio_utils.mp3_utility`), subclass `audio_curation.audio_repo.BaseAudioRepo` / `NonGitArchiveRepo` and pair with `NormalizedRepo` / `SpeedFileRepo` and `ArchiveAudioItem` (see `audio_curation_projects/shaastra_audio/sthaaneshvara/sthaaneshvara-bhaaShaNaani.py` and `audio_curation_projects/kaavya_audio/tiruppaavai_pravachanam.py`).
+- **Podcast RSS feeds (`~/gitland/sanskrit-coders/rss-feeds`):**
+  - Request JSONs live at `feeds/<lang>/requestJsons/<name>.json` (`archiveIds`, `useArchiveOrder`, `filePattern`, `podcastTemplate`).
+  - Active/ongoing feeds are wired in `build_feeds.sh` (GitHub Actions `.github/workflows/build.yml` runs on push to `master` and daily at `05:30 UTC`, publishing to the `auto-built-feeds` branch at `auto-built-feeds/<lang>/<name>.rss`); static/manual feeds are wired in `manually_build_feeds.sh` (`feeds/<lang>/<name>.rss` on `master`).
+  - **Generator (`audio_curation.podcast_rss`):** Pure-stdlib Python CLI in `~/gitland/sanskrit-coders/audio_curation/audio_curation/podcast_rss.py` (ported from the removed Scala `podcastFromRequest` in `db-interface`):
+    ```bash
+    ~/gitland/python_venv/bin/python -m audio_curation.podcast_rss \
+      --request-json-path feeds/kn/requestJsons/melkote-scholars.json \
+      --output-path auto-built-feeds/kn/melkote-scholars.rss
+    ```
+    (Also accepts legacy `--requestJsonPath` / `--outputPath` flags and optional `podcastFromRequest` subcommand; `rss-feeds` CI installs `audio_curation` with `pip install --no-deps git+https://github.com/sanskrit-coders/audio_curation.git`.)
 
 ## Blog and mail-stream archives
 
