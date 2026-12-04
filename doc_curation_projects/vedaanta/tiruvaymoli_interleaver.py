@@ -2,10 +2,17 @@
 into ``23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/sarva-prastutiH/`` (1,102 pāśuram files + 100 decade
 ``_index.md`` files).
 
-Sequence inside the dedicated Īḍu wrapper (``ईडु (३६०००-पडि)``):
-1. ``ईडु (मणिप्रवाळम्)``
-2. ``ईडु (संस्कृत-हिन्दी-अनुवादः)``
-3. ``ईडु (Rangaswami en)``
+Conventions:
+- Every commentary / translation block uses the author name as its prefix.
+- Verse translations (``सहस्रगीतिः (सं)`` extracted from ``sa_hi``'s ``मूलम् - N``, ``Hart``,
+  ``गरणि-गद्यानुवादः``, and ``राजगोपालः`` when present) are grouped in ``अनुवादाः`` above ``मूलम्``.
+- ``गरणि-प्रतिपदार्थः`` and ``गरणि-विस्तारः`` are wrapped in ``गरणिः``.
+- ``प्रतिपदार्थः (UV)`` is renamed to ``उत्तमूर् वीरराघवाचार्यः - प्रतिपदार्थः`` and wrapped together
+  with ``उत्तमूर् वीरराघवाचार्यः - व्याख्यानम्`` inside ``उत्तमूर् वीरराघवाचार्यः``.
+- The Īḍu wrapper (``नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (३६०००)``) orders layers strictly as:
+  1. ``नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (मणिप्रवाळम्)``
+  2. ``नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (संस्कृत-हिन्दी-अनुवादः)``
+  3. ``Rangaswami - ईडु (en)``
 
 Run ``--dry-run`` first to inspect exact per-commentary coverage counts before writing.
 """
@@ -13,17 +20,11 @@ Run ``--dry-run`` first to inspect exact per-commentary coverage counts before w
 from __future__ import annotations
 
 import argparse
-import glob
 import os
 import re
-from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 
 from doc_curation.md.content_processor.details.common import parse_details
-
-
-def _parse_top_details(content: str):
-  return parse_details(content, require_summary=True)
 from doc_curation.md.content_processor.footnote import helper as footnote_helper
 
 TVM_ROOT = (
@@ -39,19 +40,75 @@ IDU_EN_ROOT = (
 
 _DEV_TO_ASCII = str.maketrans("०१२३४५६७८९", "0123456789")
 
-# Managed summary titles (replaced idempotently on re-runs)
+# Author-prefixed canonical block titles
+TITLE_6K = "तिरुक्कुरुगैप्पिराऩ् पिळ्ळाऩ् - आऱायिरप्पडि (६०००)"
+TITLE_9K = "नञ्जीयर् - ऒम्बदिनायिरप्पडि (९०००)"
+TITLE_12K = "वादिकेसरि-जीयर् - पऩ्ऩीरायिरप्पडि (१२०००)"
+TITLE_IDU = "नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (३६०००)"
+TITLE_IDU_MP = "नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (मणिप्रवाळम्)"
+TITLE_IDU_SAHI = "नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (संस्कृत-हिन्दी-अनुवादः)"
+TITLE_IDU_EN = "Rangaswami - ईडु (en)"
+TITLE_KUMBHA = "कुम्भकोणाण्डवऩ्"
+TITLE_UV = "उत्तमूर् वीरराघवाचार्यः"
+TITLE_GARANI = "गरणिः"
+TITLE_ANUVADA = "अनुवादाः"
+TITLE_SAHASRAGITI = "सहस्रगीतिः (सं)"
+
+# Decade _index.md titles
+TITLE_SANGATI = "वादिकेसरि-जीयर् - द्रमिडोपनिषत्-सङ्गतिः"
+TITLE_6K_IN = "तिरुक्कुरुगैप्पिराऩ् पिळ्ळाऩ् - आऱायिरप्पडि (प्रवेशम्)"
+TITLE_12K_IN = "वादिकेसरि-जीयर् - पऩ्ऩीरायिरप्पडि (प्रवेशम्)"
+TITLE_IDU_IN = "नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (३६०००, प्रवेशम्)"
+TITLE_IDU_MP_IN = "नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (मणिप्रवाळम् - प्रवेशम्)"
+TITLE_IDU_SAHI_IN = "नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (संस्कृत-हिन्दी - प्रवेशम्)"
+TITLE_IDU_EN_IN = "Rangaswami - ईडु (en - प्रवेशम्)"
+
+# Legacy + current managed titles (so re-runs cleanly migrate/replace old titles idempotently)
 MANAGED_TITLES = {
+  # Current canonical
+  TITLE_6K,
+  TITLE_9K,
+  TITLE_12K,
+  TITLE_IDU,
+  TITLE_KUMBHA,
+  TITLE_UV,
+  TITLE_GARANI,
+  TITLE_ANUVADA,
+  TITLE_SANGATI,
+  TITLE_6K_IN,
+  TITLE_12K_IN,
+  TITLE_IDU_IN,
+  # Previous pass titles (migrated cleanly on re-run)
   "आऱायिरप्पडि (तिरुक्कुरुगैप्पिराऩ् पिळ्ळाऩ्)",
   "ऒम्बदिनायिरप्पडि (नञ्जीयर्)",
   "पऩ्ऩीरायिरप्पडि (वादिकेसरि-जीयर्)",
   "ईडु (३६०००-पडि)",
-  "कुम्भकोणाण्डवऩ्",
-  "उत्तमूर् वीरराघवाचार्यः",
   "द्रमिडोपनिषत्-सङ्गतिः (वादिकेसरिः)",
   "आऱायिरप्पडि - प्रवेशम्",
   "पऩ्ऩीरायिरप्पडि - प्रवेशम्",
   "ईडु (३६०००-पडि) - प्रवेशम्",
 }
+
+# Tamil ordinal -> 1-based pāśuram number (13..10 checked BEFORE 1..9 so पदिमूऩ्ऱाम् -> 13 not 3!)
+_ORD_MAP = [
+  (re.compile(r"पदिमूऩ्ऱाम्"), 13),
+  (re.compile(r"पऩ्ऩिरण्डाम्"), 12),
+  (re.compile(r"पदि(?:ऩॊऩ्ऱाम्|ऩ्मुदल्|ऩ्मुदऱ्|\?ॆऩाऩ्ऱाम्|ऩोराम्)"), 11),
+  (re.compile(r"पत्ताम्"), 10),
+  (re.compile(r"मुदल्|मुदऱ्"), 1),
+  (re.compile(r"इरण्डाम्"), 2),
+  (re.compile(r"मूऩ्ऱाम्|मूऩ्ऱु"), 3),
+  (re.compile(r"नालाम्|नाऩ्गाम्"), 4),
+  (re.compile(r"ऐन्दाम्|अञ्जाम्"), 5),
+  (re.compile(r"आऱाम्"), 6),
+  (re.compile(r"एऴाम्"), 7),
+  (re.compile(r"ऎट्टाम्"), 8),
+  (re.compile(r"ऒऩ्बदाम्"), 9),
+]
+
+
+def _parse_top_details(content: str):
+  return parse_details(content, require_summary=True)
 
 
 def _strip_frontmatter(text: str) -> Tuple[str, str]:
@@ -68,6 +125,20 @@ def _deva_int(s: str) -> int:
 
 def _expected_verses(c: int, d: int) -> int:
   return 13 if (c == 2 and d == 7) else 11
+
+
+def _parse_paattu_heading(line: str) -> Optional[int]:
+  m = re.match(
+    r"^\s*\*\*\s*([^*]{2,36}?)\s*(?:पाट्टु|बाट्टु|पाशुरम्|तिरुमॊऴि)\s*[:.]?\s*\*\*\s*$",
+    line,
+  )
+  if not m:
+    return None
+  w = m.group(1)
+  for pat, num in _ORD_MAP:
+    if pat.search(w):
+      return num
+  return None
 
 
 def _bind_local_footnotes(chunk: str, all_fn_defs: Dict[str, str]) -> str:
@@ -101,7 +172,15 @@ def _extract_fn_defs(text: str) -> Tuple[str, Dict[str, str]]:
       fid = m.group(1)
       buf = [lines[i]]
       i += 1
-      while i < len(lines) and (lines[i].startswith("    ") or lines[i].startswith("\t") or (lines[i].strip() == "" and i + 1 < len(lines) and (lines[i + 1].startswith("    ") or lines[i + 1].startswith("\t")))):
+      while i < len(lines) and (
+        lines[i].startswith("    ")
+        or lines[i].startswith("\t")
+        or (
+          lines[i].strip() == ""
+          and i + 1 < len(lines)
+          and (lines[i + 1].startswith("    ") or lines[i + 1].startswith("\t"))
+        )
+      ):
         buf.append(lines[i])
         i += 1
       fn_defs[fid] = "\n".join(buf).rstrip()
@@ -128,7 +207,6 @@ def parse_6k_padi() -> Tuple[Dict[Tuple[int, int, int], str], Dict[Tuple[int, in
     for d, fn in enumerate(files, 1):
       _, body = _strip_frontmatter(open(os.path.join(cdir, fn), encoding="utf-8").read())
       lines = body.splitlines()
-      # Each pāśuram starts at a 4-digit Devanagari number (2082..3183) and its verse ends at C।D।V
       starts = [i for i, l in enumerate(lines) if re.match(r"^[२३][०-९]{3}\b", l.strip())]
       if not starts:
         continue
@@ -138,7 +216,6 @@ def parse_6k_padi() -> Tuple[Dict[Tuple[int, int, int], str], Dict[Tuple[int, in
       for idx, s_idx in enumerate(starts):
         e_idx = starts[idx + 1] if idx + 1 < len(starts) else len(lines)
         chunk = lines[s_idx:e_idx]
-        # Skip the quoted Tamil pāśuram lines (up through the C।D।V line) to extract pure 6k commentary
         comm_start = 0
         for k, cl in enumerate(chunk):
           if re.search(r"[१-९०]+।+[१-९०]+।+[१-९०]+", cl):
@@ -167,35 +244,9 @@ def parse_12k_and_36k_manipravala() -> Tuple[
     "sarva-prastutiH",
   )
 
-  # Map Tamil ordinal words to exact 1-based pāśuram number (1..13)
-  _ORD_MAP = [
-    (re.compile(r"मुदल्|मुदऱ्"), 1),
-    (re.compile(r"इरण्डाम्"), 2),
-    (re.compile(r"मूऩ्ऱाम्|मूऩ्ऱु"), 3),
-    (re.compile(r"नालाम्|नाऩ्गाम्"), 4),
-    (re.compile(r"ऐन्दाम्|अञ्जाम्"), 5),
-    (re.compile(r"आऱाम्"), 6),
-    (re.compile(r"एऴाम्"), 7),
-    (re.compile(r"ऎट्टाम्"), 8),
-    (re.compile(r"ऒऩ्बदाम्"), 9),
-    (re.compile(r"पदिऩॊऩ्ऱाम्|पदिऩ्मुदल्|पदिऩ्मुदऱ्"), 11),
-    (re.compile(r"पऩ्ऩिरण्डाम्"), 12),
-    (re.compile(r"पदिमूऩ्ऱाम्"), 13),
-    (re.compile(r"पत्ताम्"), 10),
-  ]
-
-  def _parse_paattu_heading(line: str) -> Optional[int]:
-    m = re.match(r"^\s*\*\*\s*([^*]{2,32}?)\s*(?:पाट्टु|पाशुरम्|तिरुमॊऴि)\s*[:.]?\s*\*\*\s*$", line)
-    if not m:
-      return None
-    w = m.group(1)
-    for pat, num in _ORD_MAP:
-      if pat.search(w):
-        return num
-    return None
-
   p12_re = re.compile(r"^\s*\*\*\s*(?:प\b|प(?:\s*\*\*)?(?:\s|[–—:.-]|$)|पऩ्ऩीरायिरप्पडि)|^\s*प\s*[–—-]")
-  p36_re = re.compile(r"^\s*(?:\*\*)?\s*ईडु")
+  # Exclude Tamil verse word ईडुम् (e.g. 1.6.3 **ईडुम् ऎडुप्पुम्इल् ईसऩ्**)
+  p36_re = re.compile(r"^\s*(?:\*\*)?\s*ईडु(?:मुप्पत्ताऱायिरप्पडि|\*\*|\s|[–—।:ः.-]|$)")
 
   for c in range(1, 5):
     for d in range(1, 11):
@@ -225,10 +276,8 @@ def parse_12k_and_36k_manipravala() -> Tuple[
         return t12, t36
 
       if marks:
-        # Handle missing मुदल् पाट्टु heading (e.g. 03/02 starts directly at इरण्डाम् पाट्टु)
         first_idx, first_vn = marks[0]
         pre_lines = lines[:first_idx]
-        # If first_vn == 2, pre_lines may contain intro + pasuram 1 (separated by bold verse line `**\*...`)
         if first_vn == 2:
           p1_star = next((k for k, l in enumerate(pre_lines) if re.match(r"^\s*\*\*\\\*", l)), None)
           if p1_star is not None:
@@ -250,14 +299,14 @@ def parse_12k_and_36k_manipravala() -> Tuple[
         for mi, (s_idx, vn) in enumerate(marks):
           e_idx = marks[mi + 1][0] if mi + 1 < len(marks) else len(lines)
           seg = lines[s_idx:e_idx]
-          # Check if a missing intermediate pāśuram (vn+1) is embedded inside seg via `**\*` verse start
           next_vn = marks[mi + 1][1] if mi + 1 < len(marks) else vn + 1
           if next_vn == vn + 2:
-            # Find second `**\*` or second `**ईडु` inside seg
             eedu_hits = [k for k, l in enumerate(seg) if p36_re.match(l)]
             if len(eedu_hits) >= 2:
-              # Find bold verse start between eedu_hits[0] and eedu_hits[1]
-              split_k = next((k for k in range(eedu_hits[0] + 1, eedu_hits[1]) if re.match(r"^\s*\*\*(?:\\\*|प\b)", seg[k])), eedu_hits[1])
+              split_k = next(
+                (k for k in range(eedu_hits[0] + 1, eedu_hits[1]) if re.match(r"^\s*\*\*(?:\\\*|प\b)", seg[k])),
+                eedu_hits[1],
+              )
               t12_a, t36_a = _split_12_36(seg[:split_k])
               t12_b, t36_b = _split_12_36(seg[split_k:])
               if t12_a: v12[(c, d, vn)] = t12_a
@@ -271,10 +320,20 @@ def parse_12k_and_36k_manipravala() -> Tuple[
   return v12, i12, v36, i36
 
 
-def parse_idu_sa_hi() -> Tuple[Dict[Tuple[int, int, int], str], Dict[Tuple[int, int], str]]:
-  """Parse Īḍu Sanskrit+Hindi translation from ``sa_hi/{01..10}/{01..10}.md``."""
+def parse_idu_sa_hi() -> Tuple[
+  Dict[Tuple[int, int, int], str],
+  Dict[Tuple[int, int], str],
+  Dict[Tuple[int, int, int], str],
+]:
+  """Parse Īḍu Sanskrit+Hindi translation from ``sa_hi/{01..10}/{01..10}.md``.
+
+  Returns ``(idu_sahi_verses, idu_sahi_intros, sahasragiti_sa_verses)`` where each verse's
+  ``<details><summary>मूलम् - N</summary>`` (the Sanskrit metrical translation *Sahasragīti*)
+  is cleanly separated into ``sahasragiti_sa_verses`` for placement inside ``अनुवादाः``.
+  """
   verses: Dict[Tuple[int, int, int], str] = {}
   intros: Dict[Tuple[int, int], str] = {}
+  sahasragiti: Dict[Tuple[int, int, int], str] = {}
   root = os.path.join(
     BV_ROOT,
     "12k_vAdikesari-jIyar__36k_IDu_nam-piLLai_vaDakkut-tiru-vIdi-piLLai",
@@ -286,40 +345,56 @@ def parse_idu_sa_hi() -> Tuple[Dict[Tuple[int, int, int], str], Dict[Tuple[int, 
       if not os.path.exists(fp):
         continue
       _, body = _strip_frontmatter(open(fp, encoding="utf-8").read())
-      # Split on `## ०१` .. `## १३`
       matches = list(re.finditer(r"(?m)^##\s+([०-९0-9]+)\b.*$", body))
       if not matches:
         continue
       pre = body[:matches[0].start()].strip()
       if pre:
+        pre = pre.replace("<details open><summary>", "<details><summary>")
         intros[(c, d)] = pre
       for i, m in enumerate(matches):
         vnum = _deva_int(m.group(1))
         end = matches[i + 1].start() if i + 1 < len(matches) else len(body)
         chunk = body[m.end():end].strip()
-        if chunk:
-          # Nested details inside सर्वाष् टीकाः / ईडु should not be open by default
-          chunk = chunk.replace("<details open><summary>", "<details><summary>")
-          # Guard against unclosed <details> before a sibling <details> in source sa_hi
-          if chunk.count("<details") > chunk.count("</details>"):
-            fixed_lines: List[str] = []
-            depth = 0
-            for ln in chunk.splitlines():
-              if "<details" in ln:
-                if depth > 0:
-                  fixed_lines.append("</details>")
-                  fixed_lines.append("")
-                  depth -= 1
-                depth += ln.count("<details")
-              if "</details>" in ln:
-                depth = max(0, depth - ln.count("</details>"))
-              fixed_lines.append(ln)
-            while depth > 0:
-              fixed_lines.append("</details>")
-              depth -= 1
-            chunk = "\n".join(fixed_lines)
+        if not chunk:
+          continue
+        chunk = chunk.replace("<details open><summary>", "<details><summary>")
+        # Repair unclosed <details> before a sibling <details> (e.g. 02/02 v5)
+        if chunk.count("<details") > chunk.count("</details>"):
+          fixed_lines: List[str] = []
+          depth = 0
+          for ln in chunk.splitlines():
+            if "<details" in ln:
+              if depth > 0:
+                fixed_lines.append("</details>")
+                fixed_lines.append("")
+                depth -= 1
+              depth += ln.count("<details")
+            if "</details>" in ln:
+              depth = max(0, depth - ln.count("</details>"))
+            fixed_lines.append(ln)
+          while depth > 0:
+            fixed_lines.append("</details>")
+            depth -= 1
+          chunk = "\n".join(fixed_lines)
+
+        # Separate `<details><summary>मूलम् - N</summary>` (Sahasragīti Sanskrit verse translation)
+        sub_blocks = _parse_top_details(chunk)
+        if sub_blocks:
+          kept_parts: List[str] = []
+          for sb in sub_blocks:
+            t = sb.title.strip()
+            if re.match(r"^मूलम्(?:\s*[-–]|$)", t):
+              if sb.body.strip():
+                sahasragiti[(c, d, vnum)] = sb.body.strip()
+            else:
+              kept_parts.append(chunk[sb.start:sb.end].strip())
+          rem = "\n\n".join(kept_parts).strip()
+          if rem:
+            verses[(c, d, vnum)] = rem
+        else:
           verses[(c, d, vnum)] = chunk
-  return verses, intros
+  return verses, intros, sahasragiti
 
 
 def parse_idu_en_rangaswami() -> Tuple[Dict[Tuple[int, int, int], str], Dict[Tuple[int, int], str]]:
@@ -343,14 +418,11 @@ def parse_idu_en_rangaswami() -> Tuple[Dict[Tuple[int, int, int], str], Dict[Tup
       continue
     _, body = _strip_frontmatter(open(fp, encoding="utf-8").read())
     body_no_defs, fn_defs = _extract_fn_defs(body)
-    # Trim appendices in v2_05 after Tenth Decade ends (## APPENDIX 1:)
     app_m = re.search(r"(?m)^##\s+APPENDIX\s+1:", body_no_defs)
     if app_m:
       body_no_defs = body_no_defs[:app_m.start()]
-    # Remove trailing **References** heading if empty after stripping footnote defs
     body_no_defs = re.sub(r"(?m)^\*\*References\*\*\s*$", "", body_no_defs)
 
-    # Locate verse headings `### 1.D:V.` (V = 1..11)
     pat = re.compile(rf"(?m)^###\s+{c}\.{d}:(\d+)\.?\s+.*$")
     ms = list(pat.finditer(body_no_defs))
     if not ms:
@@ -361,13 +433,8 @@ def parse_idu_en_rangaswami() -> Tuple[Dict[Tuple[int, int, int], str], Dict[Tup
       intros[(c, d)] = _bind_local_footnotes(intro_raw, fn_defs)
     for i, m in enumerate(ms):
       vnum = int(m.group(1))
-      # End before next verse heading OR closing decade summary (#### 1.D.3. / 1.D.4.)
       end = ms[i + 1].start() if i + 1 < len(ms) else len(body_no_defs)
-      if i == len(ms) - 1:
-        # Keep decade closing notes (1.D.3..1.D.7) cleanly or attach to verse 11
-        pass
       chunk = body_no_defs[m.start():end].strip()
-      # Demote markdown headings inside <details> to bold so headings never pollute page TOC
       chunk = re.sub(r"(?m)^#{1,6}\s+(.+)$", r"**\1**", chunk)
       verses[(c, d, vnum)] = _bind_local_footnotes(chunk, fn_defs)
   return verses, intros
@@ -395,7 +462,7 @@ def parse_details_per_decade_dir(subdir: str) -> Dict[Tuple[int, int, int], str]
 
 
 def parse_vadikesari_sangati() -> Dict[Tuple[int, int], str]:
-  """Parse Vādikesari Dramiḍopaniṣat-saṅgatiḥ (1 verse per decade for ``_index.md``)."""
+  """Parse Vādikesari Dramiḍopaniṣat-saṅgatiḥ (1 verse per decade for ``_index.md`` — 100/100)."""
   out: Dict[Tuple[int, int], str] = {}
   root = os.path.join(BV_ROOT, "vAdi-kesari-dramiDopaniShat-sangatiH")
   for c in range(1, 11):
@@ -404,39 +471,59 @@ def parse_vadikesari_sangati() -> Dict[Tuple[int, int], str]:
       continue
     _, body = _strip_frontmatter(open(fp, encoding="utf-8").read())
     blocks = _parse_top_details(body)
-    for blk in blocks:
-      if "विश्वास-प्रस्तुतिः" in blk.title:
-        m = re.search(r"॥\s*([०-९]+)[–-]([०-९]+)", blk.body)
-        if m:
+    for bi, blk in enumerate(blocks):
+      if "विश्वास-प्रस्तुतिः" not in blk.title:
+        continue
+      txt = blk.body.strip()
+      ms = list(re.finditer(r"॥\s*([०-९]+)[–-]([०-९]+)(?:\s*॥)?", txt))
+      if len(ms) == 1:
+        cc, dd = _deva_int(ms[0].group(1)), _deva_int(ms[0].group(2))
+        out[(cc, dd)] = txt
+      elif len(ms) >= 2:
+        # Handle merged block (e.g. 05.md has 5-8 tail + 5-9 together; 5-8's first 3 lines sit just before blk.start)
+        prev_end = blocks[bi - 1].end if bi > 0 else 0
+        leading_bare = body[prev_end:blk.start].strip()
+        pos = 0
+        for mi, m in enumerate(ms):
           cc, dd = _deva_int(m.group(1)), _deva_int(m.group(2))
-          out[(cc, dd)] = blk.body.strip()
+          piece = txt[pos:m.end()].strip()
+          if mi == 0 and leading_bare:
+            piece = leading_bare + "\n" + piece
+          out[(cc, dd)] = piece
+          pos = m.end()
+      else:
+        # Handle 01.md v5 whose VP ends with `॥ ५` instead of `॥ १–५ ॥`
+        m_single = re.search(r"॥\s*([०-९]+)\s*$", txt)
+        if m_single:
+          dd = _deva_int(m_single.group(1))
+          if 1 <= dd <= 10 and (c, dd) not in out:
+            out[(c, dd)] = txt + " ॥"
   return out
 
 
 def parse_9k_padi() -> Dict[Tuple[int, int, int], str]:
-  """Parse 9,000 Paḍi (``9k_nan-jIyar_nam-piLLai/{01..04}.md``)."""
+  """Parse 9,000 Paḍi (``9k_nan-jIyar_nam-piLLai/{01..04}.md`` — 442/442)."""
   verses: Dict[Tuple[int, int, int], str] = {}
   root = os.path.join(BV_ROOT, "9k_nan-jIyar_nam-piLLai")
-  # Decade headings in 9k use bold ordinal + तिरुवाय्मॊऴि or अवतारिका before ### ०२
   for c in range(1, 5):
     fp = os.path.join(root, f"{c:02d}.md")
     if not os.path.exists(fp):
       continue
     _, body = _strip_frontmatter(open(fp, encoding="utf-8").read())
     lines = body.splitlines()
-    # Collect all verse markers sequentially and increment decade whenever verse number resets (vn <= prev_vn)
     raw_marks: List[Tuple[int, int]] = []
     for k, l in enumerate(lines):
       st = l.strip()
       m_h = re.match(r"^###\s+([०-९]+)\b", st)
       if m_h:
-        raw_marks.append((k, _deva_int(m_h.group(1))))
-      elif re.match(r"^\*\*इरण्डाम्\s*पाट्टु", st):
-        raw_marks.append((k, 2))
-      elif re.match(r"^\*\*मूऩ्ऱाम्\s*पाट्टु", st):
-        raw_marks.append((k, 3))
+        vn = _deva_int(m_h.group(1))
+        if vn >= 2:
+          raw_marks.append((k, vn))
+      else:
+        vn = _parse_paattu_heading(st)
+        if vn is not None and vn >= 2:
+          raw_marks.append((k, vn))
 
-    # Group raw_marks into decades (when vn <= prev_vn)
     dec_groups: List[List[Tuple[int, int]]] = []
     for k, vn in raw_marks:
       if not dec_groups or vn <= dec_groups[-1][-1][1]:
@@ -450,10 +537,9 @@ def parse_9k_padi() -> Dict[Tuple[int, int, int], str]:
       d = d_i + 1
       first_k = grp[0][0]
       prev_end = dec_groups[d_i - 1][-1][0] if d_i > 0 else 0
-      # Find start of verse 1 between prev_end and first_k
       v1_k = prev_end + 1
       for k in range(first_k - 1, prev_end, -1):
-        if re.match(r"^(?:###\s+०१\b|\*\*मुदल्\s*पाट्टु|\*\*अव--)", lines[k].strip()):
+        if re.match(r"^(?:###\s+०१\b|\*\*मुदल्\s*(?:पाट्टु|बाट्टु)|\*\*अव--)", lines[k].strip()):
           v1_k = k
           if "मुदल्" in lines[k]:
             break
@@ -463,7 +549,7 @@ def parse_9k_padi() -> Dict[Tuple[int, int, int], str]:
         last_k = grp[-1][0]
         next_v1_k = nf
         for k in range(nf - 1, last_k, -1):
-          if re.match(r"^(?:###\s+०१\b|\*\*मुदल्\s*पाट्टु|\*\*अव--)", lines[k].strip()):
+          if re.match(r"^(?:###\s+०१\b|\*\*मुदल्\s*(?:पाट्टु|बाट्टु)|\*\*अव--)", lines[k].strip()):
             next_v1_k = k
             if "मुदल्" in lines[k]:
               break
@@ -489,22 +575,21 @@ def _build_idu_wrapper(
   *,
   is_intro: bool = False,
 ) -> Optional[str]:
-  """Build the Īḍu wrapper in the exact sequence: Maṇipravāḷa, sa+hi, en."""
+  """Build the Īḍu wrapper in the exact sequence: Maṇipravāḷa, sa+hi, en (author-prefixed)."""
   sub_blocks: List[str] = []
-  sfx = " - प्रवेशम्" if is_intro else ""
   if mp_text:
-    sub_blocks.append(_build_details(f"ईडु (मणिप्रवाळम्){sfx}", mp_text))
+    sub_blocks.append(_build_details(TITLE_IDU_MP_IN if is_intro else TITLE_IDU_MP, mp_text))
   if sahi_text:
-    sub_blocks.append(_build_details(f"ईडु (संस्कृत-हिन्दी-अनुवादः){sfx}", sahi_text))
+    sub_blocks.append(_build_details(TITLE_IDU_SAHI_IN if is_intro else TITLE_IDU_SAHI, sahi_text))
   if en_text:
-    sub_blocks.append(_build_details(f"ईडु (Rangaswami en){sfx}", en_text))
+    sub_blocks.append(_build_details(TITLE_IDU_EN_IN if is_intro else TITLE_IDU_EN, en_text))
   if not sub_blocks:
     return None
   return _build_details(title, "\n\n".join(sub_blocks))
 
 
-def _update_sarvash_tikah(md_text: str, new_blocks: List[Tuple[str, str]]) -> str:
-  """Idempotently insert/update ``new_blocks`` (``(title, rendered_details)``) inside ``सर्वाष् टीकाः``."""
+def _update_decade_index(md_text: str, new_blocks: List[Tuple[str, str]]) -> str:
+  """Idempotently update decade ``_index.md`` ``सर्वाष् टीकाः`` preserving unmanaged blocks verbatim."""
   if not new_blocks:
     return md_text
   fm, body = _strip_frontmatter(md_text)
@@ -513,18 +598,13 @@ def _update_sarvash_tikah(md_text: str, new_blocks: List[Tuple[str, str]]) -> st
 
   new_map = dict(new_blocks)
   if sarva_blk is None:
-    # Wrap new blocks inside a new सर्वाष् टीकाः at the end
     inner = "\n\n".join(blk_md for _, blk_md in new_blocks)
     wrapper = _build_details("सर्वाष् टीकाः", inner)
     pre = body.strip()
-    out = (fm + "\n\n" if fm else "") + (pre + "\n\n" if pre else "") + wrapper + "\n"
-    return out
+    return (fm + "\n\n" if fm else "") + (pre + "\n\n" if pre else "") + wrapper + "\n"
 
-  # Parse inner top-level details of सर्वाष् टीकाः, preserving all unmanaged blocks verbatim
   inner_blocks = _parse_top_details(sarva_blk.body)
   kept_chunks: List[str] = []
-  last_pos = 0
-  # Keep any non-managed blocks in order
   for ib in inner_blocks:
     t = ib.title.strip()
     if t in MANAGED_TITLES or t in new_map:
@@ -538,11 +618,155 @@ def _update_sarvash_tikah(md_text: str, new_blocks: List[Tuple[str, str]]) -> st
   return (fm + "\n\n" if fm else "") + new_body.lstrip("\n")
 
 
+def _update_pasuram_file(
+  md_text: str,
+  *,
+  sahasragiti_text: Optional[str],
+  v6_text: Optional[str],
+  v9_text: Optional[str],
+  v12_text: Optional[str],
+  idu_blk: Optional[str],
+  kumbha_text: Optional[str],
+  uv_vyakhya_text: Optional[str],
+) -> str:
+  """Idempotently restructure & interleave a pāśuram file's ``सर्वाष् टीकाः`` block.
+
+  Order inside ``सर्वाष् टीकाः``:
+  1. ``अनुवादाः`` (``सहस्रगीतिः (सं)``, ``Hart``, ``गरणि-गद्यानुवादः``, ``राजगोपालः``)
+  2. ``मूलम् - DP_...`` (Tamil original)
+  3. ``गरणिः`` (``गरणि-प्रतिपदार्थः``, ``गरणि-विस्तारः``)
+  4. Any other preserved host blocks (e.g. ``वेङ्कट-शेषः``, ``कल्कि-नरसिंहः``, ``वेङ्कटनाथः``, ``विस्तारः``)
+  5. ``तिरुक्कुरुगैप्पिराऩ् पिळ्ळाऩ् - आऱायिरप्पडि (६०००)``
+  6. ``नञ्जीयर् - ऒम्बदिनायिरप्पडि (९०००)``
+  7. ``वादिकेसरि-जीयर् - पऩ्ऩीरायिरप्पडि (१२०००)``
+  8. ``नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (३६०००)`` (mp -> sa_hi -> Rangaswami en)
+  9. ``कुम्भकोणाण्डवऩ्``
+  10. ``उत्तमूर् वीरराघवाचार्यः`` (``उत्तमूर् वीरराघवाचार्यः - प्रतिपदार्थः`` + ``उत्तमूर् वीरराघवाचार्यः - व्याख्यानम्``)
+  """
+  fm, body = _strip_frontmatter(md_text)
+  top_blocks = _parse_top_details(body)
+  sarva_blks = [b for b in top_blocks if b.title.strip() == "सर्वाष् टीकाः"]
+  if not sarva_blks:
+    return md_text
+  sarva_blk = sarva_blks[0]
+
+  inner_blocks = []
+  for sb_top in sarva_blks:
+    inner_blocks.extend((ib, sb_top.body) for ib in _parse_top_details(sb_top.body))
+
+  # Collect existing host blocks (unwrapping previous अनुवादाः / गरणिः / उत्तमूर् wrappers for idempotence)
+  mula_blocks: List[str] = []
+  hart_blocks: List[str] = []
+  garani_gadya_blocks: List[str] = []
+  rajagopala_blocks: List[str] = []
+  garani_other_blocks: List[str] = []
+  uv_pratipadartha_blocks: List[str] = []
+  other_preserved: List[str] = []
+
+  def _classify_leaf(title: str, raw_blk: str, leaf_body: str):
+    if title.startswith("मूलम्"):
+      mula_blocks.append(raw_blk)
+    elif title.startswith("Hart"):
+      hart_blocks.append(raw_blk)
+    elif title.startswith("गरणि-गद्यानुवादः"):
+      garani_gadya_blocks.append(raw_blk)
+    elif title.startswith("राजगोपालः"):
+      rajagopala_blocks.append(raw_blk)
+    elif title.startswith("गरणि-"):
+      garani_other_blocks.append(raw_blk)
+    elif title.startswith("प्रतिपदार्थः (UV)"):
+      # Author-prefix UV pratipadārtha
+      suffix = title[len("प्रतिपदार्थः (UV)"):].strip()
+      new_title = f"{TITLE_UV} - प्रतिपदार्थः" + (f" {suffix}" if suffix else "")
+      uv_pratipadartha_blocks.append(_build_details(new_title, leaf_body))
+    elif title.startswith(f"{TITLE_UV} - प्रतिपदार्थः"):
+      uv_pratipadartha_blocks.append(raw_blk)
+    elif title in (TITLE_SAHASRAGITI, f"{TITLE_UV} - व्याख्यानम्") or title in MANAGED_TITLES:
+      # Regenerated from source below
+      pass
+    else:
+      other_preserved.append(raw_blk)
+
+  for ib, src_body in inner_blocks:
+    t = ib.title.strip()
+    raw = src_body[ib.start:ib.end].strip()
+    if t == TITLE_ANUVADA:
+      for sb in _parse_top_details(ib.body):
+        _classify_leaf(sb.title.strip(), ib.body[sb.start:sb.end].strip(), sb.body)
+    elif t == TITLE_GARANI:
+      for sb in _parse_top_details(ib.body):
+        _classify_leaf(sb.title.strip(), ib.body[sb.start:sb.end].strip(), sb.body)
+    elif t == TITLE_UV:
+      subs = _parse_top_details(ib.body)
+      if subs:
+        for sb in subs:
+          _classify_leaf(sb.title.strip(), ib.body[sb.start:sb.end].strip(), sb.body)
+      # else: plain previous UV vyākhyānam block -> regenerated below
+    elif t in MANAGED_TITLES:
+      continue
+    else:
+      _classify_leaf(t, raw, ib.body)
+
+  ordered_chunks: List[str] = []
+
+  # 1. अनुवादाः (above मूलम्)
+  anuvada_subs: List[str] = []
+  if sahasragiti_text:
+    anuvada_subs.append(_build_details(TITLE_SAHASRAGITI, sahasragiti_text))
+  anuvada_subs.extend(hart_blocks)
+  anuvada_subs.extend(garani_gadya_blocks)
+  anuvada_subs.extend(rajagopala_blocks)
+  if anuvada_subs:
+    ordered_chunks.append(_build_details(TITLE_ANUVADA, "\n\n".join(anuvada_subs)))
+
+  # 2. मूलम् (Tamil original)
+  ordered_chunks.extend(mula_blocks)
+
+  # 3. Other preserved host blocks (वेङ्कट-शेषः, कल्कि-नरसिंहः, वेङ्कटनाथः, विस्तारः)
+  ordered_chunks.extend(other_preserved)
+
+  # 4. गरणिः wrapper (गरणि-प्रतिपदार्थः + गरणि-विस्तारः)
+  if garani_other_blocks:
+    ordered_chunks.append(_build_details(TITLE_GARANI, "\n\n".join(garani_other_blocks)))
+
+  # 5..9 Traditional Bhagavad-viṣayam commentaries (author-prefixed)
+  if v6_text:
+    ordered_chunks.append(_build_details(TITLE_6K, v6_text))
+  if v9_text:
+    ordered_chunks.append(_build_details(TITLE_9K, v9_text))
+  if v12_text:
+    ordered_chunks.append(_build_details(TITLE_12K, v12_text))
+  if idu_blk:
+    ordered_chunks.append(idu_blk)
+  if kumbha_text:
+    ordered_chunks.append(_build_details(TITLE_KUMBHA, kumbha_text))
+
+  # 10. उत्तमूर् वीरराघवाचार्यः wrapper (प्रतिपदार्थः + व्याख्यानम्)
+  uv_subs: List[str] = list(uv_pratipadartha_blocks)
+  if uv_vyakhya_text:
+    uv_subs.append(_build_details(f"{TITLE_UV} - व्याख्यानम्", uv_vyakhya_text))
+  if uv_subs:
+    ordered_chunks.append(_build_details(TITLE_UV, "\n\n".join(uv_subs)))
+
+  new_sarva = _build_details("सर्वाष् टीकाः", "\n\n".join(ordered_chunks))
+  # Replace first सर्वाष् टीकाः and remove any extra merged sibling सर्वाष् टीकाः blocks
+  parts: List[str] = []
+  cursor = 0
+  for idx_s, sb_top in enumerate(sarva_blks):
+    parts.append(body[cursor:sb_top.start])
+    if idx_s == 0:
+      parts.append(new_sarva)
+    cursor = sb_top.end
+  parts.append(body[cursor:])
+  new_body = re.sub(r"\n{3,}", "\n\n", "".join(parts)).strip() + "\n"
+  return (fm + "\n\n" if fm else "") + new_body.lstrip("\n")
+
+
 def run(*, dry_run: bool = False):
   v6, i6 = parse_6k_padi()
   v9 = parse_9k_padi()
   v12, i12, v36, i36 = parse_12k_and_36k_manipravala()
-  v_sahi, i_sahi = parse_idu_sa_hi()
+  v_sahi, i_sahi, v_sahasragiti = parse_idu_sa_hi()
   v_en, i_en = parse_idu_en_rangaswami()
   v_kumbha = parse_details_per_decade_dir("kumbhakoNANDavan")
   v_uv = parse_details_per_decade_dir("uttamUr-vIrarAghavaH")
@@ -554,6 +778,7 @@ def run(*, dry_run: bool = False):
   print(f"  12k Paḍi (Vādikesari C1-4):verses={len(v12):>4}/442, decade_intros={len(i12):>3}/40")
   print(f"  36k Īḍu Maṇipravāḷa (C1-4):verses={len(v36):>4}/442, decade_intros={len(i36):>3}/40")
   print(f"  36k Īḍu sa+hi (C1-10):     verses={len(v_sahi):>4}/1102, decade_intros={len(i_sahi):>3}/100")
+  print(f"  Sahasragīti (sa, ex-sa_hi):verses={len(v_sahasragiti):>4}/1102")
   print(f"  36k Īḍu en (Rangaswami C1):verses={len(v_en):>4}/110, decade_intros={len(i_en):>3}/10")
   print(f"  Kumbhakōṇam Āṇḍavan:       verses={len(v_kumbha):>4}/1102")
   print(f"  Uttamūr Vīrarāghavācārya:  verses={len(v_uv):>4}/1102")
@@ -577,23 +802,23 @@ def run(*, dry_run: bool = False):
       if os.path.exists(idx_path):
         dec_blocks: List[Tuple[str, str]] = []
         if (c, d) in vk_sangati:
-          dec_blocks.append(("द्रमिडोपनिषत्-सङ्गतिः (वादिकेसरिः)", _build_details("द्रमिडोपनिषत्-सङ्गतिः (वादिकेसरिः)", vk_sangati[(c, d)])))
+          dec_blocks.append((TITLE_SANGATI, _build_details(TITLE_SANGATI, vk_sangati[(c, d)])))
         if (c, d) in i6:
-          dec_blocks.append(("आऱायिरप्पडि - प्रवेशम्", _build_details("आऱायिरप्पडि - प्रवेशम्", i6[(c, d)])))
+          dec_blocks.append((TITLE_6K_IN, _build_details(TITLE_6K_IN, i6[(c, d)])))
         if (c, d) in i12:
-          dec_blocks.append(("पऩ्ऩीरायिरप्पडि - प्रवेशम्", _build_details("पऩ्ऩीरायिरप्पडि - प्रवेशम्", i12[(c, d)])))
+          dec_blocks.append((TITLE_12K_IN, _build_details(TITLE_12K_IN, i12[(c, d)])))
         idu_in = _build_idu_wrapper(
-          "ईडु (३६०००-पडि) - प्रवेशम्",
+          TITLE_IDU_IN,
           i36.get((c, d)),
           i_sahi.get((c, d)),
           i_en.get((c, d)),
           is_intro=True,
         )
         if idu_in:
-          dec_blocks.append(("ईडु (३६०००-पडि) - प्रवेशम्", idu_in))
+          dec_blocks.append((TITLE_IDU_IN, idu_in))
         if dec_blocks:
           orig = open(idx_path, encoding="utf-8").read()
-          new_md = _update_sarvash_tikah(orig, dec_blocks)
+          new_md = _update_decade_index(orig, dec_blocks)
           if new_md.count("<details") != new_md.count("</details>"):
             tag_errors += 1
             print("TAG MISMATCH in", idx_path)
@@ -601,37 +826,30 @@ def run(*, dry_run: bool = False):
             open(idx_path, "w", encoding="utf-8").write(new_md)
             updated_decades += 1
 
-      # 2. Update each pāśuram file 01_*.md .. 11_*.md (13 for 02/07)
+      # 2. Update each pāśuram file
       pfiles = sorted(f for f in os.listdir(dec_dir) if re.match(r"^\d{2}_.*\.md$", f))
       for fn in pfiles:
         v = int(fn[:2])
         fpath = os.path.join(dec_dir, fn)
         key = (c, d, v)
-        blocks: List[Tuple[str, str]] = []
-        if key in v6:
-          blocks.append(("आऱायिरप्पडि (तिरुक्कुरुगैप्पिराऩ् पिळ्ळाऩ्)", _build_details("आऱायिरप्पडि (तिरुक्कुरुगैप्पिराऩ् पिळ्ळाऩ्)", v6[key])))
-        if key in v9:
-          blocks.append(("ऒम्बदिनायिरप्पडि (नञ्जीयर्)", _build_details("ऒम्बदिनायिरप्पडि (नञ्जीयर्)", v9[key])))
-        if key in v12:
-          blocks.append(("पऩ्ऩीरायिरप्पडि (वादिकेसरि-जीयर्)", _build_details("पऩ्ऩीरायिरप्पडि (वादिकेसरि-जीयर्)", v12[key])))
         idu_blk = _build_idu_wrapper(
-          "ईडु (३६०००-पडि)",
+          TITLE_IDU,
           v36.get(key),
           v_sahi.get(key),
           v_en.get(key),
           is_intro=False,
         )
-        if idu_blk:
-          blocks.append(("ईडु (३६०००-पडि)", idu_blk))
-        if key in v_kumbha:
-          blocks.append(("कुम्भकोणाण्डवऩ्", _build_details("कुम्भकोणाण्डवऩ्", v_kumbha[key])))
-        if key in v_uv:
-          blocks.append(("उत्तमूर् वीरराघवाचार्यः", _build_details("उत्तमूर् वीरराघवाचार्यः", v_uv[key])))
-
-        if not blocks:
-          continue
         orig = open(fpath, encoding="utf-8").read()
-        new_md = _update_sarvash_tikah(orig, blocks)
+        new_md = _update_pasuram_file(
+          orig,
+          sahasragiti_text=v_sahasragiti.get(key),
+          v6_text=v6.get(key),
+          v9_text=v9.get(key),
+          v12_text=v12.get(key),
+          idu_blk=idu_blk,
+          kumbha_text=v_kumbha.get(key),
+          uv_vyakhya_text=v_uv.get(key),
+        )
         if new_md.count("<details") != new_md.count("</details>"):
           tag_errors += 1
           print("TAG MISMATCH in", fpath)
