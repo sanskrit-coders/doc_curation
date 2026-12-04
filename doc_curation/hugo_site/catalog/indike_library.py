@@ -103,7 +103,7 @@ def sync_indike_to_sheet(
   map_source: str = DEFAULT_MAP_SOURCE,
   chunk_size: int = 50,
   dry_run: bool = True,
-  timeout: int = 60,
+  timeout: int = 180,
 ) -> dict[str, object]:
   """Discover ``indike:`` mappings under ``vishvasa_dir`` and append any missing rows to the sheet."""
   mappings = discover_indike_mappings(vishvasa_dir)
@@ -138,6 +138,7 @@ def main(argv: Sequence[str] | None = None) -> int:
   ap.add_argument("--vishvasa-dir", default=VISHVASA_DIR)
   ap.add_argument("--map-source", default=DEFAULT_MAP_SOURCE)
   ap.add_argument("--chunk-size", type=int, default=50)
+  ap.add_argument("--timeout", type=int, default=180)
   ap.add_argument("--apply", action="store_true", help="POST missing rows to the live catalog sheet.")
   args = ap.parse_args(argv)
 
@@ -146,6 +147,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     map_source=args.map_source,
     chunk_size=args.chunk_size,
     dry_run=not args.apply,
+    timeout=args.timeout,
   )
   print(
     f"Discovered {res['discovered']} indike: mappings "
