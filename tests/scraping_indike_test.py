@@ -1120,6 +1120,24 @@ def test_align_sanskrit_commentary_zero_drop():
   assert "प्रतिषेधः" in bodies[2]
 
 
+def test_align_prose_translation_zero_drop():
+  mulas = [
+    "श्रुत्वैतान् ऋषयो धर्मान् स्नातकस्य यथोदितान्",
+    "प्रजापतिर् इदं शास्त्रं चकार तपसा पुरा",
+    "अग्निहोत्रं जुहुयात् स्वर्गकामः",
+  ]
+  entries = [
+    ("p1", ["Having heard these duties of a Snataka from the Rishis."]),
+    ("p2", ["Prajapati created this Sastra through austerities of old."]),
+    ("p3", ["He who desires heaven should offer the Agnihotra sacrifice."]),
+  ]
+  bodies, st = indike.align_prose_translation_zero_drop(mulas, entries, use_exact_ids=False)
+  assert st["source_entries"] == 3
+  assert "Snataka" in bodies[0]
+  assert "Prajapati" in bodies[1]
+  assert "Agnihotra" in bodies[2]
+
+
 
 
 

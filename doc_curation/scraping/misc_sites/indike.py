@@ -4253,6 +4253,398 @@ def interleave_human_prose_into_dir(
   return stats
 
 
+def _solve_zero_drop_monotonic_dp(
+  cand_scores: Sequence[dict[int, float]],
+  m_len: int,
+  *,
+  stay_bonus: float = 0.035,
+  dist_pen: float | None = None,
+  unanchored_move_pen: float = 0.005,
+  pos_prior_weight: float = 0.0,
+) -> list[int]:
+  """Exact ``O(N * M)`` zero-drop monotonic prefix-max Viterbi DP (numpy with pure-Python fallback)."""
+  n_len = len(cand_scores)
+  if m_len == 0 or n_len == 0:
+    return []
+  step_pen = dist_pen if dist_pen is not None else (0.00015 if m_len > 50 else 0.0005)
+  try:
+    import numpy as np  # lazy optional import
+
+    idx_arr = np.arange(m_len, dtype=np.int32)
+    lin_pen = step_pen * idx_arr
+    frac_i = idx_arr.astype(np.float64) / max(1, m_len - 1)
+
+    dp = np.zeros(m_len, dtype=np.float64)
+    if pos_prior_weight > 0.0:
+      dp += pos_prior_weight * (1.0 - frac_i)
+    for i, sc in cand_scores[0].items():
+      dp[i] += sc
+    back = np.empty((n_len, m_len), dtype=np.int32)
+    back[0, :] = idx_arr
+
+    for j in range(1, n_len):
+      shifted = dp + lin_pen
+      pmax_val = np.maximum.accumulate(shifted)
+      is_new_max = np.empty(m_len, dtype=bool)
+      is_new_max[0] = True
+      is_new_max[1:] = shifted[1:] > pmax_val[:-1]
+      pmax_idx = np.maximum.accumulate(np.where(is_new_max, idx_arr, 0))
+
+      move_val = np.empty(m_len, dtype=np.float64)
+      move_val[0] = -1e18
+      move_val[1:] = pmax_val[:-1] - lin_pen[1:]
+      move_idx = np.empty(m_len, dtype=np.int32)
+      move_idx[0] = 0
+      move_idx[1:] = pmax_idx[:-1]
+
+      stay_val = dp + stay_bonus
+      unanch = np.full(m_len, unanchored_move_pen, dtype=np.float64)
+      for i in cand_scores[j]:
+        unanch[i] = 0.0
+      adj_move_val = move_val - unanch
+      choose_stay = stay_val >= adj_move_val
+      new_dp = np.where(choose_stay, stay_val, adj_move_val)
+      back[j] = np.where(choose_stay, idx_arr, move_idx)
+      if pos_prior_weight > 0.0:
+        frac_j = j / max(1, n_len - 1)
+        new_dp += pos_prior_weight * (1.0 - np.abs(frac_i - frac_j))
+      for i, sc in cand_scores[j].items():
+        new_dp[i] += sc
+      dp = new_dp
+
+    cur_i = int(np.argmax(dp))
+    path = [0] * n_len
+    for j in range(n_len - 1, -1, -1):
+      path[j] = cur_i
+      cur_i = int(back[j, cur_i])
+    return path
+  except ImportError:
+    dp_py = [0.0] * m_len
+    if pos_prior_weight > 0.0:
+      for i in range(m_len):
+        dp_py[i] += pos_prior_weight * (1.0 - i / max(1, m_len - 1))
+    for i, sc in cand_scores[0].items():
+      dp_py[i] += sc
+    back_py: list[list[int]] = [list(range(m_len))]
+    for j in range(1, n_len):
+      new_dp_py = [0.0] * m_len
+      b_row = [0] * m_len
+      best_shifted = dp_py[0]
+      best_k = 0
+      frac_j = j / max(1, n_len - 1)
+      p0 = pos_prior_weight * (1.0 - frac_j) if pos_prior_weight > 0.0 else 0.0
+      new_dp_py[0] = dp_py[0] + stay_bonus + cand_scores[j].get(0, 0.0) + p0
+      b_row[0] = 0
+      for i in range(1, m_len):
+        sc_i = cand_scores[j].get(i, 0.0)
+        pi = pos_prior_weight * (1.0 - abs(i / max(1, m_len - 1) - frac_j)) if pos_prior_weight > 0.0 else 0.0
+        move_v = best_shifted - step_pen * i - (0.0 if sc_i > 0.0 else unanchored_move_pen)
+        stay_v = dp_py[i] + stay_bonus
+        if stay_v >= move_v:
+          new_dp_py[i] = stay_v + sc_i + pi
+          b_row[i] = i
+        else:
+          new_dp_py[i] = move_v + sc_i + pi
+          b_row[i] = best_k
+        sh = dp_py[i] + step_pen * i
+        if sh > best_shifted:
+          best_shifted = sh
+          best_k = i
+      dp_py = new_dp_py
+      back_py.append(b_row)
+    cur_i = max(range(m_len), key=lambda i: dp_py[i])
+    path = [0] * n_len
+    for j in range(n_len - 1, -1, -1):
+      path[j] = cur_i
+      cur_i = back_py[j][cur_i]
+    return path
+
+
+def align_prose_translation_zero_drop(
+  host_mulas: Sequence[str],
+  translation_entries: Sequence[tuple[str, Sequence[str]]],
+  *,
+  host_ids: Sequence[str | None] | None = None,
+  use_exact_ids: bool = True,
+  stay_bonus: float = 0.025,
+  dist_pen: float | None = None,
+  pos_prior_weight: float = 0.06,
+) -> tuple[list[str], dict[str, int]]:
+  """Zero-drop cross-lingual monotonic DP aligner for Pramāṇa English prose translations.
+
+  Preserves 100% of English passages in exact source order, combining exact-ID matches
+  (when present), cross-lingual Sanskrit 4-gram IDF overlap (``_english_to_sa4grams``),
+  and a gentle proportional position prior for sparsely-anchored English prose.
+  """
+  m_len = len(host_mulas)
+  n_len = len(translation_entries)
+  if m_len == 0 or n_len == 0:
+    return [""] * m_len, {
+      "local_blocks": m_len,
+      "source_entries": n_len,
+      "exact_id_hits": 0,
+      "scored_entries": 0,
+      "inserted_slots": 0,
+    }
+
+  id_to_idx: dict[str, int] = {}
+  if use_exact_ids and host_ids is not None:
+    for idx, vid in enumerate(host_ids):
+      if vid:
+        id_to_idx.setdefault(vid, idx)
+
+  mula_g4, idf4, _ = _build_idf_grams(host_mulas, k=4)
+  mula_w4 = [sum(idf4[g] for g in gs) or 1.0 for gs in mula_g4]
+  inv4: dict[str, list[int]] = {}
+  for i in range(m_len):
+    for g in mula_g4[i]:
+      inv4.setdefault(g, []).append(i)
+
+  cand_scores: list[dict[int, float]] = []
+  formatted_texts: list[str] = []
+  exact_hits = 0
+  for loc, lines in translation_entries:
+    fmt = format_indike_en_block(lines, is_english=True).strip()
+    formatted_texts.append(fmt)
+    cs: dict[int, float] = {}
+    if id_to_idx:
+      for cand_loc in _zero_drop_id_candidates(loc):
+        if cand_loc in id_to_idx:
+          cs[id_to_idx[cand_loc]] = 5.0
+          exact_hits += 1
+          break
+    en_g4 = _english_to_sa4grams(fmt)
+    if en_g4:
+      acc: dict[int, float] = {}
+      en_w = sum(idf4.get(g, 0.3) for g in en_g4) or 1.0
+      for g in en_g4:
+        w = idf4.get(g, 0.0)
+        if w > 0.0:
+          for i in inv4.get(g, ()):
+            acc[i] = acc.get(i, 0.0) + w
+      for i, w_sum in acc.items():
+        sc = 0.5 * (w_sum / en_w) + 0.5 * (w_sum / mula_w4[i])
+        if sc >= 0.03:
+          cs[i] = max(cs.get(i, 0.0), sc)
+    cand_scores.append(cs)
+
+  path = _solve_zero_drop_monotonic_dp(
+    cand_scores,
+    m_len,
+    stay_bonus=stay_bonus,
+    dist_pen=dist_pen,
+    unanchored_move_pen=0.004,
+    pos_prior_weight=pos_prior_weight,
+  )
+
+  assigned: list[list[str]] = [[] for _ in range(m_len)]
+  scored = 0
+  for j, i in enumerate(path):
+    if cand_scores[j].get(i, 0.0) > 0.0:
+      scored += 1
+    if formatted_texts[j]:
+      assigned[i].append(formatted_texts[j])
+
+  out = ["\n\n".join(parts).strip() if parts else "" for parts in assigned]
+  return out, {
+    "local_blocks": m_len,
+    "source_entries": n_len,
+    "exact_id_hits": exact_hits,
+    "scored_entries": scored,
+    "inserted_slots": sum(1 for x in out if x),
+  }
+
+
+def interleave_human_prose_zero_drop(
+  translation_slug: str,
+  target_dir: str | Path,
+  *,
+  summary_title: str,
+  mula_title_pattern: str = r"^मूलम्$",
+  use_exact_ids: bool = True,
+  stay_bonus: float = 0.025,
+  pos_prior_weight: float = 0.06,
+  file_filter: Callable[[Path, Path], bool] | None = None,
+  attribution_index_path: str | Path | None = None,
+  payload: dict[str, Any] | None = None,
+  wrap_sarvash_tikah: bool = True,
+  dry_run: bool = False,
+) -> dict[str, Any]:
+  """Interleave a Pramāṇa human English translation across ``target_dir`` with zero dropped passages."""
+  root = Path(target_dir)
+  if payload is None:
+    payload = fetch_doc_json(translation_slug)
+  raw_passages = parse_doc_json_passages(payload, is_english=True)
+  entries = list(raw_passages.items())
+
+  files = _ordered_md_files(root, file_filter=file_filter)
+  md_texts: list[str] = []
+  mula_counts: list[int] = []
+  blocks: list[tuple[int, int, str | None, str]] = []
+  for f_idx, f in enumerate(files):
+    txt = f.read_text(encoding="utf-8")
+    md_texts.append(txt)
+    mulas = _extract_mula_blocks_from_md(txt, mula_title_pattern=mula_title_pattern)
+    mula_counts.append(len(mulas))
+    vp_ids = re.findall(r"<summary>विश्वास-प्रस्तुतिः(?:\s*-\s*([^\s<]+))?</summary>", txt)
+    for m_idx, m_txt in enumerate(mulas):
+      vid = vp_ids[m_idx] if len(vp_ids) == len(mulas) else None
+      blocks.append((f_idx, m_idx, vid, m_txt))
+
+  bodies_flat, st = align_prose_translation_zero_drop(
+    [b[3] for b in blocks],
+    entries,
+    host_ids=[b[2] for b in blocks],
+    use_exact_ids=use_exact_ids,
+    stay_bonus=stay_bonus,
+    pos_prior_weight=pos_prior_weight,
+  )
+
+  per_file: list[list[str]] = [[""] * cnt for cnt in mula_counts]
+  for g_idx, body in enumerate(bodies_flat):
+    if body:
+      f_idx, m_idx, _, _ = blocks[g_idx]
+      per_file[f_idx][m_idx] = body
+
+  files_updated = 0
+  inserted_slots = 0
+  for f_idx, f in enumerate(files):
+    bodies = per_file[f_idx]
+    if not any(bodies):
+      continue
+    updated, ins = insert_commentary_or_translation_blocks(
+      md_texts[f_idx],
+      bodies,
+      summary_title=summary_title,
+      position="above_mula",
+      mula_title_pattern=mula_title_pattern,
+      wrap_sarvash_tikah=wrap_sarvash_tikah,
+    )
+    if ins > 0:
+      files_updated += 1
+      inserted_slots += ins
+      if not dry_run and updated != md_texts[f_idx]:
+        f.write_text(updated, encoding="utf-8")
+
+  if attribution_index_path and not dry_run and files_updated > 0:
+    append_attribution_to_index(attribution_index_path, payload, summary_prefix=summary_title)
+  return {
+    "slug": translation_slug,
+    "files_scanned": len(files),
+    "files_updated": files_updated,
+    "inserted_slots": inserted_slots,
+    **st,
+  }
+
+
+_GARBLED_PRAMANA_TITLE_RE = re.compile(r"(चोम्मेन्तर्य्|ओन् थे|ओफ़्|वित्|एन् |ओन् |अन्द् |फ़्रोम् )")
+
+
+def interleave_pramana_dir(
+  pramana_dir: str | Path,
+  *,
+  git_repo: str | Path | None = None,
+  include_english: bool = True,
+  skip_keys: Sequence[str] = (),
+  sync_catalog: bool = False,
+  map_source: str = "LLM-gemini-4-neon",
+  dry_run: bool = False,
+) -> dict[str, Any]:
+  """Interleave all standalone commentaries/translations beside ``sarva-prastutiH/`` in a ``pramANa-sankalanam`` dir."""
+  import subprocess
+
+  pd = Path(pramana_dir)
+  repo = Path(git_repo) if git_repo is not None else None
+  skip_set = set(skip_keys)
+  results: list[dict[str, Any]] = []
+
+  for w in sorted(pd.iterdir()):
+    if not w.is_dir():
+      continue
+    sp = w / "sarva-prastutiH"
+    if not sp.is_dir():
+      continue
+    others = [s for s in sorted(w.iterdir()) if s.is_dir() and s.name != "sarva-prastutiH"]
+    if not others:
+      continue
+    used_titles: set[str] = set()
+    for sub in others:
+      key = f"{w.name}/{sub.name}"
+      if key in skip_set:
+        continue
+      idx = sub / "_index.md"
+      if not idx.exists():
+        continue
+      txt = idx.read_text(encoding="utf-8", errors="ignore")
+      m_url = re.search(r"indike\.org/pramana/([^\s\)]+)", txt)
+      if not m_url:
+        continue
+      slug = m_url.group(1).rstrip(").,;:]")
+      is_en = sub.name.startswith("en_") or "~en" in slug
+      if is_en and not include_english:
+        continue
+      if "~en-mt" in slug:
+        continue
+      m_t = re.search(r'^title\s*=\s*"([^"]*)"', txt, re.M)
+      raw_t = m_t.group(1).lstrip("+").strip() if m_t else ""
+      if is_en:
+        author = sub.name[3:] if sub.name.startswith("en_") else slug.split("~en-")[-1]
+        title = author.replace("-", " ").replace("_", " ").title()
+      elif not raw_t or _GARBLED_PRAMANA_TITLE_RE.search(raw_t):
+        comm_part = re.sub(r"-\d+$", "", slug.split("!")[-1] if "!" in slug else sub.name)
+        title = sanscript.transliterate(comm_part.replace("-", " ").replace("_", " "), sanscript.IAST, sanscript.DEVANAGARI)
+      else:
+        title = raw_t
+      if title in used_titles:
+        title = f"{title} ({sub.name})"
+      used_titles.add(title)
+
+      payload = fetch_doc_json(slug)
+      passages = parse_doc_json_passages(payload, is_english=is_en)
+      if not passages:
+        continue
+      comm_ids = set(passages.keys())
+      host_ids: set[str] = set()
+      for f in sp.glob("*.md"):
+        if f.name == "_index.md":
+          continue
+        host_ids.update(
+          re.findall(r"<summary>विश्वास-प्रस्तुतिः\s*-\s*([^\s<]+)", f.read_text(encoding="utf-8", errors="ignore"))
+        )
+      use_exact = (len(comm_ids & host_ids) / len(comm_ids)) >= 0.45
+
+      if is_en:
+        st = interleave_human_prose_zero_drop(
+          slug, sp, summary_title=title, use_exact_ids=use_exact,
+          attribution_index_path=sp / "_index.md", payload=payload,
+          wrap_sarvash_tikah=True, dry_run=dry_run,
+        )
+      else:
+        st = interleave_human_commentary_zero_drop(
+          slug, sp, summary_title=title, use_exact_ids=use_exact,
+          attribution_index_path=sp / "_index.md", payload=payload,
+          wrap_sarvash_tikah=True, dry_run=dry_run,
+        )
+      st["key"] = key
+      st["summary_title"] = title
+      results.append(st)
+      if not dry_run and st.get("files_updated", 0) > 0 and repo is not None:
+        subprocess.run(["git", "-C", str(repo), "rm", "-rf", "--quiet", str(sub.relative_to(repo))], check=True)
+
+  summary: dict[str, Any] = {
+    "pramana_dir": str(pd),
+    "processed": len(results),
+    "items": results,
+    "dry_run": dry_run,
+  }
+  if sync_catalog and not dry_run and results:
+    from doc_curation.hugo_site.catalog import indike_library
+    summary["catalog_sync"] = indike_library.sync_indike_to_sheet(
+      update_moved=True, use_direct_sheets=True, map_source=map_source, dry_run=False
+    )
+  return summary
+
+
 def main(argv: Sequence[str] | None = None) -> int:
   """CLI driver for interleaving Pramāṇa human commentaries and prose translations."""
   import argparse
@@ -4261,10 +4653,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     prog="indike",
     description="Interleave Pramāṇa (indike.org) human Sanskrit commentaries or English prose translations.",
   )
-  ap.add_argument("--mode", required=True, choices=("commentary", "prose"))
-  ap.add_argument("--slug", required=True, help="Pramāṇa node slug (e.g. in.lit.mahabharata.vyasa~en-ganguli)")
-  ap.add_argument("--dir", required=True, help="Target local Markdown directory")
-  ap.add_argument("--summary", required=True, help="Target <summary> block title (e.g. Ganguli, दुर्गाचार्यः)")
+  ap.add_argument(
+    "--mode",
+    required=True,
+    choices=("commentary", "prose", "commentary-zero-drop", "prose-zero-drop", "pramana-dir"),
+  )
+  ap.add_argument("--slug", default="", help="Pramāṇa node slug (required unless --mode pramana-dir)")
+  ap.add_argument("--dir", required=True, help="Target local Markdown directory (or pramANa-sankalanam dir)")
+  ap.add_argument("--summary", default="", help="Target <summary> block title (required unless --mode pramana-dir)")
+  ap.add_argument("--git-repo", default=None, help="Git repo root for git rm of consumed subdirs (--mode pramana-dir)")
+  ap.add_argument("--sync-catalog", action="store_true", help="Sync moved catalog rows in map.tsv (--mode pramana-dir)")
+  ap.add_argument("--map-source", default="LLM-gemini-4-neon", help="Model label for catalog sync")
+  ap.add_argument("--no-exact-ids", action="store_true", help="Disable exact-ID matching in zero-drop modes")
   ap.add_argument("--mula-pattern", default=r"^मूलम्$", help="Regex matching <summary> of local मूलम् blocks")
   ap.add_argument("--chapter-depth", type=int, default=1, help="Dot-depth of chapter keys in Pramāṇa loc")
   ap.add_argument("--split-resets", action="store_true", help="Split merged commentary chapters on `_2` suffixes or verse resets")
@@ -4284,10 +4684,44 @@ def main(argv: Sequence[str] | None = None) -> int:
   ap.add_argument("--allow-mt", action="store_true", help="Allow machine-translation (~en-mt) slugs")
   args = ap.parse_args(argv)
 
+  if args.mode == "pramana-dir":
+    stats = interleave_pramana_dir(
+      args.dir,
+      git_repo=args.git_repo,
+      sync_catalog=args.sync_catalog,
+      map_source=args.map_source,
+      dry_run=args.dry_run,
+    )
+    print(json.dumps(stats, ensure_ascii=False, indent=2))
+    return 0
+
+  if not args.slug or not args.summary:
+    ap.error("--slug and --summary are required for single-work modes.")
+
   if "~en-mt" in args.slug and not args.allow_mt:
     ap.error("Refusing ~en-mt machine translation slug without --allow-mt (human sources only by default).")
 
-  if args.mode == "commentary":
+  if args.mode == "commentary-zero-drop":
+    stats = interleave_human_commentary_zero_drop(
+      args.slug,
+      args.dir,
+      summary_title=args.summary,
+      mula_title_pattern=args.mula_pattern,
+      use_exact_ids=not args.no_exact_ids,
+      attribution_index_path=args.index,
+      dry_run=args.dry_run,
+    )
+  elif args.mode == "prose-zero-drop":
+    stats = interleave_human_prose_zero_drop(
+      args.slug,
+      args.dir,
+      summary_title=args.summary,
+      mula_title_pattern=args.mula_pattern,
+      use_exact_ids=not args.no_exact_ids,
+      attribution_index_path=args.index,
+      dry_run=args.dry_run,
+    )
+  elif args.mode == "commentary":
     stats = interleave_human_commentary_into_dir(
       args.slug,
       args.dir,
