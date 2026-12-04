@@ -183,3 +183,70 @@ def test_update_site_paths_dry_run_and_header_guard():
       sheet={"ok": True, "rows": [{"source_path": "indike:hdr", "site_path": "old", "__row": 1}]},
       dry_run=True,
     )
+
+
+def test_update_map_sources_coalesces_ranges_and_guards_header():
+  from doc_curation.hugo_site.catalog.appscript_client import update_map_sources
+
+  fake_sheet = {
+    "ok": True,
+    "rows": [
+      {"source_path": "a", "map_source": "LLM-antigravity", "__row": 2},
+      {"source_path": "b", "map_source": "LLM-agy", "__row": 3},
+      {"source_path": "c", "map_source": "LLM-claude", "__row": 4},
+      {"source_path": "d", "map_source": "LLM-zero-ocr", "__row": 5},
+    ],
+  }
+  res = update_map_sources(
+    {
+      "LLM-antigravity": "LLM-gemini-4-neon",
+      "LLM-agy": "LLM-gemini-4-neon",
+      "LLM-zero-ocr": "LLM-gemini-4-hydrogen",
+    },
+    sheet=fake_sheet,
+    dry_run=True,
+  )
+  assert res["ok"] is True
+  assert res["updated"] == 3
+  assert res["ranges"] == 2
+  assert res["data"] == [
+    {"range": "map!D2:D3", "values": [["LLM-gemini-4-neon"], ["LLM-gemini-4-neon"]]},
+    {"range": "map!D5:D5", "values": [["LLM-gemini-4-hydrogen"]]},
+  ]
+
+  with pytest.raises(ValueError):
+    update_map_sources(
+      {"LLM-agy": "LLM-gemini-4-neon"},
+      sheet={"ok": True, "rows": [{"source_path": "h", "map_source": "LLM-agy", "__row": 1}]},
+      dry_run=True,
+    )
+
+
+def test_indike_library_direct_sheets_and_timeout_fallback(tmp_path, monkeypatch):
+  from doc_curation.hugo_site.catalog import appscript_client, indike_library
+
+  repo_idx = tmp_path / "notes" / "content" / "maratha" / "_index.md"
+  repo_idx.parent.mkdir(parents=True)
+  repo_idx.write_text(
+    '+++\ntitle = "+Peshwa Daftar"\n+++\nhttps://indike.org/pramana/in.darkages.maratha.daftar.peshwa-daftar\n',
+    encoding="utf-8",
+  )
+
+  fake_sheet = {"ok": True, "header": ["source_path", "archive_urls", "site_path"], "rows": []}
+  appended = []
+
+  monkeypatch.setattr(appscript_client, "get_sheet", lambda *a, **kw: (_ for _ in ()).throw(TimeoutError("timed out")))
+  monkeypatch.setattr(appscript_client, "read_sheet_direct", lambda *a, **kw: fake_sheet)
+  monkeypatch.setattr(
+    appscript_client,
+    "append_rows_direct",
+    lambda rows, **kw: (appended.extend(rows) or {"ok": True, "action": "appendRowsDirect", "added": len(rows)}),
+  )
+
+  res = indike_library.sync_indike_to_sheet(tmp_path, dry_run=False)
+  assert res["backend"] == "sheets_api"
+  assert res["new_rows"] == 1
+  assert len(appended) == 1
+  assert appended[0]["source_path"] == "indike:in.darkages.maratha.daftar.peshwa-daftar"
+  assert appscript_client.append_rows_direct(appended, dry_run=True)["added"] == 1
+

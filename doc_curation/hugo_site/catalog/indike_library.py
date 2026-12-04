@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import re
+import urllib.error
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -11,7 +13,7 @@ from doc_curation.hugo_site import VISHVASA_DIR, md_to_site_path
 from doc_curation.hugo_site.catalog import appscript_client, get_catalog_source_path
 
 PRAMANA_URL_RE = re.compile(r"https?://indike\.org/pramana/([A-Za-z0-9._!*~@\-]+)")
-DEFAULT_MAP_SOURCE = "LLM-antigravity"
+DEFAULT_MAP_SOURCE = "LLM-gemini-4-neon"
 
 # Mantra-level Kṛṣṇa-Yajurveda Saṃhitā citations roll up to ONE row per source work.
 DEFAULT_VEDA_ROLLUPS: tuple[tuple[str, str], ...] = (
@@ -124,12 +126,23 @@ def sync_indike_to_sheet(
   dry_run: bool = True,
   timeout: int = 180,
 ) -> dict[str, object]:
-  """Discover ``indike:`` mappings under ``vishvasa_dir``, append missing rows, and optionally update moved ``site_path``s."""
+  """Discover ``indike:`` mappings under ``vishvasa_dir``, append missing rows, and optionally update moved ``site_path``s.
+
+  When ``use_direct_sheets=True`` (or automatically as a fallback if Apps Script times out),
+  reads and appends rows directly via Google Sheets API v4.
+  """
   mappings = discover_indike_mappings(vishvasa_dir)
-  if use_direct_sheets:
+  direct_mode = use_direct_sheets
+  if direct_mode:
     sheet = appscript_client.read_sheet_direct()
   else:
-    sheet = appscript_client.get_sheet(url, timeout=timeout)
+    try:
+      sheet = appscript_client.get_sheet(url, timeout=timeout)
+    except (TimeoutError, urllib.error.URLError) as exc:
+      logging.warning("Apps Script GET failed (%s); falling back to Sheets API v4.", exc)
+      direct_mode = True
+      sheet = appscript_client.read_sheet_direct()
+
   sheet_rows = sheet.get("rows", [])
   existing = {r.get("source_path", "") for r in sheet_rows}
   to_add = build_new_indike_rows(mappings, existing, map_source=map_source)
@@ -140,6 +153,7 @@ def sync_indike_to_sheet(
     "new_rows": len(to_add),
     "moved_rows": len(moved),
     "dry_run": dry_run,
+    "backend": "sheets_api" if direct_mode else "appscript",
     "rows": to_add,
     "moved": moved,
   }
@@ -147,12 +161,22 @@ def sync_indike_to_sheet(
     return result
 
   responses = []
-  for i in range(0, len(to_add), chunk_size):
-    chunk = to_add[i : i + chunk_size]
-    resp = appscript_client.post_append_rows(url, chunk, timeout=timeout)
-    responses.append(resp)
-    if not resp.get("ok"):
-      raise RuntimeError(f"post_append_rows failed on chunk {i // chunk_size + 1}: {resp}")
+  if to_add:
+    if direct_mode:
+      responses.append(appscript_client.append_rows_direct(to_add))
+    else:
+      for i in range(0, len(to_add), chunk_size):
+        chunk = to_add[i : i + chunk_size]
+        try:
+          resp = appscript_client.post_append_rows(url, chunk, timeout=timeout)
+        except (TimeoutError, urllib.error.URLError) as exc:
+          logging.warning("Apps Script POST failed on chunk %d (%s); finishing via Sheets API v4.", i // chunk_size + 1, exc)
+          result["backend"] = "sheets_api"
+          responses.append(appscript_client.append_rows_direct(to_add[i:]))
+          break
+        responses.append(resp)
+        if not resp.get("ok"):
+          raise RuntimeError(f"post_append_rows failed on chunk {i // chunk_size + 1}: {resp}")
   if responses:
     result["responses"] = responses
 

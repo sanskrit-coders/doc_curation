@@ -83,6 +83,13 @@ def api_content_url(doc_path_or_url: str, *, fmt: str = "json") -> str:
   return f"{API_BASE_URL}/nodes/{quoted}/content?format={fmt}"
 
 
+def api_segments_url(doc_path_or_url: str) -> str:
+  """Return the paginated ``/api/segments/{path}`` endpoint URL for large Pramāṇa works."""
+  path = doc_path_from_url(doc_path_or_url)
+  quoted = urllib.parse.quote(path, safe=".*!~@-_") if path else "%2F"
+  return f"{BASE_URL}/api/segments/{quoted}"
+
+
 def normalize_passage_id(pid: str) -> str:
   """Strip whitespace and CommonMark backslash escapes inside passage IDs (e.g. ``2.1.2\\_2`` -> ``2.1.2_2``)."""
   return pid.strip().replace(r"\_", "_").replace(r"\[", "[").replace(r"\]", "]")
@@ -320,6 +327,76 @@ def list_node_children(
       return children
 
 
+def fetch_doc_segments_paginated(
+  doc_path_or_url: str,
+  *,
+  limit: int = 1000,
+  timeout: int = 45,
+  delay_s: float = 0.05,
+  max_retries: int = 5,
+  session: requests.Session | None = None,
+  cache_dir: str | Path | None = DEFAULT_CACHE_DIR,
+  force: bool = False,
+) -> dict[str, Any]:
+  """Fetch a large Pramāṇa work via paginated ``/api/segments/{path}`` and return a ``fetch_doc_json``-compatible dict."""
+  doc_path = doc_path_from_url(doc_path_or_url)
+  safe_name = doc_path.replace("/", "_")
+  cache_path = Path(cache_dir) / "json" / f"{safe_name}.json" if cache_dir is not None else None
+  if cache_path is not None and not force and cache_path.exists() and cache_path.stat().st_size >= 20:
+    return json.loads(cache_path.read_text(encoding="utf-8"))
+
+  sess = session or requests.Session()
+  sess.headers.setdefault("User-Agent", DEFAULT_USER_AGENT)
+  seg_url = api_segments_url(doc_path)
+  all_segs: list[dict[str, Any]] = []
+  after: Any = None
+  while True:
+    params: dict[str, Any] = {"limit": limit}
+    if after is not None:
+      params["after"] = after
+    data: dict[str, Any] = {}
+    for attempt in range(max_retries):
+      try:
+        resp = sess.get(seg_url, params=params, timeout=timeout)
+        if resp.status_code == 429:
+          time.sleep(3 * (attempt + 1))
+          continue
+        resp.raise_for_status()
+        data = resp.json()
+        break
+      except Exception:
+        if attempt == max_retries - 1:
+          raise
+        time.sleep(2 * (attempt + 1))
+    segs = data.get("segments") or []
+    all_segs.extend(segs)
+    nxt = data.get("next")
+    if nxt is None or not segs:
+      break
+    after = nxt
+    if delay_s:
+      time.sleep(delay_s)
+
+  try:
+    info = fetch_node_info(doc_path, cache_dir=cache_dir, session=sess)
+  except Exception:
+    info = {}
+
+  doc: dict[str, Any] = {
+    "path": doc_path,
+    "title": info.get("title") or "",
+    "lang": info.get("lang") or "",
+    "edition": info.get("edition") or "",
+    "license": info.get("license") or "",
+    "sources": info.get("sources") or [],
+    "passages": all_segs,
+  }
+  if cache_path is not None:
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    cache_path.write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
+  return doc
+
+
 def fetch_doc_json(
   doc_path_or_url: str,
   *,
@@ -327,20 +404,36 @@ def fetch_doc_json(
   force: bool = False,
   delay_s: float = 0.12,
   session: requests.Session | None = None,
+  paginated_fallback: bool = True,
 ) -> dict[str, Any]:
-  """Fetch and optionally cache ``/api/v1/nodes/{doc_path}/content?format=json``."""
+  """Fetch and optionally cache ``/api/v1/nodes/{doc_path}/content?format=json``.
+
+  Automatically falls back to paginated ``/api/segments/{doc_path}`` when the
+  monolithic JSON stream times out or truncates (e.g., 40+ MB multi-volume works).
+  """
   doc_path = doc_path_from_url(doc_path_or_url)
   safe_name = doc_path.replace("/", "_")
   cache_path = Path(cache_dir) / "json" / f"{safe_name}.json" if cache_dir is not None else None
-  raw = fetch_url_cached(
-    api_content_url(doc_path, fmt="json"),
-    cache_path=cache_path,
-    session=session,
-    force=force,
-    delay_s=delay_s,
-    min_bytes=20,
-  )
-  return json.loads(raw)
+  try:
+    raw = fetch_url_cached(
+      api_content_url(doc_path, fmt="json"),
+      cache_path=cache_path,
+      session=session,
+      force=force,
+      delay_s=delay_s,
+      min_bytes=20,
+    )
+    return json.loads(raw)
+  except (requests.RequestException, json.JSONDecodeError) as exc:
+    if not paginated_fallback:
+      raise
+    logging.warning("Monolithic content JSON failed for %s (%s); falling back to paginated /api/segments.", doc_path, exc)
+    return fetch_doc_segments_paginated(
+      doc_path,
+      cache_dir=cache_dir,
+      force=True,
+      session=session,
+    )
 
 
 def _infer_is_english(url: str, md_text: str) -> bool:
@@ -3680,6 +3773,295 @@ def interleave_human_commentary_into_dir(
   if attribution_index_path and not dry_run and stats["files_updated"] > 0:
     append_attribution_to_index(attribution_index_path, payload, summary_prefix=summary_title)
   return stats
+
+
+def _zero_drop_id_candidates(loc: str) -> list[str]:
+  out = [loc]
+  parts = loc.split(".")
+  if len(parts) >= 3:
+    out.append(".".join(parts[:-1]))
+  return out
+
+
+def align_sanskrit_commentary_zero_drop(
+  host_mulas: Sequence[str],
+  commentary_entries: Sequence[tuple[str, str]],
+  *,
+  host_ids: Sequence[str | None] | None = None,
+  use_exact_ids: bool = True,
+  stay_bonus: float = 0.035,
+  dist_pen: float | None = None,
+  strip_prefix_re: str | None = None,
+) -> tuple[list[str], dict[str, int]]:
+  """Zero-drop hybrid exact-ID + monotonic pratīka/IDF Viterbi DP aligner for Sanskrit commentaries.
+
+  Every entry in ``commentary_entries`` is monotonically assigned to a ``मूलम्`` block
+  in ``host_mulas`` (``0`` entries dropped, exact source order preserved). Uses an
+  inverted n-gram index + exact ``O(N * M)`` prefix-max DP with linear distance penalty
+  (using ``numpy`` when available, with a pure-Python fallback).
+  """
+  m_len = len(host_mulas)
+  n_len = len(commentary_entries)
+  if m_len == 0 or n_len == 0:
+    return [""] * m_len, {
+      "local_blocks": m_len,
+      "source_entries": n_len,
+      "exact_id_hits": 0,
+      "scored_entries": 0,
+      "inserted_slots": 0,
+    }
+
+  id_to_idx: dict[str, int] = {}
+  range_prefix_to_idx: dict[str, int] = {}
+  if use_exact_ids and host_ids is not None:
+    for idx, vid in enumerate(host_ids):
+      if not vid:
+        continue
+      id_to_idx.setdefault(vid, idx)
+      if "-" in vid:
+        range_prefix_to_idx.setdefault(vid.split("-")[0], idx)
+
+  mula_g4, idf4, _ = _build_idf_grams(host_mulas, k=4)
+  mula_g5, idf5, _ = _build_idf_grams(host_mulas, k=5)
+  mula_w5 = [sum(idf5[g] for g in gs) or 1.0 for gs in mula_g5]
+
+  inv4: dict[str, list[int]] = {}
+  inv5: dict[str, list[int]] = {}
+  for i in range(m_len):
+    for g in mula_g4[i]:
+      inv4.setdefault(g, []).append(i)
+    for g in mula_g5[i]:
+      inv5.setdefault(g, []).append(i)
+
+  cand_scores: list[dict[int, float]] = []
+  exact_hits = 0
+  for loc, raw_txt in commentary_entries:
+    cs: dict[int, float] = {}
+    if id_to_idx or range_prefix_to_idx:
+      for cand_loc in _zero_drop_id_candidates(loc):
+        if cand_loc in id_to_idx:
+          cs[id_to_idx[cand_loc]] = 5.0
+          exact_hits += 1
+          break
+        if cand_loc in range_prefix_to_idx:
+          cs[range_prefix_to_idx[cand_loc]] = 5.0
+          exact_hits += 1
+          break
+
+    cleaned_raw = re.sub(strip_prefix_re, "", raw_txt).strip() if strip_prefix_re else raw_txt
+    skel = _norm_sanskrit_skeleton(cleaned_raw)
+    if len(skel) >= 4:
+      lead_raw = _COMM_LEAD_SPLIT_RE.split(cleaned_raw, maxsplit=1)[0]
+      lead_skel = _norm_sanskrit_skeleton(lead_raw)[:75]
+      if len(lead_skel) < 6:
+        lead_skel = skel[:65]
+      lead_g4 = _char_ngrams(lead_skel, k=4)
+      lead_w = sum(idf4.get(g, 0.3) for g in lead_g4) or 1.0
+      full_g5 = _char_ngrams(skel, k=5)
+
+      lead_acc: dict[int, float] = {}
+      for g in lead_g4:
+        w = idf4.get(g, 0.0)
+        if w > 0.0:
+          for i in inv4.get(g, ()):
+            lead_acc[i] = lead_acc.get(i, 0.0) + w
+
+      full_acc: dict[int, float] = {}
+      for g in full_g5:
+        w = idf5.get(g, 0.0)
+        if w > 0.0:
+          for i in inv5.get(g, ()):
+            full_acc[i] = full_acc.get(i, 0.0) + w
+
+      for i in set(lead_acc) | set(full_acc):
+        sc = 0.55 * (lead_acc.get(i, 0.0) / lead_w) + 0.45 * (full_acc.get(i, 0.0) / mula_w5[i])
+        if sc >= 0.04:
+          cs[i] = max(cs.get(i, 0.0), sc)
+    cand_scores.append(cs)
+
+  step_pen = dist_pen if dist_pen is not None else (0.00015 if m_len > 50 else 0.0005)
+  try:
+    import numpy as np  # lazy optional import
+
+    dp = np.zeros(m_len, dtype=np.float64)
+    for i, sc in cand_scores[0].items():
+      dp[i] = sc
+    back = np.empty((n_len, m_len), dtype=np.int32)
+    back[0, :] = np.arange(m_len, dtype=np.int32)
+    idx_arr = np.arange(m_len, dtype=np.int32)
+    lin_pen = step_pen * idx_arr
+
+    for j in range(1, n_len):
+      shifted = dp + lin_pen
+      pmax_val = np.maximum.accumulate(shifted)
+      is_new_max = np.empty(m_len, dtype=bool)
+      is_new_max[0] = True
+      is_new_max[1:] = shifted[1:] > pmax_val[:-1]
+      pmax_idx = np.maximum.accumulate(np.where(is_new_max, idx_arr, 0))
+
+      move_val = np.empty(m_len, dtype=np.float64)
+      move_val[0] = -1e18
+      move_val[1:] = pmax_val[:-1] - lin_pen[1:]
+      move_idx = np.empty(m_len, dtype=np.int32)
+      move_idx[0] = 0
+      move_idx[1:] = pmax_idx[:-1]
+
+      stay_val = dp + stay_bonus
+      # Discourage jumping to an unanchored future block (keeps continuation paragraphs on current block)
+      unanchored_move_pen = np.full(m_len, 0.005, dtype=np.float64)
+      for i in cand_scores[j]:
+        unanchored_move_pen[i] = 0.0
+      adj_move_val = move_val - unanchored_move_pen
+      choose_stay = stay_val >= adj_move_val
+      new_dp = np.where(choose_stay, stay_val, adj_move_val)
+      back[j] = np.where(choose_stay, idx_arr, move_idx)
+      for i, sc in cand_scores[j].items():
+        new_dp[i] += sc
+      dp = new_dp
+
+    cur_i = int(np.argmax(dp))
+    path = [0] * n_len
+    for j in range(n_len - 1, -1, -1):
+      path[j] = cur_i
+      cur_i = int(back[j, cur_i])
+  except ImportError:
+    dp_py = [0.0] * m_len
+    for i, sc in cand_scores[0].items():
+      dp_py[i] = sc
+    back_py: list[list[int]] = [list(range(m_len))]
+    for j in range(1, n_len):
+      new_dp_py = [0.0] * m_len
+      b_row = [0] * m_len
+      best_shifted = dp_py[0]
+      best_k = 0
+      new_dp_py[0] = dp_py[0] + stay_bonus + cand_scores[j].get(0, 0.0)
+      b_row[0] = 0
+      for i in range(1, m_len):
+        sc_i = cand_scores[j].get(i, 0.0)
+        move_v = best_shifted - step_pen * i - (0.0 if sc_i > 0.0 else 0.005)
+        stay_v = dp_py[i] + stay_bonus
+        if stay_v >= move_v:
+          new_dp_py[i] = stay_v + sc_i
+          b_row[i] = i
+        else:
+          new_dp_py[i] = move_v + sc_i
+          b_row[i] = best_k
+        sh = dp_py[i] + step_pen * i
+        if sh > best_shifted:
+          best_shifted = sh
+          best_k = i
+      dp_py = new_dp_py
+      back_py.append(b_row)
+    cur_i = max(range(m_len), key=lambda i: dp_py[i])
+    path = [0] * n_len
+    for j in range(n_len - 1, -1, -1):
+      path[j] = cur_i
+      cur_i = back_py[j][cur_i]
+
+  assigned: list[list[str]] = [[] for _ in range(m_len)]
+  scored = 0
+  for j, i in enumerate(path):
+    if cand_scores[j].get(i, 0.0) > 0.0:
+      scored += 1
+    deva = transliterate_indike_sa_to_devanagari(
+      commentary_entries[j][1], strip_prefix_re=strip_prefix_re
+    ).strip()
+    if deva:
+      assigned[i].append(deva)
+
+  out = ["\n\n".join(parts).strip() if parts else "" for parts in assigned]
+  return out, {
+    "local_blocks": m_len,
+    "source_entries": n_len,
+    "exact_id_hits": exact_hits,
+    "scored_entries": scored,
+    "inserted_slots": sum(1 for x in out if x),
+  }
+
+
+def interleave_human_commentary_zero_drop(
+  commentary_slug: str,
+  target_dir: str | Path,
+  *,
+  summary_title: str,
+  mula_title_pattern: str = r"^मूलम्$",
+  use_exact_ids: bool = True,
+  stay_bonus: float = 0.035,
+  strip_prefix_re: str | None = None,
+  entry_slice: tuple[int, int | None] | None = None,
+  file_filter: Callable[[Path, Path], bool] | None = None,
+  attribution_index_path: str | Path | None = None,
+  payload: dict[str, Any] | None = None,
+  wrap_sarvash_tikah: bool = True,
+  dry_run: bool = False,
+) -> dict[str, Any]:
+  """Interleave a Pramāṇa Sanskrit commentary across ``target_dir`` with zero dropped passages."""
+  root = Path(target_dir)
+  if payload is None:
+    payload = fetch_doc_json(commentary_slug)
+  raw_passages = parse_doc_json_passages(payload, is_english=False)
+  entries = [(loc, "\n".join(lines)) for loc, lines in raw_passages.items()]
+  if entry_slice is not None:
+    entries = entries[entry_slice[0] : entry_slice[1]]
+
+  files = _ordered_md_files(root, file_filter=file_filter)
+  md_texts: list[str] = []
+  mula_counts: list[int] = []
+  blocks: list[tuple[int, int, str | None, str]] = []
+  for f_idx, f in enumerate(files):
+    txt = f.read_text(encoding="utf-8")
+    md_texts.append(txt)
+    mulas = _extract_mula_blocks_from_md(txt, mula_title_pattern=mula_title_pattern)
+    mula_counts.append(len(mulas))
+    vp_ids = re.findall(r"<summary>विश्वास-प्रस्तुतिः(?:\s*-\s*([^\s<]+))?</summary>", txt)
+    for m_idx, m_txt in enumerate(mulas):
+      vid = vp_ids[m_idx] if len(vp_ids) == len(mulas) else None
+      blocks.append((f_idx, m_idx, vid, m_txt))
+
+  bodies_flat, st = align_sanskrit_commentary_zero_drop(
+    [b[3] for b in blocks],
+    entries,
+    host_ids=[b[2] for b in blocks],
+    use_exact_ids=use_exact_ids,
+    stay_bonus=stay_bonus,
+    strip_prefix_re=strip_prefix_re,
+  )
+
+  per_file: list[list[str]] = [[""] * cnt for cnt in mula_counts]
+  for g_idx, body in enumerate(bodies_flat):
+    if body:
+      f_idx, m_idx, _, _ = blocks[g_idx]
+      per_file[f_idx][m_idx] = body
+
+  files_updated = 0
+  inserted_slots = 0
+  for f_idx, f in enumerate(files):
+    bodies = per_file[f_idx]
+    if not any(bodies):
+      continue
+    updated, ins = insert_commentary_or_translation_blocks(
+      md_texts[f_idx],
+      bodies,
+      summary_title=summary_title,
+      position="below_mula",
+      mula_title_pattern=mula_title_pattern,
+      wrap_sarvash_tikah=wrap_sarvash_tikah,
+    )
+    if ins > 0:
+      files_updated += 1
+      inserted_slots += ins
+      if not dry_run and updated != md_texts[f_idx]:
+        f.write_text(updated, encoding="utf-8")
+
+  if attribution_index_path and not dry_run and files_updated > 0:
+    append_attribution_to_index(attribution_index_path, payload, summary_prefix=summary_title)
+  return {
+    "slug": commentary_slug,
+    "files_scanned": len(files),
+    "files_updated": files_updated,
+    "inserted_slots": inserted_slots,
+    **st,
+  }
 
 
 def interleave_human_prose_into_dir(

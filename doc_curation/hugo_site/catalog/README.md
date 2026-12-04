@@ -33,7 +33,7 @@ Apps Script endpoint has no delete/update action).
 `map_source` records how each row was found:
 
 - Algorithmic: `size:<file>`, `md:<match>`, `ocr:<score>`, `correspondence:<score>`
-- LLM: `LLM - MODEL_NAME` (default for new runs via `--llm-label`), `LLM-claude` (historical), etc.
+- LLM: `LLM-<model-name>` (e.g. `LLM-gemini-4-neon`, `LLM-gemini-4-hydrogen`, `LLM-claude`, `LLM-crouton`) — always record the **actual LLM model**, never the harness (`LLM-antigravity`, `LLM-agy`, `LLM-opencode`) or a pipeline name (`LLM-zero-ocr`). Pass via `--map-source` / `--llm-label`.
 - Manual: `manual`
 
 Sheet `Pending`: `add` for brand-new `source_path` rows, `replace` for

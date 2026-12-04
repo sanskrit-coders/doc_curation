@@ -777,6 +777,54 @@ def test_prose_verse_aligner_and_note_binding():
   assert wl[0] == "1–2"
   assert "Maitreya bowed" in wb[2]
 
+
+def test_fetch_doc_segments_paginated_and_fallback(tmp_path, monkeypatch):
+  import requests
+
+  assert indike.api_segments_url("in.darkages.maratha.daftar.peshwa-daftar") == (
+    "https://indike.org/pramana/api/segments/in.darkages.maratha.daftar.peshwa-daftar"
+  )
+
+  pages = {
+    None: {"segments": [{"loc": "1.1", "text": "letter one"}], "next": 1},
+    1: {"segments": [{"loc": "1.2", "text": "letter two"}], "next": None},
+  }
+
+  class _FakeResp:
+    status_code = 200
+    def __init__(self, payload):
+      self._payload = payload
+    def raise_for_status(self):
+      pass
+    def json(self):
+      return self._payload
+
+  class _FakeSess:
+    headers = {}
+    def get(self, url, params=None, timeout=None):
+      return _FakeResp(pages[(params or {}).get("after")])
+
+  monkeypatch.setattr(
+    indike,
+    "fetch_url_cached",
+    lambda *a, **kw: (_ for _ in ()).throw(requests.exceptions.ChunkedEncodingError("truncated")),
+  )
+  monkeypatch.setattr(
+    indike,
+    "fetch_node_info",
+    lambda *a, **kw: {"title": "Peshwa Daftar", "lang": "mr", "edition": "Sardesai", "license": "PD", "sources": []},
+  )
+  doc = indike.fetch_doc_json(
+    "in.darkages.maratha.daftar.peshwa-daftar",
+    cache_dir=tmp_path,
+    session=_FakeSess(),
+  )
+  assert doc["title"] == "Peshwa Daftar"
+  assert [p["loc"] for p in doc["passages"]] == ["1.1", "1.2"]
+  # Cached JSON file is written and reusable without network
+  assert (tmp_path / "json" / "in.darkages.maratha.daftar.peshwa-daftar.json").exists()
+
+
   # 5. Monotonic English chapter mapper (handles shifted numbering cleanly)
   mapped, _ = indike.map_english_chapters_monotonic(
     [
@@ -1050,6 +1098,26 @@ def test_fix_avagraha_quotes_in_devanagari_and_transliteration():
     indike.fix_avagraha_quotes_in_devanagari("ऽस्मोत्तरे लङ् चेऽति लङ् । यद्वा ऽमाऽस्मत्प्रकाशीभवेऽति पाठः ।")
     == "‘स्मोत्तरे लङ् चे’ति लङ् । यद्वा ‘माऽस्मत्प्रकाशीभवे’ति पाठः ।"
   )
+
+
+def test_align_sanskrit_commentary_zero_drop():
+  mulas = [
+    "अथातो दर्शपूर्णमासौ व्याख्यास्यामः",
+    "प्रातर् अग्निहोत्रं हुत्वान्यम् आहवनीयं प्रणयति",
+    "न गतश्रियो ऽन्यम् अग्निं प्रणयति",
+  ]
+  entries = [
+    ("1.1", "athāto darśapūrṇamāsau vyākhyāsyāmaḥ iti prathamasūtram"),
+    ("1.1.2", "evam bhāṣyakāraḥ sphuṭam avocat"),  # unanchored continuation para
+    ("1.3", "na gataśriyo 'nyam agniṃ praṇayati iti pratiṣedhaḥ"),
+  ]
+  bodies, st = indike.align_sanskrit_commentary_zero_drop(mulas, entries, use_exact_ids=False)
+  assert st["source_entries"] == 3
+  assert "प्रथमसूत्रम्" in bodies[0]
+  # Continuation paragraph stays attached to block 0 (zero drops)
+  assert "भाष्यकारः" in bodies[0]
+  assert bodies[1] == ""
+  assert "प्रतिषेधः" in bodies[2]
 
 
 

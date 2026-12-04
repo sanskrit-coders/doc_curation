@@ -344,6 +344,47 @@ def read_sheet_direct(*, spreadsheet_id=None, tab=MAP_TAB_NAME,
     return {"ok": True, "header": header, "rows": rows}
 
 
+def append_rows_direct(rows, *, spreadsheet_id=None, tab=MAP_TAB_NAME,
+                       pending="add", google_key=DEFAULT_GOOGLE_KEY,
+                       dry_run=False):
+    """Append new catalog rows directly via Google Sheets API v4 (fast on 10k+ row sheets).
+
+    Normalizes ``source_path`` with ``get_catalog_source_path`` and writes
+    ``[source_path, archive_urls, site_path, map_source, pending]`` to ``tab!A:E``.
+    """
+    norm_rows = _normalized_rows(rows)
+    if not norm_rows:
+        return {"ok": True, "action": "appendRowsDirect", "added": 0, "dry_run": dry_run}
+    if dry_run:
+        return {"ok": True, "action": "appendRowsDirect", "added": len(norm_rows), "dry_run": True}
+    spreadsheet_id = spreadsheet_id or default_spreadsheet_id()
+    service = get_sheets_service(google_key)
+    body_rows = [
+        [
+            r.get("source_path", ""),
+            r.get("archive_urls", ""),
+            r.get("site_path", ""),
+            r.get("map_source", ""),
+            pending,
+        ]
+        for r in norm_rows
+    ]
+    resp = service.spreadsheets().values().append(
+        spreadsheetId=spreadsheet_id,
+        range=f"{tab}!A:E",
+        valueInputOption="RAW",
+        insertDataOption="INSERT_ROWS",
+        body={"values": body_rows},
+    ).execute()
+    updates = resp.get("updates", {})
+    return {
+        "ok": True,
+        "action": "appendRowsDirect",
+        "added": updates.get("updatedRows", len(body_rows)),
+        "updatedRange": updates.get("updatedRange", ""),
+    }
+
+
 def update_site_paths(updates, *, spreadsheet_id=None, tab=MAP_TAB_NAME,
                       site_path_col="C", google_key=DEFAULT_GOOGLE_KEY,
                       sheet=None, dry_run=False):
@@ -394,4 +435,63 @@ def update_site_paths(updates, *, spreadsheet_id=None, tab=MAP_TAB_NAME,
         "ok": True,
         "updated": resp.get("totalUpdatedCells", len(data)),
         "missing": missing,
+    }
+
+
+def update_map_sources(replacements, *, spreadsheet_id=None, tab=MAP_TAB_NAME,
+                       map_source_col="D", google_key=DEFAULT_GOOGLE_KEY,
+                       sheet=None, dry_run=False):
+    """Replace ``map_source`` values in-place via Sheets API (e.g. harness -> model names).
+
+    ``replacements`` maps ``old_label -> new_label``. Contiguous rows sharing the
+    same new label are coalesced into single range updates so thousands of rows
+    update in one fast ``batchUpdate`` call. Never touches row 1.
+    """
+    if not replacements:
+        return {"ok": True, "dry_run": dry_run, "updated": 0, "ranges": 0, "data": []}
+    if sheet is None:
+        sheet = read_sheet_direct(
+            spreadsheet_id=spreadsheet_id, tab=tab, google_key=google_key)
+    if not sheet.get("ok"):
+        raise RuntimeError(f"read sheet failed: {sheet.get('error')}")
+    matched_rows = []
+    for r in sheet.get("rows", []):
+        old_val = r.get("map_source", "")
+        if old_val in replacements and replacements[old_val] != old_val:
+            row_num = int(r["__row"])
+            if row_num < 2:
+                raise ValueError("refusing to update header row (row 1)")
+            matched_rows.append((row_num, replacements[old_val]))
+    matched_rows.sort(key=lambda x: x[0])
+
+    # Coalesce contiguous rows into range batches for fast Sheets API writes
+    runs = []
+    for row_num, new_val in matched_rows:
+        if runs and row_num == runs[-1][1] + 1:
+            runs[-1][1] = row_num
+            runs[-1][2].append([new_val])
+        else:
+            runs.append([row_num, row_num, [[new_val]]])
+
+    data = [
+        {
+            "range": f"{tab}!{map_source_col}{start}:{map_source_col}{end}",
+            "values": vals,
+        }
+        for start, end, vals in runs
+    ]
+    total = len(matched_rows)
+    if dry_run or not data:
+        return {"ok": True, "dry_run": dry_run, "updated": total,
+                "ranges": len(data), "data": data}
+    spreadsheet_id = spreadsheet_id or default_spreadsheet_id()
+    service = get_sheets_service(google_key)
+    resp = service.spreadsheets().values().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"valueInputOption": "RAW", "data": data},
+    ).execute()
+    return {
+        "ok": True,
+        "updated": resp.get("totalUpdatedCells", total),
+        "ranges": len(data),
     }
