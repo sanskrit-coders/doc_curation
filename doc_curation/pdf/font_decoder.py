@@ -360,30 +360,54 @@ _LATEX_FLOATING_ACCENT_MAP: Dict[str, str] = {
   "¨": "\u0308",
   "˘": "\u0306",
   "`": "\u0300",
+  "¸": "\u0327",
+  "ˆ": "\u0302",
+  "˚": "\u0323",
 }
 _LATEX_UNDERDOT_BASES = frozenset("tdnsrhmlTDNSRHML")
 
 
 def reattach_latex_floating_accents(raw_dict: dict) -> int:
-  """Re-attach LaTeX/dvips floating accents (``¯``, ``´``, ``˜``, ``˙``, ``¨``, ``˘``, `` ` ``) and
-  baseline-shifted underdots (``.`` with ``origin_y - line_y >= 1.1``) onto their nearest base chars.
+  """Re-attach LaTeX/dvips and OUP ``AdvP``/``AdvPi3`` floating accents and underdots onto base chars.
 
-  Also maps ``txsy`` ``|``/``∥`` to Devanāgarī dandas ``।``/``॥`` when floating LaTeX accents
-  are present. Mutates ``raw_dict`` in place before line extraction.
+  Handles:
+  - Floating top/bottom accents (``¯``, ``´``, ``˜``, ``˙``, ``¨``, ``˘``, `` ` ``, ``¸``, ``ˆ``, ``˚``),
+    distinguishing macron-below (``ṉ``, ``ṟ``, ``ḻ``) and dot-below (``ṣ``, ``ṭ``, ``ḍ``, ``ṇ``, ``ṛ``)
+    by vertical offset ``dy = y0_accent - y0_base > 0.25 * size``.
+  - OUP ``AdvP*``/``AdvPi3`` overprinted ``_`` (dot-above/below) and ``\\x01`` (Tamil ``ṉ``/``ṟ``/``ḷ``),
+    dropping dummy kerning spaces adjacent to removed diacritics when neighboring glyphs touch.
+  - Baseline-shifted ``.`` underdots (``origin_y - line_y >= 1.1``) and ``txsy`` ``|``/``∥`` dandas.
+  Mutates ``raw_dict`` in place before line extraction.
   """
   import unicodedata
 
-  # Quick check: only run on Latin/LaTeX spans (never legacy Devanagari/Tamil fonts whose glyphs
-  # reuse `, ¨, ´, ¯) when a non-ASCII floating LaTeX accent appears on the page.
-  _LEGACY_SKIP = (
-    "dv-tt", "dv1-tt", "sd-tt", "shree", "sanskrit9", "kruti", "chanakya",
-    "aps-dv", "balaram", "tamal", "mylai", "inai", "tam-", "egrantamil", "akruti", "brh",
+  # Quick check: only run on Latin/LaTeX/OUP spans (never legacy Devanagari/Tamil fonts whose glyphs
+  # reuse `, ¨, ´, ¯, ¸, ˆ, ˚, _) when a non-ASCII floating LaTeX/OUP accent appears on the page.
+  _ALL_LEGACY_FAMILIES = (
+    DV_TT_FONT_FAMILIES
+    + SD_TT_FONT_FAMILIES
+    + SHREE_DEV7_FONT_FAMILIES
+    + SANSKRIT98_FONT_FAMILIES
+    + SANSKRIT99_FONT_FAMILIES
+    + KRUTIDEV_FONT_FAMILIES
+    + APS_DV_FONT_FAMILIES
+    + WALKMAN_CHANAKYA_FONT_FAMILIES
+    + CHANAKYA_FONT_FAMILIES
+    + BALARAM_FONT_FAMILIES
+    + TAM_FONT_FAMILIES
+    + INAI_FONT_FAMILIES
+    + MYLAI_SRI_FONT_FAMILIES
+    + ("egrantamil", "akruti", "brh", "natraj", "indica", "latha", "nirmala", "arialunicode", "mangal")
   )
   _NON_ASCII_ACCENTS = frozenset("¯´˜˙¨˘")
+  _ADVP_EXTRA_ACCENTS = frozenset("¸ˆ˚_\x01")
 
   def _is_legacy_indic(font_name: str) -> bool:
+    return matches_font_family(font_name, _ALL_LEGACY_FAMILIES)
+
+  def _is_oup_advp(font_name: str) -> bool:
     fl = strip_subset_prefix(font_name).lower()
-    return any(tok in fl for tok in _LEGACY_SKIP)
+    return fl.startswith("advp")
 
   has_accents = False
   for block in raw_dict.get("blocks", []):
@@ -391,10 +415,12 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
       continue
     for line in block.get("lines", []):
       for sp in line.get("spans", []):
-        if _is_legacy_indic(sp.get("font", "")):
+        fn = sp.get("font", "")
+        if _is_legacy_indic(fn):
           continue
+        is_advp = _is_oup_advp(fn)
         for c in sp.get("chars") or ():
-          if c["c"] in _NON_ASCII_ACCENTS:
+          if c["c"] in _NON_ASCII_ACCENTS or (is_advp and c["c"] in _ADVP_EXTRA_ACCENTS):
             has_accents = True
             break
         if has_accents:
@@ -411,23 +437,26 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
     if block.get("type", 0) != 0:
       continue
     for line in block.get("lines", []):
-      line_chars: List[Tuple[dict, dict, int]] = []  # (span, char_dict, idx)
+      line_chars: List[Tuple[dict, dict, float, bool]] = []  # (span, char_dict, size, is_advp)
       anchor_ys: List[float] = []
       for sp in line.get("spans", []):
-        if _is_legacy_indic(sp.get("font", "")):
+        fn = sp.get("font", "")
+        if _is_legacy_indic(fn):
           continue
         chars = sp.get("chars")
         if not chars:
           continue
-        fn = strip_subset_prefix(sp.get("font", ""))
-        for idx, c in enumerate(chars):
-          if fn == "txsy":
+        base_fn = strip_subset_prefix(fn)
+        is_advp = _is_oup_advp(fn)
+        sz = float(sp.get("size", 10.0))
+        for c in chars:
+          if base_fn == "txsy":
             if c["c"] == "|":
               c["c"] = "।"
             elif c["c"] == "∥":
               c["c"] = "॥"
-          line_chars.append((sp, c, idx))
-          if c["c"] not in _LATEX_FLOATING_ACCENT_MAP and c["c"] != " " and sp.get("size", 10.0) > 7.0:
+          line_chars.append((sp, c, sz, is_advp))
+          if c["c"] not in _LATEX_FLOATING_ACCENT_MAP and c["c"] != " " and sz > 7.0:
             orig = c.get("origin")
             if orig:
               anchor_ys.append(float(orig[1]))
@@ -436,28 +465,30 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
       anchor_ys.sort()
       cy = anchor_ys[len(anchor_ys) // 2]
 
-      accents: List[Tuple[dict, dict, float, str]] = []
+      accents: List[Tuple[dict, dict, float, float, str, bool]] = []
       underdots: List[Tuple[dict, dict, float]] = []
-      bases: List[Tuple[dict, float, str]] = []
-      for sp, c, _ in line_chars:
+      bases: List[Tuple[dict, float, float, float, str]] = []  # (c, xmid, y0, sz, ch)
+      for sp, c, sz, is_advp in line_chars:
         ch = c["c"]
         bb = c["bbox"]
         xmid = 0.5 * (bb[0] + bb[2])
         orig = c.get("origin")
         oy = float(orig[1]) if orig else bb[3]
-        if ch in _LATEX_FLOATING_ACCENT_MAP:
-          accents.append((sp, c, xmid, _LATEX_FLOATING_ACCENT_MAP[ch]))
+        if ch in _NON_ASCII_ACCENTS or ch == "`":
+          accents.append((sp, c, xmid, bb[1], ch, is_advp))
+        elif is_advp and ch in _ADVP_EXTRA_ACCENTS:
+          accents.append((sp, c, xmid, bb[1], ch, True))
         elif ch == "." and (oy - cy) >= 1.1:
           underdots.append((sp, c, xmid))
         elif ch != " ":
-          bases.append((c, xmid, ch))
+          bases.append((c, xmid, bb[1], sz, ch))
 
       if not bases or (not accents and not underdots):
         continue
 
       removed_ids = set()
       for _, c, ux in underdots:
-        valid = [(bc, bx) for bc, bx, bch in bases if bch in _LATEX_UNDERDOT_BASES]
+        valid = [(bc, bx) for bc, bx, _, _, bch in bases if bch in _LATEX_UNDERDOT_BASES]
         if not valid:
           continue
         bc, bx = min(valid, key=lambda item: abs(ux - item[1]))
@@ -466,15 +497,47 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
           removed_ids.add(id(c))
           attached += 1
 
-      for _, c, ax, comb in accents:
-        bc, bx, _ = min(bases, key=lambda item: abs(ax - item[1]))
-        if abs(ax - bx) < 7.0:
-          base_ch = "i" if bc["c"] == "ı" else bc["c"]
-          bc["c"] = unicodedata.normalize("NFC", base_ch + comb)
-          removed_ids.add(id(c))
-          attached += 1
+      for _, c, ax, ay0, ach, is_advp in accents:
+        bc, bx, by0, bsz, _ = min(bases, key=lambda item: abs(ax - item[1]))
+        if abs(ax - bx) >= max(7.0, bsz * 0.75):
+          continue
+        dy = ay0 - by0
+        base_ch = "i" if bc["c"] == "ı" else bc["c"]
+        if ach == "¯":
+          comb = "\u0331" if dy > bsz * 0.25 else "\u0304"
+        elif ach == "˙":
+          comb = "\u0323" if dy > bsz * 0.25 else "\u0307"
+        elif ach == "_":
+          comb = "\u0307" if dy < bsz * 0.15 else "\u0323"
+        elif ach == "\x01":
+          comb = "\u0331" if base_ch.lower() in ("n", "r") else "\u0323"
+        else:
+          comb = _LATEX_FLOATING_ACCENT_MAP[ach]
+        bc["c"] = unicodedata.normalize("NFC", base_ch + comb)
+        removed_ids.add(id(c))
+        attached += 1
 
       if removed_ids:
+        # Also drop dummy kerning spaces adjacent to removed diacritics when real neighbors touch.
+        for idx, (sp, c, sz, is_advp) in enumerate(line_chars):
+          if c["c"] != " " or id(c) in removed_ids:
+            continue
+          if (is_advp and strip_subset_prefix(sp.get("font", "")).endswith("4E59")):
+            removed_ids.add(id(c))
+            continue
+          prev_rm = idx > 0 and id(line_chars[idx - 1][1]) in removed_ids
+          next_rm = idx + 1 < len(line_chars) and id(line_chars[idx + 1][1]) in removed_ids
+          if prev_rm or next_rm:
+            p = idx - 1
+            while p >= 0 and (id(line_chars[p][1]) in removed_ids or line_chars[p][1]["c"] == " "):
+              p -= 1
+            n = idx + 1
+            while n < len(line_chars) and (id(line_chars[n][1]) in removed_ids or line_chars[n][1]["c"] == " "):
+              n += 1
+            if p >= 0 and n < len(line_chars):
+              gap = line_chars[n][1]["bbox"][0] - line_chars[p][1]["bbox"][2]
+              if gap < sz * 0.18:
+                removed_ids.add(id(c))
         for sp in line.get("spans", []):
           if sp.get("chars"):
             sp["chars"] = [c for c in sp["chars"] if id(c) not in removed_ids]

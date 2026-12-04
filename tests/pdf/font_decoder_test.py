@@ -849,6 +849,27 @@ def test_pdf_font_extractor_latex_floating_accents():
   assert "Mālinīvijayavārtika" in p13
 
 
+MAHOTSAVAVIDHI_OUP_PDF = "/media/vvasuki/vData/text/granthasangrahaH/kalpaH/shaivaH/done/aghorashivaH_mahotsava-vidhiH.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(MAHOTSAVAVIDHI_OUP_PDF),
+  reason="Local OUP AdvP Mahotsavavidhi PDF unavailable",
+)
+def test_pdf_font_extractor_oup_advp_floating_diacritics():
+  pytest.importorskip("pymupdf")
+  from doc_curation.pdf.font_decoder import PdfFontExtractor
+
+  ext = PdfFontExtractor(MAHOTSAVAVIDHI_OUP_PDF, merge_same_y_tolerance=3.0)
+  p7 = ext.extract_text(start_page=7, end_page=7)
+  p74 = ext.extract_text(start_page=74, end_page=74)
+  assert "Aghoraśiva" in p7
+  assert "balidāna" in p7
+  assert "Śaiva" in p7
+  assert "Nakṣatras" in p74
+
+
+
 
 
 
