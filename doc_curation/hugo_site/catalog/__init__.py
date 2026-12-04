@@ -97,5 +97,6 @@ def get_catalog_source_path(source_path):
   return VV_PDFS_PREFIX + sp.lstrip("/")
 
 
+from . import tsv_store  # noqa: F401, E402
 from . import appscript_client  # noqa: F401, E402
 from . import vv_pdf_library  # noqa: F401, E402

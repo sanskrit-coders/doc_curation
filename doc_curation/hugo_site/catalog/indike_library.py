@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 from doc_curation.hugo_site import VISHVASA_DIR, md_to_site_path
-from doc_curation.hugo_site.catalog import appscript_client, get_catalog_source_path
+from doc_curation.hugo_site.catalog import appscript_client, get_catalog_source_path, tsv_store
 
 PRAMANA_URL_RE = re.compile(r"https?://indike\.org/pramana/([A-Za-z0-9._!*~@\-]+)")
 DEFAULT_MAP_SOURCE = "LLM-gemini-4-neon"
@@ -119,6 +119,7 @@ def sync_indike_to_sheet(
   vishvasa_dir: str | os.PathLike[str] = VISHVASA_DIR,
   *,
   url: str | None = None,
+  tsv_path: str | os.PathLike[str] | None = None,
   map_source: str = DEFAULT_MAP_SOURCE,
   chunk_size: int = 50,
   update_moved: bool = False,
@@ -128,20 +129,26 @@ def sync_indike_to_sheet(
 ) -> dict[str, object]:
   """Discover ``indike:`` mappings under ``vishvasa_dir``, append missing rows, and optionally update moved ``site_path``s.
 
-  When ``use_direct_sheets=True`` (or automatically as a fallback if Apps Script times out),
-  reads and appends rows directly via Google Sheets API v4.
+  Defaults to the local concurrency-safe ``map.tsv`` store (no spreadsheet / network required).
+  Pass ``tsv_path`` to target a custom TSV file.
   """
   mappings = discover_indike_mappings(vishvasa_dir)
-  direct_mode = use_direct_sheets
-  if direct_mode:
-    sheet = appscript_client.read_sheet_direct()
+  use_tsv = url is None and not use_direct_sheets
+  if use_tsv:
+    sheet = tsv_store.read_tsv(tsv_path)
+    backend = "map.tsv"
+  elif use_direct_sheets:
+    sheet = appscript_client.read_sheet_direct(tsv_path=tsv_path)
+    backend = "map.tsv"
   else:
     try:
       sheet = appscript_client.get_sheet(url, timeout=timeout)
+      backend = "appscript"
     except (TimeoutError, urllib.error.URLError) as exc:
-      logging.warning("Apps Script GET failed (%s); falling back to Sheets API v4.", exc)
-      direct_mode = True
-      sheet = appscript_client.read_sheet_direct()
+      logging.warning("Apps Script GET failed (%s); falling back to local map.tsv.", exc)
+      use_tsv = True
+      sheet = tsv_store.read_tsv(tsv_path)
+      backend = "map.tsv"
 
   sheet_rows = sheet.get("rows", [])
   existing = {r.get("source_path", "") for r in sheet_rows}
@@ -153,7 +160,7 @@ def sync_indike_to_sheet(
     "new_rows": len(to_add),
     "moved_rows": len(moved),
     "dry_run": dry_run,
-    "backend": "sheets_api" if direct_mode else "appscript",
+    "backend": backend,
     "rows": to_add,
     "moved": moved,
   }
@@ -162,17 +169,17 @@ def sync_indike_to_sheet(
 
   responses = []
   if to_add:
-    if direct_mode:
-      responses.append(appscript_client.append_rows_direct(to_add))
+    if use_tsv or use_direct_sheets:
+      responses.append(tsv_store.append_rows(to_add, tsv_path=tsv_path))
     else:
       for i in range(0, len(to_add), chunk_size):
         chunk = to_add[i : i + chunk_size]
         try:
           resp = appscript_client.post_append_rows(url, chunk, timeout=timeout)
         except (TimeoutError, urllib.error.URLError) as exc:
-          logging.warning("Apps Script POST failed on chunk %d (%s); finishing via Sheets API v4.", i // chunk_size + 1, exc)
-          result["backend"] = "sheets_api"
-          responses.append(appscript_client.append_rows_direct(to_add[i:]))
+          logging.warning("Apps Script POST failed on chunk %d (%s); finishing via local map.tsv.", i // chunk_size + 1, exc)
+          result["backend"] = "map.tsv"
+          responses.append(tsv_store.append_rows(to_add[i:], tsv_path=tsv_path))
           break
         responses.append(resp)
         if not resp.get("ok"):
@@ -181,9 +188,9 @@ def sync_indike_to_sheet(
     result["responses"] = responses
 
   if update_moved and moved:
-    upd_resp = appscript_client.update_site_paths(
+    upd_resp = tsv_store.update_site_paths(
       {sp: new_url for sp, (_, new_url) in moved.items()},
-      sheet=sheet,
+      tsv_path=tsv_path,
       dry_run=False,
     )
     result["update_response"] = upd_resp
@@ -192,19 +199,21 @@ def sync_indike_to_sheet(
 
 def main(argv: Sequence[str] | None = None) -> int:
   ap = argparse.ArgumentParser(
-    description="Sync indike.org/pramana mappings from vishvAsa _index.md files to the catalog sheet."
+    description="Sync indike.org/pramana mappings from vishvAsa _index.md files to pdf-lib/map.tsv."
   )
   ap.add_argument("--vishvasa-dir", default=VISHVASA_DIR)
+  ap.add_argument("--tsv", default=None, help="Path to map.tsv (default: vishvAsa.github.io/.../pdf-lib/map.tsv).")
   ap.add_argument("--map-source", default=DEFAULT_MAP_SOURCE)
   ap.add_argument("--chunk-size", type=int, default=50)
   ap.add_argument("--timeout", type=int, default=180)
-  ap.add_argument("--update-moved", action="store_true", help="Also update site_path in-place for moved Pramāṇa nodes via Sheets API.")
-  ap.add_argument("--direct", action="store_true", help="Read the catalog sheet directly via Sheets API instead of Apps Script GET.")
-  ap.add_argument("--apply", action="store_true", help="POST missing rows / apply updates to the live catalog sheet.")
+  ap.add_argument("--update-moved", action="store_true", help="Also update site_path in-place for moved Pramāṇa nodes.")
+  ap.add_argument("--direct", action="store_true", help="Legacy flag (no-op; map.tsv is always read/written directly).")
+  ap.add_argument("--apply", action="store_true", help="Write missing/moved rows to map.tsv.")
   args = ap.parse_args(argv)
 
   res = sync_indike_to_sheet(
     args.vishvasa_dir,
+    tsv_path=args.tsv,
     map_source=args.map_source,
     chunk_size=args.chunk_size,
     update_moved=args.update_moved,

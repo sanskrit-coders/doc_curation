@@ -7,40 +7,39 @@ Archive.org work and the source-to-site-page catalog (venv: `~/gitland/python_ve
 
 ## Source-to-site-page catalog
 
-Use `doc_curation.hugo_site` for site URL mapping (`md_to_site_path()`) and `doc_curation.hugo_site.catalog` for catalog keys, sheet reads/writes, and bulk PDF matching:
+The canonical catalog is the local Git-tracked TSV at `~/gitland/vishvAsa/vishvAsa.github.io/content/interests/private/pdf-lib/map.tsv` (replacing the legacy Google Sheet / Apps Script Web App). All mutating helpers in `doc_curation.hugo_site.catalog.tsv_store` acquire an exclusive OS lock (`fcntl.flock(LOCK_EX)`) on `map.tsv.lock` and atomically swap via `os.replace()`, so concurrent sessions cannot clobber each other.
+
+Use `doc_curation.hugo_site` for site URL mapping (`md_to_site_path()`) and `doc_curation.hugo_site.catalog` for catalog keys, `map.tsv` reads/writes, and bulk PDF matching:
 
 ```python
 from doc_curation.hugo_site import md_to_site_path
-from doc_curation.hugo_site.catalog import get_catalog_source_path
-from doc_curation.hugo_site.catalog.appscript_client import post_append_rows
+from doc_curation.hugo_site.catalog import get_catalog_source_path, tsv_store
 
 site_path = md_to_site_path("vedAH/content/yajuH/taittirIyam/brAhmaNam/file.md")
 rows = [{
     "source_path": get_catalog_source_path("/media/vvasuki/vData/text/granthasangrahaH/.../book.pdf"),
     "archive_urls": "https://archive.org/details/...",
     "site_path": site_path,
-    "map_source": "LLM-crouton",
+    "map_source": "LLM-gemini-4-neon",
 }]
-post_append_rows(None, rows)  # None uses default_script_url() (PDF_LIB_SCRIPT_URL > browse.html)
+tsv_store.append_rows(rows)  # flock-protected, sorted, 1-line-per-row atomic write to map.tsv
 ```
 
-- `hugo_site` lives at `doc_curation/hugo_site/` (site-level helpers like `md_to_site_path`, `VISHVASA_DIR`, `SITE_BASE`) and catalog tooling lives at `doc_curation/hugo_site/catalog/` (`get_catalog_source_path`, `appscript_client`, `check_sheet`, `vv_pdf_library`) — always import via `doc_curation.hugo_site` / `doc_curation.hugo_site.catalog`, not top-level `hugo_site`.
+- `hugo_site` lives at `doc_curation/hugo_site/` (site-level helpers like `md_to_site_path`, `VISHVASA_DIR`, `SITE_BASE`) and catalog tooling lives at `doc_curation/hugo_site/catalog/` (`get_catalog_source_path`, `tsv_store`, `appscript_client`, `check_sheet`, `vv_pdf_library`, `indike_library`) — always import via `doc_curation.hugo_site` / `doc_curation.hugo_site.catalog`, not top-level `hugo_site`.
 - `md_to_site_path` takes a path relative to `~/gitland/vishvAsa` (or any path containing `/content/`);
   `_index.md`/`index.md` map to the directory URL.
-- Post exactly ONE row per source book, with `site_path` pointing at the book's ROOT page
+- Record exactly ONE row per source book, with `site_path` pointing at the book's ROOT page
   (the directory URL, e.g. `.../goldman/` from that directory's `_index.md`) — never one
   row per chapter or file, even when a conversion spans many Markdown files.
 - Always build `source_path` with `get_catalog_source_path()`: granthasangrahaH PDFs → `vv-pdfs:<rel-path>`;
   UT dharmashAstra etexts → `ut-dharma:<slug>`; Muktabodha etexts → `muktabodha:<code>`;
   Indike Pramāṇa sources → `indike:<node-path>`.
-  (The appscript client re-normalizes on POST, so older bare paths still land in the new form.)
-- Row keys: `source_path`, `archive_urls`, `site_path`, `map_source` (posted as the sheet's `userId`).
-  The server sets `Pending="add"` for a new `source_path` and `"replace"` for an existing one.
+- Row columns in `map.tsv`: `source_path`, `archive_urls`, `site_path`, `map_source`, `Pending` (multi-URL cells are space-joined so every record is strictly 1 physical line).
 - **`map_source` must name the actual LLM model, never the harness or pipeline:** Use `LLM-<model>` (e.g. `LLM-gemini-4-neon`, `LLM-gemini-4-hydrogen`, `LLM-claude-opus-4-6`, `LLM-crouton`), **not** harness names (`LLM-antigravity`, `LLM-agy`, `LLM-opencode`, `LLM-copilot`) or workflow labels (`LLM-zero-ocr`). Pass `--map-source LLM-<your-model>` when invoking CLI sync tools.
-- Direct Sheets API helpers (bypass the Apps Script endpoint, which has no delete/in-place-update and can time out on large sheets): use `read_sheet_direct()`, `update_site_paths()`, `update_map_sources()`, `delete_rows_by_source_path()`, `delete_sheet_rows()`, and `clear_pending()` from `doc_curation.hugo_site.catalog.appscript_client` — they use the Sheets API v4 directly with the proofing OAuth tokens.
-- Inspect the sheet via CLI: `~/gitland/python_venv/bin/python -m doc_curation.hugo_site.catalog.check_sheet --tail 5` (or `--q <regex>`).
-- Bulk scan/sync local `granthasangrahaH` PDFs missing from the sheet via `doc_curation.hugo_site.catalog.vv_pdf_library` (`get_sheet_entries()`, `find_new_pdf_mappings()`, `sync_new_pdfs_to_sheet(dry_run=True)`).
-- Bulk scan/sync `indike.org/pramana/` mappings cited in `vishvAsa` `_index.md` files via `doc_curation.hugo_site.catalog.indike_library` (`~/gitland/python_venv/bin/python -m doc_curation.hugo_site.catalog.indike_library --direct --update-moved --map-source LLM-<your-model> [--apply]`). Whenever pages are moved, consolidated, or commentaries interleaved, always update the catalog rows to point at the new live `site_path`.
+- Direct `map.tsv` helpers in `doc_curation.hugo_site.catalog.tsv_store` (also delegated from `appscript_client` when `url=None`): `read_tsv()`, `append_rows()`, `update_site_paths()`, `update_map_sources()`, `delete_rows_by_source_path()`, and `clear_pending()`. Commit and push `vishvAsa.github.io/content/interests/private/pdf-lib/map.tsv` so the static web browser at `https://vishvasa.github.io/interests/private/pdf-lib/browse/` serves updates immediately.
+- Inspect `map.tsv` via CLI: `~/gitland/python_venv/bin/python -m doc_curation.hugo_site.catalog.check_sheet --tail 5` (or `--q <regex>`).
+- Bulk scan/sync local `granthasangrahaH` PDFs missing from `map.tsv` via `doc_curation.hugo_site.catalog.vv_pdf_library` (`get_sheet_entries()`, `find_new_pdf_mappings()`, `sync_new_pdfs_to_sheet(dry_run=True)`).
+- Bulk scan/sync `indike.org/pramana/` mappings cited in `vishvAsa` `_index.md` files via `doc_curation.hugo_site.catalog.indike_library` (`~/gitland/python_venv/bin/python -m doc_curation.hugo_site.catalog.indike_library --update-moved --map-source LLM-<your-model> [--apply]`). Whenever pages are moved, consolidated, or commentaries interleaved, always update `map.tsv` to point at the new live `site_path`.
 
 ## archive.org
 

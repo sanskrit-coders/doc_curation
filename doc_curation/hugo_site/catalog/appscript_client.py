@@ -32,7 +32,7 @@ import json
 import os
 import urllib.request
 
-from doc_curation.hugo_site.catalog import get_catalog_source_path
+from doc_curation.hugo_site.catalog import get_catalog_source_path, tsv_store
 
 PDF_LIB_DIR = os.path.expanduser(
     "~/gitland/vishvAsa/vishvAsa.github.io/content/interests/private/pdf-lib")
@@ -72,8 +72,9 @@ def _parse_appscript_text(txt):
 
 
 def get_sheet(url=None, timeout=30):
-    """GET the sheet and return the parsed payload dict."""
-    url = url or default_script_url()
+    """Read the catalog map. When ``url`` is None (default), reads local ``map.tsv``."""
+    if url is None:
+        return tsv_store.read_tsv()
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 pdf-lib-client"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         txt = resp.read().decode("utf-8")
@@ -117,14 +118,9 @@ def _normalized_rows(rows):
 
 
 def post_append_rows(url, rows, timeout=30):
-    """POST clean appends via action appendRows. Returns response dict.
-
-    `rows` is a list of dicts with source_path/archive_urls/site_path/map_source.
-    Each `source_path` is normalized via get_catalog_source_path first.
-    On the older deployed appScript.gs (without append support) this returns
-    { ok:false, error:"original row not found: undefined" } — use push_rows_chained
-    instead.
-    """
+    """Append catalog rows. When ``url`` is None (default), writes to local ``map.tsv`` under an exclusive lock."""
+    if url is None:
+        return tsv_store.append_rows(rows)
     return _post(url, {"action": "appendRows", "rows": _normalized_rows(rows)}, timeout=timeout)
 
 
@@ -273,8 +269,10 @@ def delete_sheet_rows(row_numbers, *, spreadsheet_id=None, tab=MAP_TAB_NAME,
 
 def delete_rows_by_source_path(source_paths, *, url=None, spreadsheet_id=None,
                                tab=MAP_TAB_NAME, google_key=DEFAULT_GOOGLE_KEY,
-                               dry_run=False, timeout=30):
-    """Delete the rows currently holding `source_paths` (resolved via GET)."""
+                               dry_run=False, timeout=30, tsv_path=None):
+    """Delete the rows currently holding `source_paths` (local ``map.tsv`` by default)."""
+    if url is None and spreadsheet_id is None:
+        return tsv_store.delete_rows_by_source_path(source_paths, tsv_path=tsv_path, dry_run=dry_run)
     sheet = get_sheet(url, timeout=timeout)
     if not sheet.get("ok"):
         raise RuntimeError(f"GET failed: {sheet.get('error')}")
@@ -293,10 +291,11 @@ def delete_rows_by_source_path(source_paths, *, url=None, spreadsheet_id=None,
 
 def clear_pending(source_paths=None, *, url=None, spreadsheet_id=None,
                   tab=MAP_TAB_NAME, pending_col="E",
-                  google_key=DEFAULT_GOOGLE_KEY, dry_run=False, timeout=30):
-    """Clear Pending cells: the whole data column if `source_paths` is None,
-    else just the rows currently holding `source_paths`. Never touches row 1.
-    """
+                  google_key=DEFAULT_GOOGLE_KEY, dry_run=False, timeout=30,
+                  tsv_path=None):
+    """Clear Pending cells (local ``map.tsv`` by default)."""
+    if url is None and spreadsheet_id is None and source_paths is None:
+        return tsv_store.clear_pending(tsv_path=tsv_path, dry_run=dry_run)
     if source_paths is None:
         ranges = [f"{tab}!{pending_col}2:{pending_col}"]
     else:
@@ -322,13 +321,10 @@ def clear_pending(source_paths=None, *, url=None, spreadsheet_id=None,
 
 
 def read_sheet_direct(*, spreadsheet_id=None, tab=MAP_TAB_NAME,
-                      google_key=DEFAULT_GOOGLE_KEY):
-    """Read the full map tab directly via Google Sheets API v4.
-
-    Returns the same ``{ok, header, rows}`` shape as ``get_sheet()``, with
-    1-based ``__row`` numbers, without relying on the Apps Script endpoint.
-    """
-    spreadsheet_id = spreadsheet_id or default_spreadsheet_id()
+                      google_key=DEFAULT_GOOGLE_KEY, tsv_path=None):
+    """Read the full catalog map (local ``map.tsv`` by default; legacy Sheets API if ``spreadsheet_id`` is given)."""
+    if spreadsheet_id is None:
+        return tsv_store.read_tsv(tsv_path)
     service = get_sheets_service(google_key)
     resp = service.spreadsheets().values().get(
         spreadsheetId=spreadsheet_id, range=f"{tab}!A:Z").execute()
@@ -346,18 +342,15 @@ def read_sheet_direct(*, spreadsheet_id=None, tab=MAP_TAB_NAME,
 
 def append_rows_direct(rows, *, spreadsheet_id=None, tab=MAP_TAB_NAME,
                        pending="add", google_key=DEFAULT_GOOGLE_KEY,
-                       dry_run=False):
-    """Append new catalog rows directly via Google Sheets API v4 (fast on 10k+ row sheets).
-
-    Normalizes ``source_path`` with ``get_catalog_source_path`` and writes
-    ``[source_path, archive_urls, site_path, map_source, pending]`` to ``tab!A:E``.
-    """
+                       dry_run=False, tsv_path=None):
+    """Append new catalog rows (local ``map.tsv`` under exclusive lock by default)."""
+    if spreadsheet_id is None:
+        return tsv_store.append_rows(rows, tsv_path=tsv_path, pending=pending, dry_run=dry_run)
     norm_rows = _normalized_rows(rows)
     if not norm_rows:
         return {"ok": True, "action": "appendRowsDirect", "added": 0, "dry_run": dry_run}
     if dry_run:
         return {"ok": True, "action": "appendRowsDirect", "added": len(norm_rows), "dry_run": True}
-    spreadsheet_id = spreadsheet_id or default_spreadsheet_id()
     service = get_sheets_service(google_key)
     body_rows = [
         [
@@ -387,12 +380,10 @@ def append_rows_direct(rows, *, spreadsheet_id=None, tab=MAP_TAB_NAME,
 
 def update_site_paths(updates, *, spreadsheet_id=None, tab=MAP_TAB_NAME,
                       site_path_col="C", google_key=DEFAULT_GOOGLE_KEY,
-                      sheet=None, dry_run=False):
-    """Update ``site_path`` in-place for existing ``source_path`` rows via Sheets API.
-
-    ``updates`` maps ``source_path`` -> new ``site_path`` (keys are normalized
-    with ``get_catalog_source_path``). Returns a summary dict; never touches row 1.
-    """
+                      sheet=None, dry_run=False, tsv_path=None):
+    """Update ``site_path`` in-place for existing ``source_path`` rows (local ``map.tsv`` by default)."""
+    if sheet is None and spreadsheet_id is None:
+        return tsv_store.update_site_paths(updates, tsv_path=tsv_path, dry_run=dry_run)
     norm_updates = {get_catalog_source_path(k): v for k, v in updates.items()}
     if not norm_updates:
         return {"ok": True, "updated": 0, "missing": [], "data": []}
@@ -440,13 +431,10 @@ def update_site_paths(updates, *, spreadsheet_id=None, tab=MAP_TAB_NAME,
 
 def update_map_sources(replacements, *, spreadsheet_id=None, tab=MAP_TAB_NAME,
                        map_source_col="D", google_key=DEFAULT_GOOGLE_KEY,
-                       sheet=None, dry_run=False):
-    """Replace ``map_source`` values in-place via Sheets API (e.g. harness -> model names).
-
-    ``replacements`` maps ``old_label -> new_label``. Contiguous rows sharing the
-    same new label are coalesced into single range updates so thousands of rows
-    update in one fast ``batchUpdate`` call. Never touches row 1.
-    """
+                       sheet=None, dry_run=False, tsv_path=None):
+    """Replace ``map_source`` values in-place (local ``map.tsv`` by default)."""
+    if sheet is None and spreadsheet_id is None:
+        return tsv_store.update_map_sources(replacements, tsv_path=tsv_path, dry_run=dry_run)
     if not replacements:
         return {"ok": True, "dry_run": dry_run, "updated": 0, "ranges": 0, "data": []}
     if sheet is None:

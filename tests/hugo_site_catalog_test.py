@@ -85,9 +85,12 @@ def test_delete_sheet_rows_refuses_header_and_supports_dry_run():
     "ok": True, "dry_run": True, "rows": [5, 6]}
 
 
-def test_clear_pending_dry_run_whole_column():
-  assert clear_pending(dry_run=True) == {
+def test_clear_pending_dry_run_whole_column(tmp_path):
+  assert clear_pending(spreadsheet_id="sheet1", dry_run=True) == {
     "ok": True, "dry_run": True, "ranges": ["map!E2:E"]}
+  tsv = tmp_path / "map.tsv"
+  res = clear_pending(tsv_path=tsv, dry_run=True)
+  assert res["ok"] is True and res["dry_run"] is True and res["cleared"] == 0
 
 
 def test_catalog_submodules_import_and_helpers_work():
@@ -223,7 +226,7 @@ def test_update_map_sources_coalesces_ranges_and_guards_header():
 
 
 def test_indike_library_direct_sheets_and_timeout_fallback(tmp_path, monkeypatch):
-  from doc_curation.hugo_site.catalog import appscript_client, indike_library
+  from doc_curation.hugo_site.catalog import appscript_client, indike_library, tsv_store
 
   repo_idx = tmp_path / "notes" / "content" / "maratha" / "_index.md"
   repo_idx.parent.mkdir(parents=True)
@@ -231,23 +234,66 @@ def test_indike_library_direct_sheets_and_timeout_fallback(tmp_path, monkeypatch
     '+++\ntitle = "+Peshwa Daftar"\n+++\nhttps://indike.org/pramana/in.darkages.maratha.daftar.peshwa-daftar\n',
     encoding="utf-8",
   )
+  tsv_file = tmp_path / "map.tsv"
 
-  fake_sheet = {"ok": True, "header": ["source_path", "archive_urls", "site_path"], "rows": []}
-  appended = []
-  real_append_direct = appscript_client.append_rows_direct
-
-  monkeypatch.setattr(appscript_client, "get_sheet", lambda *a, **kw: (_ for _ in ()).throw(TimeoutError("timed out")))
-  monkeypatch.setattr(appscript_client, "read_sheet_direct", lambda *a, **kw: fake_sheet)
-  monkeypatch.setattr(
-    appscript_client,
-    "append_rows_direct",
-    lambda rows, **kw: (appended.extend(rows) or {"ok": True, "action": "appendRowsDirect", "added": len(rows)}),
-  )
-
-  res = indike_library.sync_indike_to_sheet(tmp_path, dry_run=False)
-  assert res["backend"] == "sheets_api"
+  # 1. Default sync writes directly to local map.tsv
+  res = indike_library.sync_indike_to_sheet(tmp_path, tsv_path=tsv_file, dry_run=False)
+  assert res["backend"] == "map.tsv"
   assert res["new_rows"] == 1
-  assert len(appended) == 1
-  assert appended[0]["source_path"] == "indike:in.darkages.maratha.daftar.peshwa-daftar"
-  assert real_append_direct(appended, dry_run=True)["added"] == 1
+  data = tsv_store.read_tsv(tsv_file)
+  assert len(data["rows"]) == 1
+  assert data["rows"][0]["source_path"] == "indike:in.darkages.maratha.daftar.peshwa-daftar"
+
+  # 2. Idempotent re-run sees 0 new rows
+  res2 = indike_library.sync_indike_to_sheet(tmp_path, tsv_path=tsv_file, dry_run=False)
+  assert res2["new_rows"] == 0
+
+  # 3. Timeout on explicit legacy Apps Script URL falls back cleanly to local map.tsv
+  monkeypatch.setattr(appscript_client, "get_sheet", lambda *a, **kw: (_ for _ in ()).throw(TimeoutError("timed out")))
+  res3 = indike_library.sync_indike_to_sheet(tmp_path, url="https://example.invalid/exec", tsv_path=tsv_file, dry_run=True)
+  assert res3["backend"] == "map.tsv"
+  assert res3["already_in_sheet"] == 1
+
+
+def test_tsv_store_concurrent_writes_and_crud(tmp_path):
+  from concurrent.futures import ThreadPoolExecutor
+  from doc_curation.hugo_site.catalog import tsv_store
+
+  tsv_file = tmp_path / "map.tsv"
+
+  def _worker(wid: int):
+    rows = [
+      {
+        "source_path": f"indike:in.test.w{wid}.item{i}",
+        "archive_urls": f"https://archive.org/details/a{wid}_{i}\nhttps://archive.org/details/b{wid}_{i}",
+        "site_path": f"https://vishvasa.github.io/test/w{wid}/i{i}/",
+        "map_source": "LLM-old",
+      }
+      for i in range(10)
+    ]
+    return tsv_store.append_rows(rows, tsv_path=tsv_file)
+
+  with ThreadPoolExecutor(max_workers=8) as pool:
+    results = list(pool.map(_worker, range(8)))
+  assert all(r["ok"] and r["added"] == 10 for r in results)
+
+  # All 80 rows preserved with zero lost updates, sorted, strictly 1 physical line each
+  raw_lines = tsv_file.read_text(encoding="utf-8").splitlines()
+  assert len(raw_lines) == 81
+  assert all(len(ln.split("\t")) == 5 for ln in raw_lines)
+  sheet = tsv_store.read_tsv(tsv_file)
+  assert len(sheet["rows"]) == 80
+  assert " " in sheet["rows"][0]["archive_urls"] and "\n" not in sheet["rows"][0]["archive_urls"]
+
+  # Update site_path, map_source, clear pending, delete
+  u = tsv_store.update_site_paths({"indike:in.test.w0.item0": "https://vishvasa.github.io/moved/"}, tsv_path=tsv_file)
+  assert u["updated"] == 1
+  m = tsv_store.update_map_sources({"LLM-old": "LLM-gemini-4-neon"}, tsv_path=tsv_file)
+  assert m["updated"] == 80
+  c = tsv_store.clear_pending(tsv_path=tsv_file)
+  assert c["cleared"] == 80
+  d = tsv_store.delete_rows_by_source_path(["indike:in.test.w0.item0"], tsv_path=tsv_file)
+  assert d["deleted"] == 1
+  assert len(tsv_store.read_tsv(tsv_file)["rows"]) == 79
+
 

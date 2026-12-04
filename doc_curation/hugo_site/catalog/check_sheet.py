@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-check_sheet.py — Inspect the Google Sheet backing the pdf-lib map via Apps Script.
+check_sheet.py — Inspect the local pdf-lib map.tsv catalog.
 
 Usage:
-  ~/gitland/python_venv/bin/python check_sheet.py [--script-url URL] [--q PAT] [--tail N]
+  ~/gitland/python_venv/bin/python check_sheet.py [--tsv PATH] [--q PAT] [--tail N]
 
 Shows header, total rows, Pending counts, and the last N rows (or rows whose
 source_path/archive_urls/site_path/map_source match the --q regex).
@@ -13,19 +13,22 @@ import argparse
 import re
 import sys
 
+from doc_curation.hugo_site.catalog import tsv_store
 from doc_curation.hugo_site.catalog.appscript_client import get_sheet
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.ArgumentDefaultsHelpFormatter)
+    p.add_argument("--tsv", default=None,
+                   help="Path to map.tsv (default: pdf-lib/map.tsv)")
     p.add_argument("--script-url", default=None,
-                   help="Apps Script /exec URL (default: from browse.html)")
+                   help="Legacy remote Apps Script /exec URL (omit to read local map.tsv)")
     p.add_argument("--q", default=None, help="regex filter over row text")
     p.add_argument("--tail", type=int, default=5, help="show last N rows")
     args = p.parse_args()
 
-    sheet = get_sheet(args.script_url)
+    sheet = get_sheet(args.script_url) if args.script_url else tsv_store.read_tsv(args.tsv)
     if not sheet.get("ok"):
         print(f"GET failed: {sheet.get('error')}")
         sys.exit(1)
