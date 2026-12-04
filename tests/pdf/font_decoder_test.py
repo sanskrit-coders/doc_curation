@@ -445,6 +445,10 @@ def test_inai_and_mylai_sri_span_decoder():
   assert ext.decode_span_text(1, "MEADGB+Mylai-Sri", "'", flags=4) == "எ"
   assert ext.decode_span_text(1, "MEADGB+Mylai-Sri", "ki", flags=4) == "கி"
   assert ext.decode_span_text(1, "MEADGB+Mylai-Sri", "cI", flags=4) == "சீ"
+  assert ext.decode_span_text(1, "ABCDEE+Mylai-Sri-Regular", "!mEt rama{jay nm@") == "ஸ்ரீமதே ராமாநுஜாய நம:"
+  assert ext.decode_span_text(1, "MJCIAN+Adhawin-Tamil-Regular", "õÛ\u0308§Ôì½èÅ ©Óìª²Ý*") == "இந்திரனோடு பிரமன்*"
+  assert ext.decode_span_text(1, "BNBBEO+Shusha", "EaI: SlaoYayamakcaËvait-") == "श्रीः श्लेषयमकचक्रवर्ति"
+  assert ext.decode_span_text(1, "BNILED+SanskritNew4", "krIz pZyem prZzt< sma>") == "करीश पश्येम परश्शतं समाः"
 
 
 @pytest.mark.skipif(

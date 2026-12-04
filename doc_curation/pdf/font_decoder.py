@@ -91,8 +91,16 @@ from indic_transliteration.font_converter.shree_dev7 import (
   ShreeDev7Converter,
   decode_shree_dev7,
 )
+from indic_transliteration.font_converter.shusha import (
+  SHUSHA_FONT_FAMILIES,
+  ShushaConverter,
+  decode_shusha,
+)
 from indic_transliteration.font_converter.tamil import (
+  ADHAWIN_CHAR_MAP,
+  ADHAWIN_FONT_FAMILIES,
   ARIAL_UNICODE_TAMIL_GLYPH_MAP,
+  AdhawinTamilConverter,
   EGRANTAMIL_GLYPH_NAME_MAP,
   EGrantamilConverter,
   INAI_FONT_FAMILIES,
@@ -100,10 +108,12 @@ from indic_transliteration.font_converter.tamil import (
   LATHA_GLYPH_NAME_MAP,
   LATHA_PDF_LIGATURE_MAP,
   MYLAI_SRI_FONT_FAMILIES,
+  MylaiSriConverter,
   NIRMALA_TAMIL_GLYPH_MAP,
   TAM_CHAR_MAP,
   TAM_FONT_FAMILIES,
   TamConverter,
+  decode_adhawin_tamil,
   decode_arial_unicode_tamil,
   decode_egrantamil,
   decode_inai_tamil,
@@ -387,6 +397,7 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
     DV_TT_FONT_FAMILIES
     + SD_TT_FONT_FAMILIES
     + SHREE_DEV7_FONT_FAMILIES
+    + SHUSHA_FONT_FAMILIES
     + SANSKRIT98_FONT_FAMILIES
     + SANSKRIT99_FONT_FAMILIES
     + KRUTIDEV_FONT_FAMILIES
@@ -397,6 +408,7 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
     + TAM_FONT_FAMILIES
     + INAI_FONT_FAMILIES
     + MYLAI_SRI_FONT_FAMILIES
+    + ADHAWIN_FONT_FAMILIES
     + ("egrantamil", "akruti", "brh", "natraj", "indica", "latha", "nirmala", "arialunicode", "mangal")
   )
   _NON_ASCII_ACCENTS = frozenset("¯´˜˙¨˘")
@@ -1167,6 +1179,14 @@ class PdfFontExtractor:
     return matches_font_family(font_name, MYLAI_SRI_FONT_FAMILIES)
 
   @staticmethod
+  def _is_adhawin_tamil_font(font_name: str) -> bool:
+    return matches_font_family(font_name, ADHAWIN_FONT_FAMILIES)
+
+  @staticmethod
+  def _is_shusha_font(font_name: str) -> bool:
+    return matches_font_family(font_name, SHUSHA_FONT_FAMILIES)
+
+  @staticmethod
   def _is_tam_font(font_name: str) -> bool:
     return matches_font_family(font_name, TAM_FONT_FAMILIES)
 
@@ -1353,6 +1373,10 @@ class PdfFontExtractor:
       return decode_chanakya(text)
     if self._is_balaram_font(font_name):
       return decode_balaram_iast(text)
+    if self._is_shusha_font(font_name):
+      return decode_shusha(text)
+    if self._is_adhawin_tamil_font(font_name):
+      return decode_adhawin_tamil(text)
     if self._is_mylai_sri_font(font_name):
       return decode_mylai_sri_tamil(text)
     if self._is_inai_tamil_font(font_name):
@@ -2404,6 +2428,9 @@ class PdfContentStreamExtractor:
 
 
 __all__ = [
+  "ADHAWIN_CHAR_MAP",
+  "ADHAWIN_FONT_FAMILIES",
+  "AdhawinTamilConverter",
   "ContentStreamLine",
   "ContentStreamSpan",
   "DEVA_SUPPLEMENTAL_CHAR_MAP",
@@ -2417,6 +2444,8 @@ __all__ = [
   "HiddenGlyphInfo",
   "KRUTIDEV_FONT_FAMILIES",
   "LATHA_GLYPH_NAME_MAP",
+  "MYLAI_SRI_FONT_FAMILIES",
+  "MylaiSriConverter",
   "NIRMALA_TAMIL_GLYPH_MAP",
   "OpenTypeDevanagariConverter",
   "PdfContentStreamExtractor",
@@ -2427,9 +2456,11 @@ __all__ = [
   "SD_TT_CHAR_MAP",
   "SD_TT_FONT_FAMILIES",
   "SHREE_DEV7_FONT_FAMILIES",
+  "SHUSHA_FONT_FAMILIES",
   "Sanskrit98Converter",
   "Sanskrit99Converter",
   "ShreeDev7Converter",
+  "ShushaConverter",
   "TAM_CHAR_MAP",
   "TAM_FONT_FAMILIES",
   "TamConverter",
@@ -2437,15 +2468,18 @@ __all__ = [
   "build_opentype_devanagari_gid_map",
   "build_opentype_devanagari_glyph_map",
   "build_opentype_devanagari_pua_map",
+  "decode_adhawin_tamil",
   "decode_balaram_iast",
   "decode_deva_supplemental",
   "decode_devanagari_visual",
   "decode_dv_tt",
   "decode_egrantamil",
   "decode_latha_glyph_name",
+  "decode_mylai_sri_tamil",
   "decode_sanskrit99",
   "decode_sd_tt",
   "decode_shree_dev7",
+  "decode_shusha",
   "decode_tam_tamil",
   "decode_transindic_combining",
   "detect_hidden_space_glyphs",
