@@ -424,7 +424,12 @@ def fetch_doc_json(
       min_bytes=20,
     )
     return json.loads(raw)
-  except (requests.RequestException, json.JSONDecodeError) as exc:
+  except (
+    requests.exceptions.ChunkedEncodingError,
+    requests.exceptions.Timeout,
+    requests.exceptions.ConnectionError,
+    json.JSONDecodeError,
+  ) as exc:
     if not paginated_fallback:
       raise
     logging.warning("Monolithic content JSON failed for %s (%s); falling back to paginated /api/segments.", doc_path, exc)

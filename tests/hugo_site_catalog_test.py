@@ -234,6 +234,7 @@ def test_indike_library_direct_sheets_and_timeout_fallback(tmp_path, monkeypatch
 
   fake_sheet = {"ok": True, "header": ["source_path", "archive_urls", "site_path"], "rows": []}
   appended = []
+  real_append_direct = appscript_client.append_rows_direct
 
   monkeypatch.setattr(appscript_client, "get_sheet", lambda *a, **kw: (_ for _ in ()).throw(TimeoutError("timed out")))
   monkeypatch.setattr(appscript_client, "read_sheet_direct", lambda *a, **kw: fake_sheet)
@@ -248,5 +249,5 @@ def test_indike_library_direct_sheets_and_timeout_fallback(tmp_path, monkeypatch
   assert res["new_rows"] == 1
   assert len(appended) == 1
   assert appended[0]["source_path"] == "indike:in.darkages.maratha.daftar.peshwa-daftar"
-  assert appscript_client.append_rows_direct(appended, dry_run=True)["added"] == 1
+  assert real_append_direct(appended, dry_run=True)["added"] == 1
 
