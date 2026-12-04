@@ -24,13 +24,24 @@ Start here for almost any lookup — accepts Devanagari, IAST, OPTITRANS, and co
 # Narrow down exact dates from partial historical clues:
 ~/gitland/python_venv/bin/python -m jyotisha.panchaanga.writer.generation_project.lookup search \
   --years 1600s --samvatsara plava --masa vaishakha --tithi shukla-3 --vaara shani --system both
+
+# Northern Bārhaspatya saṃvatsara (maps to Southern table equivalents approximately):
+~/gitland/python_venv/bin/python -m jyotisha.panchaanga.writer.generation_project.lookup samvatsara raudra --years 2020s --samvatsara-system northern --system amaanta
 ```
 
-Pass `--json` (before the subcommand) for machine-readable output, `--city <name>` or `--all-cities` to inspect specific/all cities, and `--sunrise-tithi` on `search` to restrict tithi matching to sunrise only.
+Pass `--json` (before the subcommand) for machine-readable output, `--city <name>` or `--all-cities` to inspect specific/all cities, and `--sunrise-tithi` on `search` to restrict tithi matching to sunrise only. Add `--samvatsara-system northern` on `samvatsara`/`search` for Northern Bārhaspatya names (default `southern`; see disambiguation below).
 
-- **Interactive web lookup page (shareable links):** `https://jyotisham.github.io/jyotisha/lookup/` — supports `#...` URL hash parameters (`region`, `years`, `samvatsara`, `masa`, `adhika`, `tithi`, `sunrise`, `vaara`, `nakshatra`, `era`, `eraYear`, `date`, `dateCal`, `festival`), e.g.:
+- **Interactive web lookup page (shareable links):** `https://jyotisham.github.io/jyotisha/lookup/` — every dropdown with more than 3 options (region, saṃvatsara, month, tithi, vāra, nakṣatra, era type, date calendar) is a **type-to-filter combobox** (diacritic-insensitive, so `shukla` matches `Śukla` and `plava` matches `प्लवः`); supports `#...` URL hash parameters (`region`, `years`, `samvatsara`, `samSys`, `masa`, `adhika`, `tithi`, `sunrise`, `vaara`, `nakshatra`, `era`, `eraYear`, `date`, `dateCal`, `festival`), e.g.:
   - `https://jyotisham.github.io/jyotisha/lookup/#years=1600s&samvatsara=%E0%A4%AA%E0%A5%8D%E0%A4%B2%E0%A4%B5%E0%A4%83`
   - `https://jyotisham.github.io/jyotisha/lookup/#date=2-9-1667`
+
+### Saṃvatsara disambiguation — Southern vs. Northern (read before answering!)
+
+Pre-generated tables store the **Southern 60-year lunisolar Prabhavādi** saṃvatsara (`1987 = प्रभवः`, no skipped saṃvatsaras — Southern almanacs dropped kṣaya-expunction after Śaka 828/831, ≈ 905–908 CE). **Northern Bārhaspatya** almanacs instead follow mean Jupiter with a **kṣaya (expunged) saṃvatsara roughly every 85–86 years**, so northern names run ahead of southern ones (≈ +13 in 1971, ≈ +14 in 2026; e.g. 2026 North **रौद्रः** = South **पराभवः**).
+
+- **Web page:** pick the reckoning from the **Saṃvatsara system** dropdown (`southern` matches table values exactly; `northern` maps the query to its Southern table equivalent(s) per year, approximately — exact northern kṣaya years need Jupiter calculations, and pre-≈906 CE table names are a proleptic Southern back-projection, not contemporary historical names).
+- **CLI:** same choice via `--samvatsara-system southern|northern` on `samvatsara` and `search`.
+- When a source just says e.g. "Plava" without origin, check **both**: Southern Plava in the 1600s is 1601–1602 / 1661–1662 CE, while a Northern Plava inscription in the same century maps to different Southern table years.
 
 ## 1. Where the calendar tables live (TOML spreadsheets, not `.tsv`)
 

@@ -67,7 +67,7 @@ def garble_severity(text: str) -> int:
     score = 0
     score += 5 * len(regex.findall(r"[♚ÜßŻ£¿■◆€$@#~`_]", s))
     score += 3 * len(regex.findall(r"[A-Za-z]", s))
-    score += 10 * len(regex.findall(r"\?\?|\[?\?", s))
+    score += 10 * len(regex.findall(r"\?\?|\[\?", s))
     score += 4 * len(
         regex.findall(
             r"[\u0904-\u0939][\u0966-\u096F\d]|[\u0966-\u096F\d][\u0904-\u0939]", s

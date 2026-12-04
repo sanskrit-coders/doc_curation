@@ -10,6 +10,15 @@ from doc_curation.md.content_processor import details as details_helper
 from doc_curation.md.file import MdFile
 from doc_curation.md.library import metadata_helper
 
+from doc_curation_projects.darshana.tattva_muktaa_kalaapa_ocr import (
+    interleave_mysore_1,
+    interleave_mysore_2_to_4,
+    interleave_raghavacharya_1900,
+    interleave_subodhini_kn_245,
+    interleave_tamil_commentaries,
+    proofread_sarvash_tikah,
+)
+
 
 STATIC_DIR_BASE = "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/static/tattvam/venkaTa-nAtha-shAkhA/venkaTanAthaH/tattva-muktA-kalApaH/sarvASh_TIkAH"
 
@@ -51,9 +60,15 @@ def match_muula_commentary(source_dir, dest_title_pattern=".*", subdirs=None, ov
 
 if __name__ == '__main__':
   pass
+  # interleave_raghavacharya_1900(dry_run=True)
+  # interleave_mysore_1(dry_run=True)
+  # interleave_mysore_2_to_4(dry_run=True)
+  # interleave_subodhini_kn_245(dry_run=True)
+  # interleave_tamil_commentaries(dry_run=True)
+  # proofread_sarvash_tikah(dry_run=True)
   # raw_comment_to_details(source_dir=os.path.join(CONTENT_DIR_BASE, "kottamangala-varadaH/subodhinI_kn/3_nAyakasara.md"), detail_title="ಕನ್ನಡ")
   # library.apply_function(fn=MdFile.transform, content_transformer=details_helper.rearrange_details,  titles=["मूलम्", "पाठाः (द्रष्टुं नोद्यम्)", "वरदार्य-सर्वाङ्कषा", "वरदार्य-सर्वाङ्कषा-पाठान्तरम्", "वरदार्य-सुबोधिनी (कन्नड)", "सर्वार्थसिद्धिः", "नरसिंह-देवः आनन्ददायिनी", "उत्तमूरु-वीरराघवः अलभ्यलाभः", "वाधूल-श्रीनिवासः गूढार्थ-विवृतिः", "सौम्य-वरद-रामानुज-गूढार्थ-प्रकाशः", "अभिनव-रङ्गनाथः भाव-प्रकाशः"], dir_path=STATIC_DIR_BASE)
-  match_muula_commentary(source_dir=os.path.join(CONTENT_DIR_BASE, "kottamangala-varadaH/subodhinI_kn"), subdirs=["3_nAyaka-saraH"], dest_title_pattern=".*")
+  # match_muula_commentary(source_dir=os.path.join(CONTENT_DIR_BASE, "kottamangala-varadaH/subodhinI_kn"), subdirs=["3_nAyaka-saraH"], dest_title_pattern=".*")
   # number_comments(source_dir=os.path.join(CONTENT_DIR_BASE, "sarvArtha-siddhiH"))
 
   # match_muula_commentary(source_dir=os.path.join(CONTENT_DIR_BASE, "kottamangala-varadaH/sarvAnkaShA"), dest_title_pattern="सर्वाङ्कषा.*")
