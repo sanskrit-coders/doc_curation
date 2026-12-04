@@ -319,3 +319,79 @@ def clear_pending(source_paths=None, *, url=None, spreadsheet_id=None,
         spreadsheetId=spreadsheet_id, body={"ranges": ranges}).execute()
     return {"ok": True,
             "cleared_ranges": len(resp.get("clearedRanges", ranges))}
+
+
+def read_sheet_direct(*, spreadsheet_id=None, tab=MAP_TAB_NAME,
+                      google_key=DEFAULT_GOOGLE_KEY):
+    """Read the full map tab directly via Google Sheets API v4.
+
+    Returns the same ``{ok, header, rows}`` shape as ``get_sheet()``, with
+    1-based ``__row`` numbers, without relying on the Apps Script endpoint.
+    """
+    spreadsheet_id = spreadsheet_id or default_spreadsheet_id()
+    service = get_sheets_service(google_key)
+    resp = service.spreadsheets().values().get(
+        spreadsheetId=spreadsheet_id, range=f"{tab}!A:Z").execute()
+    values = resp.get("values", [])
+    if not values:
+        return {"ok": True, "header": [], "rows": []}
+    header = values[0]
+    rows = []
+    for row_num, raw in enumerate(values[1:], start=2):
+        rec = {col: (raw[i] if i < len(raw) else "") for i, col in enumerate(header)}
+        rec["__row"] = row_num
+        rows.append(rec)
+    return {"ok": True, "header": header, "rows": rows}
+
+
+def update_site_paths(updates, *, spreadsheet_id=None, tab=MAP_TAB_NAME,
+                      site_path_col="C", google_key=DEFAULT_GOOGLE_KEY,
+                      sheet=None, dry_run=False):
+    """Update ``site_path`` in-place for existing ``source_path`` rows via Sheets API.
+
+    ``updates`` maps ``source_path`` -> new ``site_path`` (keys are normalized
+    with ``get_catalog_source_path``). Returns a summary dict; never touches row 1.
+    """
+    norm_updates = {get_catalog_source_path(k): v for k, v in updates.items()}
+    if not norm_updates:
+        return {"ok": True, "updated": 0, "missing": [], "data": []}
+    if sheet is None:
+        sheet = read_sheet_direct(
+            spreadsheet_id=spreadsheet_id, tab=tab, google_key=google_key)
+    if not sheet.get("ok"):
+        raise RuntimeError(f"read sheet failed: {sheet.get('error')}")
+    rows_by_path = {}
+    for r in sheet.get("rows", []):
+        sp = r.get("source_path", "")
+        if sp:
+            rows_by_path.setdefault(sp, []).append(r)
+    data = []
+    missing = []
+    for sp, new_site_path in sorted(norm_updates.items()):
+        matched = rows_by_path.get(sp, [])
+        if not matched:
+            missing.append(sp)
+            continue
+        for r in matched:
+            row_num = int(r["__row"])
+            if row_num < 2:
+                raise ValueError("refusing to update header row (row 1)")
+            if r.get("site_path", "") != new_site_path:
+                data.append({
+                    "range": f"{tab}!{site_path_col}{row_num}",
+                    "values": [[new_site_path]],
+                })
+    if dry_run or not data:
+        return {"ok": True, "dry_run": dry_run, "updated": len(data),
+                "missing": missing, "data": data}
+    spreadsheet_id = spreadsheet_id or default_spreadsheet_id()
+    service = get_sheets_service(google_key)
+    resp = service.spreadsheets().values().batchUpdate(
+        spreadsheetId=spreadsheet_id,
+        body={"valueInputOption": "RAW", "data": data},
+    ).execute()
+    return {
+        "ok": True,
+        "updated": resp.get("totalUpdatedCells", len(data)),
+        "missing": missing,
+    }

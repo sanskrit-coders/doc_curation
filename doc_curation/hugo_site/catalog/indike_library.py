@@ -96,28 +96,54 @@ def build_new_indike_rows(
   ]
 
 
+def build_moved_indike_updates(
+  mappings: dict[str, tuple[str, str]],
+  sheet_rows: Iterable[dict[str, object]],
+) -> dict[str, tuple[str, str]]:
+  """Return ``{source_path: (old_site_path, new_site_path)}`` for rows whose live path changed."""
+  moved: dict[str, tuple[str, str]] = {}
+  for r in sheet_rows:
+    sp = str(r.get("source_path", ""))
+    if sp not in mappings:
+      continue
+    old_url = str(r.get("site_path", ""))
+    new_url = mappings[sp][1]
+    if old_url != new_url:
+      moved[sp] = (old_url, new_url)
+  return moved
+
+
 def sync_indike_to_sheet(
   vishvasa_dir: str | os.PathLike[str] = VISHVASA_DIR,
   *,
   url: str | None = None,
   map_source: str = DEFAULT_MAP_SOURCE,
   chunk_size: int = 50,
+  update_moved: bool = False,
+  use_direct_sheets: bool = False,
   dry_run: bool = True,
   timeout: int = 180,
 ) -> dict[str, object]:
-  """Discover ``indike:`` mappings under ``vishvasa_dir`` and append any missing rows to the sheet."""
+  """Discover ``indike:`` mappings under ``vishvasa_dir``, append missing rows, and optionally update moved ``site_path``s."""
   mappings = discover_indike_mappings(vishvasa_dir)
-  sheet = appscript_client.get_sheet(url, timeout=timeout)
-  existing = {r.get("source_path", "") for r in sheet.get("rows", [])}
+  if use_direct_sheets:
+    sheet = appscript_client.read_sheet_direct()
+  else:
+    sheet = appscript_client.get_sheet(url, timeout=timeout)
+  sheet_rows = sheet.get("rows", [])
+  existing = {r.get("source_path", "") for r in sheet_rows}
   to_add = build_new_indike_rows(mappings, existing, map_source=map_source)
+  moved = build_moved_indike_updates(mappings, sheet_rows) if update_moved else {}
   result: dict[str, object] = {
     "discovered": len(mappings),
     "already_in_sheet": len(mappings) - len(to_add),
     "new_rows": len(to_add),
+    "moved_rows": len(moved),
     "dry_run": dry_run,
     "rows": to_add,
+    "moved": moved,
   }
-  if dry_run or not to_add:
+  if dry_run:
     return result
 
   responses = []
@@ -127,7 +153,16 @@ def sync_indike_to_sheet(
     responses.append(resp)
     if not resp.get("ok"):
       raise RuntimeError(f"post_append_rows failed on chunk {i // chunk_size + 1}: {resp}")
-  result["responses"] = responses
+  if responses:
+    result["responses"] = responses
+
+  if update_moved and moved:
+    upd_resp = appscript_client.update_site_paths(
+      {sp: new_url for sp, (_, new_url) in moved.items()},
+      sheet=sheet,
+      dry_run=False,
+    )
+    result["update_response"] = upd_resp
   return result
 
 
@@ -139,27 +174,38 @@ def main(argv: Sequence[str] | None = None) -> int:
   ap.add_argument("--map-source", default=DEFAULT_MAP_SOURCE)
   ap.add_argument("--chunk-size", type=int, default=50)
   ap.add_argument("--timeout", type=int, default=180)
-  ap.add_argument("--apply", action="store_true", help="POST missing rows to the live catalog sheet.")
+  ap.add_argument("--update-moved", action="store_true", help="Also update site_path in-place for moved Pramāṇa nodes via Sheets API.")
+  ap.add_argument("--direct", action="store_true", help="Read the catalog sheet directly via Sheets API instead of Apps Script GET.")
+  ap.add_argument("--apply", action="store_true", help="POST missing rows / apply updates to the live catalog sheet.")
   args = ap.parse_args(argv)
 
   res = sync_indike_to_sheet(
     args.vishvasa_dir,
     map_source=args.map_source,
     chunk_size=args.chunk_size,
+    update_moved=args.update_moved,
+    use_direct_sheets=args.direct,
     dry_run=not args.apply,
     timeout=args.timeout,
   )
   print(
     f"Discovered {res['discovered']} indike: mappings "
-    f"(already in sheet: {res['already_in_sheet']}, new: {res['new_rows']})."
+    f"(already in sheet: {res['already_in_sheet']}, new: {res['new_rows']}, moved: {res['moved_rows']})."
   )
   for r in res["rows"][:10]:
     print(" ", r)
   if res["new_rows"] > 10:
     print(f"  ... ({res['new_rows'] - 10} more)")
+  if res["moved_rows"]:
+    for sp, (old_u, new_u) in list(res["moved"].items())[:10]:
+      print(f"  MOVED {sp}: {old_u} -> {new_u}")
+    if res["moved_rows"] > 10:
+      print(f"  ... ({res['moved_rows'] - 10} more moved)")
   if args.apply and res.get("responses"):
     for idx, resp in enumerate(res["responses"], 1):
       print(f"  Chunk {idx}: {resp}")
+  if args.apply and res.get("update_response"):
+    print(f"  Updates: {res['update_response']}")
   return 0
 
 

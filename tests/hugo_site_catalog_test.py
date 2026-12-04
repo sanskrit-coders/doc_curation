@@ -130,3 +130,56 @@ def test_indike_library_discover_and_diff(tmp_path):
   assert len(new_rows) == 1
   assert new_rows[0]["source_path"] == "indike:in.lit.kavya.khanda.gitakavya.gitagovinda-2~en-arnold"
   assert new_rows[0]["map_source"] == "LLM-test"
+
+  moved = indike_library.build_moved_indike_updates(
+    mappings,
+    sheet_rows=[
+      {
+        "source_path": "indike:in.lit.kavya.khanda.gitakavya.gitagovinda-2!mananka",
+        "site_path": "https://vishvasa.github.io/old/location/",
+        "__row": 42,
+      },
+      {
+        "source_path": "indike:in.lit.kavya.khanda.gitakavya.gitagovinda-2~en-arnold",
+        "site_path": mappings["indike:in.lit.kavya.khanda.gitakavya.gitagovinda-2~en-arnold"][1],
+        "__row": 43,
+      },
+    ],
+  )
+  assert list(moved.keys()) == ["indike:in.lit.kavya.khanda.gitakavya.gitagovinda-2!mananka"]
+  assert moved["indike:in.lit.kavya.khanda.gitakavya.gitagovinda-2!mananka"] == (
+    "https://vishvasa.github.io/old/location/",
+    site_path,
+  )
+
+
+def test_update_site_paths_dry_run_and_header_guard():
+  from doc_curation.hugo_site.catalog.appscript_client import update_site_paths
+
+  fake_sheet = {
+    "ok": True,
+    "rows": [
+      {"source_path": "indike:a.b", "site_path": "https://vishvasa.github.io/old/", "__row": 10},
+      {"source_path": "indike:c.d", "site_path": "https://vishvasa.github.io/same/", "__row": 11},
+    ],
+  }
+  res = update_site_paths(
+    {
+      "https://indike.org/pramana/a.b": "https://vishvasa.github.io/new/",
+      "indike:c.d": "https://vishvasa.github.io/same/",
+      "indike:missing.node": "https://vishvasa.github.io/x/",
+    },
+    sheet=fake_sheet,
+    dry_run=True,
+  )
+  assert res["ok"] is True
+  assert res["updated"] == 1
+  assert res["missing"] == ["indike:missing.node"]
+  assert res["data"] == [{"range": "map!C10", "values": [["https://vishvasa.github.io/new/"]]}]
+
+  with pytest.raises(ValueError):
+    update_site_paths(
+      {"indike:hdr": "https://vishvasa.github.io/x/"},
+      sheet={"ok": True, "rows": [{"source_path": "indike:hdr", "site_path": "old", "__row": 1}]},
+      dry_run=True,
+    )
