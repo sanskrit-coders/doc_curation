@@ -51,6 +51,8 @@ Our pre-generated current and historical calendar tables are **TOML files** (`[[
 
 | City | Computation system | Summary `.toml` years | Detailed `.md`/`.ics` | Notes |
 |---|---|---|---|---|
+| `Ujjain` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `200..1299` | — | Classical / early-medieval Central/South amānta (`no_fests=True`, no negative pre-622 Hijri dates) |
+| `Ujjain` | `..._ADHIKA_PURNIMANTA__CHITRA_AT_180` | `200..923` | — | Classical / early-medieval North/Central pūrṇimānta (continues into Delhi `924..2049`) |
 | `Hampi` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `1300..1624` | — | Vijayanagara / Deccan amānta |
 | `Pune` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `1625..1849` | — | Maratha / Deccan amānta (continues directly from Hampi!) |
 | `Mysore` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `1730..1949` | — | Includes `lunar_month_tipu` & `lunar_year (maudUdI)` in Tipu-era dumps (`1740..1809`); see gotcha below on `1730/1850/1910` |
