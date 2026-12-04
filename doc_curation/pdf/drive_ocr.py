@@ -5,7 +5,9 @@ import shutil
 
 import os
 import time
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
+from typing import Callable, Dict, Optional, Sequence, Tuple, Union
 
 from curation_utils import file_helper
 from doc_curation import pdf
@@ -187,6 +189,162 @@ def clear_tmp_files(base_dir):
   for f in files:
     os.remove(f)
     logging.info(f"Deleting {f}")
+
+
+_TAMIL_RUN_RE = re.compile(r"[\u0B80-\u0BFF]+(?:\s+[\u0B80-\u0BFF]+)*")
+_TELUGU_RUN_RE = re.compile(r"[\u0C00-\u0C7F]+(?:\s+[\u0C00-\u0C7F]+)*")
+_DATA_IMAGE_DEF_RE = re.compile(r"^\[image\d+\]:\s*<data:image/[^>]+>\s*$", re.M)
+_DATA_IMAGE_REF_RE = re.compile(r"!\[[^\]]*\]\[image\d+\]")
+_DATA_IMAGE_INLINE_RE = re.compile(r"!\[[^\]]*\]\(data:image/[^)]+\)")
+_DRIVE_MD_ESCAPE_RE = re.compile(r"\\([\-.\[\]\(\)\*_\|`#&+!<>])")
+_STRAY_HTML_TAG_RE = re.compile(r"</?(?!details|summary\b)[A-Za-z][^>\n]{0,40}>")
+
+
+def clean_drive_ocr_markdown(
+  text: str,
+  *,
+  transliterate_tamil: bool = False,
+  transliterate_telugu: bool = False,
+  watermark_substrings: Sequence[str] = (),
+  strip_bold_italic: bool = True,
+) -> str:
+  """Clean Google Drive ``text/markdown`` OCR export into clean plain/Markdown text.
+
+  Strips embedded base64 ``[imageN]: <data:image/...>`` definitions and inline image tags,
+  removes spurious OCR bold/italic jitter (``**`` / ``__``) and backslash-escaped punctuation,
+  strips stray non-``<details>`` HTML tags and watermark substrings, and optionally
+  transliterates Tamil (via ``aksharamukha``) or Telugu (via ``indic_transliteration``) to
+  Devanāgarī.
+  """
+  if not text:
+    return ""
+  text = _DATA_IMAGE_DEF_RE.sub("", text)
+  text = _DATA_IMAGE_REF_RE.sub("", text)
+  text = _DATA_IMAGE_INLINE_RE.sub("", text)
+  if strip_bold_italic:
+    text = text.replace("**", "").replace("__", "")
+  text = _DRIVE_MD_ESCAPE_RE.sub(r"\1", text)
+  text = _STRAY_HTML_TAG_RE.sub("", text)
+  for wm in watermark_substrings:
+    if wm:
+      text = re.sub(re.escape(wm), "", text, flags=re.I)
+  text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x0c", "\n\n")
+
+  if transliterate_tamil and any("\u0b80" <= c <= "\u0bff" for c in text):
+    from aksharamukha import transliterate as aksh_trans
+
+    text = _TAMIL_RUN_RE.sub(
+      lambda m: aksh_trans.process("Tamil", "Devanagari", m.group(0)).replace("\u200c", "").replace("\u200d", ""),
+      text,
+    )
+  if transliterate_telugu and any("\u0c00" <= c <= "\u0c7f" for c in text):
+    from indic_transliteration import sanscript
+
+    text = _TELUGU_RUN_RE.sub(
+      lambda m: sanscript.transliterate(m.group(0), sanscript.TELUGU, sanscript.DEVANAGARI),
+      text,
+    )
+
+  lines = [ln.rstrip() for ln in text.splitlines()]
+  text = "\n".join(lines)
+  text = re.sub(r"\n{3,}", "\n\n", text)
+  return text.strip()
+
+
+def _batch_ocr_worker(
+  args: Tuple[str, str, str, int, Optional[bool], str, bool],
+) -> Tuple[str, str, int, Optional[str]]:
+  """Top-level picklable worker running :func:`split_and_ocr_on_drive` in an isolated process."""
+  key, pdf_src, out_dir, small_pdf_pages, detext, google_key, skip_existing = args
+  for noisy in ("img2pdf", "googleapiclient", "googleapiclient.discovery", "urllib3", "PIL", "pikepdf"):
+    logging.getLogger(noisy).setLevel(logging.WARNING)
+  final_txt = os.path.join(out_dir, f"{key}.txt")
+  if skip_existing and os.path.exists(final_txt) and os.path.getsize(final_txt) > 100:
+    return key, "cached", os.path.getsize(final_txt), None
+
+  work_dir = os.path.join(out_dir, f"_work_{key}")
+  shutil.rmtree(work_dir, ignore_errors=True)
+  os.makedirs(work_dir, exist_ok=True)
+  dst = os.path.join(work_dir, f"{key}.pdf")
+  shutil.copy2(pdf_src, dst)
+  try:
+    split_and_ocr_on_drive(
+      dst,
+      google_key=google_key,
+      small_pdf_pages=small_pdf_pages,
+      detext=detext,
+    )
+    out_txt = dst + ".txt"
+    if not os.path.exists(out_txt):
+      raise FileNotFoundError(f"Expected OCR output {out_txt} not created")
+    shutil.copy2(out_txt, final_txt)
+    return key, "ok", os.path.getsize(final_txt), None
+  except Exception as exc:
+    return key, "error", 0, f"{type(exc).__name__}: {exc}"
+  finally:
+    shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def batch_ocr_pdfs(
+  pdf_map: Union[Dict[str, str], Sequence[str]],
+  out_dir: str,
+  *,
+  small_pdf_pages: int = 10,
+  detext: Optional[bool] = True,
+  max_workers: int = 3,
+  google_key: str = '/home/vvasuki/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/ocr_app_oauth.json',
+  skip_existing: bool = True,
+  worker_fn: Optional[Callable] = None,
+) -> Dict[str, Dict[str, object]]:
+  """OCR a batch of PDFs via Google Drive using isolated worker processes.
+
+  Uses :class:`concurrent.futures.ProcessPoolExecutor` rather than threads because
+  ``googleapiclient`` / ``httplib2`` / OpenSSL clients are not thread-safe. Copies each
+  PDF into an isolated temporary workspace under ``out_dir`` and deletes intermediate
+  split/detext files immediately upon completion so source libraries stay clean.
+
+  :param pdf_map: Mapping of ``output_stem -> pdf_path`` or a sequence of PDF paths.
+  :param out_dir: Directory where ``<stem>.txt`` outputs are written.
+  :param small_pdf_pages: Pages per Drive OCR segment (default ``10``).
+  :param detext: Strip existing embedded text layer before OCR (default ``True``).
+  :param max_workers: Number of parallel worker processes (default ``3``).
+  :param skip_existing: Skip PDFs whose ``<out_dir>/<stem>.txt`` already exists.
+  :param worker_fn: Optional override for testing.
+  :return: Mapping of ``stem -> {"status", "bytes", "output_path", "error"}``.
+  """
+  os.makedirs(out_dir, exist_ok=True)
+  if isinstance(pdf_map, dict):
+    items = list(pdf_map.items())
+  else:
+    items = [(Path(p).stem, str(p)) for p in pdf_map]
+  tasks = [
+    (key, str(src), str(out_dir), small_pdf_pages, detext, google_key, skip_existing)
+    for key, src in items
+  ]
+  fn = worker_fn or _batch_ocr_worker
+  results: Dict[str, Dict[str, object]] = {}
+  if max_workers <= 1 or worker_fn is not None:
+    for t in tasks:
+      key, st, sz, err = fn(t)
+      results[key] = {
+        "status": st,
+        "bytes": sz,
+        "output_path": os.path.join(out_dir, f"{key}.txt"),
+        "error": err,
+      }
+    return results
+
+  with ProcessPoolExecutor(max_workers=max_workers) as ex:
+    futs = [ex.submit(fn, t) for t in tasks]
+    for fut in as_completed(futs):
+      key, st, sz, err = fut.result()
+      results[key] = {
+        "status": st,
+        "bytes": sz,
+        "output_path": os.path.join(out_dir, f"{key}.txt"),
+        "error": err,
+      }
+  return results
 
 
 if __name__ == '__main__':
