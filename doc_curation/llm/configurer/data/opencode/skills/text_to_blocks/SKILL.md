@@ -41,6 +41,16 @@ library.apply_function(
 > **Mandatory random quality check & redo:** After running `generic_sanskrit_vipra_mUla`, `text_to_vipra_mula_blocks`, or `ProofreaderBackend`, always inspect a random sample of generated clusters across the file(s) against Tests 1–5 (same Ṛk, `yad`/`tad` correlatives, embedded quotes/frames, `-tvā`/`-ya` sequential actions, mid-sentence reference numbers), `मूलम्` byte-fidelity, US accent conversion, and hyphenation quality — re-splitting, merging, or redoing any flawed blocks directly.
 
 ## Common text in details blocks
+- **Parallel fine re-splitting of existing coarse clusters:** When existing `विश्वास-प्रस्तुतिः` + `सर्वाष् टीकाः` clusters (containing `मूलम्`, translations like `GPT*`/`Claude`, and optional numbered commentaries) are too coarse (e.g. long prose or multi-verse blocks), use `doc_curation.llm.proofreader.cluster_splitter`:
+  ```python
+  from doc_curation.llm.proofreader import resplit_clusters_content, resplit_file_finely
+
+  # In-place file re-split (applies Tests 1–5 to मूलम्/VP, aligns translations in parallel,
+  # hoists leading headings, preserves [[P...]] markers & custom VP edits):
+  stats = resplit_file_finely(file_path, min_block_chars=500, dry_run=False)
+  # Or on Markdown text directly:
+  updated_md, stats = resplit_clusters_content(content, min_block_chars=500)
+  ```
 - **Editorial glosses in `विश्वास-प्रस्तुतिः` (`+++(...)+++`):** Always mask `+++(...)+++` when splitting on daṇḍas (`।`/`॥`). If `विश्वास-प्रस्तुतिः` explicitly supplies an elliptical finite verb inside `+++(...)+++` (e.g. `+++(निरमिमीत)+++`, `+++(आदधाति)+++`, `+++(भवति)+++`), treat that segment as having its finite verb (self-contained); only truly verb-less short segments (such as bare datives of purpose `रक्षसाम् अपहत्यै ।`, `सुवर्गस्य लोकस्य समष्ट्यै ।`, or bare `अथ + accusative` list items `अथ श्मश्रूणि ।` with no supplied verb and no `एव`) attach to the preceding action sentence under Test 5.
 
 
