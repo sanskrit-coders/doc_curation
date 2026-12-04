@@ -145,6 +145,38 @@ def _classify_run_for_wrappers(
   return [lbl if lbl is not None else block_name for lbl in labels]
 
 
+def merge_adjacent_detail_wrappers(content, wrapper_names=("सर्वाष् टीकाः",), skip_js_includes=True):
+  """Merge consecutive top-level wrapper blocks with identical summary separated only by whitespace."""
+  if not content or "<details" not in content:
+    return content
+  names = set(wrapper_names)
+  changed = True
+  while changed:
+    changed = False
+    det_blocks = parse_details(
+      content, skip_js_includes=skip_js_includes, recursive=False, require_summary=False
+    )
+    inc_spans = get_js_include_spans(content) if skip_js_includes else []
+    for i in range(len(det_blocks) - 1):
+      b1, b2 = det_blocks[i], det_blocks[i + 1]
+      t1, t2 = b1.title.strip(), b2.title.strip()
+      if t1 not in names or t1 != t2:
+        continue
+      gap = content[b1.end:b2.start]
+      if gap.strip():
+        continue
+      # Never merge across an intervening js_include
+      if any(b1.end <= s and e <= b2.start for s, e in inc_spans):
+        continue
+      merged_inner = "\n\n".join(x for x in (b1.body_raw.strip(), b2.body_raw.strip()) if x)
+      open_tag = f"<details{b1.attrs}><summary>{b1.title}</summary>"
+      merged_blk = f"{open_tag}\n\n{merged_inner}\n</details>"
+      content = content[:b1.start] + merged_blk + content[b2.end:]
+      changed = True
+      break
+  return content
+
+
 def wrap_commentaries_in_details(
   content,
   block_name="सर्वाष् टीकाः",
@@ -155,6 +187,7 @@ def wrap_commentaries_in_details(
   skip_js_includes=True,
   exclude_open_patterns=(),
   vp_pattern=r"विश्वास-प्रस्तुति",
+  merge_adjacent_wrappers=False,
 ):
   """Wrap runs of non-excluded top-level <details> blocks in named wrapper block(s).
 
@@ -319,7 +352,14 @@ def wrap_commentaries_in_details(
     i = j + 1
 
   parts.append(content[pos:])
-  return "".join(parts)
+  result = "".join(parts)
+  if merge_adjacent_wrappers:
+    result = merge_adjacent_detail_wrappers(
+      result,
+      wrapper_names=wrapper_names,
+      skip_js_includes=skip_js_includes,
+    )
+  return result
 
 
 def wrap_vedic_details(content, *args, **kwargs):

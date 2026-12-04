@@ -219,6 +219,36 @@ def test_wrap_vedic_details_mid_run_avatarika_does_not_split_sarvash_tikah():
   assert out.index("Intro to VR.") < out.index("VR 1.") < out.index("<summary>सर्वा अवतारिकाः</summary>") < out.index("Intro to VP 2.")
 
 
+def test_wrap_commentaries_merges_adjacent_existing_wrappers():
+  src = (
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nमन्त्र १।\n</details>\n\n"
+    "<details><summary>सर्वाष् टीकाः</summary>\n\n<details><summary>Eng</summary>\n\nE1\n</details>\n</details>\n\n"
+    "<details><summary>मूलम्</summary>\n\nM1\n</details>\n\n"
+    "<details><summary>टीका</summary>\n\nT1\n</details>\n"
+  )
+  out = wrap_commentaries_in_details(
+    src,
+    block_name="सर्वाष् टीकाः",
+    exclude=(r"विश्वास-प्रस्तुति",),
+    avatarika_block_name="सर्वा अवतारिकाः",
+    merge_adjacent_wrappers=True,
+  )
+  _assert_balanced_and_idempotent(
+    lambda s: wrap_commentaries_in_details(
+      s,
+      block_name="सर्वाष् टीकाः",
+      exclude=(r"विश्वास-प्रस्तुति",),
+      avatarika_block_name="सर्वा अवतारिकाः",
+      merge_adjacent_wrappers=True,
+    ),
+    src,
+    out,
+  )
+  assert out.count("<summary>सर्वाष् टीकाः</summary>") == 1
+  assert out.index("E1") < out.index("M1") < out.index("T1")
+
+
+
 
 def test_add_verse_ids_to_prastuti_and_nested_include_safety():
   from doc_curation.md.content_processor.commentary.helper import add_verse_ids_to_prastuti
