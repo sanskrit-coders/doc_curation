@@ -28,6 +28,10 @@ Start here for almost any lookup — accepts Devanagari, IAST, OPTITRANS, and co
 
 Pass `--json` (before the subcommand) for machine-readable output, `--city <name>` or `--all-cities` to inspect specific/all cities, and `--sunrise-tithi` on `search` to restrict tithi matching to sunrise only.
 
+- **Interactive web lookup page (shareable links):** `https://jyotisham.github.io/jyotisha/lookup/` — supports `#...` URL hash parameters (`region`, `years`, `samvatsara`, `masa`, `adhika`, `tithi`, `sunrise`, `vaara`, `nakshatra`, `era`, `eraYear`, `date`, `dateCal`, `festival`), e.g.:
+  - `https://jyotisham.github.io/jyotisha/lookup/#years=1600s&samvatsara=%E0%A4%AA%E0%A5%8D%E0%A4%B2%E0%A4%B5%E0%A4%83`
+  - `https://jyotisham.github.io/jyotisha/lookup/#date=2-9-1667`
+
 ## 1. Where the calendar tables live (TOML spreadsheets, not `.tsv`)
 
 Our pre-generated current and historical calendar tables are **TOML files** (`[[data]]` arrays rendered as Handsontable spreadsheets on the Hugo site — only the city coordinate table `places_lat_lon_tz_db.tsv` is a `.tsv`).
