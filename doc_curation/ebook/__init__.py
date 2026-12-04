@@ -11,7 +11,7 @@ from doc_curation.ebook.pdf_book import pdf_maker
 
 def get_book_path(source_dir, out_path):
   book_name = os.path.basename(source_dir)
-  if book_name in ["sarva-prastutiH", "mUlam"]:
+  if book_name in ["sarva-prastutiH", "sa-sUtra-prastutiH", "mUlam"]:
     source_dir = os.path.dirname(source_dir)
     book_name = os.path.basename(source_dir)
   book_path = out_path

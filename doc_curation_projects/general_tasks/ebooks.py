@@ -16,6 +16,8 @@ EK_EN_TRANSLATIONS = (
 EK_KEEP_DETAILS_BASE = r"वि॰प्र॰.*|विश्वास-प्रस्तुतिः.*|.*सर्वाष् .*|पद-पाठः.*"
 EK_DETAIL_REMOVE_NO_TR = rf"(?s)(?!(?:{EK_KEEP_DETAILS_BASE})$).*"
 EK_DETAIL_REMOVE_EN = rf"(?s)(?!(?:{EK_KEEP_DETAILS_BASE}|{EK_EN_TRANSLATIONS})$).*"
+EK_SA_SUTRA_REMOVE_NO_TR = rf"(?:मूलम्.*|छन्द-आदि.*|{EK_EN_TRANSLATIONS})"
+EK_SA_SUTRA_REMOVE_EN = r"(?:मूलम्.*|छन्द-आदि.*)"
 
 
 def add_dependent_svaras_linewise(text: str) -> str:
@@ -100,13 +102,14 @@ def rAmAnujIyam():
 def vedAH_yajuH():
   pass
   out_path = os.path.join(OUT_PATH_BASE, "vedAH_yajuH", "ApastambaH")
-  # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/dharma-sUtram/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-धर्म-सूत्राणि"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", out_path=os.path.join(out_path, "dharma-sUtram"), css_path=CSS_PATH, appendix=appendix_dg, )
-  # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/dharma-sUtram/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-धर्म-सूत्राणि (En)"}, file_split_level=1, detail_pattern_to_extract=".*सर्वाष् .*", detail_pattern_to_remove=r"(मूलम्|हर|शङ्क).*", details_pattern_to_prefix=r".*", out_path=os.path.join(out_path, "dharma-sUtram-en"), css_path=CSS_PATH, appendix=appendix_dg, overwrite="epub", scripts=[sanscript.ISO], booklets=["a4"])
-  # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/dharma-sUtram/viShaya-vibhAgaH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-धर्म-सूत्राणि - विषय-विभागः"}, file_split_level=1, details_pattern_to_prefix=r".*", out_path=os.path.join(out_path, "dharma-sUtra-viShaya-vibhAgaH"), css_path=CSS_PATH, appendix=appendix_dg, overwrite=".*", booklets=["a4"])
-  # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-गृह्य-सूत्राणि"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", out_path=os.path.join(out_path, "gRhyam"), css_path=CSS_PATH, appendix=appendix_dg, )
-  # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/karmANi", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-गृह्य-सूत्राणि - कर्म-सङ्ग्रहः"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", out_path=os.path.join(out_path, "gRhyam_karma-sangrahaH"), css_path=CSS_PATH, appendix=appendix_dg, )
-  # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-गृह्य-सूत्राणि"}, file_split_level=1, detail_pattern_to_remove=r"(मूलम्|हर|सुद).*", out_path=os.path.join(out_path, "gRhyam-en"), css_path=CSS_PATH, appendix=appendix_dg, )
-  ek_src = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/ekAgnikANDam/sarva-prastutiH"
+  # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/dharma-sUtram/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-धर्म-सूत्राणि"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", md_filter=add_dependent_svaras_linewise, out_path=os.path.join(out_path, "dharma-sUtram"), css_path=CSS_PATH, appendix=appendix_dg, )
+  # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/dharma-sUtram/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-धर्म-सूत्राणि (En)"}, file_split_level=1, detail_pattern_to_extract=".*सर्वाष् .*", detail_pattern_to_remove=r"(मूलम्|हर|शङ्क).*", details_pattern_to_prefix=r".*", md_filter=add_dependent_svaras_linewise, out_path=os.path.join(out_path, "dharma-sUtram-en"), css_path=CSS_PATH, appendix=appendix_dg, overwrite="epub", scripts=[sanscript.ISO], booklets=["a4"])
+  # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/dharma-sUtram/viShaya-vibhAgaH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-धर्म-सूत्राणि - विषय-विभागः"}, file_split_level=1, details_pattern_to_prefix=r".*", md_filter=add_dependent_svaras_linewise, out_path=os.path.join(out_path, "dharma-sUtra-viShaya-vibhAgaH"), css_path=CSS_PATH, appendix=appendix_dg, overwrite=".*", booklets=["a4"])
+  # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-गृह्य-सूत्राणि"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", md_filter=add_dependent_svaras_linewise, out_path=os.path.join(out_path, "gRhyam"), css_path=CSS_PATH, appendix=appendix_dg, )
+  # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/karmANi", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-गृह्य-सूत्राणि - कर्म-सङ्ग्रहः"}, file_split_level=1, detail_pattern_to_remove=r"मूलम्.*", md_filter=add_dependent_svaras_linewise, out_path=os.path.join(out_path, "gRhyam_karma-sangrahaH"), css_path=CSS_PATH, appendix=appendix_dg, )
+  # ebook.make_all("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/sarva-prastutiH", metadata={"author": "ApastambaH", "title": "आपस्तम्ब-गृह्य-सूत्राणि (En)"}, file_split_level=1, detail_pattern_to_remove=r"(मूलम्|हर|सुद).*", md_filter=add_dependent_svaras_linewise, out_path=os.path.join(out_path, "gRhyam-en"), css_path=CSS_PATH, appendix=appendix_dg, )
+  # ek_src = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/ekAgnikANDam/sarva-prastutiH"
+  ek_src = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/gRhyam/ekAgnikANDam/sa-sUtra-prastutiH"
   ek_omit = r".*1_02_hiraNyavarNAsh.*"
   ebook.make_all(
     ek_src,
@@ -114,7 +117,7 @@ def vedAH_yajuH():
     metadata={"author": "ApastambaH", "title": "एकाग्निकाण्डम् (En)"},
     file_split_level=1,
     detail_pattern_to_extract=".*सर्वाष् .*",
-    detail_pattern_to_remove=EK_DETAIL_REMOVE_EN,
+    detail_pattern_to_remove=EK_SA_SUTRA_REMOVE_EN,
     details_pattern_to_prefix=r".*",
     md_filter=filter_ekAgnikANDam,
     out_path=os.path.join(out_path, "ekAgnikANDam-en"),
@@ -131,7 +134,7 @@ def vedAH_yajuH():
     metadata={"author": "ApastambaH", "title": "एकाग्निकाण्डम्"},
     file_split_level=1,
     detail_pattern_to_extract=".*सर्वाष् .*",
-    detail_pattern_to_remove=EK_DETAIL_REMOVE_NO_TR,
+    detail_pattern_to_remove=EK_SA_SUTRA_REMOVE_NO_TR,
     details_pattern_to_prefix=r".*",
     md_filter=filter_ekAgnikANDam,
     out_path=os.path.join(out_path, "ekAgnikANDam"),
