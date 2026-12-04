@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from doc_curation.ebook import md_book
-from doc_curation_projects.general_tasks.ebooks import (
+from doc_curation_projects.ebooks.vedAH_yajuH.ApastambaH.ekAgnikANDa import (
   EK_DETAIL_REMOVE_EN,
   EK_DETAIL_REMOVE_NO_TR,
   filter_ekAgnikANDam,

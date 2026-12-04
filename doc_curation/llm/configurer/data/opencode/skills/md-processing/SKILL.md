@@ -116,4 +116,4 @@ ebook.make_all(source_dir=book_dir, out_path=out_dir, metadata={"author": "..."}
                detail_pattern_to_remove=r"मूलम्.*", booklets=["a4"])
 ```
 
-`doc_curation_projects/general_tasks/ebooks.py` holds the CSS path and worked examples, including booklet page sizes and `split_locus`.
+`doc_curation_projects/ebooks/` holds the CSS path and worked examples (split by corpus, e.g. `vedAH_yajuH/ApastambaH/ekAgnikANDa.py`, `rAmAnujIyam.py`), including booklet page sizes and `split_locus`.
