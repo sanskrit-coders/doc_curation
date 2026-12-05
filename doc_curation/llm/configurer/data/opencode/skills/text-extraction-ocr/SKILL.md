@@ -216,5 +216,7 @@ Do **not** package or upload Colab notebooks by default (Colab requires manual u
 
 ## Report
 
-Report the tool used (pdf text extraction, drive OCR or custom), the input paths, where the text output landed, and anything skipped or left ambiguous.  
+Report the tool used (pdf text extraction, drive OCR or custom), the input paths, where the text/Markdown output landed, and anything skipped or left ambiguous.  
 For remote GPU jobs say which platform ran it (Kaggle kernel id / Colab session), where the batch zip and results zip live, and whether any page was left un-OCR'd or resumed.
+
+**Output format (standardized):** Always return/save the extracted text as Markdown with frontmatter metadata. Set `text_extraction_tools` to a list of `"tool YYYYMMDD"` strings (extraction date), e.g. `text_extraction_tools = ["drive 20261206"]` (Google Drive OCR) or `text_extraction_tools = ["indic_transliteration_font 20261206"]` (font/content-stream extraction); include one entry per tool used. Put the extracted text in the Markdown body. If a caller integrates this output into another Markdown file, retain this metadata.

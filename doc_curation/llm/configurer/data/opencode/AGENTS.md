@@ -66,6 +66,8 @@ The local `~/gitland/python_venv` contains editable checkouts of sister repos (`
 
 ## Git
 
+See the git skill for single-repo rules plus bulk `github_helper.py` workflows (`status`/`push`/`pull-all`). Core safety rules (always apply):
+
 - **Do not run `git pull --rebase --autostash` unconditionally before `git push`:** When a repo has an `AD` entry (staged in `.git/index`, deleted on disk), `--autostash` re-materializes that stale staged blob back onto disk. Commit only your own paths (`git commit --only ...`), try `git push` directly (or `git fetch` first), and only rebase when `git rev-list --count HEAD..@{u} > 0` — checking `git status --porcelain` for `AD` or unrelated dirty entries first (or rebasing in a temporary `git worktree` instead of `--autostash`).
 - **Keep `.git/index` in sync on file moves and deletes:** When relocating or deleting tracked/staged files via scripts or shell, use `git mv` / `git rm` (or `git rm --cached` on the old path) so `.git/index` does not retain an `AD` ghost of the old path.
 
