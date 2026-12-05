@@ -64,7 +64,7 @@ p.get_barhaspatya_details(siddhanta="arya")  # label + transition JD + kshaya fl
 
 ## 1. Where the calendar tables live (TSV spreadsheets)
 
-Our pre-generated current and historical calendar tables are **TSV files** (one header row + tab-separated rows, rendered as Handsontable spreadsheets on the Hugo site — only the city coordinate table `places_lat_lon_tz_db.tsv` is a `.tsv`).
+Our pre-generated current and historical calendar tables are **TSV files** (one header row + tab-separated rows, rendered by the site's year-summary viewer — the only other `.tsv` is the city coordinate table `places_lat_lon_tz_db.tsv`).
 
 - **Root directory:** `~/gitland/jyotisham/jyotisha/hugo-source/content/output/`
 - **Path template:**
@@ -72,14 +72,13 @@ Our pre-generated current and historical calendar tables are **TSV files** (one 
   <root>/<city>/<computation_system>/gregorian/<CC>00s/<CC>D0s/<YYYY>.tsv
   ```
   Example: `Pune/MULTI_NEW_MOON_SIDEREAL_MONTH_ADHIKA_AMAANTA__CHITRA_AT_180/gregorian/1600s/1660s/1661.tsv`
-- **Detailed daily calendars** (for recent/current years: full sunrise/sunset, kālas, rāhu/yamaghaṇṭa, planetary rāśis, yoga/karaṇa, and full festival descriptions):
-  - `<YYYY>.md`, `<YYYY>.ics`, and per-day `<YYYY>_monthly/<YYYY>-<MM>/<YYYY>-<MM>-<DD>.md`
+- **Per-day `.ics` calendars** (for recent/current years, with full day descriptions inside each event): `<YYYY>.ics` next to each year's `.tsv`.
 - **Cached annual JSONs** (full `Panchaanga` objects used by `jyotisha.panchaanga.spatio_temporal.annual`): `~/Documents/jyotisha/`
 - **Jyotiṣa background notes** (Kauṇḍinyāyana, adhika-māsa, weekday history, etc.): `~/gitland/vishvAsa/jyotiSham/content/kAla-mAnam/`
 
 ### Pre-generated coverage inventory
 
-| City | Computation system | Summary `.tsv` years | Detailed `.md`/`.ics` | Notes |
+| City | Computation system | Summary `.tsv` years | `.ics` years | Notes |
 |---|---|---|---|---|
 | `Ujjain` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `200..1299` | — | Classical / early-medieval Central/South amānta (`no_fests=True`, no negative pre-622 Hijri dates) |
 | `Ujjain` | `..._ADHIKA_PURNIMANTA__CHITRA_AT_180` | `200..923` | — | Classical / early-medieval North/Central pūrṇimānta (continues into Delhi `924..2049`) |
@@ -95,6 +94,8 @@ Our pre-generated current and historical calendar tables are **TSV files** (one 
 | `Delhi` | `MULTI_FULL_MOON_SIDEREAL_MONTH_ADHIKA__CHITRA_AT_180` | `850..2099` | — | Full-moon adhika variant |
 
 *(Full prefix for `..._` above is `MULTI_NEW_MOON_SIDEREAL_MONTH_`.)*
+
+Day and year `.md` pages were retired — browse any year or day through the site's [year-summary and day-details viewers](https://jyotisham.github.io/jyotisha/year-summary/) (`?city=<slug>&system=<full>&year=` / `?city=<slug>&system=<full>&date=YYYY-MM-DD`), which read the same `.tsv` files.
 
 **Watch city handoffs!** For example, South/Deccan amānta coverage of the **1600s** is split across **Hampi (`1600..1624`)** and **Pune (`1625..1699`)** — querying only Pune misses `1601–1602`! For a single unbroken tree across `924..2049`, `Delhi/..._PURNIMANTA__CHITRA_AT_180` is contiguous, but remember amānta vs. pūrṇimānta differences (Section 4).
 
@@ -239,8 +240,9 @@ def search_days(glob_patterns, samvatsara=None, lunar_month=None, tithi_substr=N
 ### C. Current / daily pañcāṅga & festivals lookup
 
 For 2020–2026 in Bengaluru (`sahakAra nagar, bengaLUru`, both amānta and Kauṇḍinyāyana), Chennai, or Dallas:
-- **Single day (full details: sunrise/sunset, kālas, planets, festival notes):** read `<YYYY>_monthly/<YYYY>-<MM>/<YYYY>-<MM>-<DD>.md` directly.
+- **Single day (summary columns: tithis, nakṣatras, festivals, eras, both samvatsara reckonings):** open the day-details viewer — `https://jyotisham.github.io/jyotisha/year-details/?city=<slug>&system=<full-system>&date=YYYY-MM-DD` — or fetch the year's `.tsv` and read the matching row directly.
 - **Find when a festival or tithi falls in a year:** query `<YYYY>.tsv` on `festivals` / `tithis` / `lunar_nakshatras`.
+- **Full computed details (sunrise/sunset, kālas, planets):** per-day `.ics` files on the branch carry the complete day description; otherwise compute on the fly (section D).
 
 ### D. Computing on the fly with `jyotisha` (when not pre-generated)
 
