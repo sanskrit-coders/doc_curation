@@ -41,6 +41,25 @@ Pre-generated tables store the **Southern 60-year lunisolar Prabhavādi** saṃv
 
 - **Web page:** pick the reckoning from the **Saṃvatsara system** dropdown (`southern` matches table values exactly; `northern` maps the query to its Southern table equivalent(s) per year, approximately — exact northern kṣaya years need Jupiter calculations, and pre-≈906 CE table names are a proleptic Southern back-projection, not contemporary historical names).
 - **CLI:** same choice via `--samvatsara-system southern|northern` on `samvatsara` and `search`.
+
+### Accurate Bārhaspatya (northern) computation in Python
+
+`jyotisha.panchaanga.temporal.barhaspatya` implements the siddhantic rules from Sewell & Dikshit, *The Hindu Calendar*, Art. 59 — Surya-Siddhanta without/with bīja, Ārya-Siddhanta, Bṛhatsaṃhitā — with kṣaya handling per Art. 54 and Art. 55 year-coupling (issue #83). Tables store southern names; use this module for the true northern reckoning instead of the lookup page/CLI's approximate mapping:
+
+```python
+from jyotisha.panchaanga.temporal import barhaspatya
+barhaspatya.samvatsara_index(1948, siddhanta="arya")  # 54 = Raudra (Vikram 2083 / 2026-27)
+barhaspatya.kshaya_in_solar_year(1778, siddhanta="surya_bija")  # 2 = Vibhava expunged
+```
+
+On a daily panchanga (`DailyPanchaanga`):
+
+```python
+p.get_barhaspatya_samvatsara(siddhanta="arya").get_name(script)  # year label (Art. 55 coupling)
+p.get_barhaspatya_details(siddhanta="arya")  # label + transition JD + kshaya flag + astronomically-current index
+```
+
+`siddhanta="auto"` (default) follows Sewell Table I (SS without bīja through solar Śaka 1422, with bīja from 1423). Note the traditions diverge near kṣaya boundaries: for 2026–27 Arya/Bṛhatsaṃhitā give Raudra (matching north almanacs), while SS+bīja lags by one.
 - When a source just says e.g. "Plava" without origin, check **both**: Southern Plava in the 1600s is 1601–1602 / 1661–1662 CE, while a Northern Plava inscription in the same century maps to different Southern table years.
 
 ## 1. Where the calendar tables live (TOML spreadsheets, not `.tsv`)
