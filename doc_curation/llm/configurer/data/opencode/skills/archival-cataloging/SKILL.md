@@ -83,13 +83,15 @@ Audio archiving and curation live in `~/gitland/sanskrit-coders/audio_curation` 
   - **Refreshing YouTube cookies (when `Sign in to confirm you're not a bot` errors return):** Stale cookies fail exactly like no cookies (verified Dec 2026: Aug-15 cookie file still 403s). Do NOT trust file age/expiry dates — verify with a `skip_download` test on a failing video ID.
     1. Log into YouTube in **system `google-chrome`** on this machine (`DISPLAY :1`). Logins in the OpenCode in-app browser use a separate profile and do NOT land in `~/.config/google-chrome`. After logging in, **open `youtube.com` in that same profile and confirm the avatar shows logged in** (session cookies like `LOGIN_INFO` are only set on a youtube.com visit; a bare Google/Gmail login is not enough).
     2. Chrome has multiple profiles (`Default`, `Profile 1`, ... — see `Local State`); extract from the profile that actually holds the YouTube login and verify the export contains authenticated cookies (`SAPISID`, `LOGIN_INFO`, `SID` for `.youtube.com`). A logged-out profile exports youtube cookies with none of these and will still 403.
-    2. Extract (modern yt-dlp copies Chrome's locked SQLite DB, so quitting chrome first is usually unnecessary — quit only on `could not copy` errors):
+    2. Extract — most reliable is the **cookie-export extension** (avoids profile-guessing: Chrome on this machine has `Default` + `Profile 1/2/3`):
+      - In system chrome, install the **"Get cookies.txt LOCALLY"** extension, open `youtube.com` (avatar logged in), export, and save the file (e.g. `/tmp/opencode/yt_cookies_youtube.txt`).
+      - Fallback CLI extraction from a specific profile (modern yt-dlp copies the locked SQLite DB, so quitting chrome first is usually unnecessary — quit only on `could not copy` errors):
       ```bash
       ~/gitland/python_venv/bin/python -c '
       import http.cookiejar
       from yt_dlp.cookies import extract_cookies_from_browser
       jar = http.cookiejar.MozillaCookieJar("audio_curation/scraping/.yt_cookies.local")
-      for c in extract_cookies_from_browser("chrome"):
+      for c in extract_cookies_from_browser("chrome", "Default"):
           jar.set_cookie(c)
       jar.save(ignore_discard=True, ignore_expires=True)'
       ```
