@@ -94,6 +94,34 @@ As regards the statement क्रियमाणेऽपि ... वक्त�
 संज्ञासंज्ञ्यसन्देहश्च
 There is no doubt about संज्ञा and संज्ञिन् .
 * याज्ञिकाः = यज्ञकाण्डद्रष्टारः ऋषयः (Uddyōta)""",
+
+  "kn_smk_p030.png": """ರಕ್ಷಿಸಿಕೊಳ್ಳಲಾಗದ ವಸ್ತುವನ್ನು ರಕ್ಷಿಸಲು ಸಮರ್ಥನಾದವನಲ್ಲಿ ರಕ್ಷಿಸಿಕೊಡು ಎಂದು ಪ್ರಾರ್ಥಿಸಿ ಸಮರ್ಪಿಸುವದು ಶರಣಾಗತಿ, ಎಂದು ಹೇಳಿದೆಯಾದ್ದರಿಂದ, ವಿಧೇಯಾತ್ಮಕವಾದ ಸ್ವಾತ್ಮರಕ್ಷಾಭರಸಮರ್ಪಣ ರೂಪ ಪುರುಷ ತಂತ್ರವಾದ ಜ್ಞಾನವಿಶೇಷ. ಹೀಗೆ ಒಪ್ಪದಿದ್ದರೆ, ಮಾಯಾವಾದಿಗಳು ಹೇಳುವ ಅವಿಧೇಯ ಜ್ಞಾನಕ್ಕೆ ಸಮಾನವಾಗುತ್ತದೆ. ಈ ವಿಷಯಗಳನ್ನೆಲ್ಲಾ ಆಚಾರ್ಯರು ಈ ಗ್ರಂಥದಲ್ಲಿ ವಿಸ್ತಾರವಾಗಿ ನಿರೂಪಿಸಿರುತ್ತಾರೆ.
+ಲಕ್ಷ್ಮೀವಿಭುತ್ವ
+ಚಿದಚಿದ್ವಿಶಿಷ್ಟ ಬ್ರಹ್ಮವು ಜಗತ್ಕಾರಣವಾದ ವಸ್ತು. ಆ ಬ್ರಹ್ಮವು, ದೇವತಾಂತರ ವ್ಯಾವೃತ್ತವಾದ ಲಕ್ಷ್ಮೀ ವಿಶಿಷ್ಟ ನಾರಾಯಣನು. ಉಪಾಯೋಪೇಯತ್ವಗಳು ಇಬ್ಬರಿಗೂ ಉಂಟು. ಅಂದರೆ ಮೋಕ್ಷವನ್ನು ಕೊಡುವವರೂ ಅವರಿಬ್ಬರೇ. ಮೋಕ್ಷದಲ್ಲಿ ಪ್ರಾಪ್ಯಭೂತರೂ ಅವರಿಬ್ಬರೇ ಎಂಬುದು ಸಿದ್ಧಾಂತ. “ಶ್ರದ್ಧಯಾ ದೇವೋ ದೇವತ್ವಮಶ್ನುತೇ”, “ಅಸ್ಯೇಶಾನಾಜಗತೋ ವಿಷ್ಣು ಪತ್ನೀ” ಎಂಬಿವೇ ಮೊದಲಾದ ಶ್ರುತಿಗಳು ಲಕ್ಷ್ಮೀವಿಶಿಷ್ಟ ನಾರಾಯಣನನ್ನು ಜಗತ್ಕಾರಣನು ಎಂದು ಸಾರುತ್ತವೆ.
+ಹೀಗಿರುವಾಗ ಲಕ್ಷ್ಮಿಯು ವಿಭುವೇ, ಅಣುವೇ, ಜೀವಕೋಟಿಗೆ ಸೇರಿದವಳೇ, ಈಶ್ವರ ಕೋಟಿಗೆ ಸೇರಿದವಳೇ, ಇವಳು ಮೋಕ್ಷ ಪ್ರದಳೇ, ಉಪಾಯಭೂತಳೇ, ಅಲ್ಲವೇ ಇತ್ಯಾದಿ ವಿಪ್ರತಿಪತ್ತಿಗಳು ಅರ್ವಾಚೀನರಲ್ಲಿ ತಲೆದೋರಿವೆ. ಮಹಾಲಕ್ಷ್ಮಿಯು ಬ್ರಹ್ಮ ಶಬ್ದವಾಚ್ಯೆ ಎಂಬುದು, (1) “ಯುಜೇವಾಂ ಬ್ರಹ್ಮ ಪೂರ್ವ್ಯಂ ನಮೋರ್ಭಿವಿ ಶ್ಲೋಕ ಏತು ಪಥ್ಯೇವಸೂರೇಃ”, ಋಕ್ ಸಂಹಿತೆ (10-13-1) (2) ಇಮಾಂ ಬ್ರಹ್ಮ ಸರಸ್ವತೀ ಜುಷಸ್ವವಾಜಿನೀವತಿ (ಋ. ಸಂ. 2-41-8) (3) ಮೂಲ ಪ್ರಕೃತಿ ರೇಕಾಸಾ ಪೂರ್ಣ ಬ್ರಹ್ಮ ಸ್ವರೂಪಿಣೀ (ಬ್ರಹ್ಮ ವೈ. ಪು. 1-30-18) ಮೂಲಪ್ರಕತ್ಯಭಿಮಾನಿ ದೇವತಾ ಇತ್ಯಾದಿ ಪ್ರಮಾಣಗಳಿಂದ ಸಿದ್ಧ. ಇದರಿಂದ ಲಕ್ಷ್ಮಿಯು ಈಶ್ವರ ಕೋಟಿಗೆ ಸೇರಿದವಳು. ಇವಳು ನಾರಾಯಣನಿಗೆ ಪತಿಪತ್ನೀ ಭಾವದಿಂದ ಸೇಚ್ಛೆಯಿಂದ ಅಧೀನಳು, ವಿಶೇಷಣಳು. ಲಕ್ಷ್ಮೀವಿಶಿಷ್ಟನಾರಾಯಣನು ಬ್ರಹ್ಮ ಶಬ್ದ ವಾಚ್ಯನು, “ವ್ಯಾಪಕಾವತಿ ಸಂಶ್ಲೇಷಾದೇಕ ತತ್ವಮಿವೋದಿತೌ”, ಎಂದು ಭಗವಂತನಿಗೆ ಅಪೃಥಕ್ಭೂತ ಶೇಷ ಭೂತೆಳು ಲಕ್ಷ್ಮೀ. ತದ್ವಿಶಿಷ್ಟವಾದ ಪರತತ್ವವು “ಬ್ರಹ್ಮಾದ್ವೈತ”ವೆಂದು ಹೇಳಲ್ಪಡುತ್ತದೆ. ಅಂದರೆ ಇಬ್ಬರೂ ಸೇರಿ ಏಕತತ್ವವೆನ್ನುವಂತೆ, ಇರುತ್ತಾರೆ. “ಕಾಮವತ್ಸ್ಯಾಮೃತಂದುಹಾನಾ” ಎಂದೂ, “ವಿಮುಕ್ತಿಫಲದಾಯಿನೀ” ಎಂಬುದೂ ಲಕ್ಷ್ಮಿಯು ಮೋಕ್ಷ ಪ್ರದಳು ಎಂಬುದಕ್ಕೆ ಪ್ರಮಾಣಗಳು. “ದಾಯಿನೀ” ಎಂಬಲ್ಲಿ ತಾಚ್ಛೀಲ್ಯೇಣಿನಿ ಪ್ರತ್ಯಯ. ದಾಯಿನೀ - ಕೊಡುವ ಸ್ವಭಾವಳು ಎಂದು ಅರ್ಥ. ಕೊಡಿಸುವವಳನ್ನೂ ಕೊಡುವವಳೆಂದು ಔಪಚಾರಿಕವಾಗಿ ಹೇಳಬಹುದಾದರೆ, “ದಾಪಿನೀ” ಎಂದಿರಬೇಕು.
+“ಯಥಾ ಸರ್ವಗತೋ ವಿಷ್ಣುಃ ತಥೈವೇಯಂದ್ವಿಜೋತ್ತಮ” ಎಂಬ ವಿಷ್ಣು ಪುರಾಣ ವಚನವು ಲಕ್ಷ್ಮಿಯು ಭಗವಂತನ ಹಾಗೆ ವಿಭು (ಸರ್ವಗತೆ) ಸ್ವರೂಪೆ ಎಂದು ಹೇಳುತ್ತದೆ. ಯಥಾ ತಥಾ ಎಂಬ ಶಬ್ದಗಳು ಪ್ರಕಾರ ವಾಚಿ ವಿಷ್ಣುವು ವಿಭುವಾಗಿ ಸರ್ವಗತನಾಗಿರುವಂತೆ ಇವಳೂ ವಿಭು ಸ್ವರೂಪೆ ಎಂದು ಹೇಳಿದರೇನೇ ಯಥಾ ತಥಾ ಶಬ್ದಗಳು ಸ್ವರಸವಾಗುತ್ತವೆ. ಇವಳು ಧರ್ಮ ಭೂತಜ್ಞಾನದಿಂದ ವಿಭುಸ್ವರೂಪಳು. ಸ್ವರೂಪದಲ್ಲಿ ಅಣು, ಎಂದು ಹೇಳುವುದಕ್ಕೆ ಮೂಲ ಪ್ರಮಾಣವಿಲ್ಲ. ಭಗವಂತನ ಹಾಗೆ ಉಪಾಯಭೂತೆಯೂ ಪ್ರಾಪ್ಯಭೂತೆಯೂ ಆದ ಲಕ್ಷ್ಮಿಗೆ ಪುರುಷಕಾರತ್ವವು ಹೆಚ್ಚಿನದು.""",
+
+  "kn_smk_p050.png": """ಶ್ರೀಮತೇ ಹಯಗ್ರೀವಾಯನಮಃ
+ಶ್ರೀಮತೇ ಶಠಗೋಪಾಯನಮಃ
+ಶ್ರೀಮತೇ ರಾಮಾನುಜಾಯ ನಮಃ
+ಶ್ರೀಮತೇ ನಿಗಮಾಂತಮಹಾದೇಶಿಕಾಯನಮಃ
+ಶ್ರೀಮದ್ರಹಸ್ಯತ್ರಯಸಾರಃ
+ವೇದಾಪಹಾರ ಪರಿತಪ್ತ ಚತುರ್ಮುಖೇನ
+ಸಂಪ್ರಾರ್ಥಿತೋಹಯಮುಖೇನ ವಿಶುದ್ಧ ವೇದಾನ್ ।
+ಪ್ರೋವಾಚಯಃ ಪ್ರಥಮತಃ ಕಮಲಾಸನಾಯ
+ಆದ್ಯೋಗುರುರ್ವಿಜಯತೇ ಸ ರಮಾಹಯಾಸ್ಯಃ ॥
+ಸಂಸಾರ ಸಾಗರ ನಿಮಗ್ನ ಸಮಸ್ತಜಂತು
+ಸಂರಕ್ಷಣಾಯ ನಿಗಮಾನ್ತ ಗುರುರ್ದಯಾಲುಃ ।
+ಮಂತ್ರತ್ರಯಾರ್ಥ ವಿವೃತಿಂ ವಿರಚಯ್ಯನಾವಂ
+ಸಂರಕ್ಷತಿಸ್ಮ ಹೃದಯೋಜ್ಜ್ವಲ ವಾಜಿವಕ್ತ್ರಃ ॥
+ನಿಗಮಾಂತ ಗುರುಂ ವಂದೇ ಭವಸಾಗರ ತಾರಕಮ್ ।
+ರಹಸ್ಯತ್ರಯ ಸಾರಾಖ್ಯ ಗ್ರಂಥರತ್ನೇನ ದೇಹಿನಾಮ್ ॥
+ದೇಶಿಕೋನಿಗಮಾಂತಾರ್ಯಾತ್ ತದ್ಭಕ್ತಾತ್ ಸಾತ್ತ್ವಿಕೋಜನಃ ।
+ತತ್ಪ್ರಬಂಧಾತ್ ಪ್ರಬಂಧೋನ್ಯೋ ನಾಸ್ತಿ ನಾಸ್ತಿ ಮಹೀತಲೇ ॥
+ವಿಗಾಹೇನಿಗಮಾಂತಾರ್ಯ ವಿಷ್ಣು ಪಾದ ಸಮುದ್ಭವಮ್ ।
+ರಹಸ್ಯತ್ರಯ ಸಾರಾಖ್ಯಂ ತ್ರಿಸ್ರೋತಸಮಕಲ್ಮಷಮ್ ॥
+ಅವಿಜ್ಞಾತಂ ವಿಜಾನತಾಂ ವಿಜ್ಞಾತಮವಿಜಾನತಾಮ್ ।
+ರಹಸ್ಯತ್ರಯಸಾರಾಖ್ಯಂ ಪರಂಬ್ರಹ್ಮಾಸ್ತು ಮೇಹೃದಿ ॥""",
 }
 
 IAST_CHARS = set("āīūṛṝḷḹēōṃṁḥṅñṭḍṇśṣĀĪŪṚṜḶḸĒŌṂṀḤṄÑṬḌṆŚṢ")
@@ -112,6 +140,11 @@ def levenshtein(a: str, b: str) -> int:
     return int(Levenshtein.distance(a, b))
   except ImportError:
     pass
+  try:
+    import editdistance
+    return int(editdistance.eval(a, b))
+  except ImportError:
+    pass
   if len(a) < len(b):
     a, b = b, a
   prev = list(range(len(b) + 1))
@@ -125,7 +158,7 @@ def levenshtein(a: str, b: str) -> int:
 
 def norm_text(s: str) -> str:
   # Strip running headers & page numbers so models that omit headers aren't unfairly penalized
-  s = re.sub(r"(?m)^\s*(?:PASPAS['’`AĀ]?H?NIKA|LECTURES ON PAT.*|VRDDHY.*|व्याकरणमहाभाष्य|प्रथम आह्निकं?|\d{1,3}|[०-९]{1,3})\s*$", "", s)
+  s = re.sub(r"(?m)^\s*(?:PASPAS['’`AĀ]?H?NIKA|LECTURES ON PAT.*|VRDDHY.*|व्याकरणमहाभाष्य|प्रथम आह्निकं?|[xvi]{1,4}|\d{1,3}|[०-९]{1,3})\s*$", "", s)
   # Strip markdown bold/italic escaping from Drive OCR
   s = s.replace("\\-", "-").replace("\\.", ".").replace("\\=", "=").replace("\\|", "|").replace("\\*", "*")
   s = s.replace("**", "").replace("*", "")
@@ -164,16 +197,18 @@ def score_records(records: list[dict]) -> None:
     if r.get("status") == "ok" and r.get("file") in GROUND_TRUTH:
       by_model[r["model"]][r["file"]] = r
 
-  print(f"{'Model':50s} | {'All CER':>7s} | {'Charu':>6s} | {'Sub':>6s} | {'InlDeva':>7s} | {'Tamil':>6s} | {'IAST%':>5s} | {'Svara':>5s} | {'s/pg':>5s} | {'Loop':>4s}")
-  print("-" * 124)
+  print(f"{'Model':50s} | {'All7':>6s} | {'All9':>6s} | {'Charu':>6s} | {'Sub':>6s} | {'InlDeva':>7s} | {'Tamil':>6s} | {'Kannada':>7s} | {'IAST%':>5s} | {'Svara':>5s} | {'s/pg':>5s} | {'Loop':>4s}")
+  print("-" * 145)
 
   rows_summary = []
   for model, fmap in sorted(by_model.items()):
-    all_dist = all_len = 0
+    all7_dist = all7_len = 0
+    all9_dist = all9_len = 0
     ch_dist = ch_len = 0
     sub_dist = sub_len = 0
     id_dist = id_len = 0
     tam_dist = tam_len = 0
+    kn_dist = kn_len = 0
     iast_hit = iast_tot = 0
     sv_hit = sv_tot = 0
     times = []
@@ -192,12 +227,18 @@ def score_records(records: list[dict]) -> None:
       gt = strip_svaras(norm_text(gt_raw))
       hyp = strip_svaras(norm_text(hyp_raw))
       d = levenshtein(gt, hyp)
-      all_dist += d
-      all_len += len(gt)
+      all9_dist += d
+      all9_len += len(gt)
+      if not fname.startswith("kn_"):
+        all7_dist += d
+        all7_len += len(gt)
 
       if fname.startswith("charu_"):
         ch_dist += d
         ch_len += len(gt)
+      elif fname.startswith("kn_"):
+        kn_dist += d
+        kn_len += len(gt)
       else:
         sub_dist += d
         sub_len += len(gt)
@@ -222,19 +263,22 @@ def score_records(records: list[dict]) -> None:
       sv_tot += gt_sv
       sv_hit += min(gt_sv, hy_sv)
 
-    all_c = 100.0 * all_dist / max(1, all_len)
+    all7_c = 100.0 * all7_dist / max(1, all7_len)
+    all9_c = 100.0 * all9_dist / max(1, all9_len)
     ch_c = 100.0 * ch_dist / max(1, ch_len)
     sub_c = 100.0 * sub_dist / max(1, sub_len)
     id_c = 100.0 * id_dist / max(1, id_len)
     tam_c = 100.0 * tam_dist / max(1, tam_len)
+    kn_c = (100.0 * kn_dist / kn_len) if kn_len else None
     iast_p = 100.0 * iast_hit / max(1, iast_tot)
     sv_p = 100.0 * sv_hit / max(1, sv_tot)
     avg_t = sum(times) / max(1, len(times))
-    rows_summary.append((all_c, model, ch_c, sub_c, id_c, tam_c, iast_p, sv_p, avg_t, loops, len(fmap)))
+    rows_summary.append((all7_c if all7_len else all9_c, all7_c, all9_c, model, ch_c, sub_c, id_c, tam_c, kn_c, iast_p, sv_p, avg_t, loops, len(fmap)))
 
-  for all_c, model, ch_c, sub_c, id_c, tam_c, iast_p, sv_p, avg_t, loops, n_pg in sorted(rows_summary):
-    m_lbl = f"{model} ({n_pg}/7)" if n_pg != 7 else model
-    print(f"{m_lbl:50s} | {all_c:6.2f}% | {ch_c:5.2f}% | {sub_c:5.2f}% | {id_c:6.2f}% | {tam_c:5.2f}% | {iast_p:4.0f}% | {sv_p:4.0f}% | {avg_t:5.1f} | {loops:4d}")
+  for _, all7_c, all9_c, model, ch_c, sub_c, id_c, tam_c, kn_c, iast_p, sv_p, avg_t, loops, n_pg in sorted(rows_summary):
+    m_lbl = f"{model} ({n_pg}/9)" if n_pg != 9 else model
+    kn_s = f"{kn_c:6.2f}%" if kn_c is not None else "   —   "
+    print(f"{m_lbl:50s} | {all7_c:5.2f}% | {all9_c:5.2f}% | {ch_c:5.2f}% | {sub_c:5.2f}% | {id_c:6.2f}% | {tam_c:5.2f}% | {kn_s} | {iast_p:4.0f}% | {sv_p:4.0f}% | {avg_t:5.1f} | {loops:4d}")
 
 
 def build_drive_ocr_records() -> list[dict]:
@@ -258,6 +302,11 @@ def build_drive_ocr_records() -> list[dict]:
       recs.append({"model": "Google Drive OCR (drive_ocr)", "file": fn, "status": "ok", "elapsed_s": 2.2, "text": txt})
   if p87.is_file():
     recs.append({"model": "Google Drive OCR (drive_ocr)", "file": "sub_p087_tamil.png", "status": "ok", "elapsed_s": 7.0, "text": p87.read_text(encoding="utf-8")})
+  p_kn = Path("/tmp/opencode/ocr_eval_drive_kn.jsonl")
+  if p_kn.is_file():
+    for ln in p_kn.read_text(encoding="utf-8").splitlines():
+      if ln.strip():
+        recs.append(json.loads(ln))
   return recs
 
 

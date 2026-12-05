@@ -211,7 +211,7 @@ def repair_paragraphs(
     targets: List[Dict[str, Any]],
     jsonl_p: Path,
     *,
-    model_id: str = "gemini-4-neon-low",
+    model_id: str = "gemini-4-hydrogen-medium",
     max_workers: int = 3,
     limit: int = 0,
     dpi: int = 160,
@@ -363,7 +363,7 @@ def main() -> int:
     ap.add_argument("--min-severity", type=int, default=20)
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--workers", type=int, default=3)
-    ap.add_argument("--model", default="gemini-4-neon-low")
+    ap.add_argument("--model", default="gemini-4-hydrogen-medium")
     ap.add_argument("--jsonl", default=str(DEFAULT_JSONL))
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
