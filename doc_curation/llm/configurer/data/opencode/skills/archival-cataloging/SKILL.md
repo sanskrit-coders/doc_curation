@@ -79,7 +79,21 @@ Audio archiving and curation live in `~/gitland/sanskrit-coders/audio_curation` 
   )
   ```
   - `audio_curation.scraping.youtube.get_all()` wraps `yt-dlp` (`FFmpegExtractAudio` → 32 kbps MP3, `ST_%(upload_date)s_%(title).50s` filenames, `playlistreverse`, `restrictfilenames`, 60–90 s randomized sleep intervals) and tracks downloaded IDs incrementally in `<dest_dir>/ytdl-archive.txt`.
-  - YouTube auth/anti-bot settings live in `audio_curation/scraping/youtube.py` (`cookies` at `audio_curation/scraping/.yt_cookies.local`, `extractor-args` using `youtube:player-client=tv_embedded`). Update `yt-dlp` frequently if YouTube blocks extraction.
+  - YouTube auth/anti-bot settings live in `audio_curation/scraping/youtube.py` (`COOKIE_FILE` at `audio_curation/scraping/.yt_cookies.local`, auto-used by `get_all()` when the file exists; `extractor-args` using `youtube:player-client=tv_embedded`). Update `yt-dlp` frequently if YouTube blocks extraction.
+  - **Refreshing YouTube cookies (when `Sign in to confirm you're not a bot` errors return):** Stale cookies fail exactly like no cookies (verified Dec 2026: Aug-15 cookie file still 403s). Do NOT trust file age/expiry dates — verify with a `skip_download` test on a failing video ID.
+    1. Log into YouTube in **system `google-chrome`** on this machine (`DISPLAY :1`). Logins in the OpenCode in-app browser use a separate profile and do NOT land in `~/.config/google-chrome`.
+    2. Extract (modern yt-dlp copies Chrome's locked SQLite DB, so quitting chrome first is usually unnecessary — quit only on `could not copy` errors):
+      ```bash
+      ~/gitland/python_venv/bin/python -c '
+      import http.cookiejar
+      from yt_dlp.cookies import extract_cookies_from_browser
+      jar = http.cookiejar.MozillaCookieJar("audio_curation/scraping/.yt_cookies.local")
+      for c in extract_cookies_from_browser("chrome"):
+          jar.set_cookie(c)
+      jar.save(ignore_discard=True, ignore_expires=True)'
+      ```
+    3. Confirm the new file contains authenticated cookies (`SAPISID`, `LOGIN_INFO`, `SID` for `.youtube.com`) — a logged-out profile exports ~17 youtube cookies with none of these.
+    4. Verify with `yt-dlp --cookies <file> --skip-download <failing-video-URL>` before restarting any sync job.
   - Project runners like `shaastra_audio/archive_yt.py` group channels/playlists into functions supporting `actions=["download", "upload"]` and regex filtering (`channel_pattern` / `playlist_pattern`) — add new channels/playlists there so periodic syncs stay centralized.
   - **Archive.org new-item spam filter gotcha:** Creating a brand-new item via S3 with URLs/non-ASCII in `description` can trigger `503 ... appears to be spam`. Seed the new item first with a single file and clean ASCII metadata (`mediatype:audio`, `collection:opensource_audio`, `title`, `description`) via `ia upload`, after which `archive_utility.update_item()` uploads smoothly.
 - **Direct archive.org audio item management:** Use `audio_curation.archive_utility.ArchiveAudioItem(archive_id=..., repo_base=...)` (subclass of `curation_utils.archive_utility.ArchiveItem`) for `update_from_dir(dry_run=...)`, `update_metadata(...)`, `update_mp3_metadata(...)`, `download_original_files(...)`, `delete_unaccounted_for_files(...)`, and `delete_matching(pattern=..., dry_run=...)` (see `naaTTeri()` in `archive_yt.py`).
