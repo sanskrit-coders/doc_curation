@@ -83,8 +83,7 @@ Audio archiving and curation live in `~/gitland/sanskrit-coders/audio_curation` 
   - **Refreshing YouTube cookies (when `Sign in to confirm you're not a bot` errors return):** Stale cookies fail exactly like no cookies (verified Dec 2026: Aug-15 cookie file still 403s). Do NOT trust file age/expiry dates — verify with a `skip_download` test on a failing video ID.
     1. Log into YouTube in **system `google-chrome`** on this machine (`DISPLAY :1`). Logins in the OpenCode in-app browser use a separate profile and do NOT land in `~/.config/google-chrome`. After logging in, **open `youtube.com` in that same profile and confirm the avatar shows logged in** (session cookies like `LOGIN_INFO` are only set on a youtube.com visit; a bare Google/Gmail login is not enough).
     2. Chrome has multiple profiles (`Default`, `Profile 1`, ... — see `Local State`); work in the profile that actually holds the YouTube login.
-    3. **Force a fresh session with the switch-account-and-back trick:** on `youtube.com`, click the avatar → **Switch account** → pick a *different* account (or add one) → once it loads, switch **back** to the archiving account → play any video. This forces YouTube to rewrite its session cookies to disk (verified Dec 2026: the `Default/Cookies` DB was rewritten seconds after the switch-back). When prompting the user for this, ask for exactly this sequence and a confirmation ("avatar correct + video played") before extracting.
-    4. Extract — most reliable is the **cookie-export extension** (avoids profile-guessing):
+    3. Extract — most reliable is the **cookie-export extension** (avoids profile-guessing):
       - In system chrome, install the **"Get cookies.txt LOCALLY"** extension, open `youtube.com` (avatar logged in), export, and save the file (e.g. `/tmp/opencode/yt_cookies_youtube.txt`).
       - Fallback CLI extraction from a specific profile (modern yt-dlp copies the locked SQLite DB, so quitting chrome first is usually unnecessary — quit only on `could not copy` errors):
       ```bash
@@ -96,8 +95,8 @@ Audio archiving and curation live in `~/gitland/sanskrit-coders/audio_curation` 
           jar.set_cookie(c)
       jar.save(ignore_discard=True, ignore_expires=True)'
       ```
-    5. Confirm the new file contains authenticated cookies (`SAPISID`, `LOGIN_INFO`, `SID` for `.youtube.com`) — a logged-out profile exports ~17 youtube cookies with none of these.
-    6. Verify with `yt-dlp --cookies <file> --skip-download <failing-video-URL>` before restarting any sync job.
+    4. Confirm the new file contains authenticated cookies (`SAPISID`, `LOGIN_INFO`, `SID` for `.youtube.com`) — a logged-out profile exports ~17 youtube cookies with none of these.
+    5. Verify with `yt-dlp --cookies <file> --skip-download <failing-video-URL>` before restarting any sync job.
   - **Two classic failure modes (both seen Dec 2026):** (1) `secretstorage` missing from the venv → yt-dlp cannot unlock the GNOME keyring, Chrome `v11` cookies silently export as garbage, and every video 403s — fix with `pip install secretstorage` (declared in `audio_curation/requirements.txt`); (2) logged-out/stale profile → export has names but no real `SAPISID`/`LOGIN_INFO`/`SID` values. Always verify values, not just names.
   - Project runners like `shaastra_audio/archive_yt.py` group channels/playlists into functions supporting `actions=["download", "upload"]` and regex filtering (`channel_pattern` / `playlist_pattern`) — add new channels/playlists there so periodic syncs stay centralized.
   - **Archive.org new-item spam filter gotcha:** Creating a brand-new item via S3 with URLs/non-ASCII in `description` can trigger `503 ... appears to be spam`. Seed the new item first with a single file and clean ASCII metadata (`mediatype:audio`, `collection:opensource_audio`, `title`, `description`) via `ia upload`, after which `archive_utility.update_item()` uploads smoothly.
