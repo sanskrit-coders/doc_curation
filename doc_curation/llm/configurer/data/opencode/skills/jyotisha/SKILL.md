@@ -72,7 +72,8 @@ Our pre-generated current and historical calendar tables are **TSV files** (one 
   <root>/<city>/<computation_system>/gregorian/<CC>00s/<CC>D0s/<YYYY>.tsv
   ```
   Example: `Pune/MULTI_NEW_MOON_SIDEREAL_MONTH_ADHIKA_AMAANTA__CHITRA_AT_180/gregorian/1600s/1660s/1661.tsv`
-- **Per-day `.ics` calendars** (for recent/current years, with full day descriptions inside each event): `<YYYY>.ics` next to each year's `.tsv`.
+- **Per-year `.tsv` + `.ics`** next to each other: `<YYYY>.tsv` (all rows) and `<YYYY>.ics` (calendar events with full day descriptions).
+- **Per-year detail bundles** (recent years, amānta only): `<YYYY>.details.toml.gz` — one `[[day]]` table per date with the fully rendered day text (`title`, `details`, `festivals`), gzipped. The [day-details viewer](https://jyotisham.github.io/jyotisha/year-details/) fetches the year's bundle, gunzips it in-browser, and renders the requested day (same content the Telegram bot posts, computed on the fly there).
 - **Cached annual JSONs** (full `Panchaanga` objects used by `jyotisha.panchaanga.spatio_temporal.annual`): `~/Documents/jyotisha/`
 - **Jyotiṣa background notes** (Kauṇḍinyāyana, adhika-māsa, weekday history, etc.): `~/gitland/vishvAsa/jyotiSham/content/kAla-mAnam/`
 
