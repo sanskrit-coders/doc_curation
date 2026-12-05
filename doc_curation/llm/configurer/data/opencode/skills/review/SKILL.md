@@ -7,6 +7,7 @@ Review the current changes. List findings in severity order with file and line r
 
 ## Code review rules
 
+- **Interactive UI consistency**: any web UI in the diff must follow the website skill's UI conventions section (lookup-page pattern language, comboboxes over native dropdowns, shareable-URL views with prefilled forms and auto-loaded defaults, graceful degradation) and keep the shared keyboard shortcuts intact (`Ctrl+F`/`Ctrl+G` find, `Esc` clear, `Enter` confirm, `Alt+W` view toggle, `Alt+D` open in local-diff-san). Flag deviations and rebound reserved keys.
 - **Function size**: Functions should not be too big — severity increases every 100 lines. Split into smaller functions.
 - **Module size**: Modules should not be too big — severity increases every 10 functions. Convert into a package with multiple modules.
 - **Data externalization**: Any significantly large data should be externalized into TOML files and such.

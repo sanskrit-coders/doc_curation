@@ -1,6 +1,6 @@
 ---
 name: website
-description: Build and maintain the vishvAsa/sanskrit Hugo sites (repo layout, sidebars, URLs, uiLib JS rules, verification).
+description: Build and maintain the vishvAsa/sanskrit Hugo sites (repo layout, sidebars, URLs, uiLib JS rules, UI conventions, verification).
 ---
 
 # Website
@@ -38,6 +38,27 @@ interactive pages, deploys).
 - **Fast startup & `index.json`**: Hugo emits `pageVars.pageParams` directly (`hugo-page-vars-to-js.html`), so content prep, includes, TOC, and `sdThemeDone` run immediately without awaiting `index.json`. `index.json` (slimmed to `title`, `relUrl`, `_index.md` `logicalName`, `lastmod`, `practice_weight`) prefetches in `<head>`, caches in Cache API (`sd-theme-index-v1`), and concurrently populates the lazy sidebar (`data-recdir` folders expand on `toggle`) and lazy `#pageDataList` (`#searchInput` focus). Keep `file://` (offline Android) working via XHR fallback (`utils.fetchText`/`fetchJson`).
 - **MathJax & fonts**: Site-wide `js_extras = ["mathjax"]` only loads `tex-svg.js` eagerly if `.RawContent` has `@#`, `$$`, `\(`, or `\[` (or page frontmatter sets `js_extras = ["mathjax"]`), with dynamic load fallback after `js_include`. `static/css/fonts.css` serves `.woff2` (`.ttf` fallback) with `font-display: swap` and per-script `unicode-range`.
 - **Rebuilding theme bundles**: After editing `webpack_src/`, run `npm run build` (`webpack --env production`) inside `webpack_src/` and commit updated `static/webpack_dist/` assets.
+
+## UI conventions (user tastes)
+
+Apply these on every interactive page (lookup, viewers, diff/review tools) so the whole estate feels like one app. Precedent implementation: jyotisha `hugo-source/static/js/calendar-lookup.js` + `year-viewer.js` and `hugo-source/content/lookup.md` styles.
+
+- **Lookup-page pattern language** (class names `cl-*`, page CSS inlines them per page):
+  - Preset row first: `cl-presets` + label (`Examples:`) + `cl-preset-btn` buttons (dynamic ones like Today compute at click time).
+  - Form card: `cl-form-card` > `cl-grid` of `cl-field` (label + control) > `cl-actions` with primary `cl-btn-primary` Show and secondary `cl-btn-secondary` Reset (Reset drops query params back to defaults).
+  - Status line `cl-status` (`.cl-error` red variant); summary bar `cl-summary-bar` with result counts + view toggles; tables `cl-table` (+wrap) with sticky headers, `cl-nowrap` dates, `cl-badge` pills, `cl-sub`/`cl-sub-note` secondary text, `cl-empty` empty state.
+- **Comboboxes, not native dropdowns**: every `<select>` with more than a few options becomes a type-to-filter combobox (diacritic-insensitive matching over label + value); `×` clears; typing filters; `Enter` picks the best match and submits; `Escape` closes; `↑`/`↓` move; blur completes to best match; outside click closes. The native select stays the source of truth; wire everything via document-level delegation (theme scripts can drop directly-attached listeners).
+- **Option labels carry context**: dropdown options show availability inline, e.g. locations as `Mysore — Amānta (1730–1949)`; values stay opaque ids.
+- **Every view is a shareable URL**: GET params (or `#...` hash) fully describe the view; forms prefill from them; bare pages auto-load sensible defaults (e.g. Bengaluru + today) instead of an empty form; cross-page links (lookup day → day-details, span → year-summary, details ↔ prev/next/year) preserve params.
+- **Graceful degradation**: no-JS still shows form + notes (CSS in page, not JS-injected); widget failures link the raw data file; missing data falls back (TSV card when detail bundles absent).
+- **Single source for duplicated content**: bot messages and web cards render from the same generator, so they never diverge.
+- **Keyboard shortcuts (consistent everywhere, including diff_san tools)**:
+  - `Ctrl+F` find, `Ctrl+G` / `Ctrl+Shift+G` next/previous match, `Esc` clear/close — reserved in every tool; never rebind them.
+  - `Enter` confirms the default action (submit form, pick combo match, accept review); `Ctrl+Enter` is the stronger confirm; `Ctrl+Space` sets "checked until here" markers.
+  - `Alt+W` toggles view mode (diff granularity; stacked/side-by-side layout).
+  - `Alt+D` opens the current item in `local-diff-san`; `Ctrl+A` selects all dirty files for a scoped `git commit --only`; `Ctrl+Z` undo; `Ctrl+R` rescan.
+  - `Tab` / `Shift+Tab` step between diffs; `Alt+Shift+↑`/`↓` step sandhi diffs; `↑`/`↓` move within lists and combos.
+  - Reviewer specifics live in the review skill (`Alt+1/2/3` accept/reject/feedback, PR `Alt+O/C/M/L` filters, `Alt+S` resolve, `Ctrl+D` comment navigation).
 
 ## Includes (`js_include`) and prefilling
 
