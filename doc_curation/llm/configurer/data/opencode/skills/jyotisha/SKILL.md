@@ -73,7 +73,7 @@ Our pre-generated current and historical calendar tables are **TSV files** (one 
   ```
   Example: `Pune/MULTI_NEW_MOON_SIDEREAL_MONTH_ADHIKA_AMAANTA__CHITRA_AT_180/gregorian/1600s/1660s/1661.tsv`
 - **Per-year `.tsv` + `.ics`** next to each other: `<YYYY>.tsv` (all rows) and `<YYYY>.ics` (calendar events with full day descriptions).
-- **Per-year detail bundles** (recent years, amānta only): `<YYYY>.details.toml.gz` — one `[[day]]` table per date with the fully rendered day text (`title`, `details`, `festivals`), gzipped. The [day-details viewer](https://jyotisham.github.io/jyotisha/year-details/) fetches the year's bundle, gunzips it in-browser, and renders the requested day (same content the Telegram bot posts, computed on the fly there).
+- **Per-year detail bundles** (recent years, amānta only): `<YYYY>.details.toml.gz` — one `[[day]]` table per date with the fully rendered day text (`title`, `details`, `festivals`), gzipped. The [day-details viewer](https://jyotisham.github.io/jyotisha/day-details/) fetches the year's bundle, gunzips it in-browser, and renders the requested day (same content the Telegram bot posts, computed on the fly there).
 - **Cached annual JSONs** (full `Panchaanga` objects used by `jyotisha.panchaanga.spatio_temporal.annual`): `~/Documents/jyotisha/`
 - **Jyotiṣa background notes** (Kauṇḍinyāyana, adhika-māsa, weekday history, etc.): `~/gitland/vishvAsa/jyotiSham/content/kAla-mAnam/`
 
@@ -241,7 +241,7 @@ def search_days(glob_patterns, samvatsara=None, lunar_month=None, tithi_substr=N
 ### C. Current / daily pañcāṅga & festivals lookup
 
 For 2020–2026 in Bengaluru (`sahakAra nagar, bengaLUru`, both amānta and Kauṇḍinyāyana), Chennai, or Dallas:
-- **Single day (summary columns: tithis, nakṣatras, festivals, eras, both samvatsara reckonings):** open the day-details viewer — `https://jyotisham.github.io/jyotisha/year-details/?city=<slug>&system=<full-system>&date=YYYY-MM-DD` — or fetch the year's `.tsv` and read the matching row directly.
+- **Single day (summary columns: tithis, nakṣatras, festivals, eras, both samvatsara reckonings):** open the day-details viewer — `https://jyotisham.github.io/jyotisha/day-details/?city=<slug>&system=<full-system>&date=YYYY-MM-DD` — or fetch the year's `.tsv` and read the matching row directly.
 - **Find when a festival or tithi falls in a year:** query `<YYYY>.tsv` on `festivals` / `tithis` / `lunar_nakshatras`.
 - **Full computed details (sunrise/sunset, kālas, planets):** per-day `.ics` files on the branch carry the complete day description; otherwise compute on the fly (section D).
 
