@@ -178,3 +178,63 @@ def test_parse_sitemap_urls_and_submit_indexnow(monkeypatch):
   out_chunked = search_console.submit_indexnow(["https://sanskrit-coders.github.io/sitemap.xml"], key="k1", batch_size=2)
   assert [r["count"] for r in out_chunked] == [2, 1]
   assert len(seen) == 2
+
+
+def test_account_routing_and_verify_flow():
+  assert search_console.account_for_sitemap("https://hindutva.github.io/sitemap.xml") == "kashcidv"
+  assert search_console.account_for_sitemap("https://become-hindu.github.io/sitemap.xml") == "kashcidv"
+  assert search_console.account_for_sitemap("https://sanskrit-coders.github.io/llm-eval/sitemap.xml") == "main"
+
+  verified_sites = []
+  added_sites = []
+  submitted = []
+
+  class FakeReq:
+    def __init__(self, payload=None):
+      self._payload = payload or {}
+
+    def execute(self):
+      return self._payload
+
+  class FakeSites:
+    def list(self):
+      return FakeReq({"siteEntry": []})
+
+    def add(self, siteUrl):
+      added_sites.append(siteUrl)
+      return FakeReq({})
+
+  class FakeSitemaps:
+    def list(self, siteUrl):
+      return FakeReq({"sitemap": []})
+
+    def submit(self, siteUrl, feedpath):
+      submitted.append((siteUrl, feedpath))
+      return FakeReq({})
+
+  class FakeScSvc:
+    def sites(self):
+      return FakeSites()
+
+    def sitemaps(self):
+      return FakeSitemaps()
+
+  class FakeWebResource:
+    def insert(self, verificationMethod, body):
+      verified_sites.append((verificationMethod, body["site"]["identifier"]))
+      return FakeReq({"id": body["site"]["identifier"]})
+
+  class FakeVerifSvc:
+    def webResource(self):
+      return FakeWebResource()
+
+  res = search_console.ensure_sitemaps(
+    ["https://sanskrit-coders.github.io/sitemap.xml", "https://sanskrit-coders.github.io/llm-eval/sitemap.xml"],
+    svc=FakeScSvc(),
+    verif_svc=FakeVerifSvc(),
+    verify=True,
+  )
+  assert verified_sites == [("FILE", "https://sanskrit-coders.github.io/")]
+  assert added_sites == ["https://sanskrit-coders.github.io/"]
+  assert res["verified"] == ["https://sanskrit-coders.github.io/"]
+  assert len(res["submitted"]) == 2

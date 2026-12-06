@@ -153,7 +153,7 @@ Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere:
   ~/gitland/python_venv/bin/python -m doc_curation.hugo_site.search_console --org sanskrit-coders --indexnow-key <hex_key>
   ~/gitland/python_venv/bin/python -m doc_curation.hugo_site.search_console --org all
   ```
-  It discovers live `sitemap.xml` URLs for `vishvAsa`, `sanskrit-coders` (or `--org all`), submits any missing feeds via the Search Console API (`https://www.googleapis.com/auth/webmasters`, OAuth token at `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/searchconsole_tokens.json`), and (with `--indexnow-key`) posts all sitemap `<loc>` URLs to IndexNow (`https://api.indexnow.org/indexnow` for Bing/Yandex/Seznam/Naver using `https://<host>/<key>.txt`). If an org root like `https://sanskrit-coders.github.io/` appears in `unverified` (403), verify ownership once in Google Search Console (`google*.html` in `static/`) and re-run.
+  It discovers live `sitemap.xml` URLs for `vishvAsa`, `sanskrit-coders`, and standalone orgs (`--org all`), routes `hindutva.github.io` and `become-hindu.github.io` to the `kashcidv` Google account (`~/gitland/vvasuki-git/sysconf/kunchikA/google/kashcit/searchconsole_tokens.json`, `googled0a39605afb74a41.html`) and all other sites to the main account (`~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/searchconsole_tokens.json`, `googleb38817aca4fdb6ab.html`), submits missing feeds via Search Console (`--verify` runs Google Site Verification API `FILE` check), and (with `--indexnow-key`) posts all sitemap `<loc>` URLs to IndexNow (`https://api.indexnow.org/indexnow` for Bing/Yandex/Seznam/Naver using `https://<host>/<key>.txt`).
 
 ## Committing, pushing, and pulling websites
 

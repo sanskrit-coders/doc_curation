@@ -20,6 +20,13 @@ if TYPE_CHECKING:
 DEFAULT_GOOGLE_KEY = os.path.expanduser(
   "~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/ocr_app_oauth.json"
 )
+KASHCIDV_TOKEN_PATH = os.path.expanduser(
+  "~/gitland/vvasuki-git/sysconf/kunchikA/google/kashcit/searchconsole_tokens.json"
+)
+KASHCIDV_GOOGLE_KEY = os.path.expanduser(
+  "~/gitland/vvasuki-git/sysconf/kunchikA/google/kashcit/native_client_id.json"
+)
+KASHCIDV_HOSTS = frozenset({"hindutva.github.io", "become-hindu.github.io"})
 DEFAULT_SCOPES = ("https://www.googleapis.com/auth/webmasters",)
 VERIFY_SCOPES = (
   "https://www.googleapis.com/auth/webmasters",
@@ -141,6 +148,48 @@ def build_service(
   return build("searchconsole", "v1", credentials=creds, cache_discovery=False)
 
 
+def build_site_verification_service(
+  google_key: str | os.PathLike[str] | None = None,
+  token_file: str | os.PathLike[str] | None = None,
+  scopes: Sequence[str] = VERIFY_SCOPES,
+  interactive: bool = True,
+):
+  from googleapiclient.discovery import build
+
+  creds = load_credentials(
+    google_key=google_key,
+    token_file=token_file,
+    scopes=scopes,
+    interactive=interactive,
+  )
+  return build("siteverification", "v1", credentials=creds, cache_discovery=False)
+
+
+def verify_and_add_site(
+  site_url: str,
+  sc_svc,
+  verif_svc,
+  verification_method: str = "FILE",
+) -> dict:
+  """Verify ``site_url`` via Google Site Verification API and register it in Search Console."""
+  body = {"site": {"type": "SITE", "identifier": site_url}}
+  verif_resp = verif_svc.webResource().insert(verificationMethod=verification_method, body=body).execute()
+  sc_svc.sites().add(siteUrl=site_url).execute()
+  return verif_resp
+
+
+def account_for_sitemap(sitemap_url: str) -> str:
+  host = urllib.parse.urlparse(sitemap_url).netloc.lower()
+  return "kashcidv" if host in KASHCIDV_HOSTS else "main"
+
+
+def _account_credentials_paths(account: str) -> tuple[str, str]:
+  if account == "kashcidv":
+    key = KASHCIDV_GOOGLE_KEY if os.path.exists(KASHCIDV_GOOGLE_KEY) else default_google_key()
+    return key, KASHCIDV_TOKEN_PATH
+  return default_google_key(), default_token_file()
+
+
 def _check_url_ok(url: str, timeout: int = 10) -> bool:
   try:
     req = urllib.request.Request(url, method="HEAD")
@@ -226,11 +275,20 @@ def discover_vishvasa_sitemaps(
 def ensure_sitemaps(
   sitemaps: Sequence[str],
   svc=None,
+  verif_svc=None,
+  verify: bool = False,
   dry_run: bool = False,
 ) -> dict[str, list[str]]:
-  """Submit any missing ``sitemap.xml`` URLs in ``sitemaps`` to Google Search Console."""
+  """Submit any missing ``sitemap.xml`` URLs in ``sitemaps`` to Google Search Console.
+
+  When ``verify`` is True, attempts to verify and register any ``unregistered`` or
+  ``unverified`` root sites via Google Site Verification API (``FILE`` method) before
+  submitting sitemaps.
+  """
   if svc is None:
-    svc = build_service()
+    svc = build_service(scopes=VERIFY_SCOPES if verify else DEFAULT_SCOPES)
+  if verify and verif_svc is None:
+    verif_svc = build_site_verification_service()
 
   sites_resp = svc.sites().list().execute()
   site_entries = {e["siteUrl"]: e for e in sites_resp.get("siteEntry", [])}
@@ -239,6 +297,7 @@ def ensure_sitemaps(
   already_present: list[str] = []
   unregistered: list[str] = []
   unverified: list[str] = []
+  verified: list[str] = []
 
   existing_by_prop: dict[str, dict[str, str]] = {}
   inaccessible_props: set[str] = set()
@@ -268,6 +327,18 @@ def ensure_sitemaps(
       if cand in site_entries:
         target_prop = cand
         break
+
+    if (not target_prop or target_prop in inaccessible_props) and verify and verif_svc is not None and not dry_run:
+      try:
+        verify_and_add_site(root_prop, svc, verif_svc, verification_method="FILE")
+        site_entries[root_prop] = {"siteUrl": root_prop, "permissionLevel": "siteOwner"}
+        inaccessible_props.discard(root_prop)
+        target_prop = root_prop
+        verified.append(root_prop)
+        existing_by_prop.setdefault(root_prop, {})
+      except Exception:
+        pass
+
     if not target_prop:
       unregistered.append(sm_url)
       continue
@@ -296,6 +367,8 @@ def ensure_sitemaps(
   }
   if unverified:
     out["unverified"] = unverified
+  if verified:
+    out["verified"] = list(dict.fromkeys(verified))
   return out
 
 
@@ -396,6 +469,8 @@ def main(argv: Sequence[str] | None = None) -> int:
   parser = argparse.ArgumentParser(description="Inspect and submit Hugo sitemaps to Google Search Console and IndexNow.")
   parser.add_argument("--org", default="vishvAsa", help="Org directory under ~/gitland (e.g. vishvAsa, sanskrit-coders, or all).")
   parser.add_argument("--root", default=None, help="Explicit local directory of repos for --org.")
+  parser.add_argument("--account", default="auto", choices=("auto", "main", "kashcidv"), help="Google Search Console account routing.")
+  parser.add_argument("--verify", action="store_true", help="Attempt Site Verification API (FILE method) for unregistered/unverified sites.")
   parser.add_argument("--dry-run", action="store_true")
   parser.add_argument("--list-only", action="store_true", help="Only print discovered sitemaps without calling APIs.")
   parser.add_argument("--indexnow-key", default=None, help="IndexNow key to submit discovered sitemap URLs.")
@@ -415,7 +490,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
   res: dict[str, object] = {}
   if not args.indexnow_only:
-    res["google_search_console"] = ensure_sitemaps(sitemaps, dry_run=args.dry_run)
+    by_acct: dict[str, list[str]] = {}
+    for sm in sitemaps:
+      acct = account_for_sitemap(sm) if args.account == "auto" else args.account
+      by_acct.setdefault(acct, []).append(sm)
+    gsc_out: dict[str, object] = {}
+    scopes = VERIFY_SCOPES if args.verify else DEFAULT_SCOPES
+    for acct, acct_sitemaps in by_acct.items():
+      key_p, tok_p = _account_credentials_paths(acct)
+      svc = build_service(google_key=key_p, token_file=tok_p, scopes=scopes)
+      vsvc = build_site_verification_service(google_key=key_p, token_file=tok_p, scopes=scopes) if args.verify else None
+      gsc_out[acct] = ensure_sitemaps(acct_sitemaps, svc=svc, verif_svc=vsvc, verify=args.verify, dry_run=args.dry_run)
+    res["google_search_console"] = gsc_out if len(gsc_out) > 1 or args.account == "auto" else next(iter(gsc_out.values()))
   if args.indexnow_key:
     res["indexnow"] = submit_indexnow(
       sitemaps,
