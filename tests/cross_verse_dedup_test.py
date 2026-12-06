@@ -305,3 +305,27 @@ def test_verify_chapter_commentaries_detects_all_failure_modes():
   assert reasons[(3, "AuthorA")] == "missing_target_verse"
   assert reasons[(3, "AuthorSelf")] == "self_redirect"
   assert reasons[(3, "AuthorStub")] == "no_real_author_commentary"
+
+
+def test_verify_chapter_commentaries_enforces_intra_detail_headings():
+  from doc_curation.md.content_processor.details.transformer import bold_detail_headings
+
+  bad = {
+    1: (
+      '+++\ntitle = "01"\n+++\n\n'
+      "<details><summary>शङ्करः</summary>\n\n"
+      "### मङ्गलम्\n\n"
+      "नारायणः परोऽव्यक्तात्।\n"
+      "</details>\n"
+    ),
+  }
+  ver = cvd.verify_chapter_commentaries(bad)
+  assert not ver["ok"]
+  assert len(ver["intra_detail_headings"]) == 1
+  assert ver["intra_detail_headings"][0]["heading"] == "### मङ्गलम्"
+
+  fixed = {1: bold_detail_headings(bad[1], suffix="", recursive=True)}
+  ver_fixed = cvd.verify_chapter_commentaries(fixed)
+  assert ver_fixed["ok"]
+  assert ver_fixed["intra_detail_headings"] == []
+  assert "**मङ्गलम्**" in fixed[1]

@@ -714,6 +714,7 @@ def verify_chapter_commentaries(
   stubs: list[dict] = []
   duplicates: list[dict] = []
   broken_redirects: list[dict] = []
+  intra_detail_headings: list[dict] = []
 
   # verse -> author -> set of real (non-stub, non-redirect) bodies
   real_author_bodies: dict[int, dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
@@ -725,6 +726,12 @@ def verify_chapter_commentaries(
   for v, content in sorted(chapter_files.items()):
     if not dc.has_balanced_details(content):
       unbalanced.append(v)
+    for h_title, h_line in find_intra_detail_headings(content):
+      intra_detail_headings.append({
+        "verse": v,
+        "detail_title": h_title,
+        "heading": h_line,
+      })
 
     def _walk(text: str, chain: tuple[str, ...] = ()) -> None:
       for blk in dc.parse_details(text, recursive=False, require_summary=True):
@@ -814,11 +821,42 @@ def verify_chapter_commentaries(
         "reason": "no_real_author_commentary",
       })
 
-  ok = not (unbalanced or stubs or duplicates or broken_redirects)
+  ok = not (unbalanced or stubs or duplicates or broken_redirects or intra_detail_headings)
   return {
     "ok": ok,
     "unbalanced": unbalanced,
     "stubs": stubs,
     "duplicates": duplicates,
     "broken_redirects": broken_redirects,
+    "intra_detail_headings": intra_detail_headings,
   }
+
+
+_MD_HEADING_LINE_RE = regex.compile(r"^[ \t]*(#{1,6})[ \t]+(.+?)[ \t]*$")
+
+
+def find_intra_detail_headings(text: str) -> list[tuple[str, str]]:
+  """Return ``[(detail_title, heading_line), ...]`` for Markdown `#` headings inside ``<details>``."""
+  hits: list[tuple[str, str]] = []
+  for blk in dc.parse_details(text, recursive=True, skip_js_includes=False, require_summary=True):
+    # Scan only direct non-child regions of blk.body_raw so nested headings aren't double-counted.
+    body = blk.body_raw
+    if blk.has_children:
+      child_spans = [(c.start, c.end) for c in dc.parse_details(body, recursive=False, require_summary=False)]
+      parts = []
+      pos = 0
+      for cs, ce in child_spans:
+        parts.append(body[pos:cs])
+        pos = ce
+      parts.append(body[pos:])
+      scan_text = "\n".join(parts)
+    else:
+      scan_text = body
+    in_fence = False
+    for line in scan_text.splitlines():
+      if regex.match(r"^[ \t]*(?:```|~~~)", line):
+        in_fence = not in_fence
+        continue
+      if not in_fence and _MD_HEADING_LINE_RE.match(line):
+        hits.append((blk.title, line.strip()))
+  return hits
