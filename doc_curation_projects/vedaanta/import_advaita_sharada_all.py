@@ -27,6 +27,12 @@ from doc_curation.hugo_site import md_to_site_path
 from doc_curation.hugo_site.catalog import get_catalog_source_path, tsv_store
 from doc_curation.md.content_processor.details import common as details_common
 from doc_curation.md.library import arrangement
+from doc_curation.scraping.misc_sites.advaita_shaaradaa import (
+    build_multitika_units,
+    clean_split_html as clean_html,
+    format_vyakhya_items,
+    render_multitika_cluster as render_cluster,
+)
 
 BASE_URL = "https://advaitasharada.sringeri.net"
 CACHE_DIR = "/tmp/opencode/advaita_sharada_all_cache"

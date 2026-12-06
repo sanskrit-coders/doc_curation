@@ -1,13 +1,8 @@
 import logging
 import os
 
-import pypandoc
 import regex
 from bs4 import BeautifulSoup
-from selenium.webdriver.common.by import By
-from selenium.webdriver.remote.remote_connection import LOGGER
-from selenium.webdriver.support.expected_conditions import presence_of_element_located
-from selenium.webdriver.support.wait import WebDriverWait
 
 from curation_utils import scraping
 from doc_curation.md.file import MdFile
@@ -15,7 +10,6 @@ from doc_curation.md.library import metadata_helper
 from doc_curation.scraping.html_scraper import souper
 
 
-LOGGER.setLevel(logging.WARNING)
 from urllib3.connectionpool import log as urllibLogger
 
 urllibLogger.setLevel(logging.WARNING)
@@ -64,6 +58,13 @@ prakarana_texts = ["vivekachudamani", "shrutisarasamuddharanam", "shatashloki", 
 
 
 def get_text(url):
+  import pypandoc
+  from selenium.webdriver.common.by import By
+  from selenium.webdriver.remote.remote_connection import LOGGER
+  from selenium.webdriver.support.expected_conditions import presence_of_element_located
+  from selenium.webdriver.support.wait import WebDriverWait
+
+  LOGGER.setLevel(logging.WARNING)
   browser = get_browser()
   browser.get(url=url)
   chapter_links = browser.find_elements(By.CSS_SELECTOR, "ul#sidebar > li:not(.special) > a")
@@ -240,7 +241,7 @@ def _get_json(url):
   return result.json()
 
 
-def get_split_chunk_details(soup, url, work, tika):
+def get_split_chunk_details(soup, url, work, tika, tika_prefix="टीका"):
   panes = soup.find("div", class_="panes")
   if panes is None:
     return (None, None)
@@ -271,7 +272,7 @@ def get_split_chunk_details(soup, url, work, tika):
     block = f"Source: [TW]({url}?u={base_id})  \n<details open><summary>मूलम्</summary>\n\n{moolam}\n\n</details>"
     for item in vyakhya.get(base_id, []):
       summary, body = _tika_summary_and_body(item.get("html", ""), item.get("lemma"))
-      block += f"\n\n<details><summary>टीका - {summary}</summary>\n\n{body}\n\n</details>"
+      block += f"\n\n<details><summary>{tika_prefix} - {summary}</summary>\n\n{body}\n\n</details>"
     blocks.append(block)
     current = None
 
@@ -338,7 +339,7 @@ def get_split_chunk_details(soup, url, work, tika):
   return ("\n\n".join(block for block in blocks if block), next_chunk)
 
 
-def dump_split_series(work, tika, dest_path, overwrite=False, start_chunk="1"):
+def dump_split_series(work, tika, dest_path, overwrite=False, start_chunk="1", tika_prefix="टीका"):
   if os.path.exists(dest_path) and not overwrite:
     logging.warning("Skipping %s", dest_path)
     return
@@ -353,7 +354,7 @@ def dump_split_series(work, tika, dest_path, overwrite=False, start_chunk="1"):
     if soup is None:
       logging.warning("Failed at %s", url)
       break
-    (md, next_chunk) = get_split_chunk_details(soup=soup, url=url, work=work, tika=tika)
+    (md, next_chunk) = get_split_chunk_details(soup=soup, url=url, work=work, tika=tika, tika_prefix=tika_prefix)
     if md is None:
       break
     md_out = f"{md_out}\n\n{md}"
@@ -362,6 +363,161 @@ def dump_split_series(work, tika, dest_path, overwrite=False, start_chunk="1"):
   md_file = MdFile(file_path=dest_path)
   md_file.dump_to_file(metadata={}, content=f"\n\n{md_out.strip()}", dry_run=False)
   metadata_helper.set_title_from_filename(md_file=md_file, dry_run=False)
+
+
+def clean_split_html(html, line_sep="  \n"):
+  """Convert an Advaita Sharada HTML unit to clean Devanagari Markdown, bolding pratīka spans."""
+  soup = BeautifulSoup(html, "html.parser")
+  for sp in soup.select("span.pratika-head, span.pratika"):
+    txt = sp.get_text(" ", strip=True).replace("\u00ad", "").replace("\u00a0", " ")
+    if txt:
+      sp.replace_with(f"**{txt}**")
+  raw = regex.sub(r"<br\s*/?>", "\n", str(soup))
+  text = BeautifulSoup(raw, "html.parser").get_text()
+  text = text.replace("\u00ad", "").replace("\u00a0", " ")
+  lines = [regex.sub(r"[ \t]+", " ", ln).strip() for ln in text.splitlines()]
+  lines = [ln for ln in lines if ln]
+  return line_sep.join(lines).strip()
+
+
+def format_vyakhya_items(items):
+  """Format a list of Advaita Sharada vyākhyā JSON items into bold-lemma Markdown paragraphs."""
+  parts = []
+  for it in items:
+    lemma = (it.get("lemma") or "").replace("\u00ad", "").strip()
+    body = clean_split_html(it.get("html", ""), line_sep="  \n")
+    if not body:
+      continue
+    if lemma and len(lemma) <= 120 and "\n" not in lemma and not body.startswith(f"**{lemma}"):
+      parts.append(f"**{lemma}**  \n{body}")
+    else:
+      parts.append(body)
+  return "\n\n".join(parts)
+
+
+def render_multitika_cluster(mula_text, tika_blocks):
+  """Render a single base unit with open विश्वास-प्रस्तुतिः + collapsed सर्वाष् टीकाः (मूलम् + ṭīkās)."""
+  vp = f"<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n{mula_text}\n</details>"
+  inner = [f"<details><summary>मूलम्</summary>\n\n{mula_text}\n</details>"]
+  for title, body in tika_blocks:
+    if body.strip():
+      inner.append(f"<details><summary>{title}</summary>\n\n{body.strip()}\n</details>")
+  st = "<details><summary>सर्वाष् टीकाः</summary>\n\n" + "\n\n".join(inner) + "\n</details>"
+  return f"{vp}\n\n{st}"
+
+
+def build_multitika_units(read_html, vyakhyas):
+  """Pair an Advaita Sharada `/read/{work}/{chunk}/` page with multiple `(code, title, vyakhya_json)` streams.
+
+  Returns a list of structured items (`chapter-head`, `heading`, `section-tika`, `cluster`) preserving
+  section-level commentary attachments as well as unit-level multi-ṭīkā alignments.
+  """
+  soup = BeautifulSoup(read_html, "html.parser")
+  all_vyakhya_keys = set()
+  for _, _, vj in vyakhyas:
+    all_vyakhya_keys.update(vj.keys())
+
+  out = []
+  pending_verse = []
+  current = None
+  cur_section = None
+
+  def flush():
+    nonlocal current
+    if current is None:
+      return
+    mula = "\n\n".join(p for p in current["mula_parts"] if p)
+    tika_blocks = []
+    for _, t_label, vj in vyakhyas:
+      items = []
+      for uid in current["unit_ids"]:
+        if uid in vj:
+          items.extend(vj[uid])
+      if items:
+        body = format_vyakhya_items(items)
+        if body:
+          tika_blocks.append((t_label, body))
+    if mula or tika_blocks:
+      out.append({
+          "kind": "cluster",
+          "section_id": current["section_id"],
+          "unit_ids": current["unit_ids"],
+          "mula": mula,
+          "tikas": tika_blocks,
+      })
+    current = None
+
+  for tag in soup.select("p.chapter-head, p.unit, div.unit"):
+    classes = tag.get("class", [])
+    uid = tag.get("id") or ""
+    if "chapter-head" in classes:
+      flush()
+      if pending_verse:
+        current = {"section_id": cur_section, "unit_ids": [], "mula_parts": list(pending_verse)}
+        pending_verse.clear()
+        flush()
+      head = tag.get_text(" ", strip=True).replace("\u00ad", "")
+      out.append({"kind": "chapter-head", "title": head, "uid": uid})
+      continue
+
+    if "kind-heading" in classes:
+      flush()
+      if pending_verse:
+        current = {"section_id": cur_section, "unit_ids": [], "mula_parts": list(pending_verse)}
+        pending_verse.clear()
+        flush()
+      head = clean_split_html(tag.decode_contents(), line_sep=" ")
+      cur_section = uid or cur_section
+      out.append({"kind": "heading", "title": head, "uid": uid})
+      if uid and uid in all_vyakhya_keys:
+        tika_blocks = []
+        for _, t_label, vj in vyakhyas:
+          if uid in vj:
+            body = format_vyakhya_items(vj[uid])
+            if body:
+              tika_blocks.append((t_label, body))
+        if tika_blocks:
+          out.append({"kind": "section-tika", "section_id": uid, "tikas": tika_blocks})
+      continue
+
+    if "verse" in classes:
+      flush()
+      vel = tag.select_one(".verse-text")
+      vtxt = clean_split_html((vel or tag).decode_contents(), line_sep="  \n")
+      if uid in all_vyakhya_keys:
+        current = {"section_id": cur_section, "unit_ids": [uid], "mula_parts": [vtxt]}
+      else:
+        pending_verse.append(vtxt)
+      continue
+
+    txt = clean_split_html(tag.decode_contents(), line_sep="  \n")
+    if not txt:
+      continue
+
+    if uid in all_vyakhya_keys or regex.match(r"^.+_(B|I)\d+$", uid):
+      flush()
+      mula_parts = list(pending_verse) + [txt]
+      pending_verse.clear()
+      current = {"section_id": cur_section, "unit_ids": [uid] if uid else [], "mula_parts": mula_parts}
+    elif current is not None:
+      if uid:
+        current["unit_ids"].append(uid)
+      current["mula_parts"].append(txt)
+    else:
+      mula_parts = list(pending_verse) + [txt]
+      pending_verse.clear()
+      current = {"section_id": cur_section, "unit_ids": [uid] if uid else [], "mula_parts": mula_parts}
+
+  flush()
+  if pending_verse:
+    out.append({
+        "kind": "cluster",
+        "section_id": cur_section,
+        "unit_ids": [],
+        "mula": "\n\n".join(pending_verse),
+        "tikas": [],
+    })
+  return out
 
 
 def dump_texts(dest_dir):
