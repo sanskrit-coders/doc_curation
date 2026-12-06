@@ -102,3 +102,35 @@ def test_convert_coin_legend_and_chronology():
     assert ie.COIN_DYNASTIES[0][1] == "punch-marked"
     assert ie.COIN_DYNASTIES[-1][1] == "mysore"
 
+
+def test_collate_short_inscriptions(tmp_path):
+    sub = tmp_path / "central" / "sanchi"
+    sub.mkdir(parents=True)
+    (sub / "_index.md").write_text('+++\ntitle = "+Sanchi"\n+++\n', encoding="utf-8")
+    (sub / "b.md").write_text(
+        '+++\ntitle = "Gift B"\n+++\n\n- **Pramāṇa:** `b` · **Date:** 100\n\n<details open><summary>मूलम्</summary>\n\nब दानं\n</details>\n',
+        encoding="utf-8",
+    )
+    (sub / "a.md").write_text(
+        '+++\ntitle = "Gift A"\n+++\n\n- **Pramāṇa:** `a` · **Date:** -200\n\n<details open><summary>मूलम्</summary>\n\nअ दानं\n</details>\n',
+        encoding="utf-8",
+    )
+    (sub / "long.md").write_text(
+        '+++\ntitle = "Long"\n+++\n\n<details open><summary>मूलम्</summary>\n\n' + ("दीर्घलेखः " * 60) + "\n</details>\n",
+        encoding="utf-8",
+    )
+    (sub / "inc.md").write_text(
+        '+++\ntitle = "Dedup"\n+++\n\n<div class="js_include" url="/epigraphy/corpora/cii/v01/x"></div>\n',
+        encoding="utf-8",
+    )
+
+    st = ie.collate_short_inscriptions(tmp_path, max_body_bytes=300)
+    assert st["collated_files"] == 2
+    assert st["removed_files"] == 2
+    assert not (sub / "a.md").exists() and not (sub / "b.md").exists()
+    assert (sub / "long.md").exists() and (sub / "inc.md").exists()
+    bundle = (sub / "00_short_inscriptions.md").read_text(encoding="utf-8")
+    # Sorted chronologically: -200 (Gift A) before 100 (Gift B)
+    assert bundle.index("## Gift A") < bundle.index("## Gift B")
+
+

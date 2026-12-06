@@ -741,3 +741,77 @@ def build_coins_tree(
 
     return {"pages": written_pages, "coins": written_coins, "transliterated": translit_coins}
 
+
+def extract_inscription_body(md_text: str) -> str:
+    """Extract the raw inscription text payload (excluding frontmatter, metadata, and details tags)."""
+    body = re.sub(r"^\+\+\+\n.*?\n\+\+\+\s*", "", md_text, flags=re.S)
+    body = re.sub(r"^- \*\*(?:Pramāṇa|Published edition):\*\*[^\n]*\n*", "", body, flags=re.M)
+    body = re.sub(r"</?details[^>]*>|<summary>.*?</summary>", "", body, flags=re.S)
+    return body.strip()
+
+
+def collate_short_inscriptions(
+    epig_root: Path,
+    *,
+    max_body_bytes: int = 300,
+    skip_top_dirs: Sequence[str] = ("corpora", "archaeology", "studies", "coins"),
+) -> dict[str, int]:
+    """Collate short regional inscription pages (``body <= max_body_bytes``) into one chronological file per subfolder.
+
+    Leaves ``_index.md`` and ``js_include`` deduplicated pages untouched.
+    """
+    skip_set = set(skip_top_dirs)
+    stats = {"collated_files": 0, "bundles_written": 0, "removed_files": 0}
+
+    for top_dir in sorted(epig_root.iterdir()):
+        if not top_dir.is_dir() or top_dir.name in skip_set or top_dir.name.startswith("."):
+            continue
+        by_folder: dict[Path, list[tuple[int, str, str, str, Path]]] = defaultdict(list)
+        for md_f in sorted(top_dir.rglob("*.md")):
+            if md_f.name == "_index.md" or md_f.name == "00_short_inscriptions.md":
+                continue
+            txt = md_f.read_text(encoding="utf-8", errors="ignore")
+            if 'class="js_include"' in txt:
+                continue
+            body_text = extract_inscription_body(txt)
+            if len(body_text.encode("utf-8")) > max_body_bytes:
+                continue
+            tm = re.search(r'^title\s*=\s*"([^"]+)"', txt, re.M)
+            title = tm.group(1) if tm else md_f.stem
+            dm = re.search(r"· \*\*Date:\*\* ([^\n]+)", txt)
+            date_s = dm.group(1).strip() if dm else ""
+            yr_m = re.search(r"-?\d+", date_s)
+            sort_yr = int(yr_m.group(0)) if yr_m else 999999
+            by_folder[md_f.parent].append((sort_yr, title, txt, date_s, md_f))
+
+        for folder, items in sorted(by_folder.items()):
+            # Only collate folders that actually have >= 2 short stubs (or all Indus stubs)
+            if len(items) < 2 and top_dir.name != "indus":
+                continue
+            items.sort(key=lambda x: (x[0], x[1], x[4].name))
+            idx_f = folder / "_index.md"
+            folder_title = folder.name.replace("_", " ").replace("-", " ").title()
+            if idx_f.exists():
+                fm_t = re.search(r'^title\s*=\s*"([^"]+)"', idx_f.read_text(encoding="utf-8", errors="ignore"), re.M)
+                if fm_t:
+                    folder_title = fm_t.group(1).lstrip("+")
+
+            parts = [
+                f'+++\ntitle = "00 Short Inscriptions — {folder_title} (≤ {max_body_bytes} B)"\n'
+                f'unicode_script = "devanagari"\n+++\n'
+            ]
+            for _, title, full_txt, _, md_f in items:
+                content_body = re.sub(r"^\+\+\+\n.*?\n\+\+\+\s*", "", full_txt, flags=re.S).strip()
+                # Demote any internal headings and wrap cleanly under ## <title>
+                parts.append(f"## {title}\n\n{content_body}")
+                md_f.unlink()
+                stats["removed_files"] += 1
+
+            bundle_path = folder / "00_short_inscriptions.md"
+            bundle_path.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+            stats["bundles_written"] += 1
+            stats["collated_files"] += len(items)
+
+    return stats
+
+
