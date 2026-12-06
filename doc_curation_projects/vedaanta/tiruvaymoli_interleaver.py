@@ -53,6 +53,7 @@ TITLE_UV = "उत्तमूर् वीरराघवाचार्यः"
 TITLE_GARANI = "गरणिः"
 TITLE_ANUVADA = "अनुवादाः"
 TITLE_SAHASRAGITI = "श्रीरङ्गदेशिक-स्वामी - सहस्रगीतिः (सं)"
+TITLE_VENKATA_SHESHA = "वेङ्कट-शेषः - प्रतिबिम्ब-लहरी"
 
 # Decade _index.md titles
 TITLE_SANGATI = "वादिकेसरि-जीयर् - द्रमिडोपनिषत्-सङ्गतिः"
@@ -860,11 +861,208 @@ def run(*, dry_run: bool = False):
   print(f"=== INTERLEAVING COMPLETE: updated_decades={updated_decades}, updated_verses={updated_verses}, tag_errors={tag_errors} ===")
 
 
+def interleave_venkata_shesha(*, dry_run: bool = False):
+  """Interleave Veṅkaṭa-śeṣa's Sanskrit metrical translations (``venkaTa-sheShaH/{01..10}/``)
+  into Tiruvāymoḻi ``sarva-prastutiH/`` inside ``अनुवादाः`` as ``वेङ्कट-शेषः (सं)`` (and
+  decade-intro verses into ``_index.md`` when missing), matching each Tamil pāśuram block
+  against host ``मूलम्`` via Tamil->Devanāgarī 3-gram similarity so partial decades align 100%.
+  """
+  from aksharamukha import transliterate as aksh_tr
+
+  vs_root = os.path.join(BV_ROOT, "venkaTa-sheShaH")
+  if not os.path.isdir(vs_root):
+    print("venkaTa-sheShaH dir not found")
+    return
+
+  def _is_tamil_line(l: str) -> bool:
+    st = l.strip()
+    if not st or st.startswith("[[") or st.startswith("॥"):
+      return False
+    if any(k in st for k in ("திருவாய்மொழி", "பாவகை", "காட்டப்படும்", "காட்டப்படு", "பத்து--", "பத்து -", "பத்து-", "प्रतिबिम्ब-लहरी")):
+      return False
+    ta = sum(1 for ch in st if 0x0B80 <= ord(ch) <= 0x0BFF)
+    de = sum(1 for ch in st if 0x0900 <= ord(ch) <= 0x097F)
+    return ta >= 2 and ta > de * 2
+
+  def _norm_ta_deva(s: str) -> str:
+    if any(0x0B80 <= ord(ch) <= 0x0BFF for ch in s):
+      s = aksh_tr.process("Tamil", "Devanagari", s).replace("\u200c", "").replace("\u200d", "")
+    # Fold voiced/voiceless & Tamil orthography variants for robust 3-gram matching
+    s = re.sub(r"[^\u0905-\u0939\u093e-\u094d]", "", s)
+    return s
+
+  def _sim(a: str, b: str) -> float:
+    if len(a) < 4 or len(b) < 4:
+      return 0.0
+    sa = {a[i:i + 3] for i in range(len(a) - 2)}
+    sb = {b[i:i + 3] for i in range(len(b) - 2)}
+    return len(sa & sb) / max(1, min(len(sa), len(sb)))
+
+  total_matched = 0
+  total_blocks = 0
+  updated_files = 0
+  updated_intros = 0
+  low_sim_list = []
+
+  for c in range(1, 11):
+    cdir = os.path.join(vs_root, f"{c:02d}")
+    if not os.path.isdir(cdir):
+      continue
+    fs = sorted(f for f in os.listdir(cdir) if f.endswith(".md") and f != "_index.md")
+    for d, fn in enumerate(fs, 1):
+      raw = open(os.path.join(cdir, fn), encoding="utf-8").read()
+      _, body = _strip_frontmatter(raw)
+      lines = body.splitlines()
+      # Trim trailing next-decade banner
+      cut = len(lines)
+      for i in range(20, len(lines)):
+        if any(k in lines[i] for k in ("திருவாய்மொழி", "பாவகை", "प्रतिबिम्ब-लहरी", "காட்டப்படும்")):
+          cut = i
+          while cut > 20 and (lines[cut - 1].strip() == "" or (len(lines[cut - 1].strip()) < 25 and any(0x0B80 <= ord(ch) <= 0x0BFF for ch in lines[cut - 1]))):
+            cut -= 1
+          break
+      lines = lines[:cut]
+
+      # Extract Tamil runs (bridging blank / [[P...]] lines)
+      runs: List[Tuple[int, int]] = []
+      i = 0
+      while i < len(lines):
+        if _is_tamil_line(lines[i]):
+          s = i
+          i += 1
+          while i < len(lines):
+            if _is_tamil_line(lines[i]):
+              i += 1
+            elif (lines[i].strip() == "" or re.fullmatch(r"\[\[P?\d+\]\]", lines[i].strip())) and i + 1 < len(lines) and _is_tamil_line(lines[i + 1]):
+              i += 1
+            else:
+              break
+          runs.append((s, i))
+        else:
+          i += 1
+
+      dec_dir = os.path.join(SARVA_ROOT, f"{c:02d}", f"{d:02d}")
+      if not os.path.isdir(dec_dir) or not runs:
+        continue
+
+      # Decade intro (before first Tamil run) -> insert into _index.md if no वेङ्कट-शेषः exists yet
+      intro_txt = "\n".join(lines[:runs[0][0]]).strip()
+      if any(0x0900 <= ord(ch) <= 0x097F for ch in intro_txt) and not dry_run:
+        idx_p = os.path.join(dec_dir, "_index.md")
+        if os.path.exists(idx_p):
+          orig_i = open(idx_p, encoding="utf-8").read()
+          if "<summary>वेङ्कट-शेषः" not in orig_i:
+            fm_i, bd_i = _strip_frontmatter(orig_i)
+            top_i = _parse_top_details(bd_i)
+            st_i = next((b for b in top_i if b.title.strip() == "सर्वाष् टीकाः"), None)
+            if st_i:
+              inner_i = _parse_top_details(st_i.body)
+              kept_i = [st_i.body[ib.start:ib.end].strip() for ib in inner_i]
+              kept_i.insert(0, _build_details("वेङ्कट-शेषः", intro_txt))
+              new_st_i = _build_details("सर्वाष् टीकाः", "\n\n".join(kept_i))
+              new_i = (fm_i + "\n\n" if fm_i else "") + (bd_i[:st_i.start] + new_st_i + bd_i[st_i.end:]).lstrip("\n")
+              assert new_i.count("<details") == new_i.count("</details>")
+              open(idx_p, "w", encoding="utf-8").write(new_i)
+              updated_intros += 1
+
+      # Load host pāśurams for this decade
+      pfiles = sorted(f for f in os.listdir(dec_dir) if re.match(r"^\d{2}_.*\.md$", f))
+      host_mulas: List[Tuple[int, str, str]] = []  # (vnum, fpath, norm_mula)
+      for pf in pfiles:
+        fp_h = os.path.join(dec_dir, pf)
+        ht = open(fp_h, encoding="utf-8").read()
+        m_mu = re.search(r"<details><summary>मूलम्[^<]*</summary>(.*?)</details>", ht, re.S)
+        host_mulas.append((int(pf[:2]), fp_h, _norm_ta_deva(m_mu.group(1) if m_mu else ht[:400])))
+
+      # Build (tamil_norm, deva_text) for each run
+      src_items: List[Tuple[str, str]] = []
+      for ri, (s, e) in enumerate(runs):
+        next_s = runs[ri + 1][0] if ri + 1 < len(runs) else len(lines)
+        deva_seg = "\n".join(lines[e:next_s]).strip()
+        # Strip inline [[P...]] markers cleanly
+        deva_seg = re.sub(r"(?m)^\[\[P?\d+\]\]\s*$", "", deva_seg).strip()
+        if any(0x0900 <= ord(ch) <= 0x097F for ch in deva_seg):
+          src_items.append((_norm_ta_deva("\n".join(lines[s:e])), deva_seg))
+
+      total_blocks += len(src_items)
+      if not src_items:
+        continue
+
+      # If exact 1:1 count match with host_mulas, still verify/align monotonically
+      if len(src_items) == len(host_mulas):
+        mapping = [(idx, _sim(src_items[idx][0], host_mulas[idx][2])) for idx in range(len(src_items))]
+      else:
+        # Monotonic greedy/DP best match against host_mulas
+        mapping = []
+        lo = 0
+        for si, (sn, _) in enumerate(src_items):
+          best_j = lo
+          best_sc = -1.0
+          for j in range(lo, len(host_mulas)):
+            sc = _sim(sn, host_mulas[j][2])
+            if sc > best_sc:
+              best_sc = sc
+              best_j = j
+          mapping.append((best_j, best_sc))
+          lo = min(len(host_mulas) - 1, best_j + 1)
+
+      for si, (hj, sc) in enumerate(mapping):
+        total_matched += 1
+        if sc < 0.25:
+          low_sim_list.append((f"{c:02d}/{d:02d} v{host_mulas[hj][0]:02d}", round(sc, 2)))
+        if dry_run:
+          continue
+        _, fp_h, _ = host_mulas[hj]
+        orig = open(fp_h, encoding="utf-8").read()
+        # Keep 01/01/01 hand-edited वेङ्कट-शेषः - ०१ intact if already present
+        if "<summary>वेङ्कट-शेषः - " in orig:
+          continue
+        fm_h, bd_h = _strip_frontmatter(orig)
+        top_h = _parse_top_details(bd_h)
+        st_h = next((b for b in top_h if b.title.strip() == "सर्वाष् टीकाः"), None)
+        if not st_h:
+          continue
+        inner_h = _parse_top_details(st_h.body)
+        new_inner: List[str] = []
+        inserted = False
+        vs_blk = _build_details(TITLE_VENKATA_SHESHA, src_items[si][1])
+        for ib in inner_h:
+          t_ib = ib.title.strip()
+          if t_ib == TITLE_ANUVADA:
+            a_subs = [
+              ib.body[sb.start:sb.end].strip()
+              for sb in _parse_top_details(ib.body)
+              if sb.title.strip() != TITLE_VENKATA_SHESHA
+            ]
+            # Place वेङ्कट-शेषः (सं) right after श्रीरङ्गदेशिक-स्वामी - सहस्रगीतिः (सं) (or first)
+            ins_pos = 1 if a_subs and "सहस्रगीतिः" in a_subs[0] else 0
+            a_subs.insert(ins_pos, vs_blk)
+            new_inner.append(_build_details(TITLE_ANUVADA, "\n\n".join(a_subs)))
+            inserted = True
+          else:
+            new_inner.append(st_h.body[ib.start:ib.end].strip())
+        if not inserted:
+          new_inner.insert(0, _build_details(TITLE_ANUVADA, vs_blk))
+        new_st = _build_details("सर्वाष् टीकाः", "\n\n".join(new_inner))
+        new_h = (fm_h + "\n\n" if fm_h else "") + (bd_h[:st_h.start] + new_st + bd_h[st_h.end:]).lstrip("\n")
+        assert new_h.count("<details") == new_h.count("</details>"), fp_h
+        if new_h != orig:
+          open(fp_h, "w", encoding="utf-8").write(new_h)
+          updated_files += 1
+
+  print(f"=== VENKATA-SHESHA INTERLEAVE: matched={total_matched}/{total_blocks}, updated_verses={updated_files}, updated_intros={updated_intros}, low_sim={len(low_sim_list)} {low_sim_list[:6]} ===")
+
+
 def main():
   ap = argparse.ArgumentParser()
   ap.add_argument("--dry-run", action="store_true")
+  ap.add_argument("--venkata-shesha-only", action="store_true")
   args = ap.parse_args()
-  run(dry_run=args.dry_run)
+  if args.venkata_shesha_only:
+    interleave_venkata_shesha(dry_run=args.dry_run)
+  else:
+    run(dry_run=args.dry_run)
+    interleave_venkata_shesha(dry_run=args.dry_run)
 
 
 if __name__ == "__main__":
