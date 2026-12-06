@@ -6,10 +6,12 @@ VV_PDFS_PREFIX = "vv-pdfs:"
 UT_DHARMA_PREFIX = "ut-dharma:"
 MUKTABODHA_PREFIX = "muktabodha:"
 INDIKE_PREFIX = "indike:"
+ADVAITA_SHARADA_PREFIX = "advaitasharada:"
 
 GRANTHA_MARKER = "granthasangraha"
 UT_SANSKRIT_MARKER = "sites.utexas.edu/sanskrit"
 INDIKE_PRAMANA_MARKER = "indike.org/pramana"
+ADVAITA_SHARADA_MARKER = "advaitasharada.sringeri.net"
 
 
 def _last_url_segment(url):
@@ -39,6 +41,24 @@ def _indike_node_path(url):
   return rest.strip("/")
 
 
+def _advaita_sharada_slug(url):
+  base = url.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+  idx = base.lower().find(ADVAITA_SHARADA_MARKER)
+  if idx < 0:
+    return ""
+  rest = base[idx + len(ADVAITA_SHARADA_MARKER):].strip("/")
+  parts = [p for p in rest.split("/") if p]
+  if not parts:
+    return ""
+  if parts[0] == "read" and len(parts) >= 2:
+    return parts[1]
+  if parts[0] == "split" and len(parts) >= 4:
+    return f"{parts[1]}/{parts[3]}"
+  if parts[0] == "split" and len(parts) >= 2:
+    return parts[1]
+  return ""
+
+
 def get_catalog_source_path(source_path):
   """Normalize a source location to its catalog `source_path` key.
 
@@ -51,19 +71,26 @@ def get_catalog_source_path(source_path):
   - Muktabodha etexts become ``muktabodha:<catalog-code-or-slug>``.
   - Indike Pramāṇa sources (https://indike.org/pramana/<node-path>)
     become ``indike:<node-path>``.
+  - Advaita Sharada sources (https://advaitasharada.sringeri.net/read/<slug>/...)
+    become ``advaitasharada:<slug>``.
   Already-prefixed keys pass through unchanged, as do unrelated inputs
   (other URLs, absolute non-granthasangraha paths, "").
   """
   sp = (source_path or "").strip()
   if not sp:
     return ""
-  for prefix in (VV_PDFS_PREFIX, UT_DHARMA_PREFIX, MUKTABODHA_PREFIX, INDIKE_PREFIX):
+  for prefix in (VV_PDFS_PREFIX, UT_DHARMA_PREFIX, MUKTABODHA_PREFIX, INDIKE_PREFIX, ADVAITA_SHARADA_PREFIX):
     if sp.startswith(prefix):
       body = sp[len(prefix):].strip()
-      if prefix in (VV_PDFS_PREFIX, INDIKE_PREFIX):
+      if prefix in (VV_PDFS_PREFIX, INDIKE_PREFIX, ADVAITA_SHARADA_PREFIX):
         body = body.lstrip("/")
       return prefix + body
   low = sp.lower()
+  if ADVAITA_SHARADA_MARKER in low:
+    slug = _advaita_sharada_slug(sp)
+    if slug:
+      return ADVAITA_SHARADA_PREFIX + slug
+    return sp
   if INDIKE_PRAMANA_MARKER in low:
     node_path = _indike_node_path(sp)
     if node_path:

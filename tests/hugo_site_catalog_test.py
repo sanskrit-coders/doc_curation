@@ -24,6 +24,20 @@ def test_already_prefixed_paths_are_idempotent():
   assert get_catalog_source_path("muktabodha:M00001") == "muktabodha:M00001"
   assert get_catalog_source_path("indike:in.darsana.all.gita!bhaskara") == "indike:in.darsana.all.gita!bhaskara"
   assert get_catalog_source_path("indike:/in.darsana.all.gita!bhaskara") == "indike:in.darsana.all.gita!bhaskara"
+  assert get_catalog_source_path("advaitasharada:bhamati") == "advaitasharada:bhamati"
+  assert get_catalog_source_path("advaitasharada:/bhamati") == "advaitasharada:bhamati"
+
+
+def test_advaita_sharada_urls_get_advaitasharada_prefix():
+  assert get_catalog_source_path(
+    "https://advaitasharada.sringeri.net/read/bhamati/1-1/"
+  ) == "advaitasharada:bhamati"
+  assert get_catalog_source_path(
+    "https://advaitasharada.sringeri.net/split/brahmasutra-bhashya/1/BM/"
+  ) == "advaitasharada:brahmasutra-bhashya/BM"
+  assert get_catalog_source_path(
+    "https://advaitasharada.sringeri.net/"
+  ) == "https://advaitasharada.sringeri.net/"
 
 
 def test_indike_pramana_urls_get_indike_prefix():
