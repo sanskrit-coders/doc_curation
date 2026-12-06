@@ -1417,3 +1417,104 @@ def reorder_page_entries_by_witness(
     "unmatched_ocr": unmatched_ocr,
     "unmatched_witness": unmatched_witness,
   }
+
+
+_STUTTER_FM_RE = regex.compile(r"^\+\+\+\n.*?\n\+\+\+[ \t]*\n?", regex.S)
+_STUTTER_PUNCT_RE = regex.compile(r"([:;,\u0964\u0965])(?:[ \t]*\n?[ \t]*\1){2,}")
+_STUTTER_3X_TOKEN_RE = regex.compile(
+  r"(?<![A-Za-z0-9\u0900-\u097F])"
+  r"([A-Za-z\u0900-\u097F][A-Za-z0-9'\u0900-\u097F-]*)"
+  r"(?:[ \t]*\n?[ \t]*\1){2,}"
+  r"(?![A-Za-z0-9\u0900-\u097F])"
+)
+_STUTTER_2X_NEWLINE_TOKEN_RE = regex.compile(
+  r"(?<![A-Za-z0-9\u0900-\u097F])"
+  r"([A-Za-z\u0900-\u097F][A-Za-z0-9'\u0900-\u097F-]{2,})"
+  r"[ \t]*\n[ \t]*\1"
+  r"(?![A-Za-z0-9\u0900-\u097F])"
+)
+_STUTTER_PHRASE_RE = regex.compile(
+  r"((?:[A-Za-z\u0900-\u097F(\[][A-Za-z0-9'\u0900-\u097F()\[\],;:\-]*[ \t]+){2,}"
+  r"[A-Za-z\u0900-\u097F(\[][A-Za-z0-9'\u0900-\u097F()\[\],;:\-]*)"
+  r"(?:[ \t]*\n?[ \t]*\1){1,}"
+)
+_BROKEN_DEVA_CONJUNCT_WRAP_RE = regex.compile(
+  r"(?<=[\u0900-\u097F]\u094d)[ \t]*\n+[ \t]*(?=[\u0900-\u097F])"
+)
+_BROKEN_DEVA_MATRA_WRAP_RE = regex.compile(
+  r"(?<=[\u0900-\u097F])[ \t]*\n+[ \t]*(?=[\u093e-\u094d\u0902\u0903])"
+)
+_SANSKRIT_VIPSA_TOKENS = frozenset({
+  "यदा", "तदा", "यत्र", "तत्र", "यथा", "तथा", "ये", "ते", "यं", "तं", "या", "सा",
+  "यद्", "तद्", "यत्", "तत्", "यो", "स", "पुनः", "पुनर्", "सर्वं", "सर्व", "एकं",
+  "किं", "कथं", "क्व", "प्रत्येकं", "मुहुः", "शनैः", "नित्यं", "सदा",
+})
+
+
+def detect_faux_bold_stuttering(text: str) -> dict:
+  """Detect PDF faux-bold / overprint stuttering and broken Devanāgarī wraps in extracted text.
+
+  Catches repeated punctuation (``: : : :``), 3×+ consecutive identical tokens
+  (same line or across line breaks), 2× multi-char tokens repeated across a
+  newline, 2×+ consecutive 3+-word phrase stutters, and Devanāgarī conjunct /
+  mātrā line-wrap splits (``कर्तव्यस्\\nय``, ``मुह्य\\nामि``). Genuine single-line
+  2× Sanskrit *vīpsā* (``यदा यदा``, ``तत्र तत्र``) is not flagged.
+  """
+  m_fm = _STUTTER_FM_RE.match(text)
+  body = text[m_fm.end():] if m_fm else text
+
+  punct_repeats = [m.group(0) for m in _STUTTER_PUNCT_RE.finditer(body)]
+  token_repeats = [m.group(0) for m in _STUTTER_3X_TOKEN_RE.finditer(body)]
+  for m in _STUTTER_2X_NEWLINE_TOKEN_RE.finditer(body):
+    if m.group(1) not in _SANSKRIT_VIPSA_TOKENS:
+      token_repeats.append(m.group(0))
+  phrase_repeats = [m.group(0)[:120] for m in _STUTTER_PHRASE_RE.finditer(body)]
+  broken_deva_wraps = [
+    body[max(0, m.start() - 10):min(len(body), m.end() + 10)]
+    for m in list(_BROKEN_DEVA_CONJUNCT_WRAP_RE.finditer(body))
+    + list(_BROKEN_DEVA_MATRA_WRAP_RE.finditer(body))
+  ]
+
+  has_stuttering = bool(punct_repeats or token_repeats or phrase_repeats or broken_deva_wraps)
+  return {
+    "has_stuttering": has_stuttering,
+    "punct_repeats": punct_repeats,
+    "token_repeats": token_repeats,
+    "phrase_repeats": phrase_repeats,
+    "broken_deva_wraps": broken_deva_wraps,
+  }
+
+
+def clean_faux_bold_stuttering(text: str, *, fix_deva_wraps: bool = True) -> str:
+  """Repair PDF faux-bold / overprint stuttering in already-extracted text.
+
+  Preserves TOML frontmatter (``+++...+++``) and genuine single-line 2× Sanskrit
+  *vīpsā* (e.g. ``यदा यदा हि धर्मस्य``, ``तत्र तत्र``, ``पुनः पुनः``). When the
+  source PDF is still available, prefer geometric deduplication during extraction
+  (``PdfFontExtractor`` / ``dedupe_overlapping_spans`` or
+  ``PdfContentStreamExtractor(..., dedup_fake_bold=True)``) over text-level cleanup.
+  """
+  if not text:
+    return text
+  m_fm = _STUTTER_FM_RE.match(text)
+  fm = m_fm.group(0) if m_fm else ""
+  body = text[len(fm):]
+
+  if fix_deva_wraps:
+    body = _BROKEN_DEVA_CONJUNCT_WRAP_RE.sub("", body)
+    body = _BROKEN_DEVA_MATRA_WRAP_RE.sub("", body)
+
+  # Iteratively collapse faux-bold punctuation, multi-word phrase repeats, and token repeats.
+  prev = None
+  while prev != body:
+    prev = body
+    body = _STUTTER_PUNCT_RE.sub(r"\1", body)
+    body = _STUTTER_PHRASE_RE.sub(r"\1", body)
+    body = _STUTTER_3X_TOKEN_RE.sub(r"\1", body)
+    body = _STUTTER_2X_NEWLINE_TOKEN_RE.sub(
+      lambda m: m.group(0) if m.group(1) in _SANSKRIT_VIPSA_TOKENS else m.group(1),
+      body,
+    )
+
+  return fm + body
+
