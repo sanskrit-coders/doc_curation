@@ -2,9 +2,11 @@
 
 Provides bracket-safe English sentence segmentation, sandhi-aware pratīka stem
 extraction, IDF + position-guarded monotonic fragment alignment (for English,
-Hindi, and Sanskrit commentaries/translations), and two-stage k-gram DP +
-local-window alignment of alternating ``(sanskrit_quote, translation_text)``
-paragraph pairs onto existing root sense-units without re-cutting.
+Hindi, and Sanskrit commentaries/translations), redundant Sanskrit re-quote
+stripping, multi-pass pratīka+bilingual interleaving alignment, and two-stage
+k-gram DP + local-window alignment of alternating ``(sanskrit_quote,
+translation_text)`` paragraph pairs onto existing root sense-units without
+re-cutting.
 """
 
 from __future__ import annotations
@@ -44,6 +46,19 @@ _PRATIKA_VERB_RE = re.compile(
   r"(?:आह|(?<=[मदरतन])ाह|व्याचष्टे|दर्शयति|अवतारयति|स्पष्टयति|विवृणोति|निगमयति|"
   r"कथयति|स्मारयति|शङ्कते|पृच्छति|आक्षिपति)(?:\s*[–—-]+\s*|\s+)"
   r"([^\s।,]+(?:\s+[^\s।,]+)?)\s*।"
+)
+_DEVA_LETTER_RE = re.compile(r"[\u0900-\u0963\u0971-\u097F]")
+_LATIN_LETTER_RE = re.compile(r"[A-Za-z\u00C0-\u024F\u1E00-\u1EFF]")
+_DEVA_COLON_VISARGA_RE = re.compile(r"(?<=[\u0900-\u094c\u0950-\u0963\u0971-\u097F]):+")
+_REQUOTE_PREFIX_RE = re.compile(
+  r"^(?:अथ\s+[\u0900-\u097F]+\s*[–—:-]*\s*)?"
+  r"(?:मूलम्|भाष्यम्|भाष्यावतारिका|अवतारिका|(?:श्री)?भगवानुवाच|अर्जुन\s*उवाच|धृतराष्ट्र\s*उवाच|सञ्जय\s*उवाच)"
+  r"\s*[–—:-]*\s*"
+)
+_BOLD_LEAD_RE = re.compile(r"^\s*['\"“‘(\[]*\*\*([^\n*]{2,600}?)\*\*")
+_PRATIKA_LEAD_RE = re.compile(
+  r"^\s*['\"“‘(\[]*([\u0900-\u097F][^\nA-Za-z]{2,600}?)"
+  r"(?:\s+[–—:-]+|\s*[–—:]+\s*|\s*-\s+(?=[A-Za-z(\"'“‘\u0900-\u097F])|\s*\n)"
 )
 
 _DEVA_VIRAMA_VOWEL = {
@@ -524,6 +539,178 @@ def _dp_monotonic(sim: list[list[float]]) -> list[int]:
   return assign
 
 
+def _compute_fragment_similarity_matrix(
+  frags: Sequence[str],
+  units: Sequence[str],
+  kind: str = "sa",
+  glossary: Mapping[str, Sequence[str]] | None = None,
+  w_lin: float = 4.0,
+  w_quad: float = 80.0,
+  unit_extras: Sequence[str] | None = None,
+  extra_sim: Sequence[Sequence[float]] | None = None,
+  include_sa_pratika_bonus: bool = True,
+) -> tuple[list[list[float]], list[list[float]]]:
+  """Compute ``(penalized_sim, raw_sim)`` matrices for ``frags`` against ``units``."""
+  a_len, c_len = len(frags), len(units)
+  if unit_extras is not None:
+    if len(unit_extras) != c_len:
+      raise ValueError(f"unit_extras length ({len(unit_extras)}) must match units length ({c_len})")
+    rich_units = [
+      (f"{u}\n{ex}".strip() if ex else u)
+      for u, ex in zip(units, unit_extras)
+    ]
+  else:
+    rich_units = list(units)
+
+  eff_glossary = DEFAULT_VEDANTA_GLOSSARY if glossary is None else glossary
+  ctok = [set(_bow_deva(u)) for u in rich_units]
+  cjn = [_normalize_devanagari(u, normalize_nasals=False) for u in rich_units]
+  base_jn = cjn if unit_extras is None else [_normalize_devanagari(u, normalize_nasals=False) for u in units]
+  cnums = [_nums_in(u) for u in rich_units]
+
+  df_tok: dict[str, int] = {}
+  for s in ctok:
+    for w in s:
+      df_tok[w] = df_tok.get(w, 0) + 1
+  log_denom = math.log(c_len + 1.5)
+
+  def _idf_tok(w: str) -> float:
+    return math.log((c_len + 1.5) / (df_tok.get(w, 0) + 0.5)) / log_denom
+
+  cskel: list[set[str]] = []
+  cskel_long: list[list[str]] = []
+  df_sk: dict[str, int] = {}
+  df_gl: dict[str, int] = {}
+  if kind == "en":
+    skel_cache: dict[str, str] = {}
+    cskel = [{s for s in (_skel_dev(w, skel_cache) for w in t) if len(s) >= 3} for t in ctok]
+    cskel_long = [[s for s in cs if len(s) >= 4] for cs in cskel]
+    for cs in cskel:
+      for s in cs:
+        df_sk[s] = df_sk.get(s, 0) + 1
+    df_gl = {
+      w: sum(1 for u in rich_units if any(st in u for st in stems))
+      for w, stems in eff_glossary.items()
+    }
+
+  def _idf_sk(s: str) -> float:
+    return math.log((c_len + 1.5) / (df_sk.get(s, 0) + 0.5)) / log_denom
+
+  def _idf_gl(w: str) -> float:
+    return math.log((c_len + 1.5) / (df_gl.get(w, 0) + 0.5)) / log_denom
+
+  clen = [max(1, len(x)) for x in base_jn]
+  med_clen = sorted(clen)[c_len // 2]
+  cnorm = [1.0 / (max(1.0, length / max(50.0, med_clen)) ** 0.35) for length in clen]
+
+  if kind == "en":
+    flen = [max(1, len(_strip_tr_notes(f).strip())) for f in frags]
+  elif kind == "sa":
+    flen = [max(1, len(_normalize_devanagari(f, normalize_nasals=False))) for f in frags]
+  else:
+    flen = [max(1, len(f)) for f in frags]
+
+  tc, tf = float(sum(clen)), float(sum(flen))
+  cstart: list[float] = []
+  acc = 0.0
+  for length in clen:
+    cstart.append(acc / tc)
+    acc += length
+  cend = [cstart[i] + clen[i] / tc for i in range(c_len)]
+  fmid: list[float] = []
+  acc = 0.0
+  for length in flen:
+    fmid.append((acc + length / 2.0) / tf)
+    acc += length
+
+  sim: list[list[float]] = []
+  raw_sim: list[list[float]] = []
+  for a, frag in enumerate(frags):
+    f_clean = _strip_tr_notes(frag) if kind == "en" else frag
+    fnums = _nums_in(f_clean)
+    fs: list[str] = []
+    g_hits: list[str] = []
+    tk: list[str] = []
+    pstems: list[str] = []
+    pr: list[str] = []
+
+    if kind == "en":
+      toks = list(dict.fromkeys(w for w in _bow_en(f_clean) if len(w) >= 3))
+      fs = list(dict.fromkeys(s for s in (_skel_lat(w) for w in toks if len(w) >= 4) if len(s) >= 3))
+      g_hits = [w for w in toks if w in eff_glossary]
+    elif kind == "sa":
+      tk = list(dict.fromkeys(_bow_deva(frag)))
+      if include_sa_pratika_bonus:
+        pstems = extract_pratika_stems(frag)
+    else:
+      tk = list(dict.fromkeys(_bow_deva(frag)))
+      pr = _pratika_tokens(frag)
+
+    row: list[float] = []
+    raw_row: list[float] = []
+    for c in range(c_len):
+      s = 0.0
+      if fnums and cnums[c]:
+        s += 4.0 * len(fnums & cnums[c])
+      if kind == "en":
+        for x in fs:
+          if x in cskel[c]:
+            s += 2.2 * _idf_sk(x)
+          elif len(x) >= 4:
+            for cs in cskel_long[c]:
+              if x in cs or cs in x:
+                s += 1.2 * _idf_sk(cs)
+                break
+        for w in g_hits:
+          for stem in eff_glossary[w]:
+            if stem in rich_units[c]:
+              s += 1.3 * _idf_gl(w)
+              break
+        s *= cnorm[c]
+      elif kind == "sa":
+        for w in tk:
+          if w in ctok[c]:
+            s += 1.3 * _idf_tok(w)
+          elif len(w) >= 4:
+            for cw in ctok[c]:
+              if len(cw) >= 4 and (w in cw or cw in w):
+                s += 0.7 * _idf_tok(cw)
+                break
+        s *= cnorm[c]
+        if pstems:
+          if any(st in cjn[c] for st in pstems):
+            s += 6.5
+          elif any(st[:4] in cjn[c] for st in pstems if len(st) >= 5):
+            s += 2.5
+      else:
+        for w in tk:
+          if w in ctok[c]:
+            s += 1.4 * _idf_tok(w)
+          elif len(w) >= 4:
+            for cw in ctok[c]:
+              if len(cw) >= 4 and (w in cw or cw in w):
+                s += 0.8 * _idf_tok(cw)
+                break
+        s *= cnorm[c]
+        s += sum(2.5 for w in pr if w in ctok[c])
+        for pat, stems in _HI_DISC:
+          if pat.search(frag) and any(st in rich_units[c] for st in stems):
+            s += 0.8
+      if extra_sim is not None:
+        s += extra_sim[a][c]
+      raw_row.append(s)
+      d = 0.0
+      if fmid[a] < cstart[c]:
+        d = cstart[c] - fmid[a]
+      elif fmid[a] > cend[c]:
+        d = fmid[a] - cend[c]
+      row.append(s - (w_lin * d + w_quad * d * d))
+    sim.append(row)
+    raw_sim.append(raw_row)
+
+  return sim, raw_sim
+
+
 def align_fragments_to_units(
   frags: Sequence[str],
   units: Sequence[str],
@@ -558,145 +745,377 @@ def align_fragments_to_units(
   if c_len == 1:
     return [0] * a_len
 
-  eff_glossary = DEFAULT_VEDANTA_GLOSSARY if glossary is None else glossary
-  ctok = [set(_bow_deva(u)) for u in units]
-  cjn = [_normalize_devanagari(u, normalize_nasals=False) for u in units]
-  cnums = [_nums_in(u) for u in units]
-
-  df_tok: dict[str, int] = {}
-  for s in ctok:
-    for w in s:
-      df_tok[w] = df_tok.get(w, 0) + 1
-  log_denom = math.log(c_len + 1.5)
-
-  def _idf_tok(w: str) -> float:
-    return math.log((c_len + 1.5) / (df_tok.get(w, 0) + 0.5)) / log_denom
-
-  cskel: list[set[str]] = []
-  cskel_long: list[list[str]] = []
-  df_sk: dict[str, int] = {}
-  df_gl: dict[str, int] = {}
-  if kind == "en":
-    skel_cache: dict[str, str] = {}
-    cskel = [{s for s in (_skel_dev(w, skel_cache) for w in t) if len(s) >= 3} for t in ctok]
-    cskel_long = [[s for s in cs if len(s) >= 4] for cs in cskel]
-    for cs in cskel:
-      for s in cs:
-        df_sk[s] = df_sk.get(s, 0) + 1
-    df_gl = {
-      w: sum(1 for u in units if any(st in u for st in stems))
-      for w, stems in eff_glossary.items()
-    }
-
-  def _idf_sk(s: str) -> float:
-    return math.log((c_len + 1.5) / (df_sk.get(s, 0) + 0.5)) / log_denom
-
-  def _idf_gl(w: str) -> float:
-    return math.log((c_len + 1.5) / (df_gl.get(w, 0) + 0.5)) / log_denom
-
-  clen = [max(1, len(x)) for x in cjn]
-  med_clen = sorted(clen)[c_len // 2]
-  cnorm = [1.0 / (max(1.0, length / max(50.0, med_clen)) ** 0.35) for length in clen]
-
-  if kind == "en":
-    flen = [max(1, len(_strip_tr_notes(f).strip())) for f in frags]
-  elif kind == "sa":
-    flen = [max(1, len(_normalize_devanagari(f, normalize_nasals=False))) for f in frags]
-  else:
-    flen = [max(1, len(f)) for f in frags]
-
-  tc, tf = float(sum(clen)), float(sum(flen))
-  cstart: list[float] = []
-  acc = 0.0
-  for length in clen:
-    cstart.append(acc / tc)
-    acc += length
-  cend = [cstart[i] + clen[i] / tc for i in range(c_len)]
-  fmid: list[float] = []
-  acc = 0.0
-  for length in flen:
-    fmid.append((acc + length / 2.0) / tf)
-    acc += length
-
-  sim: list[list[float]] = []
-  for a, frag in enumerate(frags):
-    f_clean = _strip_tr_notes(frag) if kind == "en" else frag
-    fnums = _nums_in(f_clean)
-    fs: list[str] = []
-    g_hits: list[str] = []
-    tk: list[str] = []
-    pstems: list[str] = []
-    pr: list[str] = []
-
-    if kind == "en":
-      toks = list(dict.fromkeys(w for w in _bow_en(f_clean) if len(w) >= 3))
-      fs = list(dict.fromkeys(s for s in (_skel_lat(w) for w in toks if len(w) >= 4) if len(s) >= 3))
-      g_hits = [w for w in toks if w in eff_glossary]
-    elif kind == "sa":
-      tk = list(dict.fromkeys(_bow_deva(frag)))
-      pstems = extract_pratika_stems(frag)
-    else:
-      tk = list(dict.fromkeys(_bow_deva(frag)))
-      pr = _pratika_tokens(frag)
-
-    row: list[float] = []
-    for c in range(c_len):
-      s = 0.0
-      if fnums and cnums[c]:
-        s += 4.0 * len(fnums & cnums[c])
-      if kind == "en":
-        for x in fs:
-          if x in cskel[c]:
-            s += 2.2 * _idf_sk(x)
-          elif len(x) >= 4:
-            for cs in cskel_long[c]:
-              if x in cs or cs in x:
-                s += 1.2 * _idf_sk(cs)
-                break
-        for w in g_hits:
-          for stem in eff_glossary[w]:
-            if stem in units[c]:
-              s += 1.3 * _idf_gl(w)
-              break
-        s *= cnorm[c]
-      elif kind == "sa":
-        for w in tk:
-          if w in ctok[c]:
-            s += 1.3 * _idf_tok(w)
-          elif len(w) >= 4:
-            for cw in ctok[c]:
-              if len(cw) >= 4 and (w in cw or cw in w):
-                s += 0.7 * _idf_tok(cw)
-                break
-        s *= cnorm[c]
-        if pstems:
-          if any(st in cjn[c] for st in pstems):
-            s += 6.5
-          elif any(st[:4] in cjn[c] for st in pstems if len(st) >= 5):
-            s += 2.5
-      else:
-        for w in tk:
-          if w in ctok[c]:
-            s += 1.4 * _idf_tok(w)
-          elif len(w) >= 4:
-            for cw in ctok[c]:
-              if len(cw) >= 4 and (w in cw or cw in w):
-                s += 0.8 * _idf_tok(cw)
-                break
-        s *= cnorm[c]
-        s += sum(2.5 for w in pr if w in ctok[c])
-        for pat, stems in _HI_DISC:
-          if pat.search(frag) and any(st in units[c] for st in stems):
-            s += 0.8
-      d = 0.0
-      if fmid[a] < cstart[c]:
-        d = cstart[c] - fmid[a]
-      elif fmid[a] > cend[c]:
-        d = fmid[a] - cend[c]
-      row.append(s - (w_lin * d + w_quad * d * d))
-    sim.append(row)
-
+  sim, _ = _compute_fragment_similarity_matrix(
+    frags, units, kind=kind, glossary=glossary, w_lin=w_lin, w_quad=w_quad
+  )
   return _dp_monotonic(sim)
+
+
+def _deva_letter_ratio(text: str) -> tuple[float, int]:
+  deva = len(_DEVA_LETTER_RE.findall(text))
+  lat = len(_LATIN_LETTER_RE.findall(text))
+  tot = deva + lat
+  return (deva / tot if tot else 0.0), deva
+
+
+def _normalize_deva_tolerant(text: str) -> str:
+  fixed = _DEVA_COLON_VISARGA_RE.sub("ः", text or "")
+  return _normalize_devanagari(fixed, normalize_nasals=True)
+
+
+def _strip_visarga_anusvara(norm: str) -> str:
+  return norm.replace("ः", "").replace("ं", "")
+
+
+def _kgram_coverage(
+  needle: str,
+  haystack: str,
+  k: int = 6,
+  haystack_grams: set[str] | None = None,
+) -> float:
+  if not needle or not haystack or k < 1:
+    return 0.0
+  if needle in haystack:
+    return 1.0
+  if len(needle) < k:
+    sm = SequenceMatcher(None, needle, haystack, autojunk=False)
+    mb = sm.find_longest_match(0, len(needle), 0, len(haystack))
+    return mb.size / len(needle)
+  n_grams = len(needle) - k + 1
+  if haystack_grams is not None:
+    hits = sum(1 for i in range(n_grams) if needle[i : i + k] in haystack_grams)
+  else:
+    hits = sum(1 for i in range(n_grams) if needle[i : i + k] in haystack)
+  return hits / n_grams
+
+
+def strip_redundant_sanskrit_requotes(
+  paragraphs: Sequence[str],
+  reference_texts: Sequence[str],
+  *,
+  min_deva_ratio: float = 0.8,
+  min_kgram_coverage: float = 0.65,
+  k: int = 6,
+) -> list[str]:
+  """Filter pure-Sanskrit paragraphs that redundantly re-quote ``reference_texts``.
+
+  Designed for bilingual commentaries (such as Narasimhan) that re-print the
+  verse Mūlam or root Bhāṣya verbatim (often with broken spaces, nasal/visarga
+  variants, or speaker labels) before translating or glossing it. Only
+  pure-Sanskrit paragraphs (``deva_letter_ratio >= min_deva_ratio``) whose
+  join-normalized ``k``-gram coverage against any reference text (or their
+  concatenation) reaches ``min_kgram_coverage`` are dropped. English/bilingual
+  paragraphs (including those opening with a short Devanāgarī pratīka cue) and
+  non-matching Sanskrit citations (Upaniṣads, Smṛtis, etc.) are strictly kept.
+
+  Args:
+    paragraphs: Ordered commentary/translation paragraphs to filter.
+    reference_texts: Root texts already displayed above (Mūlam, root Bhāṣya,
+      adjacent verse lead-ins, etc.).
+    min_deva_ratio: Minimum Devanāgarī-letter share among Devanāgarī + Latin
+      letters for a paragraph to be treated as pure Sanskrit.
+    min_kgram_coverage: Minimum normalized ``k``-gram coverage against a
+      reference text to count as a redundant re-quote.
+    k: Character ``k``-gram width for coverage scoring.
+
+  Returns:
+    Filtered list of preserved paragraphs in original order.
+  """
+  if k < 1:
+    raise ValueError(f"k must be >= 1, got {k!r}")
+  if not paragraphs:
+    return []
+
+  ref_norms = [rn for rn in (_normalize_deva_tolerant(r) for r in reference_texts) if rn]
+  if not ref_norms:
+    return list(paragraphs)
+
+  def _gram_set(s: str) -> set[str]:
+    return {s[i : i + k] for i in range(len(s) - k + 1)} if len(s) >= k else set()
+
+  joined_ref = "".join(ref_norms)
+  ref_entries = [(rn, _gram_set(rn)) for rn in ref_norms]
+  if len(ref_norms) > 1 and joined_ref:
+    ref_entries.append((joined_ref, _gram_set(joined_ref)))
+
+  ref_vt_norms = [vt for vt in (_strip_visarga_anusvara(rn) for rn in ref_norms) if vt]
+  joined_ref_vt = "".join(ref_vt_norms)
+  ref_vt_entries = [(rv, _gram_set(rv)) for rv in ref_vt_norms]
+  if len(ref_vt_norms) > 1 and joined_ref_vt:
+    ref_vt_entries.append((joined_ref_vt, _gram_set(joined_ref_vt)))
+
+  kept: list[str] = []
+  for para in paragraphs:
+    ratio, deva_cnt = _deva_letter_ratio(para)
+    if ratio < min_deva_ratio or deva_cnt < 6:
+      kept.append(para)
+      continue
+
+    stripped = _REQUOTE_PREFIX_RE.sub("", para).strip()
+    candidates: list[str] = []
+    if stripped != para.strip():
+      if stripped:
+        ns = _normalize_deva_tolerant(stripped)
+        if len(ns) >= k and len(_DEVA_LETTER_RE.findall(stripped)) >= 6:
+          candidates.append(ns)
+    else:
+      nf = _normalize_deva_tolerant(para)
+      if len(nf) >= k:
+        candidates.append(nf)
+
+    is_redundant = False
+    for cand in candidates:
+      cov = max(_kgram_coverage(cand, rn, k=k, haystack_grams=rg) for rn, rg in ref_entries)
+      if cov < min_kgram_coverage and ref_vt_entries:
+        cand_vt = _strip_visarga_anusvara(cand)
+        if len(cand_vt) >= max(4, k):
+          cov = max(
+            cov,
+            max(_kgram_coverage(cand_vt, rv, k=k, haystack_grams=rgv) for rv, rgv in ref_vt_entries),
+          )
+      if cov >= min_kgram_coverage:
+        is_redundant = True
+        break
+
+    if not is_redundant:
+      kept.append(para)
+
+  return kept
+
+
+def _extract_leading_pratika(seg: str) -> str:
+  """Extract a strong leading Devanāgarī pratīka cue from a segment, if any."""
+  if not seg:
+    return ""
+  m_bold = _BOLD_LEAD_RE.match(seg)
+  if m_bold:
+    cand = m_bold.group(1).strip()
+    if len(_DEVA_LETTER_RE.findall(cand)) >= 3:
+      return cand
+  m_lead = _PRATIKA_LEAD_RE.match(seg)
+  if m_lead:
+    cand = m_lead.group(1).strip()
+    if len(_DEVA_LETTER_RE.findall(cand)) >= 3:
+      return cand
+  return ""
+
+
+def _pratika_match_quality(
+  pratika_raw: str,
+  stems: Sequence[str],
+  target_vt: str,
+) -> float:
+  """Return match quality in ``[0.0, 1.2]`` of a pratīka against a normalized unit."""
+  if not target_vt:
+    return 0.0
+  cands: list[str] = []
+  pr_vt = _strip_visarga_anusvara(_normalize_deva_tolerant(pratika_raw))
+  if len(pr_vt) >= 4:
+    cands.append(pr_vt)
+  for st in stems:
+    st_vt = _strip_visarga_anusvara(st)
+    if len(st_vt) >= 3 and st_vt not in cands:
+      cands.append(st_vt)
+  if not cands:
+    return 0.0
+
+  best = 0.0
+  for cand in cands:
+    if cand in target_vt:
+      q = 1.2 if len(cand) >= 14 else 1.0
+      if q > best:
+        best = q
+      continue
+    if len(target_vt) >= 5 and target_vt in cand:
+      if 0.95 > best:
+        best = 0.95
+      continue
+    kk = min(5, len(cand))
+    if kk >= 4:
+      cov = _kgram_coverage(cand, target_vt, k=kk)
+      if cov >= 0.65:
+        q = 0.65 + 0.35 * cov
+        if q > best:
+          best = q
+
+  if best < 0.85 and pratika_raw:
+    toks = [
+      _strip_visarga_anusvara(_normalize_deva_tolerant(w))
+      for w in re.findall(r"[\u0900-\u097F]+", pratika_raw)
+    ]
+    toks = [t for t in toks if len(t) >= 3]
+    if len(toks) >= 2 and all(t in target_vt for t in toks):
+      best = max(best, 0.85)
+
+  if best == 0.0:
+    for cand in cands:
+      if len(cand) >= 5 and cand[:4] in target_vt:
+        best = max(best, 0.3)
+        break
+  return best
+
+
+def align_multipass_segments_to_units(
+  segments: Sequence[str],
+  units: Sequence[str],
+  *,
+  kind: str = "en",
+  glossary: Mapping[str, Sequence[str]] | None = None,
+  pratika_bonus: float = 8.0,
+  unit_extras: Sequence[str] | None = None,
+  extra_bonus: float = 3.0,
+) -> list[int]:
+  """Align segments making 1+ monotonic passes over ``units`` (e.g. translation + pratīka gloss).
+
+  Commentaries such as Narasimhan often present a full English translation of
+  the root commentary first (pass 1) and then a clause-by-clause pratīka
+  explanation restarting from unit 0 (pass 2). This function automatically
+  detects pass-restart boundaries wherever a segment with a strong leading
+  Devanāgarī pratīka (e.g. ``<Deva clause> [-–:] <English>`` or ``**<Deva>**``)
+  matches an earlier unit than the preceding segment(s), splits into monotonic
+  passes, and aligns each pass via pratīka-boosted +
+  :func:`align_fragments_to_units` DP while preserving exact segment order.
+
+  Args:
+    segments: Ordered commentary segments.
+    units: Ordered root sense-unit strings.
+    kind: Language/style of ``segments``: ``"en"``, ``"hi"``, or ``"sa"``.
+    glossary: Optional English-to-Sanskrit stem mapping overriding
+      :data:`DEFAULT_VEDANTA_GLOSSARY` (used when ``kind == "en"``).
+    pratika_bonus: Bonus weight added for a strong pratīka match against
+      ``units[c]``.
+    unit_extras: Optional parallel extra text per unit (e.g. sub-commentaries or
+      existing translations) used for lexical context and fallback pratīka
+      scoring.
+    extra_bonus: Bonus weight added when a pratīka matches ``unit_extras[c]``
+      rather than ``units[c]``.
+
+  Returns:
+    List of target unit indices ``[0..len(units)-1]`` of length
+    ``len(segments)`` in exact segment order (or ``[]`` if either input is
+    empty).
+  """
+  if kind not in ("en", "hi", "sa"):
+    raise ValueError(f"Unsupported kind {kind!r}; expected 'en', 'hi', or 'sa'")
+  a_len, c_len = len(segments), len(units)
+  if unit_extras is not None and len(unit_extras) != c_len:
+    raise ValueError(f"unit_extras length ({len(unit_extras)}) must match units length ({c_len})")
+  if a_len == 0 or c_len == 0:
+    return []
+  if c_len == 1:
+    return [0] * a_len
+
+  unit_vts = [_strip_visarga_anusvara(_normalize_deva_tolerant(u)) for u in units]
+  extra_vts = (
+    [_strip_visarga_anusvara(_normalize_deva_tolerant(ex)) for ex in unit_extras]
+    if unit_extras is not None
+    else [""] * c_len
+  )
+
+  seg_lead_pratikas = [_extract_leading_pratika(seg) for seg in segments]
+  seg_stems: list[list[str]] = []
+  for seg, lead_pr in zip(segments, seg_lead_pratikas):
+    if lead_pr:
+      seg_stems.append(extract_pratika_stems(f"**{lead_pr}**"))
+    elif kind == "sa":
+      seg_stems.append(extract_pratika_stems(seg))
+    else:
+      seg_stems.append([])
+
+  root_qualities: list[list[float]] = [
+    [_pratika_match_quality(lead_pr, stems, unit_vts[c]) for c in range(c_len)]
+    for lead_pr, stems in zip(seg_lead_pratikas, seg_stems)
+  ]
+  extra_qualities: list[list[float]] = [
+    [
+      _pratika_match_quality(lead_pr, stems, extra_vts[c]) if extra_vts[c] else 0.0
+      for c in range(c_len)
+    ]
+    for lead_pr, stems in zip(seg_lead_pratikas, seg_stems)
+  ]
+  pratika_scores: list[list[float]] = [
+    [
+      (root_qualities[i][c] * pratika_bonus if root_qualities[i][c] > 0.0 else extra_qualities[i][c] * extra_bonus)
+      for c in range(c_len)
+    ]
+    for i in range(a_len)
+  ]
+
+  def _best_pratika_unit(seg_idx: int, min_pref_u: int = 0) -> int | None:
+    best_u: int | None = None
+    best_q = 0.0
+    row = root_qualities[seg_idx]
+    for u, q in enumerate(row):
+      if q > best_q + 0.05 or (
+        abs(q - best_q) <= 0.05
+        and q >= 0.65
+        and u >= min_pref_u
+        and (best_u is None or best_u < min_pref_u)
+      ):
+        best_q = q
+        best_u = u
+    return best_u if best_q >= 0.65 else None
+
+  def _align_subset(
+    idxs: Sequence[int],
+    *,
+    w_lin: float = 4.0,
+    w_quad: float = 80.0,
+  ) -> tuple[list[int], list[list[float]]]:
+    sub_frags = [segments[i] for i in idxs]
+    sub_pscores = [pratika_scores[i] for i in idxs]
+    sim, raw_sim = _compute_fragment_similarity_matrix(
+      sub_frags,
+      units,
+      kind=kind,
+      glossary=glossary,
+      w_lin=w_lin,
+      w_quad=w_quad,
+      unit_extras=unit_extras,
+      extra_sim=sub_pscores,
+      include_sa_pratika_bonus=False,
+    )
+    return _dp_monotonic(sim), raw_sim
+
+  passes: list[list[int]] = [[0]]
+  max_pratika_u = -1
+  last_pratika_idx = -1
+  b0 = _best_pratika_unit(0, min_pref_u=0)
+  if b0 is not None:
+    max_pratika_u = b0
+    last_pratika_idx = 0
+
+  for i in range(1, a_len):
+    pass_start = passes[-1][0]
+    bu = _best_pratika_unit(i, min_pref_u=max(0, max_pratika_u))
+    is_restart = False
+    if bu is not None:
+      if max_pratika_u != -1 and bu < max_pratika_u:
+        is_restart = True
+      elif (i - pass_start) >= 2 and last_pratika_idx < i - 1:
+        prefix_assign, prefix_raw = _align_subset(passes[-1], w_lin=0.25, w_quad=1.0)
+        if prefix_assign[-1] > bu and any(
+          prefix_raw[k][u] > 0.0 for k, u in enumerate(prefix_assign) if u > bu
+        ):
+          is_restart = True
+
+    if is_restart:
+      passes.append([i])
+      max_pratika_u = bu if bu is not None else -1
+      last_pratika_idx = i if bu is not None else -1
+    else:
+      passes[-1].append(i)
+      if bu is not None:
+        if bu > max_pratika_u:
+          max_pratika_u = bu
+        last_pratika_idx = i
+
+  assign = [0] * a_len
+  for idxs in passes:
+    sub_assign, _ = _align_subset(idxs)
+    for idx, u in zip(idxs, sub_assign):
+      assign[idx] = u
+  return assign
 
 
 def _strip_citations(text: str) -> str:

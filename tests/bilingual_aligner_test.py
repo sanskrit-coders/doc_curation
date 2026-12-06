@@ -155,3 +155,132 @@ def test_align_paired_paragraphs_to_units_anchors_gaps_and_multi_t():
     1: ["T1a: That does not hold.\n\nT1b: Because it contradicts scripture and reasoning."],
     3: ["T3: Therefore supreme good is attained by steadfastness in knowledge."],
   }
+
+
+def test_strip_redundant_sanskrit_requotes_drops_requotes_preserves_citations_and_bilingual():
+  mulam = "न त्वेवाहं जातु नासं न त्वं नेमे जनाधिपाः।\nन चैव न भविष्यामः सर्वे वयमतः परम्॥ २.१२॥"
+  bhashya_u0 = "अत्र केचिद् आहुः कर्मणा एव केवलम् मोक्षः सिध्यति इति मतम्।"
+  bhashya_u1 = "तत्तु नोपपद्यते श्रुति-न्याय-विरोधात् इति अत्र परिहारः।"
+  refs = [mulam, bhashya_u0, bhashya_u1]
+
+  paragraphs = [
+    # Redundant Mūlam re-quote with speaker prefix, broken spaces, and colon-visarga OCR artifact
+    "श्रीभगवानुवाच – न त्वे वा हं जा तु ना सम् । न त्वं ने मे जनाधिपा:",
+    # Redundant Bhāṣya re-quote with missing visarga & class-nasal/anusvāra variant
+    "भाष्यम् — अत्र केचिद् आहु कर्मणा एव केवलं मोक्षः सिध्यति इति मतम्।",
+    # Redundant multi-unit Bhāṣya re-quote spanning bhashya_u0 + bhashya_u1
+    "अत्र केचिद् आहुः कर्मणा एव केवलं मोक्षः सिध्यतीति मतम्। तत्तु नोपपद्यते श्रुतिन्यायविरोधादित्यत्र परिहारः।",
+    # Pratīka-led English commentary paragraph MUST be preserved
+    "न त्वेवाहम् – Never was there a time when I, the Lord, did not exist.",
+    # Bilingual English + IAST paragraph MUST be preserved
+    "Here Bhagavān teaches Arjuna the eternity of the jīvātman (cf. Kaṭha Upaniṣad).",
+    # Unrelated Upaniṣad citation in pure Sanskrit MUST be preserved
+    "नित्यो नित्यानां चेतनश्चेतनानाम् एको बहूनां यो विदधाति कामान्।",
+    # Unrelated Āpastamba Smṛti citation in pure Sanskrit MUST be preserved
+    "यथा च आपस्तम्ब-स्मृतौ — अक्रोधनः शौच-परः सततं ब्रह्म-चारिणः।",
+    # Short pratīka cue / label below 6 Deva chars MUST be preserved
+    "ततः।",
+  ]
+
+  kept = ba.strip_redundant_sanskrit_requotes(paragraphs, refs)
+  assert kept == [
+    "न त्वेवाहम् – Never was there a time when I, the Lord, did not exist.",
+    "Here Bhagavān teaches Arjuna the eternity of the jīvātman (cf. Kaṭha Upaniṣad).",
+    "नित्यो नित्यानां चेतनश्चेतनानाम् एको बहूनां यो विदधाति कामान्।",
+    "यथा च आपस्तम्ब-स्मृतौ — अक्रोधनः शौच-परः सततं ब्रह्म-चारिणः।",
+    "ततः।",
+  ]
+  assert ba.strip_redundant_sanskrit_requotes([], refs) == []
+  assert ba.strip_redundant_sanskrit_requotes(paragraphs, []) == paragraphs
+  with pytest.raises(ValueError):
+    ba.strip_redundant_sanskrit_requotes(paragraphs, refs, k=0)
+
+
+def test_align_multipass_segments_to_units_single_and_twopass():
+  units = [
+    "अत्र केचिद् आहुः कर्मणा एव मोक्षः सिध्यति इति मतम्।",
+    "तत्तु नोपपद्यते श्रुति-न्याय-विरोधात् अव्यक्त-अचिन्त्य-आत्म-स्वरूपात्।",
+    "अग्निरपि दाहकः न तु स्वयम् आत्मानं वेत्ति इति दृष्टान्तः।",
+    "तस्मात् ज्ञान-निष्ठया एव परमं श्रेयः अधिगम्यते न अन्यथा इति सिद्धम्।",
+  ]
+
+  # 1. Single-pass alignment (intro without pratīka + pratīka-led glosses)
+  single_pass_segs = [
+    "Introductory summary: liberation is debated here.",
+    "अत्र केचिद् – Some hold that liberation is achieved by action alone.",
+    "**तत्तु नोपपद्यते** — This is refuted as contrary to scripture and reasoning.",
+    "अग्निरपि : Even fire burns without knowing itself.",
+    "तस्मात् ज्ञान-निष्ठया - Therefore supreme good comes from knowledge.",
+  ]
+  assert ba.align_multipass_segments_to_units(single_pass_segs, units, kind="en") == [0, 0, 1, 2, 3]
+
+  # 2. Two-pass alignment: Pass 1 = full English translation (no pratīkas);
+  #    Pass 2 = clause-by-clause pratīka commentary restarting at unit 0.
+  twopass_trans_then_pratika = [
+    "Here some say that liberation is accomplished solely through action.",
+    "That however does not hold, because it contradicts scripture and reasoning regarding the unmanifest Self.",
+    "Fire too is an example: it burns, yet does not know itself.",
+    "Therefore the supreme good is attained only through steadfastness in knowledge, not otherwise.",
+    # Pass 2 restarts at unit 0 with strong leading pratīkas (dashes, bold, hyphenated compounds, visarga variants)
+    "अत्र केचिद् – The Mīmāṃsakas advance this prima facie view.",
+    "**अव्यक्त-अचिन्त्य-आत्म-स्वरूपात्** — Because the Self is unmanifest and inconceivable.",
+    "अग्निरपि - By this example, insentient agency is illustrated.",
+    "**तस्मात् ज्ञाननिष्ठया** : Thus steadfastness in knowledge is concluded.",
+  ]
+  assert ba.align_multipass_segments_to_units(twopass_trans_then_pratika, units, kind="en") == [
+    0, 1, 2, 3,
+    0, 1, 2, 3,
+  ]
+
+  # 3. Two-pass alignment where Pass 1 ALSO has pratīkas (reaching unit 3) and Pass 2 restarts at unit 0
+  twopass_both_pratikas = [
+    "अत्र केचिद् – Some say liberation comes from action.",
+    "तस्मात् ज्ञान-निष्ठया – Therefore supreme good comes from knowledge.",
+    "**अत्र केचिद्** : Detailed gloss on the opponent's view.",
+    "**तत्तु नोपपद्यते** : Detailed gloss on the refutation.",
+    "**अग्निरपि** : Detailed gloss on the fire example.",
+  ]
+  assert ba.align_multipass_segments_to_units(twopass_both_pratikas, units, kind="en") == [
+    0, 3,
+    0, 1, 2,
+  ]
+
+
+def test_align_multipass_segments_to_units_extras_sa_and_edge_cases():
+  units = [
+    "अत्र केचिद् आहुः कर्मणा एव मोक्षः सिध्यति।",
+    "तत्तु नोपपद्यते श्रुति-विरोधात्।",
+    "तस्मात् ज्ञान-निष्ठया एव परमं श्रेयः।",
+  ]
+  extras = [
+    "अत्र केचिद् इति मीमांसकाः।",
+    "तत्तु नोपपद्यते, यतः वेद-विरोधः स्यात्।",
+    "परमं श्रेयः मोक्ष-लक्षणम्।",
+  ]
+  # Pratīka matches unit_extras[1] ("वेद-विरोधः") and unit_extras[2] ("मोक्ष-लक्षणम्")
+  segs = [
+    "First, liberation by action is proposed.",
+    "वेद-विरोधः – Here Vedāntadeśika notes contradiction with the Veda.",
+    "मोक्ष-लक्षणम् – Liberation is defined here.",
+  ]
+  assert ba.align_multipass_segments_to_units(
+    segs, units, kind="en", unit_extras=extras, extra_bonus=3.0
+  ) == [0, 1, 2]
+
+  # Sanskrit 2-pass commentary with **...इति।** pratīkas
+  sa_segs = [
+    "**अत्र केचिदिति।** पूर्वपक्षः।",
+    "**तस्मादिति।** सिद्धान्तः।",
+    "**अत्र केचिदिति।** पुनः पद-विवरणम्।",
+    "**तत्तु नोपपद्यत इति।** युक्ति-प्रदर्शनम्।",
+  ]
+  assert ba.align_multipass_segments_to_units(sa_segs, units, kind="sa") == [0, 2, 0, 1]
+
+  # Edge cases
+  assert ba.align_multipass_segments_to_units([], units) == []
+  assert ba.align_multipass_segments_to_units(segs, []) == []
+  assert ba.align_multipass_segments_to_units(segs, [units[0]]) == [0, 0, 0]
+  with pytest.raises(ValueError):
+    ba.align_multipass_segments_to_units(segs, units, kind="ta")
+  with pytest.raises(ValueError):
+    ba.align_multipass_segments_to_units(segs, units, unit_extras=extras[:2])
