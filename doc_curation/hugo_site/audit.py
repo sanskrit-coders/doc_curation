@@ -8,14 +8,16 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Sequence
+from urllib.parse import unquote
 
-from doc_curation.hugo_site import VISHVASA_DIR
+from doc_curation.hugo_site import SITE_BASE, VISHVASA_DIR
 from doc_curation.hugo_site.catalog.indike_library import PRAMANA_URL_RE
 
 _TOML_FM_RE = re.compile(r"^\+\+\+\r?\n(.*?)\r?\n\+\+\+", re.S)
 _YAML_FM_RE = re.compile(r"^---\r?\n(.*?)\r?\n---", re.S)
 _DETAILS_OPEN_RE = re.compile(r"<details\b")
 _DETAILS_CLOSE_RE = re.compile(r"</details>")
+_STATIC_SITE_ROOTS = frozenset({"book-pub"})
 
 
 @dataclass
@@ -27,6 +29,9 @@ class AuditReport:
   duplicate_pramana: dict[str, list[Path]] = field(default_factory=dict)
   catalog_new: list[dict[str, str]] = field(default_factory=list)
   catalog_moved: dict[str, tuple[str, str]] = field(default_factory=dict)
+  catalog_multi_url: list[tuple[str, str]] = field(default_factory=list)
+  catalog_dead_urls: list[tuple[str, str]] = field(default_factory=list)
+  catalog_collisions: dict[str, list[str]] = field(default_factory=dict)
 
   @property
   def ok(self) -> bool:
@@ -38,6 +43,9 @@ class AuditReport:
       or self.duplicate_pramana
       or self.catalog_new
       or self.catalog_moved
+      or self.catalog_multi_url
+      or self.catalog_dead_urls
+      or self.catalog_collisions
     )
 
 
@@ -172,6 +180,79 @@ def audit_catalog_sync(
   return new_rows, moved
 
 
+def _site_url_exists_on_disk(url: str, vishvasa_dir: Path) -> bool:
+  u = url.strip()
+  if not u.startswith(SITE_BASE):
+    return True
+  rel = unquote(u[len(SITE_BASE):]).strip("/")
+  if not rel:
+    return True
+  parts = rel.split("/")
+  repo = parts[0]
+  if repo in _STATIC_SITE_ROOTS:
+    return True
+  base = vishvasa_dir / repo / "content"
+  if not base.is_dir():
+    return False
+  sub = "/".join(parts[1:])
+  if not sub:
+    return True
+  return (base / sub).exists() or (base / f"{sub}.md").exists()
+
+
+def audit_catalog_site_paths(
+  vishvasa_dir: str | os.PathLike[str] = VISHVASA_DIR,
+  *,
+  tsv_path: str | os.PathLike[str] | None = None,
+  source_prefix: str | None = None,
+  collision_threshold: int = 4,
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]], dict[str, list[str]]]:
+  """Audit ``map.tsv`` ``site_path`` cells for multi-URL cells, dead on-disk URLs, and cross-directory collision clusters.
+
+  Returns ``(multi_url_rows, dead_url_rows, collision_clusters)`` where:
+  - ``multi_url_rows`` lists ``(source_path, site_path)`` entries containing whitespace-separated multiple URLs.
+  - ``dead_url_rows`` lists ``(source_path, site_path)`` entries whose ``vishvasa.github.io`` path is missing on disk.
+  - ``collision_clusters`` maps ``site_path -> [source_paths...]`` for URLs mapped by ``>= collision_threshold``
+    ``vv-pdfs:`` entries spanning at least 2 distinct source parent directories (filtering out genuine multi-volume
+    books living in one folder).
+  """
+  from doc_curation.hugo_site.catalog import tsv_store
+
+  root = Path(vishvasa_dir)
+  sheet = tsv_store.read_tsv(tsv_path) if tsv_path is not None else tsv_store.read_tsv()
+  rows = sheet.get("rows", [])
+
+  multi_url: list[tuple[str, str]] = []
+  dead_urls: list[tuple[str, str]] = []
+  by_site_vv: dict[str, list[str]] = {}
+
+  for r in rows:
+    sp = str(r.get("source_path", "")).strip()
+    url = str(r.get("site_path", "")).strip()
+    if not sp or not url:
+      continue
+    if source_prefix and not sp.startswith(source_prefix):
+      continue
+    if any(ch.isspace() for ch in url):
+      multi_url.append((sp, url))
+      continue
+    if not _site_url_exists_on_disk(url, root):
+      dead_urls.append((sp, url))
+    if sp.startswith("vv-pdfs:"):
+      by_site_vv.setdefault(url, []).append(sp)
+
+  collisions: dict[str, list[str]] = {}
+  if collision_threshold > 1:
+    for url, sps in sorted(by_site_vv.items()):
+      if len(sps) < collision_threshold:
+        continue
+      parent_dirs = {sp.rsplit("/", 1)[0] if "/" in sp else "" for sp in sps}
+      if len(parent_dirs) >= 2:
+        collisions[url] = sorted(sps)
+
+  return multi_url, dead_urls, collisions
+
+
 def main(argv: Sequence[str] | None = None) -> int:
   ap = argparse.ArgumentParser(
     description="Audit Hugo content directories for URL collisions, frontmatter/details integrity, duplicate Pramāṇa citations, and map.tsv catalog drift."
@@ -179,6 +260,12 @@ def main(argv: Sequence[str] | None = None) -> int:
   ap.add_argument("dirs", nargs="*", help="Content directories to audit.")
   ap.add_argument("--pramana-dups", action="store_true", help="Also check for duplicate Pramāṇa citations across vishvAsa repos.")
   ap.add_argument("--check-catalog", action="store_true", help="Also verify indike: mappings against map.tsv for new or moved rows.")
+  ap.add_argument(
+    "--check-catalog-urls",
+    action="store_true",
+    help="Also audit map.tsv site_path cells for multi-URL entries, dead on-disk URLs, and cross-directory vv-pdfs collision clusters.",
+  )
+  ap.add_argument("--collision-threshold", type=int, default=4, help="Minimum vv-pdfs count across >=2 directories to flag a collision cluster (default: 4).")
   ap.add_argument("--vishvasa-dir", default=VISHVASA_DIR)
   ap.add_argument("--repos", nargs="*", default=None, help="Limit --pramana-dups to specific repo names.")
   args = ap.parse_args(argv)
@@ -188,12 +275,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     report.duplicate_pramana = audit_duplicate_pramana_urls(args.vishvasa_dir, repos=args.repos)
   if args.check_catalog:
     report.catalog_new, report.catalog_moved = audit_catalog_sync(args.vishvasa_dir)
+  if args.check_catalog_urls:
+    report.catalog_multi_url, report.catalog_dead_urls, report.catalog_collisions = audit_catalog_site_paths(
+      args.vishvasa_dir, collision_threshold=args.collision_threshold
+    )
 
   print(
     f"Audit: collisions={len(report.collisions)}, missing_index={len(report.missing_index)}, "
     f"bad_frontmatter={len(report.bad_frontmatter)}, unbalanced_details={len(report.unbalanced_details)}, "
     f"duplicate_pramana={len(report.duplicate_pramana)}, "
-    f"catalog_new={len(report.catalog_new)}, catalog_moved={len(report.catalog_moved)}"
+    f"catalog_new={len(report.catalog_new)}, catalog_moved={len(report.catalog_moved)}, "
+    f"catalog_multi_url={len(report.catalog_multi_url)}, catalog_dead_urls={len(report.catalog_dead_urls)}, "
+    f"catalog_collisions={len(report.catalog_collisions)}"
   )
   for d, f in report.collisions:
     print(f"  COLLISION: {d} <-> {f}")
@@ -209,6 +302,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"  CATALOG NEW {r['source_path']} -> {r['site_path']}")
   for sp, (old_u, new_u) in list(report.catalog_moved.items())[:20]:
     print(f"  CATALOG MOVED {sp}: {old_u} -> {new_u}")
+  for sp, url in report.catalog_multi_url[:20]:
+    print(f"  CATALOG MULTI-URL {sp}: {url}")
+  for sp, url in report.catalog_dead_urls[:20]:
+    print(f"  CATALOG DEAD URL {sp}: {url}")
+  for url, sps in list(report.catalog_collisions.items())[:20]:
+    print(f"  CATALOG COLLISION [{len(sps)}] {url}: {sps[:4]}")
   return 0 if report.ok else 1
 
 

@@ -1,4 +1,5 @@
 from doc_curation.hugo_site.audit import (
+  audit_catalog_site_paths,
   audit_catalog_sync,
   audit_duplicate_pramana_urls,
   audit_hugo_collisions,
@@ -65,3 +66,37 @@ def test_audit_catalog_sync(tmp_path):
   assert [r["source_path"] for r in new_rows] == ["indike:in.test.new"]
   assert list(moved.keys()) == ["indike:in.test.moved"]
   assert moved["indike:in.test.moved"][1].endswith("/vedAH/a/")
+
+
+def test_audit_catalog_site_paths(tmp_path):
+  (tmp_path / "vedAH" / "content" / "good").mkdir(parents=True)
+  (tmp_path / "vedAH" / "content" / "good" / "_index.md").write_text("+++\ntitle = \"G\"\n+++\n", encoding="utf-8")
+  (tmp_path / "vedAH" / "content" / "single.md").write_text("+++\ntitle = \"S\"\n+++\n", encoding="utf-8")
+
+  tsv = tmp_path / "map.tsv"
+  tsv.write_text(
+    "source_path\tarchive_urls\tsite_path\tmap_source\tPending\n"
+    # Valid single-folder multi-volume book (should NOT be flagged as cross-dir collision)
+    "vv-pdfs:series/book/1.pdf\t\thttps://vishvasa.github.io/vedAH/single/\tLLM-gemini-4-neon\t\n"
+    "vv-pdfs:series/book/2.pdf\t\thttps://vishvasa.github.io/vedAH/single/\tLLM-gemini-4-neon\t\n"
+    "vv-pdfs:series/book/3.pdf\t\thttps://vishvasa.github.io/vedAH/single/\tLLM-gemini-4-neon\t\n"
+    "vv-pdfs:series/book/4.pdf\t\thttps://vishvasa.github.io/vedAH/single/\tLLM-gemini-4-neon\t\n"
+    # Cross-directory collision cluster (>=4 vv-pdfs across >=2 folders -> SHOULD be flagged)
+    "vv-pdfs:dirA/a.pdf\t\thttps://vishvasa.github.io/vedAH/good/\tLLM-claude\t\n"
+    "vv-pdfs:dirB/b.pdf\t\thttps://vishvasa.github.io/vedAH/good/\tLLM-claude\t\n"
+    "vv-pdfs:dirC/c.pdf\t\thttps://vishvasa.github.io/vedAH/good/\tLLM-claude\t\n"
+    "vv-pdfs:dirD/d.pdf\t\thttps://vishvasa.github.io/vedAH/good/\tLLM-claude\t\n"
+    # Multi-URL cell
+    "vv-pdfs:multi.pdf\t\thttps://vishvasa.github.io/vedAH/good/ https://vishvasa.github.io/vedAH/single/\tLLM-claude\t\n"
+    # Dead URL
+    "vv-pdfs:dead.pdf\t\thttps://vishvasa.github.io/vedAH/missing/\tLLM-claude\t\n"
+    # Static book-pub URL (not dead)
+    "vv-pdfs:static.pdf\t\thttps://vishvasa.github.io/book-pub/foo/\tLLM-claude\t\n",
+    encoding="utf-8",
+  )
+
+  multi, dead, collisions = audit_catalog_site_paths(tmp_path, tsv_path=tsv, collision_threshold=4)
+  assert [sp for sp, _ in multi] == ["vv-pdfs:multi.pdf"]
+  assert [sp for sp, _ in dead] == ["vv-pdfs:dead.pdf"]
+  assert list(collisions.keys()) == ["https://vishvasa.github.io/vedAH/good/"]
+  assert len(collisions["https://vishvasa.github.io/vedAH/good/"]) == 4

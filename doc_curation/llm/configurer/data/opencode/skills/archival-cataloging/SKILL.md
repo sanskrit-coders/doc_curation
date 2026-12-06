@@ -40,7 +40,7 @@ tsv_store.append_rows(rows)  # flock-protected, sorted, 1-line-per-row atomic wr
 - Inspect `map.tsv` via CLI: `~/gitland/python_venv/bin/python -m doc_curation.hugo_site.catalog.check_sheet --tail 5` (or `--q <regex>`).
 - Bulk scan/sync local `granthasangrahaH` PDFs missing from `map.tsv` via `doc_curation.hugo_site.catalog.vv_pdf_library` (`get_sheet_entries()`, `find_new_pdf_mappings()`, `sync_new_pdfs_to_sheet(dry_run=True)`).
 - Bulk scan/sync `indike.org/pramana/` mappings cited in `vishvAsa` `_index.md` files via `doc_curation.hugo_site.catalog.indike_library` (`~/gitland/python_venv/bin/python -m doc_curation.hugo_site.catalog.indike_library --update-moved --map-source LLM-<your-model> [--apply]`). Whenever pages are moved, consolidated, or commentaries interleaved, always update `map.tsv` to point at the new live `site_path`.
-- Combined integrity & catalog audit: run `~/gitland/python_venv/bin/python -m doc_curation.hugo_site.audit [dirs...] --pramana-dups --check-catalog` to verify zero Hugo URL collisions, balanced `<details>` tags, zero duplicate Pramāṇa citations across `vishvAsa`, and zero new/moved `indike:` drift against `map.tsv`.
+- Combined integrity & catalog audit: run `~/gitland/python_venv/bin/python -m doc_curation.hugo_site.audit [dirs...] --pramana-dups --check-catalog --check-catalog-urls` to verify zero Hugo URL collisions, balanced `<details>` tags, zero duplicate Pramāṇa citations across `vishvAsa`, zero new/moved `indike:` drift, and zero multi-URL cells, dead on-disk `site_path` URLs, or cross-directory `vv-pdfs:` collision clusters in `map.tsv`.
 
 ## archive.org
 
