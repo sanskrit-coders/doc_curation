@@ -1138,6 +1138,98 @@ def test_align_prose_translation_zero_drop():
   assert "Agnihotra" in bodies[2]
 
 
+def test_iast_to_devanagari_preserving_markup():
+  assert indike.iast_to_devanagari_preserving_markup("") == ""
+
+  # Preserves superscripts, boundary quotes, internal avagrahas, Markdown links, URLs, code, footnotes, and inline English
+  src = (
+    "'ānanda-' iti so'ham nyāya¹vivaraṇa² "
+    "[Gita 2.11](https://indike.org/pramana/gita) `karma` [[P12]] "
+    "See footnote{Cf. [Verse 2](https://example.org/a/b) and {nested} note.} "
+    "(Chapter 13, see p. 42) //\n"
+    "1. karma yoga\n"
+    "2. bhakti yoga\n\n"
+    "pāda 1  \n"
+    "pāda iti."
+  )
+  out = indike.iast_to_devanagari_preserving_markup(src, footnote_prefix="g1")
+  assert "'आनन्द-' इति सोऽहम् न्याय¹विवरण²" in out
+  assert "[Gita 2.11](https://indike.org/pramana/gita)" in out
+  assert "`karma`" in out
+  assert "[[P12]]" in out
+  assert "(Chapter 13, see p. 42) ॥" in out
+  assert "1. कर्म योग" in out
+  assert "2. भक्ति योग" in out
+  assert "पाद १  \nपाद इति।" in out
+  assert "[^g1_1]: Cf. [Verse 2](https://example.org/a/b) and {nested} note." in out
+  assert "See[^g1_1]" in out
+
+  # Hard breaks preserved while fake single newlines collapse
+  prose = "dharmakṣetre kurukṣetre\nsamavetā yuyutsavaḥ ..\npāda 1  \npādaḥ."
+  out_p = indike.iast_to_devanagari_preserving_markup(prose)
+  assert "धर्मक्षेत्रे कुरुक्षेत्रे समवेता युयुत्सवः ॥" in out_p
+  assert "पाद १  \nपादः।" in out_p
+
+  # IAST link label transliterated while URL preserved, and inline English outside parens preserved
+  mixed = "Compare [bhagavadgītā](https://indike.org/gita/1) with śrībhāṣyam [^n9]\n\n[^n9]: Old edition."
+  out_m = indike.iast_to_devanagari_preserving_markup(mixed)
+  assert "Compare [भगवद्गीता](https://indike.org/gita/1) with श्रीभाष्यम् [^n9]" in out_m
+  assert "[^n9]: Old edition." in out_m
+
+
+def test_detect_chapter_verse_offset():
+  target_35_v1 = "अर्जुन उवाच । प्रकृतिं पुरुषं चैव क्षेत्रं क्षेत्रज्ञमेव च । एतद्वेदितुमिच्छामि ज्ञानं ज्ञेयं च केशव ॥ १ ॥"
+  target_34_v1 = "श्रीभगवानुवाच । इदं शरीरं कौन्तेय क्षेत्रमित्यभिधीयते ॥"
+
+  # 1. Sanskrit 34-verse Ch 13 payload -> +1 offset
+  sa_34 = {
+    "passages": [
+      {"loc": "13.1", "kind": "verse", "text": "śrībhagavān uvāca | idaṃ śarīraṃ kaunteya kṣetram ity abhidhīyate"},
+      {"loc": "13.34", "kind": "verse", "text": "kṣetrakṣetrajñayor evam antaram"},
+    ]
+  }
+  assert indike.detect_chapter_verse_offset(sa_34, target_35_v1, chapter=13) == 1
+
+  # 2. Sanskrit 35-verse Ch 13 payload -> 0 offset
+  sa_35 = {
+    "passages": [
+      {"loc": "13.1", "kind": "verse", "text": "arjuna uvāca | prakṛtiṃ puruṣaṃ caiva kṣetraṃ kṣetrajñam eva ca"},
+      {"loc": "13.2", "kind": "verse", "text": "idaṃ śarīraṃ kaunteya"},
+    ]
+  }
+  assert indike.detect_chapter_verse_offset(sa_35, target_35_v1, chapter=13) == 0
+
+  # 3. English 34-verse Ch 13 multi-subpassage payload (colophon + avatārikā + verse) -> +1 offset
+  en_34 = [
+    {"loc": "13.1.p1", "text": "Here ends the Twelfth Discourse."},
+    {"loc": "13.1.p2", "text": "Rāmānuja introduces the thirteenth discourse on prakṛti."},
+    {"loc": "13.1.p17", "text": "The Blessed Lord said: This, the body, O Kaunteya, is called the Kshetra."},
+  ]
+  assert indike.detect_chapter_verse_offset(en_34, target_35_v1, chapter=13) == 1
+
+  # 4. Reverse direction (35-verse source vs 34-verse target) -> -1 offset
+  assert indike.detect_chapter_verse_offset(sa_35, target_34_v1, chapter=13) == -1
+
+  # 5. Generalized sequence comparison on arbitrary chapter
+  ch5_src = [
+    ("5.1", "saṃnyāsaḥ karmayogaś ca niḥśreyasakarāv ubhau"),
+    ("5.2", "saṃnyāsas tu mahābāho duḥkham āptum ayogataḥ"),
+  ]
+  ch5_target_plus1 = [
+    "अर्जुन उवाच । संन्यासं कर्मणां कृष्ण पुनर्योगं च शंससि ॥ १ ॥",
+    "श्रीभगवानुवाच । संन्यासः कर्मयोगश्च निःश्रेयसकरावुभौ ॥ २ ॥",
+  ]
+  assert indike.detect_chapter_verse_offset(ch5_src, ch5_target_plus1, chapter=5) == 1
+  assert indike.detect_chapter_verse_offset(ch5_src, ch5_target_plus1[1:], chapter=5) == 0
+  assert indike.detect_chapter_verse_offset(
+    [("5.1", "arjuna uvāca | saṃnyāsaṃ karmaṇāṃ kṛṣṇa"), ("5.2", "saṃnyāsaḥ karmayogaś ca niḥśreyasakarāv ubhau")],
+    ch5_target_plus1[1],
+    chapter=5,
+  ) == -1
+  assert indike.detect_chapter_verse_offset([], target_35_v1, chapter=13) == 0
+
+
+
 
 
 

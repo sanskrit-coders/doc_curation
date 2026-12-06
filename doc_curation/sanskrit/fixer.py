@@ -482,4 +482,73 @@ def fix_devanagari_ocr_artifacts(text: str) -> str:
   return s
 
 
+_TOML_FRONTMATTER_RE = regex.compile(
+  r"\A\+\+\+\r?\n(?:.*?\r?\n)?\+\+\+[ \t]*(?:\r?\n|$)",
+  flags=regex.DOTALL,
+)
+_DEVA_ABBR_DEVA0_RE = regex.compile(r"(?<=[\u0905-\u0963\u0971-\u097F])\u0966")
+_DEVA_ABBR_ASCII0_RE = regex.compile(r"(?<=[\u0905-\u0963\u0971-\u097F])0(?!\d)")
+_DEVA_EXACT_DOUBLE_DANDA_RE = regex.compile(r"(?<!।)।।(?!।)")
+
+
+def fix_misused_devanagari_symbols(text: str, *, fix_ocr: bool = False) -> str:
+  """Repair misused Devanāgarī abbreviation, daṇḍa, and oṃkāra symbols in prose/body.
+
+  Skips leading TOML frontmatter (``+++...+++``) verbatim. Repairs:
+  1. Subscript zero ``₀`` (U+2080) -> Devanāgarī abbreviation sign ``॰`` (U+0970).
+  2. Devanāgarī digit ``०`` (U+0966) immediately after a Devanāgarī letter/mark -> ``॰``.
+  3. ASCII ``0`` immediately after a Devanāgarī letter/mark (not followed by a digit) -> ``॰``.
+  4. Exact pair of single daṇḍas ``।।`` -> ``॥`` (preserving 3+ decorative daṇḍas).
+  5. Garbled oṃkāra ``\\u0901\\u093c`` (``ँ़``) -> ``ॐ``.
+
+  Set ``fix_ocr=True`` to also apply :func:`fix_devanagari_ocr_artifacts`.
+  """
+  if not text:
+    return text or ""
+  m_fm = _TOML_FRONTMATTER_RE.match(text)
+  fm = m_fm.group(0) if m_fm else ""
+  s = text[len(fm):]
+  if not s:
+    return text
+
+  s = s.replace("\u2080", "\u0970")
+  s = _DEVA_ABBR_DEVA0_RE.sub("\u0970", s)
+  s = _DEVA_ABBR_ASCII0_RE.sub("\u0970", s)
+  s = _DEVA_EXACT_DOUBLE_DANDA_RE.sub("॥", s)
+  s = s.replace("\u0901\u093c", "ॐ")
+  if fix_ocr:
+    s = fix_devanagari_ocr_artifacts(s)
+  return fm + s
+
+
+_TAMIL_PREV_CHAR = r"[\u0B82\u0B83\u0B85-\u0BB9\u0BBE-\u0BCD\u0BD7]"
+_TAMIL_NON_INITIAL_RE = regex.compile(
+  rf"(?<={_TAMIL_PREV_CHAR})[ \t]+(?=[\u0BA3\u0BA9\u0BB1\u0BB3\u0BB4])"
+)
+_TAMIL_TA_SUFFIX_RE = regex.compile(
+  rf"(?<={_TAMIL_PREV_CHAR})[ \t]+(?=\u0B9F[\u0BBE-\u0BCD\u0BD7])"
+)
+_TAMIL_KSHI_GEMINATE_RE = regex.compile(
+  r"(?<=\u0B95\u0BCD\u0BB7\u0BBF)[ \t]+(?=([\u0B95-\u0BB9])\u0BCD\1)"
+)
+
+
+def fix_tamil_ocr_midword_spaces(text: str) -> str:
+  """Collapse phonotactically impossible OCR mid-word horizontal spaces in Tamil runs.
+
+  Joins horizontal whitespace inside Tamil words before:
+  1. Consonants that cannot begin a Tamil word (``ற``, ``ள``, ``ழ``, ``ன``, ``ண``).
+  2. Retroflex ``ட`` followed by a dependent vowel sign or pulli (``ட்டு``, ``ட்டில்``, ``ட்டாள்``, ``ட்``).
+  3. Geminate clusters immediately following ``க்ஷி`` (e.g. ``ரக்ஷி க்க`` -> ``ரக்ஷிக்க``,
+     ``ரக்ஷி த்து`` -> ``ரக்ஷித்து``).
+  """
+  if not text or not any("\u0b80" <= ch <= "\u0bff" for ch in text):
+    return text or ""
+  s = _TAMIL_NON_INITIAL_RE.sub("", text)
+  s = _TAMIL_TA_SUFFIX_RE.sub("", s)
+  s = _TAMIL_KSHI_GEMINATE_RE.sub("", s)
+  return s
+
+
+
 

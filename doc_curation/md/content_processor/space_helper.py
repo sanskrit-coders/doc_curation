@@ -17,6 +17,97 @@ def remove_fake_linebreaks(content, *args, **kwargs):
   return content
 
 
+_TOML_FRONTMATTER_RE = regex.compile(
+  r"\A\+\+\+\r?\n(?:.*?\r?\n)?\+\+\+[ \t]*(?:\r?\n|$)",
+  flags=regex.DOTALL,
+)
+_STRUCTURAL_START_RE = regex.compile(
+  r"^\s*(?:"
+  r"</?[A-Za-z][^>]*>"
+  r"|#{1,6}\s"
+  r"|>"
+  r"|\|"
+  r"|[-*+]\s"
+  r"|\d+[.)]\s"
+  r"|\[\^[^\]]+\]:"
+  r"|```|~~~"
+  r"|(?P<hr>[-*_])(?:\s*(?P=hr)){2,}\s*$"
+  r"|\[\[[^\]]+\]\]\s*$"
+  r")"
+)
+_NO_JOIN_PREV_RE = regex.compile(
+  r"^\s*(?:"
+  r"</?[A-Za-z][^>]*>"
+  r"|#{1,6}\s"
+  r"|>"
+  r"|\|"
+  r"|```|~~~"
+  r"|(?P<hr>[-*_])(?:\s*(?P=hr)){2,}\s*$"
+  r"|\[\[[^\]]+\]\]\s*$"
+  r")"
+)
+_IND_CONT_RE = regex.compile(r"^[ \t]{2,}\S")
+_HYPHEN_WRAP_RE = regex.compile(r"[\u0900-\u097FA-Za-z\u00C0-\u024F\u1E00-\u1EFF]-$")
+
+
+def remove_fake_newlines_safe(text: str) -> str:
+  """Collapse non-rendering single newlines between prose lines safely.
+
+  Preserves TOML frontmatter (``+++...+++``), blank lines, Markdown hard breaks
+  (``  \\n`` and ``\\\\\\n``), HTML tags, headings, blockquotes, tables, lists,
+  footnote definitions, indented continuations, code fences, horizontal rules,
+  and standalone ``[[...]]`` markers; collapses word-hyphen line wraps
+  (``सत्-\\nशास्त्र`` -> ``सत्-शास्त्र``, ``battle-\\nfield`` -> ``battle-field``)
+  without mangling ``--`` or `` -`` dashes.
+  """
+  if not text:
+    return text
+  m_fm = _TOML_FRONTMATTER_RE.match(text)
+  fm = m_fm.group(0) if m_fm else ""
+  body = text[len(fm):]
+  if not body:
+    return text
+
+  lines = body.split("\n")
+  out: list[str] = []
+  in_fence = False
+
+  for raw_ln in lines:
+    ln = raw_ln[:-1] if raw_ln.endswith("\r") else raw_ln
+    if regex.match(r"^\s*(```|~~~)", ln):
+      in_fence = not in_fence
+      out.append(ln)
+      continue
+    if in_fence or not out:
+      out.append(ln)
+      continue
+
+    prev = out[-1]
+    if (
+      prev.strip() != ""
+      and ln.strip() != ""
+      and not prev.endswith("  ")
+      and not prev.endswith("\\")
+      and not _NO_JOIN_PREV_RE.match(prev)
+      and not _STRUCTURAL_START_RE.match(ln)
+      and not _IND_CONT_RE.match(ln)
+    ):
+      p = prev.rstrip(" ")
+      nxt = ln.lstrip(" ")
+      if (
+        _HYPHEN_WRAP_RE.search(p)
+        and not p.endswith("--")
+        and not p.endswith(" -")
+      ):
+        out[-1] = p + nxt
+      else:
+        out[-1] = p + " " + nxt
+    else:
+      out.append(ln)
+
+  return fm + "\n".join(out)
+
+
 def fix_indented_quotations(content, *args, **kwargs):
   from doc_curation.md.content_processor.footnote import helper as footnote_helper
   # Footnote definitions use indentations - so better to extract those beforehand.

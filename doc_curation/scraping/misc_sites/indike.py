@@ -1680,6 +1680,393 @@ def transliterate_indike_sa_to_devanagari(
   return "\n\n".join(out_paras).strip()
 
 
+_EN_ONLY_WORD_RE = re.compile(
+  r"\b(?:"
+  r"[A-Za-z]*[fqwxzFQWXZ][A-Za-z]*"
+  r"|(?:the|and|this|that|chapter|verse|verses|note|notes|see|compare|meaning|"
+  r"translation|commentary|english|literally|page|pages|vol|section|book)"
+  r")\b",
+  re.I,
+)
+_EN_ADJACENT_STOP_RE = re.compile(
+  r"\b(?:in|on|at|to|by|is|be|as|or|an|are|was|were|has|had|have|can|may|"
+  r"not|but|one|two|all|each|such|more|most|some|any|other|into|upon|over|under|"
+  r"here|there|then|than|also|even|only|very|much|many)\b",
+  re.I,
+)
+_EN_ABBREV_DOT_RE = re.compile(
+  r"\b(?:cf|viz|ibid|op|ed|tr|trans|vol|pp?|ch|sec|fig|lit|fn|no|nos)\.",
+  re.I,
+)
+_MD_LINK_OR_IMG_RE = re.compile(r"!?\[([^\]]*)\]\(([^)\s]+(?:\s+\"[^\"]*\")?)\)")
+_IAST_DIACRITIC_RE = re.compile(r"[āīūṛṝḷḹēōṃṁḥṅñṭḍṇśṣĀĪŪṚṜḶḸĒŌṂṀḤṄÑṬḌṆŚṢ]")
+
+
+def _encode_pua_token(idx: int) -> str:
+  return "\ue100" + "".join(chr(0xE110 + int(ch)) for ch in str(idx)) + "\ue101"
+
+
+def _extract_brace_footnotes(text: str, prefix: str) -> tuple[str, list[tuple[str, str]]]:
+  """Convert inline ``footnote{...}`` blocks to ``[^prefix_n]`` references + note tuples."""
+  if "footnote{" not in text:
+    return text, []
+  notes: list[tuple[str, str]] = []
+  out: list[str] = []
+  i = 0
+  n = len(text)
+  idx = 0
+  while i < n:
+    m = re.search(r"[ \t]*footnote\{", text[i:])
+    if not m:
+      out.append(text[i:])
+      break
+    start = i + m.start()
+    brace_open = i + m.end() - 1
+    out.append(text[i:start])
+    depth = 1
+    j = brace_open + 1
+    while j < n and depth > 0:
+      if text[j] == "{":
+        depth += 1
+      elif text[j] == "}":
+        depth -= 1
+      j += 1
+    if depth == 0:
+      idx += 1
+      fid = f"{prefix}_{idx}"
+      body = re.sub(r"\s*\n+\s*", " ", text[brace_open + 1 : j - 1].strip())
+      notes.append((fid, body))
+      out.append(f"[^{fid}]")
+      i = j
+    else:
+      out.append(text[start:])
+      break
+  combined = re.sub(r" +(\[\^[^\]]+\])", r"\1", "".join(out))
+  return combined, notes
+
+
+def iast_to_devanagari_preserving_markup(
+  text: str,
+  *,
+  footnote_prefix: str = "fn",
+  convert_ascii_dandas: bool = True,
+  transliterate_footnotes: bool = False,
+) -> str:
+  """Transliterate Pramāṇa IAST Sanskrit to Devanāgarī while preserving Markdown markup.
+
+  Preserves Markdown links/URLs, footnote refs/defs, inline code spans, HTML tags,
+  ``[[...]]`` markers, superscripts (``¹²³``), word-boundary quotes, and unambiguous
+  inline English phrases, and converts LaTeX-style ``footnote{...}`` blocks into scoped
+  Markdown footnotes defined near use.
+  """
+  from doc_curation.md.content_processor import space_helper
+  from doc_curation.sanskrit import fixer
+
+  if not text:
+    return ""
+  s = text.replace("\r\n", "\n").replace("\r", "\n")
+
+  s, brace_notes = _extract_brace_footnotes(s, footnote_prefix)
+  if transliterate_footnotes and brace_notes:
+    brace_notes = [
+      (
+        fid,
+        iast_to_devanagari_preserving_markup(
+          body,
+          footnote_prefix=f"{fid}_sub",
+          convert_ascii_dandas=convert_ascii_dandas,
+          transliterate_footnotes=False,
+        ),
+      )
+      for fid, body in brace_notes
+    ]
+
+  masks: dict[str, str] = {}
+
+  def _mask_val(val: str) -> str:
+    tok = _encode_pua_token(len(masks))
+    masks[tok] = val
+    return tok
+
+  def _mask_match(m: re.Match[str]) -> str:
+    return _mask_val(m.group(0))
+
+  # 1. Code blocks, inline code, HTML tags, [[...]] markers, Markdown structural prefixes
+  s = re.sub(r"```[\s\S]*?```|~~~[\s\S]*?~~~", _mask_match, s)
+  s = re.sub(r"`[^`\n]+`", _mask_match, s)
+  s = re.sub(r"<[^>]+>", _mask_match, s)
+  s = re.sub(r"\[\[[^\]]+\]\]", _mask_match, s)
+  s = re.sub(r"(?m)^[ \t]*(?:#{1,6}[ \t]+|>[ \t]*|[-*+][ \t]+|\d+[.)][ \t]+)", _mask_match, s)
+
+  # 2. Markdown footnote definitions & references
+  def _mask_fn_def(m: re.Match[str]) -> str:
+    label, body = m.group(1), m.group(2)
+    if not _IAST_DIACRITIC_RE.search(body):
+      return _mask_val(m.group(0))
+    return _mask_val(label) + body
+
+  s = re.sub(r"(?m)^([ \t]*\[\^[^\]]+\]:[ \t]*)(.*)$", _mask_fn_def, s)
+  s = re.sub(r"\[\^[^\]]+\]", _mask_match, s)
+
+  # 3. Markdown links/images & bare URLs
+  def _mask_link(m: re.Match[str]) -> str:
+    full = m.group(0)
+    label = m.group(1)
+    url_part = m.group(2)
+    if not _IAST_DIACRITIC_RE.search(label):
+      return _mask_val(full)
+    bang = "!" if full.startswith("!") else ""
+    return _mask_val(f"{bang}[") + label + _mask_val(f"]({url_part})")
+
+  s = _MD_LINK_OR_IMG_RE.sub(_mask_link, s)
+  s = re.sub(r"https?://[^\s<>\)\]]+", _mask_match, s)
+
+  # 4. Parentheticals that are clearly English & unambiguous inline English words/abbreviations
+  def _mask_en_paren(m: re.Match[str]) -> str:
+    inner = m.group(0)
+    if not _IAST_DIACRITIC_RE.search(inner) and (
+      _EN_ONLY_WORD_RE.search(inner) or _EN_ABBREV_DOT_RE.search(inner)
+    ):
+      return _mask_val(inner)
+    return inner
+
+  s = re.sub(r"\([^()\n]+\)", _mask_en_paren, s)
+  s = _EN_ABBREV_DOT_RE.sub(_mask_match, s)
+  s = _EN_ONLY_WORD_RE.sub(_mask_match, s)
+  # Mask short English function words only when immediately adjacent to a masked English token
+  while True:
+    nxt = re.sub(
+      rf"(\ue101[ \t]+)({_EN_ADJACENT_STOP_RE.pattern})(?=[ \t]+|\b)",
+      lambda m: m.group(1) + _mask_val(m.group(2)),
+      s,
+      flags=re.I,
+    )
+    nxt = re.sub(
+      rf"({_EN_ADJACENT_STOP_RE.pattern})(?=[ \t]+\ue100)",
+      lambda m: _mask_val(m.group(1)),
+      nxt,
+      flags=re.I,
+    )
+    if nxt == s:
+      break
+    s = nxt
+
+  # 5. Superscripts and word-boundary quote marks
+  s = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]+", _mask_match, s)
+  s = s.replace("‘", _mask_val("‘")).replace("“", _mask_val("“")).replace("”", _mask_val("”"))
+  s = re.sub(r'(^|[\s(\["“])([’\'])', lambda m: m.group(1) + _mask_val(m.group(2)), s)
+  s = re.sub(
+    r'[’\'](?=[\s.,;:!?|।॥\)"”\]\ue100-\uefff]|$)',
+    lambda m: _mask_val(m.group(0)),
+    s,
+  )
+  s = s.replace("’", "'")
+
+  # 6. Normalize IAST/danda markers and transliterate
+  s = s.replace("ṁ", "ṃ")
+  s = re.sub(r"\s*//\s*", " ॥ ", s)
+  s = re.sub(r"(?<!\S)/(?!\S)|\s+/$", " ।", s)
+  s = s.replace("||", " ॥ ").replace("|", " । ")
+
+  dev = sanscript.transliterate(s, sanscript.IAST, sanscript.DEVANAGARI)
+
+  # Restore masks (reverse order handles any nested token cleanly)
+  for tok in reversed(list(masks)):
+    dev = dev.replace(tok, masks[tok])
+
+  if convert_ascii_dandas:
+    dev = re.sub(r"\s*\.\.\s*", " ॥ ", dev)
+    dev = re.sub(r"([\u0900-\u0963\u0971-\u097f][’”\)\]]?)\.(?=\s|$)", r"\1।", dev)
+
+  dev = fixer.fix_misused_devanagari_symbols(dev, fix_ocr=True)
+  if "ऽ" in dev:
+    dev = fix_avagraha_quotes_in_devanagari(dev)
+
+  # Collapse multi-spaces without breaking Markdown '  \n' hard breaks
+  dev = re.sub(r"[ \t]{2,}(?!\n)", " ", dev)
+  dev = re.sub(r"[ \t]+([।॥])", r" \1", dev)
+  dev = space_helper.remove_fake_newlines_safe(dev).strip()
+
+  if brace_notes:
+    defs = "\n\n".join(f"[^{fid}]: {body}" for fid, body in brace_notes)
+    combined = f"{dev}\n\n{defs}" if dev else defs
+    dev = footnote_helper.define_footnotes_near_use(combined, preserve_ids=True).strip()
+  return dev
+
+
+_CH13_34_OPENING_RE = re.compile(
+  r"इदं\s+शरीर|idam\s+[sś]ar[iī]ra|ida[mṃ]\s+[sś]ar[iī]ra|"
+  r"this,?\s+the\s+body|this\s+body\b.*?\b(?:kshetra|kṣetra|field)|क्षेत्रम्\s+इत्य्",
+  re.I | re.S,
+)
+_CH13_35_OPENING_RE = re.compile(
+  r"प्रकृतिं\s+पुरुष|पुरुषं\s+प्रकृतिं|prak[rṛ]ti[mṃ]\s+puru[sṣ]|"
+  r"\b(?:prak[rṛ]ti|matter|nature)\b.*?\b(?:puru[sṣ]a|spirit|soul)\b",
+  re.I | re.S,
+)
+
+
+def _extract_passage_pairs_for_chapter(
+  passages: Any,
+  chapter: int,
+) -> list[tuple[str, str]]:
+  """Normalize diverse passage container formats into ``[(loc, text), ...]`` for ``chapter``."""
+  raw_items: list[tuple[str, str, str]] = []  # (loc, kind, text)
+  if isinstance(passages, dict):
+    if isinstance(passages.get("passages"), list):
+      for p in passages["passages"]:
+        if isinstance(p, dict) and p.get("text"):
+          raw_items.append(
+            (str(p.get("loc") or "").strip(), str(p.get("kind") or "").strip(), str(p["text"]).strip())
+          )
+    else:
+      for k, v in passages.items():
+        txt = "\n".join(v) if isinstance(v, (list, tuple)) else str(v or "")
+        if txt.strip():
+          raw_items.append((str(k).strip(), "", txt.strip()))
+  else:
+    for idx, item in enumerate(passages or ()):
+      if isinstance(item, dict):
+        if item.get("text"):
+          raw_items.append(
+            (str(item.get("loc") or "").strip(), str(item.get("kind") or "").strip(), str(item["text"]).strip())
+          )
+      elif isinstance(item, IndikePassage):
+        if item.prose.strip():
+          raw_items.append((item.loc, item.kind, item.prose.strip()))
+      elif isinstance(item, (tuple, list)) and len(item) >= 2:
+        txt = "\n".join(item[1]) if isinstance(item[1], (list, tuple)) else str(item[1] or "")
+        if txt.strip():
+          raw_items.append((str(item[0]).strip(), "", txt.strip()))
+      elif isinstance(item, str) and item.strip():
+        raw_items.append((f"{chapter}.{idx + 1}", "", item.strip()))
+
+  ch_prefix = f"{chapter}."
+  ch_items = [
+    (loc, kind, txt)
+    for loc, kind, txt in raw_items
+    if loc == str(chapter) or loc.startswith(ch_prefix)
+  ]
+  if not ch_items:
+    ch_items = raw_items
+
+  filtered: list[tuple[str, str]] = []
+  for loc, kind, txt in ch_items:
+    if kind == "colophon" or _INDIKE_SA_COLOPHON_RE.match(txt):
+      continue
+    if re.match(r"^(?:Here|Thus)\s+ends\s+the\s+", txt, re.I) and len(ch_items) > 1:
+      continue
+    filtered.append((loc, txt))
+  return filtered
+
+
+def _verse_overlap_score(text_a: str, text_b: str) -> float:
+  """Cross-edition similarity between two verse/passage strings (Sanskrit or English)."""
+  if not text_a or not text_b:
+    return 0.0
+  best = 0.0
+  sa_a = _norm_sanskrit_skeleton(text_a)
+  sa_b = _norm_sanskrit_skeleton(text_b)
+  if len(sa_a) >= 6 and len(sa_b) >= 6:
+    ga = _char_ngrams(sa_a, k=4)
+    gb = _char_ngrams(sa_b, k=4)
+    if ga and gb:
+      best = max(best, len(ga & gb) / min(len(ga), len(gb)))
+  en_a = set(normalize_indic_english_tokens(text_a))
+  en_b = set(normalize_indic_english_tokens(text_b))
+  if len(en_a) >= 2 and len(en_b) >= 2:
+    best = max(best, len(en_a & en_b) / min(len(en_a), len(en_b)))
+  return best
+
+
+def _matches_ch13_34_opening(text: str) -> bool:
+  if _CH13_34_OPENING_RE.search(text or ""):
+    return True
+  dev = sanscript.transliterate((text or "").lower().replace("ṁ", "ṃ"), sanscript.IAST, sanscript.DEVANAGARI)
+  return "इदं" in dev and "शरीर" in dev
+
+
+def _matches_ch13_35_opening(text: str) -> bool:
+  if _CH13_35_OPENING_RE.search(text or ""):
+    return True
+  dev = sanscript.transliterate((text or "").lower().replace("ṁ", "ṃ"), sanscript.IAST, sanscript.DEVANAGARI)
+  return "प्रकृतिं" in dev and "पुरुषं" in dev
+
+
+def detect_chapter_verse_offset(
+  passages: Any,
+  target_first_verse_text: str | Sequence[str],
+  chapter: int = 13,
+) -> int:
+  """Detect ``+1`` / ``-1`` / ``0`` verse-numbering offset between ``passages`` and a target chapter.
+
+  Handles general sequence matching (when ``target_first_verse_text`` provides target verse
+  strings) as well as the classic Bhagavad-gītā Chapter 13 34-verse vs. 35-verse split
+  (``इदं शरीरं`` at ``13.1`` vs. ``प्रकृतिं पुरुषं`` at ``13.1`` -> offset ``+1``).
+  """
+  ch_pairs = _extract_passage_pairs_for_chapter(passages, chapter)
+  if not ch_pairs:
+    return 0
+
+  if isinstance(target_first_verse_text, str):
+    targets = [target_first_verse_text.strip()] if target_first_verse_text.strip() else []
+  else:
+    targets = [str(t).strip() for t in target_first_verse_text if str(t).strip()]
+  if not targets:
+    return 0
+
+  # Group passages by verse number within the chapter (preserving order)
+  verse_groups: list[tuple[int | None, str]] = []
+  by_vnum: dict[int, list[str]] = collections.OrderedDict()
+  unnumbered: list[str] = []
+  max_vnum = 0
+  for loc, txt in ch_pairs:
+    parts = loc.split(".")
+    vnum: int | None = None
+    if len(parts) >= 2 and parts[0] == str(chapter) and parts[1].isdigit():
+      vnum = int(parts[1])
+      max_vnum = max(max_vnum, vnum)
+    if vnum is not None:
+      by_vnum.setdefault(vnum, []).append(txt)
+    else:
+      unnumbered.append(txt)
+  for vnum, txts in by_vnum.items():
+    verse_groups.append((vnum, "\n".join(txts)))
+  for txt in unnumbered:
+    verse_groups.append((None, txt))
+
+  if not verse_groups:
+    return 0
+
+  first_v_txt = verse_groups[0][1]
+  second_v_txt = verse_groups[1][1] if len(verse_groups) > 1 else ""
+
+  # 1. Direct verse-text comparison when target verses are supplied
+  s0 = _verse_overlap_score(first_v_txt, targets[0])
+  s1 = _verse_overlap_score(first_v_txt, targets[1]) if len(targets) >= 2 else 0.0
+  s_sec0 = _verse_overlap_score(second_v_txt, targets[0]) if second_v_txt else 0.0
+  if s1 >= 0.35 and s1 > max(s0, s_sec0) + 0.12:
+    return 1
+  if s_sec0 >= 0.35 and s_sec0 > max(s0, s1) + 0.12:
+    return -1
+  if s0 >= 0.35:
+    return 0
+
+  # 2. Bhagavad-gītā Ch 13 (34 vs 35 verses) semantic/cross-lingual cue
+  if chapter == 13:
+    t0 = targets[0]
+    if _matches_ch13_35_opening(t0):
+      if _matches_ch13_34_opening(first_v_txt) and not _matches_ch13_35_opening(first_v_txt):
+        return 1
+      if max_vnum == 34 and 35 not in by_vnum and not _matches_ch13_35_opening(first_v_txt):
+        return 1
+    elif _matches_ch13_34_opening(t0):
+      if _matches_ch13_35_opening(first_v_txt) and not _matches_ch13_34_opening(first_v_txt):
+        return -1
+
+  return 0
+
+
 _MULA_DOTTED_LINE_VNUM_RE = re.compile(
   r"(?m)(?:^|\s)[०-९0-9]{1,3}\.([०-९0-9]{1,3})\s*$"
 )

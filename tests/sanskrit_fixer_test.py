@@ -134,3 +134,50 @@ def test_fix_devanagari_ocr_artifacts_negative():
     assert fixer.fix_devanagari_ocr_artifacts(valid_ng) == valid_ng
 
 
+def test_fix_misused_devanagari_symbols_positive():
+    # Subscript 0, Deva+०, Deva+0 -> ॰
+    assert fixer.fix_misused_devanagari_symbols("पु₀ तै₀ अ० च0") == "पु॰ तै॰ अ॰ च॰"
+    # Exact two single dandas -> double danda ॥
+    assert fixer.fix_misused_devanagari_symbols("रामाय नमः ।। १ ।।") == "रामाय नमः ॥ १ ॥"
+    # Garbled omkara \u0901\u093c -> ॐ
+    assert fixer.fix_misused_devanagari_symbols("ँ़ तत् सत्") == "ॐ तत् सत्"
+    # Optional fix_ocr composition
+    raw = "कि़ञ्चेति पु० ।।"
+    assert fixer.fix_misused_devanagari_symbols(raw) == "कि़ञ्चेति पु॰ ॥"
+    assert fixer.fix_misused_devanagari_symbols(raw, fix_ocr=True) == "किञ्चेति पु॰ ॥"
+
+
+def test_fix_misused_devanagari_symbols_negative():
+    # Real ASCII and Devanāgarī numbers must never become ॰
+    assert fixer.fix_misused_devanagari_symbols("10 20 १० २० श्लो१० अ01 अ0२ 0") == "10 20 १० २० श्लो१० अ01 अ0२ 0"
+    # Single danda and decorative 3+ dandas stay untouched
+    assert fixer.fix_misused_devanagari_symbols("एतत् । तत् ।।। इति ।।।।।।।।") == "एतत् । तत् ।।। इति ।।।।।।।।"
+    # TOML frontmatter is skipped verbatim while body is cleaned
+    doc = '+++\ntitle = "पु० 0 ।। ँ़"\nweight = 10\n+++\nप० नमः ।। ँ़\n'
+    expected = '+++\ntitle = "पु० 0 ।। ँ़"\nweight = 10\n+++\nप॰ नमः ॥ ॐ\n'
+    assert fixer.fix_misused_devanagari_symbols(doc) == expected
+    assert fixer.fix_misused_devanagari_symbols("") == ""
+
+
+def test_fix_tamil_ocr_midword_spaces_positive():
+    # Space before non-word-initial consonants ற, ள, ழ, ன, ண
+    assert fixer.fix_tamil_ocr_midword_spaces("பெ ற ஆ ள புக ழ் அவ ன் க ண் ம ணி") == "பெற ஆள புகழ் அவன் கண் மணி"
+    assert fixer.fix_tamil_ocr_midword_spaces("ப ள் ள  ம்") == "பள்ள  ம்"
+    # Space before ட + vowel sign or pulli
+    assert fixer.fix_tamil_ocr_midword_spaces("வீட் டில் நாட் டு ஆண் டாள் கொட் டை பட் ட்") == "வீட்டில் நாட்டு ஆண்டாள் கொட்டை பட்ட்"
+    # Space after க்ஷி before geminate cluster
+    assert fixer.fix_tamil_ocr_midword_spaces("ரக்ஷி க்க ரக்ஷி த்து ரக்ஷி ப்பார் பக்ஷி க்கள்") == "ரக்ஷிக்க ரக்ஷித்து ரக்ஷிப்பார் பக்ஷிக்கள்"
+
+
+def test_fix_tamil_ocr_midword_spaces_negative():
+    # Valid Tamil word boundaries stay untouched
+    valid = "தமிழ் மொழி அவன் வந்தான் நல்ல பையன் பக்ஷி பறந்தது பக்ஷி கூட்டம்"
+    assert fixer.fix_tamil_ocr_midword_spaces(valid) == valid
+    # Bare ட without vowel sign or pulli is untouched
+    assert fixer.fix_tamil_ocr_midword_spaces("பெரிய டமருகம்") == "பெரிய டமருகம்"
+    # Newlines and non-Tamil prefixes are never joined
+    assert fixer.fix_tamil_ocr_midword_spaces("அவன்\nள 1 ள foo ண") == "அவன்\nள 1 ள foo ண"
+    assert fixer.fix_tamil_ocr_midword_spaces("") == ""
+
+
+

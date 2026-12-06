@@ -35,10 +35,24 @@ def title_from_folder_path(folder_path):
 def make_content_files(base_dir):
   static_dir_base = base_dir.replace("/content/", "/static/")
   md_files = doc_curation.md.library.get_md_files_from_path(dir_path=base_dir, file_pattern="**/*.md")
-  comment_groups = ["saMskRtam/vishvAsa-prastutiH", "saMskRtam/mUlam", "saMskRtam/rAmAnujaH/sarvASh_TIkAH", "saMskRtam/shankaraH/sarvASh_TIkAH", "saMskRtam/madhvaH/sarvASh_TIkAH", "saMskRtam/abhinava-guptaH/sarvASh_TIkAH", "saMskRtam/vallabhaH/sarvASh_TIkAH", "saMskRtam/shrIdhara-svAmI", "english/sarvASh_TIkAH", "hindI/sarvASh_TIkAH"]
+  comment_groups = [
+    "saMskRtam/vishvAsa-prastutiH",
+    "saMskRtam/mUlam",
+    "saMskRtam/rAmAnujaH/sarvASh_TIkAH",
+    "saMskRtam/shankaraH/sarvASh_TIkAH",
+    "saMskRtam/madhvaH/sarvASh_TIkAH",
+    "saMskRtam/abhinava-guptaH/sarvASh_TIkAH",
+    "saMskRtam/vallabhaH/sarvASh_TIkAH",
+    "saMskRtam/shrIdhara-svAmI",
+    "saMskRtam/gauDIyam",
+    "saMskRtam/anyAH_TIkAH",
+    "english/sarvASh_TIkAH",
+    "hindI/sarvASh_TIkAH",
+  ]
   for md_file in md_files:
     content = ""
     file_path = md_file.file_path
+    h1_level = 2
 
     for comment_group in comment_groups:
       comment_name = comment_group.replace("/sarvASh_TIkAH", "").replace("saMskRtam/", "")
@@ -55,6 +69,8 @@ def make_content_files(base_dir):
         title = "मूलम्"
       elif comment_name in ["english"]:
         title = "English"
+      elif comment_name == "anyAH_TIkAH":
+        title = "अन्याः टीकाः"
       else:
         title = sanscript.transliterate(comment_name, _from=sanscript.OPTITRANS, _to=sanscript.DEVANAGARI)
         
