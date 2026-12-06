@@ -2163,7 +2163,7 @@ class PdfContentStreamExtractor:
   def __init__(
     self,
     pdf_path: str,
-    devanagari_reference_fonts: Sequence[str] = ("Sanskrit2003",),
+    devanagari_reference_fonts: Sequence[str] = ("Sanskrit2003", "Lohit-Devanagari"),
     extra_font_dirs: Sequence[str] = (),
     y_tolerance: float = 4.0,
     dedup_fake_bold: bool = True,
