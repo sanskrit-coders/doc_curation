@@ -1689,7 +1689,12 @@ def _call_agy_proofread(prompt_text: str, model: str = "gemini-4-hydrogen", effo
             d = json.loads(s)
             if d.get("status") != "SUCCESS":
                 raise RuntimeError(f"agy non-success: {d}")
-            return strip_llm_wrappers(d.get("response", "")).strip()
+            resp = d.get("response", "").strip()
+            if "```markdown" in resp:
+                resp = resp.split("```markdown")[-1]
+            resp = strip_llm_wrappers(resp)
+            resp = re.sub(r"(?m)^`{3,4}(?:markdown|md)?\s*$", "", resp)
+            return resp.strip()
     raise RuntimeError(f"agy returned no JSON payload: {p.stdout[-300:]}")
 
 
@@ -1863,3 +1868,320 @@ def llm_proofread_layer_with_agy(
             fut.result()
 
     return stats
+
+
+# --- Interleave Sarvārthasiddhi subcommentaries into सर्वार्थसिद्धिः ---
+
+SARVARTHASIDDHI_SUBCOMM_PREFIXES: Tuple[str, ...] = (
+    "नरसिंह-देवः आनन्ददायिनी",
+    "उत्तमूरु-वीरराघवः अलभ्यलाभः",
+    "वाधूल-श्रीनिवासः गूढार्थ-विवृतिः",
+    "सौम्य-वरद-रामानुज-गूढार्थ-प्रकाशः",
+    "अभिनव-रङ्गनाथः भाव-प्रकाशः",
+)
+
+_FN_DEF_RE = re.compile(
+    r"(?m)^\[\^([^\]]+)\]:[ \t]*(.*?)(?=\n(?:\[\^[^\]]+\]:|\s*$)|\Z)", re.DOTALL
+)
+_FN_REF_RE = re.compile(r"\[\^([^\]]+)\](?!:)")
+
+
+def _extract_footnotes(body: str) -> Tuple[str, Dict[str, str]]:
+    defs: Dict[str, str] = {}
+
+    def _collect(m: re.Match) -> str:
+        defs[m.group(1)] = m.group(0).strip()
+        return ""
+
+    prose = _FN_DEF_RE.sub(_collect, body or "")
+    prose = re.sub(r"\n{3,}", "\n\n", prose).strip()
+    return prose, defs
+
+
+def _split_quote_safe_bounded(text: str) -> List[str]:
+    """Split prose into sentence/paragraph segments safely across quotes, parens, and [[OLD|NEW]]."""
+    if not text or not text.strip():
+        return []
+    segments: List[str] = []
+    for raw_para in re.split(r"\n\s*\n+", text.strip()):
+        para = raw_para.strip()
+        if not para:
+            continue
+        buf: List[str] = []
+        paren_depth = 0
+        bracket_depth = 0
+        in_dquote = False
+        in_squote = False
+        in_plus = False
+        n = len(para)
+        i = 0
+        while i < n:
+            if para[i : i + 3] == "+++":
+                if in_plus or ("+++" in para[i + 3 : i + 400]):
+                    in_plus = not in_plus
+                buf.append("+++")
+                i += 3
+                continue
+            ch = para[i]
+            buf.append(ch)
+            if not in_plus:
+                if ch == "[":
+                    if bracket_depth > 0 or ("]" in para[i + 1 : i + 400]):
+                        bracket_depth += 1
+                elif ch == "]" and bracket_depth > 0:
+                    bracket_depth -= 1
+                elif bracket_depth == 0:
+                    if ch == '"' and (i == 0 or para[i - 1] != "\\"):
+                        if in_dquote or ('"' in para[i + 1 : i + 600]):
+                            in_dquote = not in_dquote
+                    elif not in_dquote:
+                        if ch == "'" and not (i > 0 and para[i - 1].isascii() and para[i - 1].isalpha()):
+                            if in_squote or ("'" in para[i + 1 : i + 200]):
+                                in_squote = not in_squote
+                        elif not in_squote:
+                            if ch in "(“‘":
+                                closer = ")" if ch == "(" else ("”" if ch == "“" else "’")
+                                if paren_depth > 0 or (closer in para[i + 1 : i + 500]):
+                                    paren_depth += 1
+                            elif ch in ")”’" and paren_depth > 0:
+                                paren_depth -= 1
+
+            if not in_plus and not in_dquote and not in_squote and paren_depth == 0 and bracket_depth == 0:
+                is_period_break = False
+                if ch in "?!":
+                    is_period_break = i + 1 < n and para[i + 1].isspace()
+                elif ch == "." and i + 1 < n and para[i + 1].isspace():
+                    # Do not split short Devanāgarī abbreviations like `प्र. `, `बृ. `, `वि. पु. `
+                    is_abbr = bool(re.search(r"(?:^|\s)[\u0900-\u097f]{1,3}$", para[:i]))
+                    if not is_abbr and re.search(r"[A-Za-z]{2,}", para[max(0, i - 30) : i]):
+                        is_period_break = True
+                if ch in "।॥" or is_period_break:
+                    while i + 1 < n and para[i + 1] in "।॥०१२३४५६७८९0123456789*":
+                        i += 1
+                        buf.append(para[i])
+                    seg = "".join(buf).strip()
+                    if seg:
+                        segments.append(seg)
+                    buf = []
+            i += 1
+        tail = "".join(buf).strip()
+        if tail:
+            segments.append(tail)
+    return segments
+
+
+def _clean_interleave_segments(raw_segs: List[str]) -> List[str]:
+    merged: List[str] = []
+    carry_fwd = ""
+    for seg in raw_segs:
+        s = seg.strip()
+        if not s:
+            continue
+        if carry_fwd:
+            sep = "\n\n" if s.startswith(">") or carry_fwd.startswith(">") else "  \n"
+            s = f"{carry_fwd}{sep}{s}"
+            carry_fwd = ""
+        if merged and merged[-1].lstrip().startswith(">") and (
+            s.lstrip().startswith(">") or re.match(r"^इत[ि्य]", s)
+        ):
+            sep = "\n" if (merged[-1].lstrip().startswith(">") and s.lstrip().startswith(">")) else "\n\n"
+            merged[-1] = merged[-1].rstrip() + sep + s
+            continue
+        if merged and (
+            re.fullmatch(r"[\s।॥०-९0-9\*\.]+", s)
+            or (len(s) <= 45 and re.match(r"^(?:॥\s*)?[०-९0-9]+\s*॥(?:\s*इति\s+.*)?$", s))
+            or re.match(r"^इति\s+[^।॥]{2,60}॥\s*$", s)
+        ):
+            sep = " " if re.fullmatch(r"[\s।॥०-९0-9\*\.]+", s) or re.match(r"^[०-९0-9]+\s*॥", s) else "  \n"
+            merged[-1] = merged[-1].rstrip() + sep + s
+            continue
+        if re.fullmatch(r"\*\*[^*\n]+(?:॥|।)?\*\*", s) or (len(s) <= 35 and re.search(r"[:\-–—]\s*$", s)):
+            carry_fwd = s
+            continue
+        if len(s) <= 28 and re.match(r"^.{1,25}इति\s*[।॥]?\s*$", s):
+            carry_fwd = s
+            continue
+        merged.append(s)
+    if carry_fwd:
+        if merged:
+            merged[-1] = merged[-1].rstrip() + "  \n" + carry_fwd
+        else:
+            merged.append(carry_fwd)
+    return merged
+
+
+def _attach_footnotes_near_use(segs: List[str], defs: Dict[str, str]) -> List[str]:
+    used = set()
+    out: List[str] = []
+    for s in segs:
+        refs = _FN_REF_RE.findall(s)
+        my_defs = [defs[r] for r in refs if r in defs and r not in used]
+        used.update(r for r in refs if r in defs)
+        out.append(s + ("\n\n" + "\n".join(my_defs) if my_defs else ""))
+    rem = [defs[r] for r in defs if r not in used]
+    if rem and out:
+        out[-1] = out[-1] + "\n\n" + "\n".join(rem)
+    return out
+
+
+def interleave_sarvarthasiddhi_in_markdown(
+    content: str,
+    *,
+    is_verse1: bool = False,
+) -> Tuple[Optional[str], dict]:
+    """Sentence-level DP interleave of Sarvārthasiddhi subcommentaries into the सर्वार्थसिद्धिः block,
+    wrapped in nested ``<details><summary>सर्वाष् टीकाः</summary>`` containers."""
+    from doc_curation.llm.proofreader.interleave_aligner import align_commentary_segments
+
+    blocks = common.parse_details(content, skip_js_includes=False, recursive=False, require_summary=True)
+    ss_idx = next((i for i, b in enumerate(blocks) if b.title.startswith("सर्वार्थसिद्धिः")), None)
+    if ss_idx is None:
+        return None, {"skipped_no_ss": 1}
+
+    sub_indices = [
+        i for i, b in enumerate(blocks)
+        if any(b.title.startswith(pfx) for pfx in SARVARTHASIDDHI_SUBCOMM_PREFIXES)
+    ]
+    if not sub_indices:
+        return None, {"skipped_no_subcomm": 1}
+
+    ss_block = blocks[ss_idx]
+    if "<details><summary>सर्वाष् टीकाः</summary>" in ss_block.body:
+        return None, {"skipped_already_interleaved": 1}
+
+    ss_prose, ss_defs = _extract_footnotes(ss_block.body)
+    cores = _clean_interleave_segments(_split_quote_safe_bounded(ss_prose))
+    if not cores:
+        return None, {"skipped_empty_ss": 1}
+
+    # Preserve canonical subcommentary order
+    ordered_subs = []
+    for pfx in SARVARTHASIDDHI_SUBCOMM_PREFIXES:
+        for i in sub_indices:
+            if blocks[i].title.startswith(pfx):
+                ordered_subs.append(blocks[i])
+
+    buckets: Dict[int, List[Tuple[str, str]]] = {i: [] for i in range(-1, len(cores))}
+    sub_slices_count = 0
+
+    for sb in ordered_subs:
+        s_prose, s_defs = _extract_footnotes(sb.body)
+        segs = _clean_interleave_segments(_split_quote_safe_bounded(s_prose))
+        if not segs:
+            continue
+
+        pre_segs: List[str] = []
+        body_segs = segs
+        if is_verse1:
+            from doc_curation.llm.proofreader.interleave_aligner import score_segment_against_cores, extract_segment_cues, normalize_for_alignment
+            core_norms = [normalize_for_alignment(c) for c in cores]
+            cut = 0
+            for idx, sg in enumerate(segs):
+                sg_norm = re.sub(r"\[\[[^|\]]*\|([^\]]+)\]\]", r"\1", sg)
+                if re.search(r"(?:आरिप्सित|लक्ष्मीति|मङ्गलम् आचरन्|अविघ्न|ताराकल्प|प्रथम-पद्य|प्रथमां)", sg_norm):
+                    cut = idx
+                    break
+                sc, _ = score_segment_against_cores(extract_segment_cues(sg), normalize_for_alignment(sg), core_norms, {})
+                if sc and max(sc) >= 10.0:
+                    cut = idx
+                    break
+                cut = idx + 1
+            pre_segs = segs[:cut]
+            body_segs = segs[cut:]
+
+        by_core: Dict[int, List[str]] = {}
+        if pre_segs:
+            by_core[-1] = pre_segs
+        if body_segs:
+            plan = align_commentary_segments(cores, body_segs, is_sarvash_tikah=True)
+            for a in plan["assignments"]:
+                by_core.setdefault(a["core"], []).append(body_segs[a["seg"]])
+
+        used_sub_fns = set()
+        for c_idx in sorted(by_core.keys()):
+            c_segs = by_core[c_idx]
+            txt = "  \n".join(c_segs)
+            refs = _FN_REF_RE.findall(txt)
+            c_defs = [s_defs[r] for r in refs if r in s_defs and r not in used_sub_fns]
+            used_sub_fns.update(r for r in refs if r in s_defs)
+            if c_defs:
+                txt = txt + "\n\n" + "\n".join(c_defs)
+            buckets[c_idx].append((sb.title, txt))
+            sub_slices_count += 1
+
+        rem_defs = [s_defs[r] for r in s_defs if r not in used_sub_fns]
+        if rem_defs and by_core:
+            last_c = max(by_core.keys())
+            for k in range(len(buckets[last_c]) - 1, -1, -1):
+                if buckets[last_c][k][0] == sb.title:
+                    buckets[last_c][k] = (
+                        sb.title,
+                        buckets[last_c][k][1] + "\n\n" + "\n".join(rem_defs),
+                    )
+                    break
+
+    cores_with_fns = _attach_footnotes_near_use(cores, ss_defs)
+
+    def _fmt_tikah(items: List[Tuple[str, str]]) -> str:
+        inner = "\n\n".join(f"<details><summary>{t}</summary>\n\n{b}\n</details>" for t, b in items)
+        return f"<details><summary>सर्वाष् टीकाः</summary>\n\n{inner}\n</details>"
+
+    parts: List[str] = []
+    if buckets[-1]:
+        parts.append(_fmt_tikah(buckets[-1]))
+    for idx, c_txt in enumerate(cores_with_fns):
+        parts.append(c_txt)
+        if buckets[idx]:
+            parts.append(_fmt_tikah(buckets[idx]))
+
+    ss_new = f"<details><summary>{ss_block.title}</summary>\n\n" + "\n\n".join(parts) + "\n</details>"
+
+    sub_idx_set = set(sub_indices)
+    new_raws: List[str] = []
+    for i, b in enumerate(blocks):
+        if i == ss_idx:
+            new_raws.append(ss_new)
+        elif i in sub_idx_set:
+            continue
+        else:
+            new_raws.append(b.raw.strip())
+
+    updated = "\n\n".join(new_raws) + "\n"
+    assert common.has_balanced_details(updated), "Unbalanced <details> after Sarvārthasiddhi interleaving"
+    return updated, {
+        "interleaved": 1,
+        "ss_cores": len(cores),
+        "sub_blocks_absorbed": len(ordered_subs),
+        "sub_slices": sub_slices_count,
+    }
+
+
+def interleave_sarvarthasiddhi_subcommentaries(
+    sarvash_dir: str = STATIC_DIR_BASE,
+    saras: Optional[List[str]] = None,
+    dry_run: bool = True,
+) -> dict:
+    """Interleave Sarvārthasiddhi subcommentaries into the सर्वार्थसिद्धिः block across Saras 1–5."""
+    sara_dirs = saras or [
+        "1_jaDa-dravya-saraH",
+        "2_jIva-saraH",
+        "3_nAyaka-saraH",
+        "4_buddhi-saraH",
+        "5_adravya-saraH",
+    ]
+    stats = defaultdict(int)
+    for sara in sara_dirs:
+        p = os.path.join(sarvash_dir, sara)
+        for f in sorted(glob.glob(os.path.join(p, "[0-9]*.md"))):
+            bn = os.path.basename(f)
+            md = MdFile(file_path=f)
+            meta, content = md.read()
+            updated, st = interleave_sarvarthasiddhi_in_markdown(
+                content, is_verse1=(sara == "1_jaDa-dravya-saraH" and bn.startswith("001_"))
+            )
+            for k, v in st.items():
+                stats[k] += v
+            if updated is not None and not dry_run:
+                md.replace_content_metadata(new_content=updated, new_metadata=meta, dry_run=False)
+                stats["files_written"] += 1
+    return dict(stats)

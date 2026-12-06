@@ -14,6 +14,7 @@ from doc_curation_projects.darshana.tattva_muktaa_kalaapa_ocr import (
     interleave_mysore_1,
     interleave_mysore_2_to_4,
     interleave_raghavacharya_1900,
+    interleave_sarvarthasiddhi_subcommentaries,
     interleave_subodhini_kn_245,
     interleave_tamil_commentaries,
     proofread_sarvash_tikah,
