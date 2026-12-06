@@ -6,6 +6,7 @@ import argparse
 import glob
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -20,6 +21,10 @@ DEFAULT_GOOGLE_KEY = os.path.expanduser(
   "~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/ocr_app_oauth.json"
 )
 DEFAULT_SCOPES = ("https://www.googleapis.com/auth/webmasters",)
+VERIFY_SCOPES = (
+  "https://www.googleapis.com/auth/webmasters",
+  "https://www.googleapis.com/auth/siteverification",
+)
 GITLAND_ROOT = "/home/vvasuki/gitland"
 VISHVASA_ROOT = os.path.join(GITLAND_ROOT, "vishvAsa")
 EXCLUDED_VISHVASA_REPOS = frozenset(
@@ -324,6 +329,7 @@ def submit_indexnow(
   key_location: str | None = None,
   dry_run: bool = False,
   batch_size: int = INDEXNOW_MAX_URLS,
+  retry_wait_seconds: float = 3.0,
 ) -> list[dict]:
   """Submit all page URLs from ``sitemap_urls`` to IndexNow (chunked at ``batch_size`` <= 10,000)."""
   results: list[dict] = []
@@ -348,24 +354,32 @@ def submit_indexnow(
       if dry_run:
         results.append({"host": host, "count": len(batch), "total_host_urls": len(deduped), "keyLocation": kloc, "status": "dry_run"})
         continue
-      req = urllib.request.Request(
-        INDEXNOW_ENDPOINT,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json; charset=utf-8"},
-        method="POST",
-      )
-      try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-          results.append({"host": host, "count": len(batch), "total_host_urls": len(deduped), "keyLocation": kloc, "status": resp.status})
-      except urllib.error.HTTPError as err:
-        results.append({
-          "host": host,
-          "count": len(batch),
-          "total_host_urls": len(deduped),
-          "keyLocation": kloc,
-          "status": err.code,
-          "error": err.read().decode("utf-8", errors="replace")[:300],
-        })
+      body = json.dumps(payload).encode("utf-8")
+      for attempt in (0, 1):
+        req = urllib.request.Request(
+          INDEXNOW_ENDPOINT,
+          data=body,
+          headers={"Content-Type": "application/json; charset=utf-8"},
+          method="POST",
+        )
+        try:
+          with urllib.request.urlopen(req, timeout=20) as resp:
+            results.append({"host": host, "count": len(batch), "total_host_urls": len(deduped), "keyLocation": kloc, "status": resp.status})
+            break
+        except urllib.error.HTTPError as err:
+          err_txt = err.read().decode("utf-8", errors="replace")[:300]
+          if attempt == 0 and err.code == 403 and "SiteVerificationNotCompleted" in err_txt and retry_wait_seconds > 0:
+            time.sleep(retry_wait_seconds)
+            continue
+          results.append({
+            "host": host,
+            "count": len(batch),
+            "total_host_urls": len(deduped),
+            "keyLocation": kloc,
+            "status": err.code,
+            "error": err_txt,
+          })
+          break
   return results
 
 
