@@ -174,7 +174,13 @@ def devanagarify_kannada_in_details(text: str) -> Tuple[str, int]:
   return "".join(out), cnt
 
 
-def run_all() -> None:
+def realign_as_bhashya_tikas(
+    tika_specs: Sequence[Tuple[str, str]] = (
+        ("BM", "वाचस्पति-मिश्रः - भामती"),
+        ("RP", "गोविन्दानन्दः - रत्नप्रभा"),
+        ("NY", "आनन्दगिरिः - न्यायनिर्णयः"),
+    ),
+) -> None:
   adhyasa_fp = os.path.join(SARVA_DIR, "0_adhyAsa-bhAShyam.md")
   adh_files = list_adhikarana_files()
   file_data = {}
@@ -202,74 +208,77 @@ def run_all() -> None:
       sutra_to_file[(a, p, sn)] = fp
   assert len(sutra_to_file) == 555, f"Expected 555 sutras, got {len(sutra_to_file)}"
 
-  # Load ALL 11,639 NY items from Advaita Sharada cache grouped deterministically by (fp, sutra_num_or_None)
-  items_by_file_sutra: Dict[Tuple[str, int | None], List[str]] = defaultdict(list)
-  total_items = 0
-  src_chars = 0
+  # Load all requested Advaita Sharada vyākhyā JSONs grouped deterministically by (code, fp, snum)
+  items_by_code_fs: Dict[str, Dict[Tuple[str, int | None], List[str]]] = defaultdict(lambda: defaultdict(list))
+  src_chars = Counter()
+  total_items = Counter()
 
-  for ch in ["1", "2", "3-1", "3-2", "4"]:
-    vj = json.load(open(f"{AS_NY_CACHE}/{ch}.NY.json"))
-    for uid, items in vj.items():
-      m_v = re.match(r"BS_C(\d+)_S(\d+)_V(\d+)", uid)
-      m_i = re.match(r"BS_C(\d+)_S(\d+)_I(\d+)", uid)
-      if m_v:
-        a, p, s = int(m_v.group(1)), int(m_v.group(2)), int(m_v.group(3))
-        fp = sutra_to_file[(a, p, s)]
-        target_key = (fp, s)
-      elif m_i:
-        a, p = int(m_i.group(1)), int(m_i.group(2))
-        if (a, p) == (1, 1):
-          target_key = (adhyasa_fp, None)
+  for code, _ in tika_specs:
+    for ch in ["1", "2", "3-1", "3-2", "4"]:
+      vj = json.load(open(f"{AS_NY_CACHE}/{ch}.{code}.json"))
+      for uid, items in vj.items():
+        m_v = re.match(r"BS_C(\d+)_S(\d+)_V(\d+)", uid)
+        m_i = re.match(r"BS_C(\d+)_S(\d+)_I(\d+)", uid)
+        if m_v:
+          a, p, s = int(m_v.group(1)), int(m_v.group(2)), int(m_v.group(3))
+          fp = sutra_to_file[(a, p, s)]
+          target_key = (fp, s)
+        elif m_i:
+          a, p = int(m_i.group(1)), int(m_i.group(2))
+          if (a, p) == (1, 1):
+            target_key = (adhyasa_fp, None)
+          else:
+            target_key = (pada_first_file[(a, p)], 1)
         else:
-          target_key = (pada_first_file[(a, p)], 1)
-      else:
-        target_key = (adhyasa_fp, None)
+          target_key = (adhyasa_fp, None)
 
-      for it in items:
-        fmt = advaita_shaaradaa.format_vyakhya_items([it])
-        if not fmt:
-          continue
-        total_items += 1
-        src_chars += non_ws_len(fmt)
-        items_by_file_sutra[target_key].append(fmt)
+        for it in items:
+          fmt = advaita_shaaradaa.format_vyakhya_items([it])
+          if not fmt:
+            continue
+          total_items[code] += 1
+          src_chars[code] += non_ws_len(fmt)
+          items_by_code_fs[code][target_key].append(fmt)
 
-  by_file_keys: Dict[str, List[int | None]] = defaultdict(list)
-  for fp, snum in items_by_file_sutra:
-    by_file_keys[fp].append(snum)
-
-  dst_chars = 0
-  total_blocks = 0
+  dst_chars = Counter()
+  total_blocks = Counter()
+  max_items = Counter()
+  max_where: Dict[str, str] = {}
   kn_translit_blks = 0
-  max_items = 0
-  max_where = ""
+  replace_set = {title for _, title in tika_specs}
 
   for fp, (fm, tokens, clusters, spans) in file_data.items():
     if not clusters:
       continue
     mula_texts = [cl.mula_body for cl in clusters]
-    by_cluster: Dict[int, List[str]] = defaultdict(list)
-    snums = sorted(by_file_keys.get(fp, []), key=lambda x: -1 if x is None else x)
-    for snum in snums:
-      segs = items_by_file_sutra[(fp, snum)]
-      if snum is None or snum not in spans:
-        start, end = 0, len(clusters)
-      else:
-        start, end = spans[snum]
-      mapped = align_ny_items_fine_dp(segs, mula_texts[start:end])
-      for seg, pos in zip(segs, mapped):
-        by_cluster[start + pos].append(seg)
+    insertions: Dict[int, List[Tuple[str, str]]] = defaultdict(list)
 
-    insertions: Dict[int, List[Tuple[str, str]]] = {}
-    for cidx, segs in sorted(by_cluster.items()):
-      merged = "\n\n".join(segs)
-      dst_chars += non_ws_len(merged)
-      total_blocks += 1
-      if len(segs) > max_items:
-        max_items = len(segs)
-        max_where = f"{os.path.relpath(fp, SARVA_DIR)} cl={cidx}"
-      insertions[cidx] = [(NY_TITLE, merged)]
+    for code, title in tika_specs:
+      fs_map = items_by_code_fs[code]
+      snums = sorted(
+          [sn for (f0, sn) in fs_map if f0 == fp],
+          key=lambda x: -1 if x is None else x,
+      )
+      by_cluster: Dict[int, List[str]] = defaultdict(list)
+      for snum in snums:
+        segs = fs_map[(fp, snum)]
+        if snum is None or snum not in spans:
+          start, end = 0, len(clusters)
+        else:
+          start, end = spans[snum]
+        mapped = align_ny_items_fine_dp(segs, mula_texts[start:end])
+        for seg, pos in zip(segs, mapped):
+          by_cluster[start + pos].append(seg)
+      for cidx, segs in sorted(by_cluster.items()):
+        merged = "\n\n".join(segs)
+        dst_chars[code] += non_ws_len(merged)
+        total_blocks[code] += 1
+        if len(segs) > max_items[code]:
+          max_items[code] = len(segs)
+          max_where[code] = f"{os.path.relpath(fp, SARVA_DIR)} cl={cidx}"
+        insertions[cidx].append((title, merged))
 
-    replace_titles = {cl.idx: {NY_TITLE} for cl in clusters}
+    replace_titles = {cl.idx: replace_set for cl in clusters}
     updated = sarva_merger.insert_commentaries_into_wrapped_host(
         fm, tokens, insertions, rename_mula_to=None, replace_titles_by_cluster=replace_titles,
     )
@@ -283,11 +292,15 @@ def run_all() -> None:
     with open(fp, "w", encoding="utf-8") as out_f:
       out_f.write(updated)
 
-  assert src_chars == dst_chars, f"Char mismatch: {src_chars} != {dst_chars}"
-  print("=== Exact 555-Sūtra NY Re-interleaving + Kannada + Ordering Complete ===")
-  print(f"  NY items  : {total_items:,} -> {total_blocks:,} blocks ({dst_chars:,} non-ws chars, 100% coverage)")
-  print(f"  Max items : {max_items} ({max_where})")
-  print(f"  KN blocks : {kn_translit_blks} Devanāgarified (0 Kannada script chars remaining)")
+  print("=== Exact 555-Sūtra Fine Re-interleaving Complete ===")
+  for code, title in tika_specs:
+    assert src_chars[code] == dst_chars[code], f"{code} char mismatch: {src_chars[code]} != {dst_chars[code]}"
+    print(f"  {code} ({title}): {total_items[code]:,} items -> {total_blocks[code]:,} blocks ({dst_chars[code]:,} non-ws chars, 100% coverage) | max={max_items[code]} ({max_where.get(code)})")
+  print(f"  KN blocks Devanāgarified: {kn_translit_blks} (0 Kannada script chars remaining)")
+
+
+def run_all() -> None:
+  realign_as_bhashya_tikas()
 
 
 if __name__ == "__main__":
