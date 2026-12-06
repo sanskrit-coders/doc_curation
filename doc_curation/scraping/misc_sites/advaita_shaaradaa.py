@@ -388,7 +388,13 @@ def format_vyakhya_items(items):
     body = clean_split_html(it.get("html", ""), line_sep="  \n")
     if not body:
       continue
-    if lemma and len(lemma) <= 120 and "\n" not in lemma and not body.startswith(f"**{lemma}"):
+    if (
+        lemma
+        and len(lemma) <= 120
+        and "\n" not in lemma
+        and not body.startswith(f"**{lemma}")
+        and f"**{lemma}**" not in body
+    ):
       parts.append(f"**{lemma}**  \n{body}")
     else:
       parts.append(body)

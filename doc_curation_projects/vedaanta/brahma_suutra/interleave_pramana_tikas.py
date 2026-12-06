@@ -55,6 +55,9 @@ CANONICAL_ORDER = [
     "Vireswarananda (यान्त्रिक-पाठः)",
     # Core text
     "मूलम्",
+    # Vernacular translations/expositions directly below मूलम् (Kannada -> Tamil)
+    "सच्चिदानन्देन्द्रः (कन्नड)",
+    "ज्ञानानन्द-भारती - द्राविडी",
     # Sūtra / Adhikaraṇa summaries & vṛttis
     "भारती-तीर्थः - वैयासिक-न्याय-माला",
     "भारती-तीर्थः - वैयासिक-न्याय-माला (विस्तरः)",
@@ -86,9 +89,6 @@ CANONICAL_ORDER = [
     "त्र्यम्बक-शास्त्री - भाष्यभानुप्रभा (यान्त्रिक-पाठः)",
     "सच्चिदानन्देन्द्रः - सुगमा - प्रस्तावना",
     "सच्चिदानन्देन्द्रः - सुगमा",
-    # Vernacular expositions
-    "ज्ञानानन्द-भारती - द्राविडी",
-    "सच्चिदानन्देन्द्रः (कन्नड)",
     # Editorial notes
     "विश्वास-टिप्पनी",
     "Appendix",

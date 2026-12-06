@@ -271,13 +271,19 @@ def find_first_sutra_cluster(clusters: Sequence[sarva_merger.HostCluster]) -> in
 
 
 def find_all_sutra_clusters(clusters: Sequence[sarva_merger.HostCluster]) -> List[Tuple[int, int, str]]:
-  """Return [(cluster_idx, sutra_num, mula_text), ...] for sūtra clusters in a file."""
+  """Return [(cluster_idx, sutra_num, mula_text), ...] for sūtra clusters in a file.
+
+  Rejects 2-line Vaiyāsikanyāyamālā kārikās or quoted ślokas by requiring a single-line sūtra
+  with exactly one trailing `॥ N ॥` marker (`txt.count("॥") == 2`, no internal newline).
+  """
   res = []
   seen_nums = set()
   for cl in clusters:
     txt = cl.mula_body.strip()
+    if "\n" in txt or len(txt) >= 180 or txt.count("॥") != 2:
+      continue
     m = SUTRA_END_RE.search(txt)
-    if m and len(txt) < 250:
+    if m:
       num = int(m.group(1).translate(DEV_TO_ASCII))
       if num not in seen_nums:
         seen_nums.add(num)
