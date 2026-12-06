@@ -10,24 +10,11 @@ Evaluates open-weights vision OCR models listed in the `text-extraction-ocr` ski
   - `vishvasvasuki/mahabhashya-ocr-eval-hf` (`hf_eval/eval_hf_models.py`) — `PaddlePaddle/PaddleOCR-VL-1.5`, `datalab-to/surya-ocr-2`, `datalab-to/chandra-ocr-2`, `MuseMesh/sansar-ocr-2b`
   - `vishvasvasuki/mahabhashya-ocr-eval-qwen3vl` (`qwen3vl_eval/eval_qwen3vl.py`) — `unsloth/Qwen3-VL-8B-Instruct-GGUF` (`Q4_K_M`) and `unsloth/Qwen3-VL-30B-A3B-Instruct-GGUF` (`UD-Q2_K_XL`)
 
-## Page provenance (re-render for future evals)
+## Page provenance
 
-`sub_pNNN` / `charu_pNNN` = **1-based** PDF page of the source file; `kn_smk` files were rendered from **0-based** indices (filenames keep the index).
+Page files, source PDFs, PDF/printed page numbers, dpi and the exact `pymupdf` re-render snippet are tabulated in the notes page **<https://vishvasa.github.io/notes/computing/content/books/ocr/comparison/>** (source: `~/gitland/vishvAsa/notes/content/computing/content/books/ocr/comparison.md`). The benchmark tables themselves are the sibling TOMLs in that same directory (`open-weight-models.toml`, `paid-vision-models.toml`) — update those, not a Markdown copy.
 
-| Page files | Source | PDF page (printed) | Render |
-|---|---|---|---|
-| `charu_p011_pas.png`, `charu_p012_svara.png` | archive.org [`in.ernet.dli.2015.406302`](https://archive.org/details/in.ernet.dli.2015.406302) → `2015.406302.Vyakaran-Mahabhashya.pdf` (local zip `~/Downloads/vyakaran-mahabhashya-charudev-shastri.zip`) | 11, 12 (6, 7) | `dpi=220` |
-| `sub_p082_mixed.png`, `sub_p086_trilingual.png`, `sub_p087_tamil.png`, `sub_p088_vedic.png`, `sub_p256_vrddhi.png` | archive.org [`LecturesOnPatanjalisVyakaranaMahabhashya1`](https://archive.org/details/LecturesOnPatanjalisVyakaranaMahabhashya1) → `LecturesMahabhasya.pdf` | 82, 86, 87, 88, 256 (9, 13, 14, 15, 183) | `dpi=220` |
-| `kn_smk_p030.png`, `kn_smk_p050.png` | `/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/shrIvaiShNavaH/venkaTanAthaH/rts/smk/rts-kn_smk_1.pdf` (Sāracandrikā Kannada edition) | **0-based** 30, 50 → PDF 31, 51 (Kannada intro folio `xi`; RTS main-text start) | `dpi=200, colorspace=pymupdf.csRGB` |
-
-```python
-import pymupdf
-doc = pymupdf.open("LecturesMahabhasya.pdf")
-for pno in (82, 86, 87, 88, 256):
-    doc[pno - 1].get_pixmap(dpi=220).save(f"sub_p{pno:03d}.png")
-```
-
-Only the 7 Mahābhāṣya pages are in the Kaggle dataset; the 2 Kannada pages were scored locally (Gemini/Claude/Drive) from `/tmp/opencode/ocr_eval_dataset/`, which `/tmp` wipes — re-render them with the table above.
+Only the 7 Mahābhāṣya pages are in the Kaggle dataset; the 2 Kannada pages were scored locally (Gemini/Claude/Drive) from `/tmp/opencode/ocr_eval_dataset/`, which `/tmp` wipes — re-render them as described on that page.
 
 ### Adding a model
 
@@ -36,6 +23,8 @@ Only the 7 Mahābhāṣya pages are in the Kaggle dataset; the 2 Kannada pages w
 - Score with `score_eval.py out1.jsonl out2.jsonl …`; each row is `{model, file, status, elapsed_s, text}` and `elapsed_s` feeds the `s/pg` column.
 
 ## Measured Results (2026-12-02/03, Kaggle `2×T4`)
+
+Raw run log (includes a `Loops` column). The canonical, sortable comparison is the notes page above.
 
 | Model | All CER | Charu (Deva) | Sub (Mixed) | Inline Deva | Tamil | IAST Recall | Svara | `s/pg` | Loops |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
