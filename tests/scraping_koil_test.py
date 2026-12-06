@@ -9,9 +9,13 @@ def test_clean_koyil_markdown_strips_boilerplate_and_bolds_headings():
   raw = (
     "SrI: SrImathE SatakOpAya nama: SrImathE rAmAnujAya nama: SrImath varavaramunayE nama:\n\n"
     "[Full series](https://divyaprabandham.koyil.org/?page_id=23) >> [First Centum](https://divyaprabandham.koyil.org/?p=1874)\n\n"
-    "[![banner](https://divyaprabandham.koyil.org/img.jpg)](https://divyaprabandham.koyil.org/img.jpg)\n\n"
-    "### Highlights from piLLAn\n\n"
-    "Actual commentary paragraph.\n\n"
+    "[![banner](https://divyaprabandham.koyil.org/img.jpg)](https://divyaprabandham.koyil.org/img.jpg)[SrIman nArAyaNan](https://acharyas.koyil.org/2012/divya/) and [nammAzhwAr](https://acharyas.koyil.org/2012/nam/)\n\n"
+    "### Highlights from [piLLAn](http://acharyas.koyil.org/pillan/)  \n\n"
+    "- In the 1st pAsuram,\n"
+    "  [bhagavAn](https://granthams.koyil.org/iswara/)\n"
+    "  is praised.\n\n"
+    "uyarvu – greatness  \n"
+    "aRa – non-existing\n\n"
     "### [Listen](http://yourlisten.com/foo)\n\n"
     "In the next article we will enjoy the next pAsuram.\n\n"
     "adiyen sarathy ramanuja dasan\n"
@@ -20,10 +24,13 @@ def test_clean_koyil_markdown_strips_boilerplate_and_bolds_headings():
   assert "SrI:" not in cleaned
   assert "[Full series]" not in cleaned
   assert "banner" not in cleaned
+  assert "koyil.org" not in cleaned
   assert "Listen" not in cleaned
   assert "adiyen" not in cleaned
   assert "**Highlights from piLLAn**" in cleaned
-  assert "Actual commentary paragraph." in cleaned
+  assert "SrIman nArAyaNan and nammAzhwAr" in cleaned
+  assert "- In the 1st pAsuram, bhagavAn is praised." in cleaned
+  assert "uyarvu – greatness  \naRa – non-existing" in cleaned
 
 
 def test_strip_nav_bullets_from_centum_or_decad():
@@ -200,3 +207,8 @@ def test_upsert_sarathi_in_sarvash_tikah_idempotent_and_multi_cluster():
   )
   assert "<summary>सर्वाष् टीकाः</summary>" in wrapped
   assert wrapped.count("<details") == wrapped.count("</details>")
+
+  # _upsert_sarathi_by_dp_id
+  updated_dp, ok = koyil_interleaver._upsert_sarathi_by_dp_id(host_multi, 2, sarathi)
+  assert ok
+  assert updated_dp == updated
