@@ -693,6 +693,38 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
   return attached
 
 
+def decode_indology_pua_diacritics(text: str) -> str:
+  """Normalize PUA diacritics from Indological PDFs (``TimesExtRoman`` / ``TimesNewRoman``
+  combining underdots ``U+F01F``–``U+F02C`` and ``GandhariUnicode`` PUA ``U+E835``/``U+E807``).
+
+  Handles patterns found in dissertations and catalogues such as Benke (*Śūdrācāraśiromaṇi*)
+  and S. R. Sarma (*Indian Astronomical Instruments*):
+  - ``TimesExtRoman``/Word PUA underdots ``\\uf01f`` (on ``m``/``M``) and ``\\uf023``–``\\uf02c``
+    following IAST base letters ``r/s/n/t/d/h/m/l`` → combining dot below (``U+0323``), NFC-folded.
+  - ``GandhariUnicode`` PUA vocalics ``\\ue835``→``ṛ``, ``\\ue836``→``ṝ``, ``\\ue807``→``ḷ``,
+    ``\\ue808``→``ḹ`` and ``\\uf020``→space.
+  """
+  if not text:
+    return text
+  import unicodedata
+
+  s = (
+    text.replace("\ue835", "ṛ")
+    .replace("\ue836", "ṝ")
+    .replace("\ue807", "ḷ")
+    .replace("\ue808", "ḹ")
+    .replace("\uf020", " ")
+  )
+  # Combine TimesExtRoman/TimesNewRoman PUA underdots (\uf01f on m/M, \uf023..\uf02c on r/s/n/t/d/h/m/l)
+  s = re.sub(r"([mM])\uf01f", lambda m: unicodedata.normalize("NFC", m.group(1) + "\u0323"), s)
+  s = re.sub(
+    r"([rsntdhmlRSNTDHML])[\uf023-\uf02c]",
+    lambda m: unicodedata.normalize("NFC", m.group(1) + "\u0323"),
+    s,
+  )
+  return unicodedata.normalize("NFC", s)
+
+
 def extract_rawdict_with_gap_spaces(raw_dict: dict, *, gap_ratio: float = 0.14) -> str:
   """Reconstruct paragraph text from a PyMuPDF ``rawdict`` inserting spaces on inter-char gaps.
 
@@ -2813,6 +2845,7 @@ __all__ = [
   "decode_devanagari_visual",
   "decode_dv_tt",
   "decode_egrantamil",
+  "decode_indology_pua_diacritics",
   "decode_latha_glyph_name",
   "decode_mylai_sri_tamil",
   "decode_neo_devanagari",

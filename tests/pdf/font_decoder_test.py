@@ -859,6 +859,22 @@ def test_reattach_latex_floating_accents_springer_advp4c4e51_underdot():
   assert out == "Key: Maṇḍala ·"
 
 
+def test_decode_indology_pua_diacritics():
+  from doc_curation.pdf.font_decoder import decode_indology_pua_diacritics
+
+  # Benke (TimesExtRoman / TimesNewRoman PUA combining underdots \uf01f..\uf02c)
+  assert decode_indology_pua_diacritics("THE ŚŪDRĀCĀRAŚIROMAN\uf028I OF KR\uf028S\uf028N\uf028A ŚES\uf024A") == (
+    "THE ŚŪDRĀCĀRAŚIROMAṆI OF KṚṢṆA ŚEṢA"
+  )
+  assert decode_indology_pua_diacritics("Anusvāra m\uf01f, Bhat\uf02ct\uf02ca, bhās\uf02cyas") == (
+    "Anusvāra ṃ, Bhaṭṭa, bhāṣyas"
+  )
+  # Sarma (GandhariUnicode PUA vocalics + \uf020 space + \uf02a underdot)
+  assert decode_indology_pua_diacritics("k\ue835\uf020k\ue807 Samrāt\uf02a Aflah\uf02a") == (
+    "kṛ kḷ Samrāṭ Aflaḥ"
+  )
+
+
 def test_decode_neo_devanagari_and_extractor():
   from doc_curation.pdf.font_decoder import decode_neo_devanagari
 
