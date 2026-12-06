@@ -155,8 +155,26 @@ def test_parse_sitemap_urls_and_submit_indexnow(monkeypatch):
   assert out == [{
     "host": "sanskrit-coders.github.io",
     "count": 2,
+    "total_host_urls": 2,
     "keyLocation": "https://sanskrit-coders.github.io/deadbeef1234.txt",
     "status": 202,
   }]
   assert seen[0][0] == search_console.INDEXNOW_ENDPOINT
   assert '"key": "deadbeef1234"' in seen[0][1]
+
+  # Chunking when URLs exceed batch_size
+  seen.clear()
+  xml3 = b"""<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://sanskrit-coders.github.io/a</loc></url>
+  <url><loc>https://sanskrit-coders.github.io/b</loc></url>
+  <url><loc>https://sanskrit-coders.github.io/c</loc></url>
+</urlset>"""
+  monkeypatch.setattr(
+    search_console.urllib.request,
+    "urlopen",
+    lambda req, timeout=15: FakeResp(xml3) if isinstance(req, str) else (seen.append(req.data.decode("utf-8")) or FakeResp(b"", status=202)),
+  )
+  out_chunked = search_console.submit_indexnow(["https://sanskrit-coders.github.io/sitemap.xml"], key="k1", batch_size=2)
+  assert [r["count"] for r in out_chunked] == [2, 1]
+  assert len(seen) == 2

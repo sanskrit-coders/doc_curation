@@ -26,6 +26,17 @@ EXCLUDED_VISHVASA_REPOS = frozenset(
   {"agnirahas.bitbucket.org", "rahaShTippanyaH", "dyumatsyAH", "image-pub"}
 )
 INDEXNOW_ENDPOINT = "https://api.indexnow.org/indexnow"
+INDEXNOW_MAX_URLS = 10_000
+STANDALONE_ORG_SITES = (
+  "sanskrit",
+  "hindutva",
+  "become-hindu",
+  "jyotisham",
+  "subhashita",
+  "xetram",
+  "indic-dict",
+  "vyasaonline",
+)
 
 
 def default_google_key() -> str:
@@ -130,7 +141,10 @@ def _is_hugo_site_dir(path: Path) -> bool:
   return (
     (path / "config.toml").is_file()
     or (path / "hugo.toml").is_file()
+    or (path / "hugo-source" / "config.toml").is_file()
+    or (path / "hugo-source" / "hugo.toml").is_file()
     or (path / "themes" / "sanskrit-documentation-theme-hugo").exists()
+    or (path / "sitemap.xml").is_file()
   )
 
 
@@ -301,8 +315,9 @@ def submit_indexnow(
   key: str,
   key_location: str | None = None,
   dry_run: bool = False,
+  batch_size: int = INDEXNOW_MAX_URLS,
 ) -> list[dict]:
-  """Submit all page URLs from ``sitemap_urls`` to IndexNow (Bing, Yandex, Seznam, Naver)."""
+  """Submit all page URLs from ``sitemap_urls`` to IndexNow (chunked at ``batch_size`` <= 10,000)."""
   results: list[dict] = []
   by_host: dict[str, list[str]] = {}
   for sm_url in sitemap_urls:
@@ -314,33 +329,45 @@ def submit_indexnow(
   for host, urls in by_host.items():
     deduped = list(dict.fromkeys(urls))
     kloc = key_location or f"https://{host}/{key}.txt"
-    payload = {
-      "host": host,
-      "key": key,
-      "keyLocation": kloc,
-      "urlList": deduped,
-    }
-    if dry_run:
-      results.append({"host": host, "count": len(deduped), "keyLocation": kloc, "status": "dry_run"})
-      continue
-    req = urllib.request.Request(
-      INDEXNOW_ENDPOINT,
-      data=json.dumps(payload).encode("utf-8"),
-      headers={"Content-Type": "application/json; charset=utf-8"},
-      method="POST",
-    )
-    try:
-      with urllib.request.urlopen(req, timeout=20) as resp:
-        results.append({"host": host, "count": len(deduped), "keyLocation": kloc, "status": resp.status})
-    except urllib.error.HTTPError as err:
-      results.append({
+    for start in range(0, len(deduped), batch_size):
+      batch = deduped[start : start + batch_size]
+      payload = {
         "host": host,
-        "count": len(deduped),
+        "key": key,
         "keyLocation": kloc,
-        "status": err.code,
-        "error": err.read().decode("utf-8", errors="replace")[:300],
-      })
+        "urlList": batch,
+      }
+      if dry_run:
+        results.append({"host": host, "count": len(batch), "total_host_urls": len(deduped), "keyLocation": kloc, "status": "dry_run"})
+        continue
+      req = urllib.request.Request(
+        INDEXNOW_ENDPOINT,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json; charset=utf-8"},
+        method="POST",
+      )
+      try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+          results.append({"host": host, "count": len(batch), "total_host_urls": len(deduped), "keyLocation": kloc, "status": resp.status})
+      except urllib.error.HTTPError as err:
+        results.append({
+          "host": host,
+          "count": len(batch),
+          "total_host_urls": len(deduped),
+          "keyLocation": kloc,
+          "status": err.code,
+          "error": err.read().decode("utf-8", errors="replace")[:300],
+        })
   return results
+
+
+def discover_all_sitemaps(gitland_root: str = GITLAND_ROOT, verify_http: bool = True) -> list[str]:
+  """Discover all live Hugo/GitHub Pages sitemaps across ``vishvAsa``, ``sanskrit-coders``, and standalone orgs."""
+  urls = discover_vishvasa_sitemaps(vishvasa_root=os.path.join(gitland_root, "vishvAsa"), verify_http=verify_http)
+  urls.extend(discover_org_sitemaps("sanskrit-coders", root_dir=os.path.join(gitland_root, "sanskrit-coders"), verify_http=verify_http))
+  for org in STANDALONE_ORG_SITES:
+    urls.extend(discover_org_sitemaps(org, root_dir=os.path.join(gitland_root, org), verify_http=verify_http))
+  return list(dict.fromkeys(urls))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -351,10 +378,11 @@ def main(argv: Sequence[str] | None = None) -> int:
   parser.add_argument("--list-only", action="store_true", help="Only print discovered sitemaps without calling APIs.")
   parser.add_argument("--indexnow-key", default=None, help="IndexNow key to submit discovered sitemap URLs.")
   parser.add_argument("--indexnow-key-location", default=None, help="Override keyLocation URL for IndexNow.")
+  parser.add_argument("--indexnow-only", action="store_true", help="Skip Google Search Console API and only submit to IndexNow.")
   args = parser.parse_args(argv)
 
   if args.org.lower() == "all":
-    sitemaps = discover_vishvasa_sitemaps(verify_http=True) + discover_org_sitemaps("sanskrit-coders", verify_http=True)
+    sitemaps = discover_all_sitemaps(verify_http=True)
   else:
     sitemaps = discover_org_sitemaps(args.org, root_dir=args.root, verify_http=True)
 
@@ -363,7 +391,9 @@ def main(argv: Sequence[str] | None = None) -> int:
       print(url)
     return 0
 
-  res: dict[str, object] = {"google_search_console": ensure_sitemaps(sitemaps, dry_run=args.dry_run)}
+  res: dict[str, object] = {}
+  if not args.indexnow_only:
+    res["google_search_console"] = ensure_sitemaps(sitemaps, dry_run=args.dry_run)
   if args.indexnow_key:
     res["indexnow"] = submit_indexnow(
       sitemaps,
