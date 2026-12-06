@@ -689,6 +689,108 @@ def test_advtt_not_matched_as_dvtt_and_springer_overprint_dots():
   assert fold_overprinted_latin_diacritics(chars) == "Raṅg Viṣṇu"
 
 
+def test_extract_rawdict_with_gap_spaces():
+  from doc_curation.pdf.font_decoder import extract_rawdict_with_gap_spaces
+
+  # Justified EB Garamond line with tight inter-word gaps (2.0pt > 0.14 * 10pt) and tight kerning (0.2pt)
+  raw_dict = {
+    "blocks": [
+      {
+        "type": 0,
+        "lines": [
+          {
+            "spans": [
+              {
+                "font": "FGWOZZ+EBGaramond-Medium",
+                "size": 10.0,
+                "chars": [
+                  {"c": "I", "bbox": (10.0, 20.0, 13.0, 30.0)},
+                  {"c": "t", "bbox": (13.2, 20.0, 16.0, 30.0)},
+                  # 2.0pt gap -> should insert space ("It is")
+                  {"c": "i", "bbox": (18.0, 20.0, 20.5, 30.0)},
+                  {"c": "s", "bbox": (20.7, 20.0, 24.5, 30.0)},
+                  # 2.2pt gap -> should insert space ("It is wide")
+                  {"c": "w", "bbox": (26.7, 20.0, 33.0, 30.0)},
+                  {"c": "i", "bbox": (33.1, 20.0, 35.5, 30.0)},
+                  {"c": "d", "bbox": (35.7, 20.0, 40.5, 30.0)},
+                  {"c": "e", "bbox": (40.6, 20.0, 45.0, 30.0)},
+                ],
+              }
+            ]
+          }
+        ],
+      }
+    ]
+  }
+  assert extract_rawdict_with_gap_spaces(raw_dict) == "It is wide"
+
+
+def test_reattach_latex_floating_accents_springer_advp4c4e51_underdot():
+  from doc_curation.pdf.font_decoder import reattach_latex_floating_accents
+
+  # Springer AdvP4C4E51 ':' underdot on n/d + AdvPSMP1 'Æ' bullet vs real English colon in AdvPSTIM10-R
+  raw_dict = {
+    "blocks": [
+      {
+        "type": 0,
+        "lines": [
+          {
+            "spans": [
+              {
+                "font": "AdvPSTIM10-R",
+                "size": 10.0,
+                "chars": [
+                  {"c": "K", "bbox": (10.0, 20.0, 17.0, 30.0), "origin": (10.0, 28.0)},
+                  {"c": "e", "bbox": (17.0, 20.0, 22.0, 30.0), "origin": (17.0, 28.0)},
+                  {"c": "y", "bbox": (22.0, 20.0, 27.0, 30.0), "origin": (22.0, 28.0)},
+                  {"c": ":", "bbox": (27.0, 20.0, 30.0, 30.0), "origin": (27.0, 28.0)},
+                  {"c": " ", "bbox": (30.0, 20.0, 33.0, 30.0), "origin": (30.0, 28.0)},
+                  {"c": "M", "bbox": (33.0, 20.0, 41.0, 30.0), "origin": (33.0, 28.0)},
+                  {"c": "a", "bbox": (41.0, 20.0, 46.0, 30.0), "origin": (41.0, 28.0)},
+                  {"c": "n", "bbox": (46.0, 20.0, 51.0, 30.0), "origin": (46.0, 28.0)},
+                ],
+              },
+              {
+                "font": "AdvP4C4E51",
+                "size": 10.0,
+                "chars": [{"c": ":", "bbox": (47.5, 22.0, 49.5, 32.0), "origin": (47.5, 30.0)}],
+              },
+              {
+                "font": "AdvPSTIM10-R",
+                "size": 10.0,
+                "chars": [{"c": "d", "bbox": (51.0, 20.0, 56.0, 30.0), "origin": (51.0, 28.0)}],
+              },
+              {
+                "font": "AdvP4C4E51",
+                "size": 10.0,
+                "chars": [{"c": ":", "bbox": (52.5, 22.0, 54.5, 32.0), "origin": (52.5, 30.0)}],
+              },
+              {
+                "font": "AdvPSTIM10-R",
+                "size": 10.0,
+                "chars": [
+                  {"c": "a", "bbox": (56.0, 20.0, 61.0, 30.0), "origin": (56.0, 28.0)},
+                  {"c": "l", "bbox": (61.0, 20.0, 64.0, 30.0), "origin": (61.0, 28.0)},
+                  {"c": "a", "bbox": (64.0, 20.0, 69.0, 30.0), "origin": (64.0, 28.0)},
+                  {"c": " ", "bbox": (69.0, 20.0, 72.0, 30.0), "origin": (69.0, 28.0)},
+                ],
+              },
+              {
+                "font": "AdvPSMP1",
+                "size": 10.0,
+                "chars": [{"c": "Æ", "bbox": (72.0, 20.0, 76.0, 30.0), "origin": (72.0, 28.0)}],
+              },
+            ]
+          }
+        ],
+      }
+    ]
+  }
+  assert reattach_latex_floating_accents(raw_dict) == 2
+  out = "".join(c["c"] for sp in raw_dict["blocks"][0]["lines"][0]["spans"] for c in sp["chars"])
+  assert out == "Key: Maṇḍala ·"
+
+
 def test_xelatex_zero_width_reph_reordering_preserves_real_final_r():
   ext = PdfFontExtractor("dummy.pdf", min_char_gap_space=1.5)
   # Simulated XeLaTeX Sanskrit2003 span: 'वत' + zero-width 'र्' + 'येत्' ('वर्तयेत्')

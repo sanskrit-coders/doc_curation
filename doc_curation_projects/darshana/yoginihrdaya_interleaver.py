@@ -539,8 +539,167 @@ def run(*, dry_run: bool = False):
       print(f"  -> Bound Intro notes into 00_intro.md: {len(used_i)}/{len(notes_all.get('intro', {}))}")
 
 
+BHASKARA_DIR = os.path.join(YH_ROOT, "bhAskararAya-setubandhaH")
+TITLE_BHASKARA = "भास्कररायः - सेतुबन्धः"
+
+
+def _extract_bhaskara_stems(seg: str) -> List[str]:
+  first = seg[:220]
+  stems: List[str] = []
+  for m in re.finditer(r"(?:\(\s*([^()]{2,50}?)\s*\)|[—-]\s*([^\n।,]{3,45}?)(?:इत्यादि|इति))", first):
+    g = (m.group(1) or m.group(2) or "").strip()
+    if g in ("से०", "") or len(g) < 2:
+      continue
+    g2 = re.sub(r"(?:इत्यादि|इति|त्यादि|ति)$", "", g).strip()
+    g2 = re.sub(r"[\u0947\u093f\u0940\u0941\u0942\u094b\u094d]+$", "", g2)
+    ns = _norm_san(g2)
+    if len(ns) >= 3:
+      stems.append(ns)
+  return stems
+
+
+def _score_bhaskara_seg(seg: str, stems: List[str], host_norm: str) -> float:
+  sc = 0.0
+  head = host_norm[:55]
+  for st in stems:
+    if st in head:
+      pos = head.find(st)
+      sc = max(sc, 2.5 if pos < 12 else 1.8)
+    elif len(st) >= 4 and st[:4] in head:
+      sc = max(sc, 1.4)
+    elif st in host_norm:
+      sc = max(sc, 1.1)
+  seg_n = _norm_san(seg)
+  if len(host_norm) >= 8 and len(seg_n) >= 8:
+    h4 = {host_norm[i:i + 4] for i in range(len(host_norm) - 3)}
+    s4 = {seg_n[i:i + 4] for i in range(len(seg_n) - 3)}
+    sc += 1.5 * (len(h4 & s4) / max(1, len(h4)))
+  return sc
+
+
+def interleave_bhaskararaya(*, dry_run: bool = False):
+  """Non-destructively interleave Bhāskararāya's *Setubandhaḥ* into existing ``sarva-prastutiH/{01,02,03}.md``."""
+  src_fp = os.path.join(BHASKARA_DIR, "01.md")
+  if not os.path.exists(src_fp):
+    print("bhAskararAya-setubandhaH/01.md not found (already removed)")
+    return
+  raw = open(src_fp, encoding="utf-8").read()
+  body = parse_details(raw, require_summary=True)[0].body.strip()
+  # Rejoin running page-header `से० ` mid-sentence breaks while preserving `(से०)` section starts
+  body = re.sub(r"\n+से०\s+", " ", body)
+
+  c1_end = re.search(r"इति\s+श्रीभास्करोन्नीते[^\n]*षष्ठ[^\n]*", body)
+  c2_end = re.search(r"इति\s+श्रीभास्करोन्नीते[^\n]*सप्तम[^\n]*", body)
+  assert c1_end and c2_end
+  chs = {
+    1: body[:c1_end.end()].strip(),
+    2: body[c1_end.end():c2_end.end()].strip(),
+    3: body[c2_end.end():].strip(),
+  }
+
+  for ch in (1, 2, 3):
+    ct = chs[ch]
+    ms = list(re.finditer(r"(?m)^\(से०\)", ct))
+    segs: List[str] = []
+    if ms and ms[0].start() > 0:
+      segs.append(ct[:ms[0].start()].strip())
+    for i, m in enumerate(ms):
+      e = ms[i + 1].start() if i + 1 < len(ms) else len(ct)
+      segs.append(ct[m.start():e].strip())
+
+    host_path = os.path.join(SARVA_DIR, f"{ch:02d}.md")
+    host_raw = open(host_path, encoding="utf-8").read()
+    fm, h_body = _strip_fm(host_raw)
+
+    # Locate each `## ...` verse section and its VP + सर्वाष् टीकाः block
+    h_heads = list(re.finditer(r"(?m)^##\s+([^\n]+)$", h_body))
+    host_items: List[Tuple[int, int, str, str]] = []  # (sec_start, sec_end, vid, vp_norm)
+    for hi, hm in enumerate(h_heads):
+      sec_e = h_heads[hi + 1].start() if hi + 1 < len(h_heads) else len(h_body)
+      seg_h = h_body[hm.start():sec_e]
+      s_blks = parse_details(seg_h, require_summary=True)
+      vp_blk = next((b for b in s_blks if "विश्वास-प्रस्तुतिः" in b.title), None)
+      if vp_blk is None:
+        continue
+      m_id = re.search(r"(\d+\.\d+)", vp_blk.title)
+      vid = m_id.group(1) if m_id else f"{ch}.{hi + 1}"
+      host_items.append((hm.start(), sec_e, vid, _norm_san(vp_blk.body)))
+
+    n = len(host_items)
+    m_cnt = len(segs)
+    stems_list = [_extract_bhaskara_stems(s) for s in segs]
+    sim = [[_score_bhaskara_seg(segs[i], stems_list[i], host_items[j][3]) for j in range(n)] for i in range(m_cnt)]
+
+    NEG = -1e9
+    dp = [[NEG] * n for _ in range(m_cnt)]
+    back = [[0] * n for _ in range(m_cnt)]
+    dp[0][0] = sim[0][0] + 2.0
+    for j in range(1, min(4, n)):
+      dp[0][j] = sim[0][j]
+    for i in range(1, m_cnt):
+      for j in range(n):
+        best_v, best_k = NEG, 0
+        for k in range(max(0, j - 18), j + 1):
+          if dp[i - 1][k] <= NEG / 2:
+            continue
+          gap = j - k
+          pen = 0.25 if gap == 0 else (0.01 * max(0, gap - 6))
+          v = dp[i - 1][k] + sim[i][j] - pen
+          if v > best_v:
+            best_v, best_k = v, k
+        dp[i][j] = best_v
+        back[i][j] = best_k
+    end_j = max(range(max(0, n - 10), n), key=lambda j: dp[m_cnt - 1][j])
+    idxs = [0] * m_cnt
+    cur = end_j
+    for i in range(m_cnt - 1, -1, -1):
+      idxs[i] = cur
+      cur = back[i][cur]
+
+    by_host: Dict[int, List[str]] = {}
+    for ui, hj in enumerate(idxs):
+      by_host.setdefault(hj, []).append(segs[ui])
+
+    print(f"Bhāskararāya Ch{ch}: {m_cnt} segs -> {len(by_host)} host verses (total chars={len(ct):,})")
+    if dry_run:
+      continue
+
+    # Non-destructively insert/update भास्कररायः - सेतुबन्धः inside each target verse's सर्वाष् टीकाः
+    out_parts: List[str] = []
+    cursor = 0
+    for hj, (sec_s, sec_e, vid, _) in enumerate(host_items):
+      out_parts.append(h_body[cursor:sec_s])
+      sec_txt = h_body[sec_s:sec_e]
+      b_segs = by_host.get(hj)
+      if b_segs:
+        s_blks = parse_details(sec_txt, require_summary=True)
+        st_blk = next((b for b in s_blks if b.title.strip() == "सर्वाष् टीकाः"), None)
+        if st_blk is not None:
+          inner_blks = parse_details(st_blk.body, require_summary=True)
+          kept = [
+            st_blk.body[ib.start:ib.end].strip()
+            for ib in inner_blks
+            if not ib.title.strip().startswith(TITLE_BHASKARA)
+          ]
+          kept.append(_build_details(TITLE_BHASKARA, "\n\n".join(b_segs)))
+          new_st = _build_details("सर्वाष् टीकाः", "\n\n".join(kept))
+          sec_txt = sec_txt[:st_blk.start] + new_st + sec_txt[st_blk.end:]
+      out_parts.append(sec_txt)
+      cursor = sec_e
+    out_parts.append(h_body[cursor:])
+    new_md = (fm + "\n\n" if fm else "") + "".join(out_parts).lstrip("\n")
+    assert new_md.count("<details") == new_md.count("</details>"), f"Tag mismatch in Ch{ch}"
+    open(host_path, "w", encoding="utf-8").write(new_md)
+    print(f"  -> Updated sarva-prastutiH/{ch:02d}.md ({len(new_md):,} chars)")
+
+
 if __name__ == "__main__":
   ap = argparse.ArgumentParser()
   ap.add_argument("--dry-run", action="store_true")
+  ap.add_argument("--bhaskara-only", action="store_true")
   args = ap.parse_args()
-  run(dry_run=args.dry_run)
+  if args.bhaskara_only:
+    interleave_bhaskararaya(dry_run=args.dry_run)
+  else:
+    run(dry_run=args.dry_run)
+    interleave_bhaskararaya(dry_run=args.dry_run)

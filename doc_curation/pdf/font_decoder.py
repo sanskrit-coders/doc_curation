@@ -435,6 +435,7 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
   )
   _NON_ASCII_ACCENTS = frozenset("¯´˜˙¨˘")
   _ADVP_EXTRA_ACCENTS = frozenset("¸ˆ˚_\x01")
+  _SPRINGER_UNDERDOT_BASES = frozenset("ndtsrmhlNDTSRMHL")
 
   def _is_legacy_indic(font_name: str) -> bool:
     return matches_font_family(font_name, _ALL_LEGACY_FAMILIES)
@@ -442,6 +443,13 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
   def _is_oup_advp(font_name: str) -> bool:
     fl = strip_subset_prefix(font_name).lower()
     return fl.startswith("advp")
+
+  def _is_springer_underdot_font(font_name: str) -> bool:
+    base = strip_subset_prefix(font_name).upper()
+    return base.startswith("ADVP4C4E51") or base.startswith("ADVP4C4E59")
+
+  def _is_springer_smp_font(font_name: str) -> bool:
+    return strip_subset_prefix(font_name).upper().startswith("ADVPSMP")
 
   has_accents = False
   for block in raw_dict.get("blocks", []):
@@ -453,8 +461,16 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
         if _is_legacy_indic(fn):
           continue
         is_advp = _is_oup_advp(fn)
+        is_sp_dot = _is_springer_underdot_font(fn)
+        is_sp_smp = _is_springer_smp_font(fn)
         for c in sp.get("chars") or ():
-          if c["c"] in _NON_ASCII_ACCENTS or (is_advp and c["c"] in _ADVP_EXTRA_ACCENTS):
+          ch = c["c"]
+          if (
+            ch in _NON_ASCII_ACCENTS
+            or (is_advp and ch in _ADVP_EXTRA_ACCENTS)
+            or (is_sp_dot and ch == ":")
+            or (is_sp_smp and ch == "Æ")
+          ):
             has_accents = True
             break
         if has_accents:
@@ -489,6 +505,8 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
               c["c"] = "।"
             elif c["c"] == "∥":
               c["c"] = "॥"
+          elif _is_springer_smp_font(fn) and c["c"] == "Æ":
+            c["c"] = "·"
           line_chars.append((sp, c, sz, is_advp))
           if c["c"] not in _LATEX_FLOATING_ACCENT_MAP and c["c"] != " " and sz > 7.0:
             orig = c.get("origin")
@@ -512,6 +530,9 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
           accents.append((sp, c, xmid, bb[1], ch, is_advp))
         elif is_advp and ch in _ADVP_EXTRA_ACCENTS:
           accents.append((sp, c, xmid, bb[1], ch, True))
+        elif ch == ":" and _is_springer_underdot_font(sp.get("font", "")):
+          # Springer AdvP4C4E51/AdvP4C4E59 encodes combining underdot as ':' (never collides with English colons in AdvPSTIM)
+          underdots.append((sp, c, xmid))
         elif ch == "." and (oy - cy) >= 1.1:
           underdots.append((sp, c, xmid))
         elif ch != " ":
@@ -521,11 +542,18 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
         continue
 
       removed_ids = set()
-      for _, c, ux in underdots:
-        valid = [(bc, bx) for bc, bx, _, _, bch in bases if bch in _LATEX_UNDERDOT_BASES]
+      for sp_u, c, ux in underdots:
+        is_sp_colon = c["c"] == ":" and _is_springer_underdot_font(sp_u.get("font", ""))
+        allowed_bases = _SPRINGER_UNDERDOT_BASES if is_sp_colon else _LATEX_UNDERDOT_BASES
+        valid = [(bc, bx) for bc, bx, _, _, bch in bases if bch in allowed_bases]
         if not valid:
           continue
-        bc, bx = min(valid, key=lambda item: abs(ux - item[1]))
+        if is_sp_colon:
+          # Springer AdvP4C4E51 ':' sits directly over/after its preceding base character
+          preceding = [(bc, bx) for bc, bx in valid if bx <= ux + 2.0]
+          bc, bx = min(preceding or valid, key=lambda item: abs(ux - item[1]))
+        else:
+          bc, bx = min(valid, key=lambda item: abs(ux - item[1]))
         if abs(ux - bx) < 7.0:
           bc["c"] = unicodedata.normalize("NFC", bc["c"] + "\u0323")
           removed_ids.add(id(c))
@@ -576,6 +604,41 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
           if sp.get("chars"):
             sp["chars"] = [c for c in sp["chars"] if id(c) not in removed_ids]
   return attached
+
+
+def extract_rawdict_with_gap_spaces(raw_dict: dict, *, gap_ratio: float = 0.14) -> str:
+  """Reconstruct paragraph text from a PyMuPDF ``rawdict`` inserting spaces on inter-char gaps.
+
+  Fixes justified or tightly kerned PDFs (such as EB Garamond in *Śaiva–Buddhist Encounters*)
+  where PyMuPDF's default ``get_text("text")`` glues adjacent words together when horizontal
+  word spacing drops below PyMuPDF's built-in heuristic.
+  """
+  import unicodedata
+  blocks_out: List[str] = []
+  for blk in raw_dict.get("blocks", []):
+    if blk.get("type", 0) != 0:
+      continue
+    blk_lines: List[str] = []
+    for ln in blk.get("lines", []):
+      chars: List[Tuple[str, Tuple[float, float, float, float], float]] = []
+      for sp in ln.get("spans", []):
+        sz = float(sp.get("size", 10.0))
+        for c in sp.get("chars") or ():
+          chars.append((c["c"], c["bbox"], sz))
+      buf: List[str] = []
+      for idx, (ch, bb, sz) in enumerate(chars):
+        if idx > 0 and ch != " " and buf and buf[-1] != " ":
+          prev_bb = chars[idx - 1][1]
+          gap = bb[0] - prev_bb[2]
+          if gap > sz * gap_ratio:
+            buf.append(" ")
+        buf.append(ch)
+      s = unicodedata.normalize("NFC", "".join(buf)).replace("\xa0", " ").strip()
+      if s:
+        blk_lines.append(s)
+    if blk_lines:
+      blocks_out.append("\n".join(blk_lines))
+  return "\n\n".join(blocks_out)
 
 
 def build_missing_tounicode_glyf_maps(pdf_path: str) -> Dict[str, Dict[str, str]]:
@@ -2666,10 +2729,12 @@ __all__ = [
   "decode_transindic_combining",
   "detect_hidden_space_glyphs",
   "extract_pdf_text",
+  "extract_rawdict_with_gap_spaces",
   "find_system_font",
   "flattened_glyf_signature",
   "merge_same_y_lines",
   "normalize_font_family",
+  "reattach_latex_floating_accents",
   "reorder_tamil_visual",
   "strip_subset_prefix",
 ]
