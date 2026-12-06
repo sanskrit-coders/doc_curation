@@ -137,16 +137,17 @@ Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere:
 - Check `git status` before every commit in repos the user edits; staged
   work of theirs must never be swept into your commit message.
 
-## Sitemaps & Google Search Console
+## Sitemaps, Google Search Console & IndexNow
 
-- **Hugo sites**: Every active Hugo site under `vishvAsa/*` emits `/sitemap.xml` automatically (`https://vishvasa.github.io/sitemap.xml` and `https://vishvasa.github.io/<repo>/sitemap.xml`; `dyumatsyAH` is intentionally unlisted and `rahaShTippanyaH` deploys to Bitbucket).
+- **Hugo sites**: Every active Hugo site under `vishvAsa/*` and `sanskrit-coders/*` (`sanskrit-coders.github.io`, `llm-eval`) emits `/sitemap.xml` automatically (`https://vishvasa.github.io/<repo>/sitemap.xml`, `https://sanskrit-coders.github.io/sitemap.xml`, `https://sanskrit-coders.github.io/llm-eval/sitemap.xml`; `dyumatsyAH` is intentionally unlisted and `rahaShTippanyaH` deploys to Bitbucket). Add `static/robots.txt` with `Sitemap: ...` directives on org root sites (the theme's `layouts/robots.txt` only emits `Disallow:` when `enableRobotsTXT = true`).
 - **`book-pub` (`https://vishvasa.github.io/book-pub/`)**: `vv_ebook_pub/rewrite_lfs_links.py` generates `sitemap.xml` (covering `/book-pub/` and all folder `index.html` pages) and `robots.txt` (`Sitemap: https://vishvasa.github.io/book-pub/sitemap.xml`) alongside the collapsible book tree.
-- **Google Search Console submission**: Use `doc_curation.hugo_site.search_console`:
+- **Google Search Console & IndexNow submission**: Use `doc_curation.hugo_site.search_console`:
   ```bash
-  ~/gitland/python_venv/bin/python -m doc_curation.hugo_site.search_console --list-only
-  ~/gitland/python_venv/bin/python -m doc_curation.hugo_site.search_console
+  ~/gitland/python_venv/bin/python -m doc_curation.hugo_site.search_console --org vishvAsa --list-only
+  ~/gitland/python_venv/bin/python -m doc_curation.hugo_site.search_console --org sanskrit-coders --indexnow-key <hex_key>
+  ~/gitland/python_venv/bin/python -m doc_curation.hugo_site.search_console --org all
   ```
-  It discovers all live `vishvAsa` `sitemap.xml` URLs and submits any missing feeds via the Search Console API (`https://www.googleapis.com/auth/webmasters`, OAuth token at `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/searchconsole_tokens.json`).
+  It discovers live `sitemap.xml` URLs for `vishvAsa`, `sanskrit-coders` (or `--org all`), submits any missing feeds via the Search Console API (`https://www.googleapis.com/auth/webmasters`, OAuth token at `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/searchconsole_tokens.json`), and (with `--indexnow-key`) posts all sitemap `<loc>` URLs to IndexNow (`https://api.indexnow.org/indexnow` for Bing/Yandex/Seznam/Naver using `https://<host>/<key>.txt`). If an org root like `https://sanskrit-coders.github.io/` appears in `unverified` (403), verify ownership once in Google Search Console (`google*.html` in `static/`) and re-run.
 
 ## Committing, pushing, and pulling websites
 

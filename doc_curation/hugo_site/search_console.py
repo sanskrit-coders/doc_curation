@@ -1,4 +1,4 @@
-"""Google Search Console (Webmasters) helper for listing and submitting sitemaps via OAuth 2.0."""
+"""Google Search Console (Webmasters) & IndexNow helper for listing and submitting sitemaps."""
 
 from __future__ import annotations
 
@@ -6,10 +6,12 @@ import argparse
 import glob
 import json
 import os
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import TYPE_CHECKING, Sequence
-import urllib.error
-import urllib.request
 
 if TYPE_CHECKING:
   from google.oauth2.credentials import Credentials
@@ -18,10 +20,12 @@ DEFAULT_GOOGLE_KEY = os.path.expanduser(
   "~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/ocr_app_oauth.json"
 )
 DEFAULT_SCOPES = ("https://www.googleapis.com/auth/webmasters",)
-VISHVASA_ROOT = "/home/vvasuki/gitland/vishvAsa"
+GITLAND_ROOT = "/home/vvasuki/gitland"
+VISHVASA_ROOT = os.path.join(GITLAND_ROOT, "vishvAsa")
 EXCLUDED_VISHVASA_REPOS = frozenset(
   {"agnirahas.bitbucket.org", "rahaShTippanyaH", "dyumatsyAH", "image-pub"}
 )
+INDEXNOW_ENDPOINT = "https://api.indexnow.org/indexnow"
 
 
 def default_google_key() -> str:
@@ -122,6 +126,51 @@ def _check_url_ok(url: str, timeout: int = 10) -> bool:
     return False
 
 
+def _is_hugo_site_dir(path: Path) -> bool:
+  return (
+    (path / "config.toml").is_file()
+    or (path / "hugo.toml").is_file()
+    or (path / "themes" / "sanskrit-documentation-theme-hugo").exists()
+  )
+
+
+def discover_org_sitemaps(
+  org: str,
+  root_dir: str | None = None,
+  excluded_repos: Sequence[str] = (),
+  verify_http: bool = True,
+) -> list[str]:
+  """Discover expected sitemap.xml URLs for an org checkout (e.g. ``vishvAsa`` or ``sanskrit-coders``)."""
+  org_lower = org.lower()
+  if root_dir is None:
+    root_dir = os.path.join(GITLAND_ROOT, org)
+
+  if org_lower == "vishvasa":
+    return discover_vishvasa_sitemaps(vishvasa_root=root_dir, verify_http=verify_http)
+
+  excluded = {x.lower() for x in excluded_repos}
+  root_p = Path(root_dir)
+  candidates: list[str] = []
+  root_repo_name = f"{org_lower}.github.io"
+  sub_repos: list[str] = []
+
+  if root_p.is_dir():
+    for entry in sorted(root_p.iterdir(), key=lambda p: p.name.casefold()):
+      if not entry.is_dir() or entry.name.lower() in excluded:
+        continue
+      if entry.name.lower() == root_repo_name:
+        candidates.insert(0, f"https://{org_lower}.github.io/sitemap.xml")
+      elif _is_hugo_site_dir(entry):
+        sub_repos.append(entry.name)
+
+  for name in sub_repos:
+    candidates.append(f"https://{org_lower}.github.io/{name}/sitemap.xml")
+
+  if not verify_http:
+    return candidates
+  return [url for url in candidates if _check_url_ok(url)]
+
+
 def discover_vishvasa_sitemaps(
   vishvasa_root: str = VISHVASA_ROOT,
   verify_http: bool = True,
@@ -147,6 +196,82 @@ def discover_vishvasa_sitemaps(
   return [url for url in candidates if _check_url_ok(url)]
 
 
+def ensure_sitemaps(
+  sitemaps: Sequence[str],
+  svc=None,
+  dry_run: bool = False,
+) -> dict[str, list[str]]:
+  """Submit any missing ``sitemap.xml`` URLs in ``sitemaps`` to Google Search Console."""
+  if svc is None:
+    svc = build_service()
+
+  sites_resp = svc.sites().list().execute()
+  site_entries = {e["siteUrl"]: e for e in sites_resp.get("siteEntry", [])}
+
+  submitted: list[str] = []
+  already_present: list[str] = []
+  unregistered: list[str] = []
+  unverified: list[str] = []
+
+  existing_by_prop: dict[str, dict[str, str]] = {}
+  inaccessible_props: set[str] = set()
+  for prop, entry in site_entries.items():
+    perm = str(entry.get("permissionLevel", "")).lower()
+    if "unverified" in perm:
+      inaccessible_props.add(prop)
+      continue
+    try:
+      sm_resp = svc.sitemaps().list(siteUrl=prop).execute()
+      existing_by_prop[prop] = {s["path"].lower(): s["path"] for s in sm_resp.get("sitemap", [])}
+    except Exception as exc:
+      if "403" in str(exc) or "forbidden" in str(exc).lower():
+        inaccessible_props.add(prop)
+      else:
+        raise
+
+  for sm_url in sitemaps:
+    parsed = urllib.parse.urlparse(sm_url)
+    host = parsed.netloc
+    prefix_prop = sm_url.rsplit("sitemap.xml", 1)[0]
+    root_prop = f"{parsed.scheme}://{host}/"
+    domain_prop = f"sc-domain:{host}"
+
+    target_prop = None
+    for cand in (prefix_prop, root_prop, domain_prop):
+      if cand in site_entries:
+        target_prop = cand
+        break
+    if not target_prop:
+      unregistered.append(sm_url)
+      continue
+    if target_prop in inaccessible_props:
+      unverified.append(sm_url)
+      continue
+
+    known = existing_by_prop.get(target_prop, {})
+    if sm_url.lower() in known:
+      already_present.append(sm_url)
+      continue
+    if not dry_run:
+      try:
+        svc.sitemaps().submit(siteUrl=target_prop, feedpath=sm_url).execute()
+      except Exception as exc:
+        if "403" in str(exc) or "forbidden" in str(exc).lower():
+          unverified.append(sm_url)
+          continue
+        raise
+    submitted.append(sm_url)
+
+  out = {
+    "submitted": submitted,
+    "already_present": already_present,
+    "unregistered": unregistered,
+  }
+  if unverified:
+    out["unverified"] = unverified
+  return out
+
+
 def ensure_vishvasa_sitemaps(
   svc=None,
   site_url_candidates: Sequence[str] = ("sc-domain:vishvasa.github.io", "https://vishvasa.github.io/"),
@@ -155,63 +280,97 @@ def ensure_vishvasa_sitemaps(
 ) -> dict[str, list[str]]:
   """Submit any missing vishvAsa sitemaps to Google Search Console."""
   sitemaps = discover_vishvasa_sitemaps(vishvasa_root=vishvasa_root, verify_http=True)
-  if svc is None:
-    svc = build_service()
+  return ensure_sitemaps(sitemaps, svc=svc, dry_run=dry_run)
 
-  sites_resp = svc.sites().list().execute()
-  site_entries = {e["siteUrl"]: e for e in sites_resp.get("siteEntry", [])}
 
-  # Match each sitemap to the most specific registered Search Console property (or domain property).
-  submitted: list[str] = []
-  already_present: list[str] = []
-  unregistered: list[str] = []
+def parse_sitemap_urls(xml_bytes: bytes) -> list[str]:
+  """Extract all ``<loc>`` page URLs from a sitemap XML payload (recursing 1 level on sitemapindex if needed)."""
+  root = ET.fromstring(xml_bytes)
+  locs = [el.text.strip() for el in root.iter() if el.tag.endswith("loc") and el.text and el.text.strip()]
+  if root.tag.endswith("sitemapindex"):
+    nested: list[str] = []
+    for sub_url in locs:
+      with urllib.request.urlopen(sub_url, timeout=15) as resp:
+        nested.extend(parse_sitemap_urls(resp.read()))
+    return nested
+  return locs
 
-  existing_by_prop: dict[str, set[str]] = {}
-  for prop in site_entries:
-    sm_resp = svc.sitemaps().list(siteUrl=prop).execute()
-    existing_by_prop[prop] = {s["path"].lower(): s["path"] for s in sm_resp.get("sitemap", [])}
 
-  domain_prop = next((c for c in site_url_candidates if c.startswith("sc-domain:") and c in site_entries), None)
-  root_prop = next((c for c in site_url_candidates if c in site_entries), None)
+def submit_indexnow(
+  sitemap_urls: Sequence[str],
+  key: str,
+  key_location: str | None = None,
+  dry_run: bool = False,
+) -> list[dict]:
+  """Submit all page URLs from ``sitemap_urls`` to IndexNow (Bing, Yandex, Seznam, Naver)."""
+  results: list[dict] = []
+  by_host: dict[str, list[str]] = {}
+  for sm_url in sitemap_urls:
+    with urllib.request.urlopen(sm_url, timeout=15) as resp:
+      urls = parse_sitemap_urls(resp.read())
+    host = urllib.parse.urlparse(sm_url).netloc
+    by_host.setdefault(host, []).extend(urls)
 
-  for sm_url in sitemaps:
-    prefix_prop = sm_url.rsplit("sitemap.xml", 1)[0]
-    target_prop = None
-    for cand in (prefix_prop, root_prop, domain_prop):
-      if cand and cand in site_entries:
-        target_prop = cand
-        break
-    if not target_prop:
-      unregistered.append(sm_url)
+  for host, urls in by_host.items():
+    deduped = list(dict.fromkeys(urls))
+    kloc = key_location or f"https://{host}/{key}.txt"
+    payload = {
+      "host": host,
+      "key": key,
+      "keyLocation": kloc,
+      "urlList": deduped,
+    }
+    if dry_run:
+      results.append({"host": host, "count": len(deduped), "keyLocation": kloc, "status": "dry_run"})
       continue
-
-    known = existing_by_prop.get(target_prop, {})
-    if sm_url.lower() in known:
-      already_present.append(sm_url)
-      continue
-    if not dry_run:
-      svc.sitemaps().submit(siteUrl=target_prop, feedpath=sm_url).execute()
-    submitted.append(sm_url)
-
-  return {
-    "submitted": submitted,
-    "already_present": already_present,
-    "unregistered": unregistered,
-  }
+    req = urllib.request.Request(
+      INDEXNOW_ENDPOINT,
+      data=json.dumps(payload).encode("utf-8"),
+      headers={"Content-Type": "application/json; charset=utf-8"},
+      method="POST",
+    )
+    try:
+      with urllib.request.urlopen(req, timeout=20) as resp:
+        results.append({"host": host, "count": len(deduped), "keyLocation": kloc, "status": resp.status})
+    except urllib.error.HTTPError as err:
+      results.append({
+        "host": host,
+        "count": len(deduped),
+        "keyLocation": kloc,
+        "status": err.code,
+        "error": err.read().decode("utf-8", errors="replace")[:300],
+      })
+  return results
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-  parser = argparse.ArgumentParser(description="Inspect and submit vishvAsa sitemaps to Google Search Console.")
+  parser = argparse.ArgumentParser(description="Inspect and submit Hugo sitemaps to Google Search Console and IndexNow.")
+  parser.add_argument("--org", default="vishvAsa", help="Org directory under ~/gitland (e.g. vishvAsa, sanskrit-coders, or all).")
+  parser.add_argument("--root", default=None, help="Explicit local directory of repos for --org.")
   parser.add_argument("--dry-run", action="store_true")
-  parser.add_argument("--list-only", action="store_true", help="Only print discovered sitemaps without calling Google API.")
+  parser.add_argument("--list-only", action="store_true", help="Only print discovered sitemaps without calling APIs.")
+  parser.add_argument("--indexnow-key", default=None, help="IndexNow key to submit discovered sitemap URLs.")
+  parser.add_argument("--indexnow-key-location", default=None, help="Override keyLocation URL for IndexNow.")
   args = parser.parse_args(argv)
 
+  if args.org.lower() == "all":
+    sitemaps = discover_vishvasa_sitemaps(verify_http=True) + discover_org_sitemaps("sanskrit-coders", verify_http=True)
+  else:
+    sitemaps = discover_org_sitemaps(args.org, root_dir=args.root, verify_http=True)
+
   if args.list_only:
-    for url in discover_vishvasa_sitemaps(verify_http=True):
+    for url in sitemaps:
       print(url)
     return 0
 
-  res = ensure_vishvasa_sitemaps(dry_run=args.dry_run)
+  res: dict[str, object] = {"google_search_console": ensure_sitemaps(sitemaps, dry_run=args.dry_run)}
+  if args.indexnow_key:
+    res["indexnow"] = submit_indexnow(
+      sitemaps,
+      key=args.indexnow_key,
+      key_location=args.indexnow_key_location,
+      dry_run=args.dry_run,
+    )
   print(json.dumps(res, indent=2))
   return 0
 
