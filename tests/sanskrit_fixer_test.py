@@ -109,3 +109,28 @@ def test_normalize_south_indian_devanagari():
     # Preserve Vedic ळ when normalize_lla=False
     assert fixer.normalize_south_indian_devanagari("अग्निमीळे र्मम", normalize_lla=False) == "अग्निमीळेर् मम"
 
+
+def test_fix_devanagari_ocr_artifacts_positive():
+    # 1. Reordered ि् inside multi-consonant conjuncts
+    assert fixer.fix_devanagari_ocr_artifacts("रज्जि्वति") == "रज्ज्विति"
+    assert fixer.fix_devanagari_ocr_artifacts("तत्ति्रविधं") == "तत्त्रिविधं"
+    assert fixer.fix_devanagari_ocr_artifacts("त्कि्रया") == "त्क्रिया"
+    assert fixer.fix_devanagari_ocr_artifacts("त\u093f\u094dक\u094dरया") == "त्क्रिया"
+    # 2. Missing virama on ङ before velars
+    assert fixer.fix_devanagari_ocr_artifacts("शङकते आशङक्य सङघः अङगम्") == "शङ्कते आशङ्क्य सङ्घः अङ्गम्"
+    # 3. Stray OCR nukta after Devanagari vowels / mātrās
+    assert fixer.fix_devanagari_ocr_artifacts("कि़ञ्चेति जन्माभावे़ऽपि अ़त्र") == "किञ्चेति जन्माभावेऽपि अत्र"
+    assert fixer.fix_devanagari_ocr_artifacts("") == ""
+
+
+def test_fix_devanagari_ocr_artifacts_negative():
+    # Valid nukta consonants (both decomposed consonant+nukta and precomposed NFC) stay untouched
+    nukta_words = "क़लम ख़बर ग़ज़ल ज़मीन ड़ाल ढ़ंग फ़ायदा क़ख़ग़ज़ड़ढ़फ़"
+    assert fixer.fix_devanagari_ocr_artifacts(nukta_words) == nukta_words
+    decomposed_nukta = "क\u093c ख\u093c ग\u093c ज\u093c ड\u093c ढ\u093c फ\u093c"
+    assert fixer.fix_devanagari_ocr_artifacts(decomposed_nukta) == decomposed_nukta
+    # Valid halant ङ forms (before non-velars or already having virama) stay untouched
+    valid_ng = "वाङ्मय सङ्ख्या शङ्का अङ्गुलिः पराङ्मुखः"
+    assert fixer.fix_devanagari_ocr_artifacts(valid_ng) == valid_ng
+
+

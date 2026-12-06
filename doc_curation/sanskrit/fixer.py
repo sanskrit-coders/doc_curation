@@ -453,3 +453,33 @@ def normalize_south_indian_devanagari(
   return s
 
 
+_DEVA_CONJUNCT_I_RE = regex.compile(r"([\u0915-\u0939])\u093f\u094d([\u0915-\u0939])")
+_DEVA_NG_NO_VIRAMA_RE = regex.compile(r"ङ(?=[कखगघ])")
+_DEVA_VOWEL_NUKTA_RE = regex.compile(r"([\u0905-\u0914\u093e-\u094c])\u093c")
+
+
+def fix_devanagari_ocr_artifacts(text: str) -> str:
+  """Repair high-precision Devanāgarī OCR/encoding artifacts without altering valid orthography.
+
+  1. Removes stray OCR nukta ``\\u093c`` placed after Devanāgarī vowels or mātrās
+     (``कि़ञ्चेति`` -> ``किञ्चेति``, ``जन्माभावे़ऽपि`` -> ``जन्माभावेऽपि``), leaving
+     valid nukta consonants (``क़``, ``ख़``, ``ग़``, ``ज़``, ``ड़``, ``ढ़``, ``फ़``) untouched.
+  2. Reorders misplaced ``ि्`` inside consonant conjuncts so ``ि`` moves after
+     the conjunct (``रज्जि्वति`` -> ``रज्ज्विति``, ``तत्ति्रविधं`` -> ``तत्त्रिविधं``,
+     ``त्कि्रया`` -> ``त्क्रिया``).
+  3. Restores missing virama on ``ङ`` before velar stops ``क, ख, ग, घ``
+     (``शङकते`` -> ``शङ्कते``), leaving already-halant ``वाङ्मय`` / ``सङ्ख्या`` intact.
+  """
+  if not text:
+    return text
+  s = _DEVA_VOWEL_NUKTA_RE.sub(r"\1", text)
+  while True:
+    nxt = _DEVA_CONJUNCT_I_RE.sub(r"\1\u094d\2\u093f", s)
+    if nxt == s:
+      break
+    s = nxt
+  s = _DEVA_NG_NO_VIRAMA_RE.sub("ङ्", s)
+  return s
+
+
+
