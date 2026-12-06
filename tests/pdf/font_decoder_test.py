@@ -579,6 +579,74 @@ def test_reattach_latex_floating_accents_vowel_macron_always_above():
   assert text == "Mādṉ"
 
 
+def test_reattach_latex_floating_accents_ring_under_r_and_small_underdot():
+  """Floating ring ``˚`` under ``r``/``R`` and 8pt baseline-shifted ``.`` under ``h`` fold cleanly."""
+  from doc_curation.pdf.font_decoder import reattach_latex_floating_accents
+  raw_dict = {
+    "blocks": [
+      {
+        "type": 0,
+        "lines": [
+          {
+            "spans": [
+              {
+                "font": "HGCEJM+TimesNRMT",
+                "size": 7.98,
+                "chars": [
+                  {"c": "S", "bbox": [10.0, 10.0, 15.0, 18.0], "origin": [10.0, 16.0]},
+                  {"c": "m", "bbox": [15.0, 10.0, 22.0, 18.0], "origin": [15.0, 16.0]},
+                  {"c": "r", "bbox": [22.0, 10.0, 25.5, 18.0], "origin": [22.0, 16.0]},
+                  {"c": "˚", "bbox": [22.0, 16.0, 25.0, 19.0], "origin": [22.0, 17.5]},
+                  {"c": "t", "bbox": [25.5, 10.0, 28.0, 18.0], "origin": [25.5, 16.0]},
+                  {"c": "i", "bbox": [28.0, 10.0, 30.0, 18.0], "origin": [28.0, 16.0]},
+                  {"c": "h", "bbox": [34.0, 10.0, 39.0, 18.0], "origin": [34.0, 16.0]},
+                  {"c": ".", "bbox": [35.3, 11.0, 37.5, 19.0], "origin": [35.3, 17.0]},
+                ],
+              }
+            ]
+          }
+        ],
+      }
+    ]
+  }
+  assert reattach_latex_floating_accents(raw_dict) == 2
+  text = "".join(c["c"] for c in raw_dict["blocks"][0]["lines"][0]["spans"][0]["chars"])
+  assert text == "Smṛtiḥ"
+
+
+def test_reattach_latex_floating_accents_italic_ring_prefers_r_over_v():
+  """In italic ``vṛ``, slant can shift ``˚`` closer to ``v`` than ``r``; prefer ``r/R/l/L``."""
+  from doc_curation.pdf.font_decoder import reattach_latex_floating_accents
+  raw_dict = {
+    "blocks": [
+      {
+        "type": 0,
+        "lines": [
+          {
+            "spans": [
+              {
+                "font": "HGCEJN+TimesNRMT-Italic",
+                "size": 10.2,
+                "chars": [
+                  {"c": "v", "bbox": [10.0, 10.0, 15.0, 20.0], "origin": [10.0, 18.0]},
+                  {"c": "r", "bbox": [15.0, 10.0, 19.0, 20.0], "origin": [15.0, 18.0]},
+                  {"c": "˚", "bbox": [12.5, 17.5, 15.5, 20.5], "origin": [12.5, 19.0]},
+                  {"c": "t", "bbox": [19.0, 10.0, 22.0, 20.0], "origin": [19.0, 18.0]},
+                  {"c": "t", "bbox": [22.0, 10.0, 25.0, 20.0], "origin": [22.0, 18.0]},
+                  {"c": "i", "bbox": [25.0, 10.0, 28.0, 20.0], "origin": [25.0, 18.0]},
+                ],
+              }
+            ]
+          }
+        ],
+      }
+    ]
+  }
+  assert reattach_latex_floating_accents(raw_dict) == 1
+  text = "".join(c["c"] for c in raw_dict["blocks"][0]["lines"][0]["spans"][0]["chars"])
+  assert text == "vṛtti"
+
+
 def test_reattach_walkman_chanakya_overprints():
   raw = {
     "blocks": [

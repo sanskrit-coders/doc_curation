@@ -513,8 +513,8 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
     + SUNTOMMY_FONT_FAMILIES
     + ("egrantamil", "akruti", "brh", "natraj", "indica", "latha", "nirmala", "arialunicode", "mangal")
   )
-  _NON_ASCII_ACCENTS = frozenset("¯´˜˙¨˘")
-  _ADVP_EXTRA_ACCENTS = frozenset("¸ˆ˚_\x01")
+  _NON_ASCII_ACCENTS = frozenset("¯´˜˙¨˘˚")
+  _ADVP_EXTRA_ACCENTS = frozenset("¸ˆ_\x01")
   _SPRINGER_UNDERDOT_BASES = frozenset("ndtsrmhlNDTSRMHL")
 
   def _is_legacy_indic(font_name: str) -> bool:
@@ -613,7 +613,7 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
         elif ch == ":" and _is_springer_underdot_font(sp.get("font", "")):
           # Springer AdvP4C4E51/AdvP4C4E59 encodes combining underdot as ':' (never collides with English colons in AdvPSTIM)
           underdots.append((sp, c, xmid))
-        elif ch == "." and (oy - cy) >= 1.1:
+        elif ch == "." and (oy - cy) >= min(1.1, max(0.85, 0.11 * sz)):
           underdots.append((sp, c, xmid))
         elif ch != " ":
           bases.append((c, xmid, bb[1], sz, ch))
@@ -640,7 +640,12 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
           attached += 1
 
       for _, c, ax, ay0, ach, is_advp in accents:
-        bc, bx, by0, bsz, _ = min(bases, key=lambda item: abs(ax - item[1]))
+        cand_bases = bases
+        if ach == "˚":
+          rl_cands = [item for item in bases if item[4] in ("r", "R", "l", "L") and (ay0 - item[2]) > item[3] * 0.25 and abs(ax - item[1]) < max(7.0, item[3] * 0.75)]
+          if rl_cands:
+            cand_bases = rl_cands
+        bc, bx, by0, bsz, _ = min(cand_bases, key=lambda item: abs(ax - item[1]))
         if abs(ax - bx) >= max(7.0, bsz * 0.75):
           continue
         dy = ay0 - by0
@@ -653,6 +658,8 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
           comb = "\u0307" if dy < bsz * 0.15 else "\u0323"
         elif ach == "\x01":
           comb = "\u0331" if base_ch.lower() in ("n", "r") else "\u0323"
+        elif ach == "˚":
+          comb = "\u030A" if (dy <= bsz * 0.25 and base_ch.lower() in ("a", "u")) else "\u0323"
         else:
           comb = _LATEX_FLOATING_ACCENT_MAP[ach]
         bc["c"] = unicodedata.normalize("NFC", base_ch + comb)
