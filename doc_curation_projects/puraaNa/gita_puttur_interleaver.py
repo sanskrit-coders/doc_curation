@@ -93,7 +93,9 @@ def interleave_puttur_gita(
     if not cdir:
       missing_host += 1
       continue
-    hits = [f for f in sorted(os.listdir(cdir)) if re.match(rf"^{vn:02d}_.*\.md$", f)]
+    # Ch. 13 has extra opening verse 01_prakRtim_puruSham.md, so standard 13.1..13.34 map to 02..35
+    target_vn = vn + 1 if ch == 13 else vn
+    hits = [f for f in sorted(os.listdir(cdir)) if re.match(rf"^{target_vn:02d}_.*\.md$", f)]
     if not hits:
       missing_host += 1
       continue
