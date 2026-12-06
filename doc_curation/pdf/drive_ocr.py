@@ -347,5 +347,191 @@ def batch_ocr_pdfs(
   return results
 
 
+def _ocr_detexted_chunk(
+  pdf_path: str,
+  start_page: int,
+  end_page: int,
+  chunk_dir: str,
+  google_key: str,
+  *,
+  dpi: int = 200,
+  jpg_quality: int = 85,
+  clean_markdown: bool = True,
+  skip_existing: bool = True,
+  max_retries: int = 4,
+  retry_delay: float = 5.0,
+) -> Tuple[int, int, str, int, Optional[str]]:
+  """Render pages ``[start_page, end_page]`` (1-based) to a JPEG-in-PDF chunk and OCR via Drive."""
+  for noisy in ("googleapiclient", "googleapiclient.discovery", "urllib3", "PIL", "pikepdf", "curation_utils.google.drive"):
+    logging.getLogger(noisy).setLevel(logging.WARNING)
+
+  out_dir = Path(chunk_dir)
+  out_dir.mkdir(parents=True, exist_ok=True)
+  txt_path = out_dir / f"seg_{start_page:04d}_{end_page:04d}.txt"
+  if skip_existing and txt_path.exists() and txt_path.stat().st_size > 0:
+    return (start_page, end_page, "cached", txt_path.stat().st_size, None)
+
+  import pymupdf
+  from curation_utils.google import drive
+
+  tmp_pdf = out_dir / f"seg_{start_page:04d}_{end_page:04d}.pdf"
+  tmp_raw = Path(str(tmp_pdf) + ".txt")
+
+  doc = pymupdf.open(str(pdf_path))
+  out = pymupdf.open()
+  try:
+    for pno in range(start_page, end_page + 1):
+      pix = doc[pno - 1].get_pixmap(dpi=dpi)
+      img_bytes = pix.tobytes("jpeg", jpg_quality=jpg_quality)
+      img_doc = pymupdf.open("jpeg", img_bytes)
+      try:
+        img_pdf = pymupdf.open("pdf", img_doc.convert_to_pdf())
+        try:
+          out.insert_pdf(img_pdf)
+        finally:
+          img_pdf.close()
+      finally:
+        img_doc.close()
+    out.save(str(tmp_pdf))
+  finally:
+    out.close()
+    doc.close()
+
+  last_err: Optional[str] = None
+  try:
+    client = drive.get_cached_client(google_key=google_key)
+    for attempt in range(1, max_retries + 1):
+      try:
+        if tmp_raw.exists():
+          tmp_raw.unlink()
+        client.ocr_file(local_file_path=str(tmp_pdf))
+        raw = tmp_raw.read_text(encoding="utf-8")
+        cleaned = clean_drive_ocr_markdown(raw) if clean_markdown else raw
+        txt_path.write_text(cleaned, encoding="utf-8")
+        return (start_page, end_page, "ok", len(cleaned), None)
+      except Exception as exc:
+        last_err = f"{type(exc).__name__}: {exc}"
+        if attempt < max_retries and retry_delay > 0:
+          time.sleep(retry_delay * attempt)
+    return (start_page, end_page, "error", 0, last_err)
+  finally:
+    if tmp_pdf.exists():
+      tmp_pdf.unlink()
+    if tmp_raw.exists():
+      tmp_raw.unlink()
+
+
+def ocr_pdf_detexted_parallel(
+  pdf_path: Union[str, Path],
+  cache_dir: Union[str, Path],
+  google_key: str = '/home/vvasuki/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/ocr_app_oauth.json',
+  chunk_pages: int = 10,
+  dpi: int = 200,
+  jpg_quality: int = 85,
+  max_workers: int = 4,
+  clean_markdown: bool = True,
+  skip_existing: bool = True,
+) -> Dict[str, object]:
+  """Resumably OCR a PDF via Google Drive in detexted JPEG-in-PDF page chunks.
+
+  Each chunk ``[start_page, end_page]`` is rasterized via ``pymupdf`` into a
+  fresh JPEG-only PDF (stripping corrupt embedded text/``GlyphLessFont`` OCR
+  layers), OCR'd via Google Drive with retries across isolated worker
+  processes, and cached under ``<cache_dir>/<stem>/seg_SSSS_EEEE.txt``. Once
+  all chunks succeed, they are concatenated with ``<!-- SEG SSSS-EEEE -->``
+  markers into ``<cache_dir>/<stem>.txt``.
+  """
+  if chunk_pages < 1:
+    raise ValueError(f"chunk_pages must be >= 1, got {chunk_pages!r}")
+
+  import pymupdf
+
+  pdf_p = Path(pdf_path)
+  cache_p = Path(cache_dir)
+  cache_p.mkdir(parents=True, exist_ok=True)
+  stem = pdf_p.stem
+  chunk_dir = cache_p / stem
+  chunk_dir.mkdir(parents=True, exist_ok=True)
+
+  doc = pymupdf.open(str(pdf_p))
+  try:
+    total_pages = len(doc)
+  finally:
+    doc.close()
+
+  tasks = [
+    (s, min(total_pages, s + chunk_pages - 1))
+    for s in range(1, total_pages + 1, chunk_pages)
+  ]
+
+  chunk_results = []
+  if max_workers <= 1 or len(tasks) <= 1:
+    for s, e in tasks:
+      chunk_results.append(
+        _ocr_detexted_chunk(
+          str(pdf_p),
+          s,
+          e,
+          str(chunk_dir),
+          google_key,
+          dpi=dpi,
+          jpg_quality=jpg_quality,
+          clean_markdown=clean_markdown,
+          skip_existing=skip_existing,
+        )
+      )
+  else:
+    with ProcessPoolExecutor(max_workers=max_workers) as ex:
+      futs = [
+        ex.submit(
+          _ocr_detexted_chunk,
+          str(pdf_p),
+          s,
+          e,
+          str(chunk_dir),
+          google_key,
+          dpi=dpi,
+          jpg_quality=jpg_quality,
+          clean_markdown=clean_markdown,
+          skip_existing=skip_existing,
+        )
+        for s, e in tasks
+      ]
+      for fut in as_completed(futs):
+        chunk_results.append(fut.result())
+
+  chunk_results.sort(key=lambda r: (r[0], r[1]))
+  errs = [r for r in chunk_results if r[2] == "error"]
+  if errs:
+    raise RuntimeError(
+      f"Detexted Drive OCR failed for {len(errs)} chunk(s) of {pdf_p.name}: {errs}"
+    )
+
+  parts = []
+  for s, e in tasks:
+    seg_path = chunk_dir / f"seg_{s:04d}_{e:04d}.txt"
+    seg_text = seg_path.read_text(encoding="utf-8").strip()
+    parts.append(f"<!-- SEG {s:04d}-{e:04d} -->\n\n{seg_text}")
+
+  out_txt = cache_p / f"{stem}.txt"
+  out_txt.write_text(("\n\n".join(parts) + "\n") if parts else "", encoding="utf-8")
+
+  return {
+    "output_path": str(out_txt),
+    "chunk_dir": str(chunk_dir),
+    "total_pages": total_pages,
+    "chunks": [
+      {
+        "start_page": s,
+        "end_page": e,
+        "status": st,
+        "bytes": sz,
+        "error": err,
+      }
+      for s, e, st, sz, err in chunk_results
+    ],
+  }
+
+
 if __name__ == '__main__':
   main()
