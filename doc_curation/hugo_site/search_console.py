@@ -23,7 +23,15 @@ DEFAULT_SCOPES = ("https://www.googleapis.com/auth/webmasters",)
 GITLAND_ROOT = "/home/vvasuki/gitland"
 VISHVASA_ROOT = os.path.join(GITLAND_ROOT, "vishvAsa")
 EXCLUDED_VISHVASA_REPOS = frozenset(
-  {"agnirahas.bitbucket.org", "rahaShTippanyaH", "dyumatsyAH", "image-pub"}
+  {
+    "agnirahas.bitbucket.org",
+    "rahaShTippanyaH",
+    "dyumatsyAH",
+    "image-pub",
+    "epigraphy",
+    "epigraphy_corpora",
+    "coins",
+  }
 )
 INDEXNOW_ENDPOINT = "https://api.indexnow.org/indexnow"
 INDEXNOW_MAX_URLS = 10_000
