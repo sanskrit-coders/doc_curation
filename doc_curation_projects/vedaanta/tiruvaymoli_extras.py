@@ -281,20 +281,29 @@ def _load_host_mula_openings() -> Dict[Tuple[int, int, int], str]:
   return host_mula
 
 
+def _clean_kalki_marker_line(s: str) -> str:
+  """Normalize bold/page-marker/reconciler wrappers for Kalki marker detection only."""
+  s2 = s.strip().strip("*").strip()
+  s2 = re.sub(r"\[\[P?\d+\]\]\s*", "", s2).strip()
+  s2 = re.sub(r"\[\[[^|\[\]]*\|([^\[\]]*)\]\]", r"\1", s2)
+  return s2.strip().strip("*").strip()
+
+
 def _split_kalki_verse_chunk(chunk_lines: List[str]) -> Tuple[Optional[str], Optional[str]]:
   """Split a single Kalki verse chunk into (sahasra_gatha_sa, kannada_commentary)."""
+  cleaned = [_clean_kalki_marker_line(l) for l in chunk_lines]
   pra_idx = next(
-    (i for i, l in enumerate(chunk_lines) if re.match(r"^\s*\(?प्र(?:ति|[।॥!.\s-]|$)", l.strip())),
+    (i for i, cm in enumerate(cleaned) if re.match(r"^\s*\(?प्र(?:ति|[।॥!.\s-]|$)", cm)),
     None,
   )
   ta_idx = next(
-    (i for i, l in enumerate(chunk_lines) if re.match(r"^\s*\(?ता(?:त्सर|त्पर्|त्पर|गि)?[।॥!|:)\-\s]+", l.strip())),
+    (i for i, cm in enumerate(cleaned) if re.match(r"^\s*\(?ता(?:त्सर|त्पर्य|त्पर्|त्पर|गि)?[।॥!|:)\-\s]+", cm)),
     None,
   )
   sgr_re = re.compile(r"^\s*\((?:[^)\n]{1,28}\)|[^)\n]*(?:स\s*[-–.]?\s*गा|सगार|गा[-–.]?र|x\s*[-–.]?\s*[mn]|2\.\d|3\.\d)[^)\n]*)\s*[~\-—]*\s*$")
   search_start = pra_idx + 1 if pra_idx is not None else 0
   search_end = ta_idx if ta_idx is not None else len(chunk_lines)
-  sgr_idx = next((i for i in range(search_start, search_end) if sgr_re.match(chunk_lines[i])), None)
+  sgr_idx = next((i for i in range(search_start, search_end) if sgr_re.match(cleaned[i])), None)
 
   # Fallback: if (स-गा-र) marker was OCR-dropped, detect trailing Sanskrit śloka before ता॥
   # (lines without Kannada short vowels ॆ/ॊ and without '=' gloss separators).
