@@ -910,6 +910,42 @@ def test_extract_neo_natraj_kashyapa_pdf():
   assert not any(0xF020 <= ord(ch) <= 0xF0FF for ch in p40)
 
 
+def test_decode_adobe_uni_glyph_name_and_type1_differences():
+  from doc_curation.pdf.font_decoder import (
+    _REPH_SENTINEL,
+    _decode_adobe_uni_glyph_name,
+    decode_devanagari_visual,
+  )
+
+  assert _decode_adobe_uni_glyph_name("uni0917094D0927") == "ग्ध"
+  assert _decode_adobe_uni_glyph_name("uni0935094D.alt") == "व्"
+  assert _decode_adobe_uni_glyph_name("uni093F.710") == "ि"
+  assert _decode_adobe_uni_glyph_name("uni0930094D") == _REPH_SENTINEL
+  assert _decode_adobe_uni_glyph_name("uni093F0930094D.950") == "ि" + _REPH_SENTINEL
+  assert decode_devanagari_visual("द" + _decode_adobe_uni_glyph_name("uni093F0930094D.950")) == "र्दि"
+  assert decode_devanagari_visual("त" + _decode_adobe_uni_glyph_name("uni0930094D") + "ु") == "र्तु"
+
+
+PARAMUKHA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/vyAkaraNam/kRShNa-tAtAchAryaH_paramukha-chapeTikA_Natva-chandrikA.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(PARAMUKHA_PDF),
+  reason="Local AdobeDevanagari Type1 sample PDF unavailable",
+)
+def test_extract_adobe_devanagari_type1_paramukha_pdf():
+  pytest.importorskip("pymupdf")
+  pytest.importorskip("pikepdf")
+  from doc_curation.pdf.font_decoder import PdfContentStreamExtractor
+
+  ext = PdfContentStreamExtractor(PARAMUKHA_PDF)
+  pages = ext.extract_pages(start_page=1, end_page=1)
+  p1 = "\n".join(ln.text for _, lines in pages for ln in lines)
+  assert "सन्तानमाश्रये" in p1
+  assert "करग्राह्यम्" in p1
+  assert "अतितुङ्गादपि यस्मात्" in p1
+
+
 def test_xelatex_zero_width_reph_reordering_preserves_real_final_r():
   ext = PdfFontExtractor("dummy.pdf", min_char_gap_space=1.5)
   # Simulated XeLaTeX Sanskrit2003 span: 'वत' + zero-width 'र्' + 'येत्' ('वर्तयेत्')

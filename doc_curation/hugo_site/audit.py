@@ -15,9 +15,106 @@ from doc_curation.hugo_site.catalog.indike_library import PRAMANA_URL_RE
 
 _TOML_FM_RE = re.compile(r"^\+\+\+\r?\n(.*?)\r?\n\+\+\+", re.S)
 _YAML_FM_RE = re.compile(r"^---\r?\n(.*?)\r?\n---", re.S)
+_FM_TITLE_LINE_RE = re.compile(r'^\s*title\s*[:=]\s*["\']?([^"\'\r\n]+)', re.M | re.I)
 _DETAILS_OPEN_RE = re.compile(r"<details\b")
 _DETAILS_CLOSE_RE = re.compile(r"</details>")
 _STATIC_SITE_ROOTS = frozenset({"book-pub"})
+
+
+def _norm_sanskrit_skeleton(text: str) -> str:
+  """Normalize Devanāgarī/IAST/Optitrans/HK strings to a vowel- & sandhi-tolerant Latin skeleton."""
+  import unicodedata
+
+  s = text or ""
+  if any(0x0900 <= ord(ch) <= 0x097F for ch in s):
+    try:
+      from indic_transliteration import sanscript
+
+      s = sanscript.transliterate(s, sanscript.DEVANAGARI, sanscript.IAST)
+    except Exception:
+      pass
+  s = unicodedata.normalize("NFKD", s)
+  s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn").lower()
+  # Fold HK/Optitrans/IAST orthographic variants (tApinI/tApiny, chapeTikA/capetika, etc.)
+  for src, dst in (
+    ("sh", "s"),
+    ("ch", "c"),
+    ("kh", "k"),
+    ("gh", "g"),
+    ("th", "t"),
+    ("dh", "d"),
+    ("ph", "p"),
+    ("bh", "b"),
+    ("jn", "gn"),
+    ("zh", "l"),
+    ("x", "ks"),
+    ("v", "w"),
+  ):
+    s = s.replace(src, dst)
+  s = re.sub(r"[iy]+", "i", s)
+  return re.sub(r"[^a-z0-9]+", "", s)
+
+
+def find_vishvasa_duplicates(
+  query: str | Sequence[str],
+  vishvasa_dir: str | os.PathLike[str] = VISHVASA_DIR,
+  *,
+  min_token_len: int = 4,
+  limit: int = 30,
+) -> list[tuple[str, str, str]]:
+  """Search ALL ``<vishvasa_dir>/*/content/`` repos for pages matching ``query`` by path OR frontmatter ``title``.
+
+  Transliterates Devanāgarī titles/queries and normalizes IAST/Optitrans/HK spelling variants
+  (e.g. ``tApinI`` vs ``tApiny``, ``chapeTikA`` vs ``capetika``) so cross-repo duplicates are never missed.
+  Returns ``[(rel_path, title, site_url), ...]`` sorted by match strength.
+  """
+  from doc_curation.hugo_site import md_to_site_path
+
+  raw_tokens = [query] if isinstance(query, str) else list(query)
+  tokens: list[str] = []
+  for item in raw_tokens:
+    for part in re.split(r"[\s/_.,;:\-()\[\]]+", str(item)):
+      sk = _norm_sanskrit_skeleton(part)
+      if len(sk) >= min_token_len and sk not in tokens:
+        tokens.append(sk)
+  if not tokens:
+    return []
+
+  root = Path(vishvasa_dir)
+  hits: list[tuple[int, int, str, str, str]] = []
+  skip_dir_names = {".git", "node_modules", "themes", ".hugo_build_lock", "images"}
+
+  for cdir in sorted(root.glob("*/content")):
+    if not cdir.is_dir() or cdir.parent.name.startswith("vishvAsa.github"):
+      continue
+    for cur_root, dirs, files in os.walk(cdir):
+      dirs[:] = [
+        d for d in sorted(dirs)
+        if d not in skip_dir_names and not d.startswith(".") and not d.startswith("build_")
+      ]
+      cur_path = Path(cur_root)
+      for fn in sorted(files):
+        if not fn.endswith(".md"):
+          continue
+        fpath = cur_path / fn
+        rel = fpath.relative_to(root).as_posix()
+        title = ""
+        try:
+          with open(fpath, encoding="utf-8", errors="ignore") as fp:
+            head = fp.read(600)
+          m_t = _FM_TITLE_LINE_RE.search(head)
+          if m_t:
+            title = m_t.group(1).strip()
+        except OSError:
+          pass
+        hay = _norm_sanskrit_skeleton(rel + " " + title)
+        score = sum(1 for tok in tokens if tok in hay)
+        if score == len(tokens) or (len(tokens) >= 3 and score >= len(tokens) - 1):
+          site_url = md_to_site_path(rel)
+          hits.append((-score, len(rel), rel, title, site_url))
+
+  hits.sort()
+  return [(rel, title, url) for _, _, rel, title, url in hits[:limit]]
 
 
 @dataclass
@@ -266,9 +363,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     help="Also audit map.tsv site_path cells for multi-URL entries, dead on-disk URLs, and cross-directory vv-pdfs collision clusters.",
   )
   ap.add_argument("--collision-threshold", type=int, default=4, help="Minimum vv-pdfs count across >=2 directories to flag a collision cluster (default: 4).")
+  ap.add_argument("--find-dup", default=None, help="Search ALL vishvAsa/*/content repos (paths + titles, Devanāgarī/IAST/HK normalized) for existing conversions matching this query.")
   ap.add_argument("--vishvasa-dir", default=VISHVASA_DIR)
   ap.add_argument("--repos", nargs="*", default=None, help="Limit --pramana-dups to specific repo names.")
   args = ap.parse_args(argv)
+
+  if args.find_dup:
+    dups = find_vishvasa_duplicates(args.find_dup, args.vishvasa_dir)
+    print(f"Found {len(dups)} cross-repo match(es) for {args.find_dup!r}:")
+    for rel, title, url in dups:
+      print(f"  {rel} | title={title!r} | {url}")
+    return 0
 
   report = audit_markdown_tree(args.dirs) if args.dirs else AuditReport()
   if args.pramana_dups:

@@ -7,7 +7,13 @@ Convert the PDF you are given to Markdown. Work through the sections below in or
 
 ## Duplicate Check and Acquisition
 
-Before converting any PDF, check whether the work is already ingested in `~/gitland/vishvAsa/` or already mapped in the source-to-site-page catalog (`doc_curation.hugo_site.catalog.vv_pdf_library.get_sheet_entries()`). If an already-ingested duplicate is missing from the sheet, append a catalog row pointing to the existing site page and skip re-conversion.
+Before converting any PDF, check whether the work is already ingested **anywhere** across **ALL** `~/gitland/vishvAsa/*/content/` repositories (never search only one guessed repo — e.g. Vyākaraṇa/Vedānta works may live under `rAmAnujIyam`, `sanskrit`, or `AgamaH_vaiShNavaH`, and filenames/titles vary in Devanāgarī vs. IAST/Optitrans spelling like `tApinI` vs. `tApiny` or `chapeTikA` vs. `capetika`):
+
+1. Run the cross-repo duplicate finder (normalizes Devanāgarī/IAST/Optitrans/HK variants across paths AND frontmatter `title`s across all `vishvAsa/*/content/` repos):
+   ```bash
+   ~/gitland/python_venv/bin/python -m doc_curation.hugo_site.audit --find-dup "<author> <title keywords>"
+   ```
+2. Also check whether it is already mapped in the catalog (`doc_curation.hugo_site.catalog.tsv_store.read_tsv()` / `vv_pdf_library.get_sheet_entries()`). If an already-ingested duplicate is found on disk (even in a different repo or with variant spelling) and is missing from `map.tsv`, update/append `map.tsv` pointing to the existing live page (or merge/upgrade that page in place preserving user comments/notes) and **do not create a duplicate file**.
 
 If the source is a Google Drive share/view-only link (or bare file id), download it with `doc_curation.pdf.drive_viewonly.download_drive_pdf(...)` — it tries direct download first and falls back to the viewer-preview image protocol for view-only files. Save the PDF under an appropriate topic subdirectory of `/media/vvasuki/vData/text/granthasangrahaH/` when mounted (e.g. `purANam/`, `stotram/`, `vedAH/`, `kAvyam/`, `AgamaH/`; pick the best-matching existing subdir and create a new one only when needed). Use a meaningful `author_title.pdf` filename (see `curation_utils.file_helper.get_storage_name(SANSKRIT_TEXT, source_script=sanscript.IAST)`).
 

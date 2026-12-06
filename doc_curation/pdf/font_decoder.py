@@ -2111,6 +2111,23 @@ def _parse_encoding_differences(enc_obj_str: str) -> Dict[int, str]:
   return code_to_diff
 
 
+def _decode_adobe_uni_glyph_name(dn: str) -> Optional[str]:
+  """Decode Adobe Type1 ``/Differences`` glyph names like ``uni0917094D0927``, ``uni093F.710``,
+  ``uni0935094D.alt``, and post-base reph ligatures (``uni0930094D``, ``uni093F0930094D.950``,
+  ``uni09470930094D``, ``uni0930094D0902``) into visual Devanāgarī tokens."""
+  base = dn.split(".", 1)[0]
+  if not re.fullmatch(r"uni(?:[0-9A-Fa-f]{4})+", base):
+    return None
+  chars = "".join(chr(int(h, 16)) for h in re.findall(r"[0-9A-Fa-f]{4}", base[3:]))
+  if chars == "र्":
+    return _REPH_SENTINEL
+  if chars == "र्ं":
+    return _REPH_SENTINEL + "ं"
+  if len(chars) >= 3 and chars.endswith("र्") and chars[0] in "\u093e\u093f\u0940\u0947\u0948\u094b\u094c":
+    return chars[:-2] + _REPH_SENTINEL
+  return chars
+
+
 @dataclass
 class ContentStreamSpan:
   """A decoded text run extracted directly from a PDF page content stream."""
@@ -2417,6 +2434,33 @@ class PdfContentStreamExtractor:
             tentative[c] = u
         if non_basic > 0 and (outline_hits / non_basic >= 0.35 or (outline_hits >= 5 and len(tentative) == len(c2d))):
           self._xref_decoders[xref] = ("deva", tentative, bn, widths, False)
+          continue
+
+      # 3b. Detect Type1 AdobeDevanagari (/Encoding /Differences /uniXXXX... + reph ligatures)
+      # whose /ToUnicode CMap truncates multi-codepoint Devanāgarī conjuncts.
+      if not is_type0_id and c2d:
+        uni_mp: Dict[int, str] = {}
+        uni_deva_hits = 0
+        uni_complex_hits = 0
+        for c, dn in c2d.items():
+          if dn in _ADOBE_BASIC_GLYPHS:
+            uni_mp[c] = _ADOBE_BASIC_GLYPHS[dn]
+          elif len(dn) == 1 and dn.isascii():
+            uni_mp[c] = dn
+          else:
+            dec = _decode_adobe_uni_glyph_name(dn)
+            if dec is not None:
+              uni_mp[c] = dec
+              if any(0x0900 <= ord(ch) <= 0x097F for ch in dec) or _REPH_SENTINEL in dec:
+                uni_deva_hits += 1
+                if len(dec) > 1 or _REPH_SENTINEL in dec or "." in dn:
+                  uni_complex_hits += 1
+            elif c in tu:
+              uni_mp[c] = tu[c]
+        if uni_deva_hits >= 5 and uni_complex_hits >= 1:
+          for c, v in tu.items():
+            uni_mp.setdefault(c, v)
+          self._xref_decoders[xref] = ("deva", uni_mp, bn, widths, False)
           continue
 
       # 4. Generic ToUnicode / WinAnsi / ASCII font

@@ -4,6 +4,7 @@ from doc_curation.hugo_site.audit import (
   audit_duplicate_pramana_urls,
   audit_hugo_collisions,
   audit_markdown_tree,
+  find_vishvasa_duplicates,
 )
 
 
@@ -100,3 +101,17 @@ def test_audit_catalog_site_paths(tmp_path):
   assert [sp for sp, _ in dead] == ["vv-pdfs:dead.pdf"]
   assert list(collisions.keys()) == ["https://vishvasa.github.io/vedAH/good/"]
   assert len(collisions["https://vishvasa.github.io/vedAH/good/"]) == 4
+
+
+def test_find_vishvasa_duplicates_cross_repo_and_variants(tmp_path):
+  p1 = tmp_path / "rAmAnujIyam" / "content" / "tattvam" / "kRShNa" / "chapetika.md"
+  p2 = tmp_path / "AgamaH_vaiShNavaH" / "content" / "vaikhAnasaH" / "venkaTesha-tApiny_upaniShat" / "01_pUrvA.md"
+  p1.parent.mkdir(parents=True)
+  p2.parent.mkdir(parents=True)
+  p1.write_text('+++\ntitle = "परमुख-चपेटिका"\n+++\n', encoding="utf-8")
+  p2.write_text('+++\ntitle = "०१ पूर्वा"\n+++\n', encoding="utf-8")
+
+  hits1 = find_vishvasa_duplicates("paramukha chapetika", tmp_path)
+  assert hits1 and hits1[0][0].endswith("chapetika.md")
+  hits2 = find_vishvasa_duplicates("venkatesha tapini", tmp_path)
+  assert hits2 and "venkaTesha-tApiny_upaniShat" in hits2[0][0]
