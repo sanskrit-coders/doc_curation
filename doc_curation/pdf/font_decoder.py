@@ -461,8 +461,9 @@ def decode_neo_devanagari(text: str) -> str:
   s = s.replace("इ\uE002", "ई")
   s = s.replace("अाे", "ओ").replace("अाै", "औ").replace("अाें", "ओं").replace("अाैं", "ौं").replace("अा", "आ")
   s = s.replace("एे", "ऐ").replace("एॅ", "ऍ")
-  # Matra combinations: ा + े/ै/ें/ैं -> ो/ौ/ों/ौं; collapse duplicate ेें -> ें
-  s = s.replace("ाे", "ो").replace("ाै", "ौ").replace("ाें", "ों").replace("ाैं", "ौं").replace("ेें", "ें")
+  # Matra combinations: ा + े/ै/ें/ैं -> ो/ौ/ों/ौं; collapse duplicate ेें/ोें -> ें/ों; fix pre-base nukta ़ड/़ढ -> ड़/ढ़
+  s = s.replace("ाे", "ो").replace("ाै", "ौ").replace("ाें", "ों").replace("ाैं", "ौं").replace("ेें", "ें").replace("ोें", "ों")
+  s = re.sub(r"़([डढ])", r"\1़", s)
   s = s.replace("््", "्")
   # Reorder visual short-i (\uE001) right past consonant cluster
   s = re.sub(r"\uE001((?:[\u0915-\u0939]़?्)*[\u0915-\u0939]़?)", r"\1ि", s)
