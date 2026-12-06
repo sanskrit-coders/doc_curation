@@ -390,7 +390,7 @@ from doc_curation import llm
 from doc_curation.llm import gemini
 from doc_curation.md import library
 
-prompt_path = os.path.expanduser("~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/proofreading/editing/AI-prompt/Sanskrit_devanAgarI_markdown.md")
+prompt_path = os.path.expanduser("~/gitland/vishvAsa/sanskrit/content/lekhanam/proofreader/llm/prompt/Sanskrit_devanAgarI_markdown.md")
 library.apply_function(
     fn=gemini.process_text_chunks_with_keys, dir_path=...,
     prompt=llm.get_prompt(prompt_path),

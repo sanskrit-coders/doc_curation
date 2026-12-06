@@ -1630,7 +1630,7 @@ def proofread_sarvash_tikah(
 
 _AGY_BIN = "/opt/ai/antigravity/bin/agy"
 _SA_PROMPT_PATH = os.path.expanduser(
-    "~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/proofreading/editing/AI-prompt/Sanskrit_devanAgarI_markdown.md"
+    "~/gitland/vishvAsa/sanskrit/content/lekhanam/proofreader/llm/prompt/Sanskrit_devanAgarI_markdown.md"
 )
 
 
