@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import gc
 import json
+import re
 import subprocess
 import sys
 import time
@@ -39,7 +40,7 @@ DTYPE = torch.bfloat16 if (torch.cuda.is_available() and torch.cuda.get_device_c
 print("Using DTYPE:", DTYPE, flush=True)
 
 MODEL_ID = "buddhist-nlp/mitra-sanskrit-ocr"
-MAX_NEW_TOKENS = 4096
+MAX_NEW_TOKENS = 3072  # match surya eval; 4096 let p088 degenerate into an entity loop
 IN_DIR = Path("/kaggle/input")
 IMGS = sorted(IN_DIR.rglob("*.png"))
 print("Found images:", [p.name for p in IMGS], flush=True)
@@ -66,8 +67,14 @@ def html_to_plain(html_str: str) -> str:
   blocks = soup.find_all("div")
   if blocks:
     lines = [b.get_text(" ", strip=True) for b in blocks if b.get_text(" ", strip=True)]
-    return "\n\n".join(lines)
-  return soup.get_text("\n", strip=True)
+    text = "\n\n".join(lines)
+  else:
+    text = soup.get_text("\n", strip=True)
+  # strip control chars (model occasionally emits \x00/\x01) and collapse entity loops
+  text = "".join(ch for ch in text if ord(ch) >= 32 or ch in "\n\r\t")
+  text = re.sub(r"(&#x[0-9A-Fa-f]+;?\s*){4,}", " ", text)
+  text = re.sub(r"(\S{1,40})(?:\s+\1){8,}", r"\1", text)
+  return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
 def main() -> None:
