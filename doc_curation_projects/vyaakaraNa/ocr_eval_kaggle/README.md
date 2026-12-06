@@ -9,7 +9,7 @@ Evaluates open-weights vision OCR models listed in the `text-extraction-ocr` ski
 - **Kaggle Kernel IDs:**
   - `vishvasvasuki/mahabhashya-ocr-eval-hf` (`hf_eval/eval_hf_models.py`) — `PaddlePaddle/PaddleOCR-VL-1.5`, `datalab-to/surya-ocr-2`, `datalab-to/chandra-ocr-2`, `MuseMesh/sansar-ocr-2b`
   - `vishvasvasuki/mahabhashya-ocr-eval-qwen3vl` (`qwen3vl_eval/eval_qwen3vl.py`) — `unsloth/Qwen3-VL-8B-Instruct-GGUF` (`Q4_K_M`) and `unsloth/Qwen3-VL-30B-A3B-Instruct-GGUF` (`UD-Q2_K_XL`)
-  - `vishvasvasuki/mahabhashya-ocr-eval-mitra` (`mitra_eval/eval_mitra.py`) — `buddhist-nlp/mitra-sanskrit-ocr` (surya-ocr-2 fine-tune, `max_new_tokens=4096`)
+  - `vishvasvasuki/mahabhashya-ocr-eval-mitra` (`mitra_eval/eval_mitra.py`) — `buddhist-nlp/mitra-sanskrit-ocr` (surya-ocr-2 fine-tune, surya-matched `max_new_tokens=3072` + control-char cleanup)
 
 ## Page provenance
 
