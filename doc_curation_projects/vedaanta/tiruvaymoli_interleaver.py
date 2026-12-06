@@ -54,6 +54,10 @@ TITLE_GARANI = "गरणिः"
 TITLE_ANUVADA = "अनुवादाः"
 TITLE_SAHASRAGITI = "श्रीरङ्गदेशिक-स्वामी - सहस्रगीतिः (सं)"
 TITLE_VENKATA_SHESHA = "वेङ्कट-शेषः - प्रतिबिम्ब-लहरी"
+TITLE_KALKI_SA = "कल्कि-नरसिंहः - सहस्रगाथा-रत्नावली (सं)"
+TITLE_KALKI_SA_RAW = "कल्कि-नरसिंहः - सहस्रगाथा-रत्नावली (सं) (यान्त्रिक-पाठः)"
+TITLE_KALKI_KN = "कल्कि-नरसिंहः (क)"
+TITLE_KALKI_KN_RAW = "कल्कि-नरसिंहः (क) (यान्त्रिक-पाठः)"
 
 # Decade _index.md titles
 TITLE_SANGATI = "वादिकेसरि-जीयर् - द्रमिडोपनिषत्-सङ्गतिः"
@@ -1053,16 +1057,184 @@ def interleave_venkata_shesha(*, dry_run: bool = False):
   print(f"=== VENKATA-SHESHA INTERLEAVE: matched={total_matched}/{total_blocks}, updated_verses={updated_files}, updated_intros={updated_intros}, low_sim={len(low_sim_list)} {low_sim_list[:6]} ===")
 
 
+def interleave_kalki_narasimha(*, dry_run: bool = False):
+  """Sync proofread decades from ``bhagavad-viShayam/kalki-narasimhAchArya/`` into
+  Tiruvāymoḻi ``sarva-prastutiH/`` (upgrading ``(यान्त्रिक-पाठः)`` blocks to clean
+  ``कल्कि-नरसिंहः - सहस्रगाथा-रत्नावली (सं)`` + ``कल्कि-नरसिंहः (क)``) and fill any
+  missing pāśurams across all 100 decades."""
+  kn_root = os.path.join(BV_ROOT, "kalki-narasimhAchArya")
+  if not os.path.isdir(kn_root):
+    print("kalki-narasimhAchArya dir not found")
+    return
+
+  dev_map = str.maketrans("०१२३४५६७८९", "0123456789")
+  verse_re = re.compile(
+    r"(?m)^(?:\[\[P?\d+\]\]\s*)?(?:#+\s*)?(?:\*{1,2})?(?:\[\[[^|\]]+\|)?[\(\[\{]?\s*([०-९0-9]{1,2})\s*[\)\]\}\.](?:\]\])?(?:\*{1,2})?(?:\s|$)"
+  )
+  sagara_re = re.compile(
+    r"(?m)^[^\n]*(?:\[\[[^|\]]+\|)?\s*(?:\*{0,2})\(?[\s\*]*(?:स[\s\-\.]*गा[\s\-\.]*र|सहस्र[\s\-]*गाथा|सगार)[^\n]*$"
+  )
+  tat_re = re.compile(
+    r"(?m)^(?:\[\[P?\d+\]\]\s*)?(?:\*{0,2})(?:\[\[[^|\]]+\|)?\s*ता[॥।!\.](?:\]\])?(?:\*{0,2})\s*"
+  )
+  pra_re = re.compile(
+    r"(?m)^(?:\[\[P?\d+\]\]\s*)?(?:-\s*)?(?:\*{0,2})(?:\[\[[^|\]]+\|)?\s*(?:प्रति|प्र[॥।!\.]|प्र\s|॥\|प्र)(?:\]\])?(?:\*{0,2})"
+  )
+  tail_cut_re = re.compile(
+    r"(?m)^[^\n]*(?:द्र[\s\-]*उ[\s\-]*(?:स|ता)|ई प्रथमशतकदल्लि|ई द्वितीयशतकदल्लि|ई तृतीयशतकदल्लि)"
+  )
+
+  def _parse_file(fp: str, exp: int) -> Tuple[bool, Dict[int, Tuple[str, str]]]:
+    raw = open(fp, encoding="utf-8").read()
+    fm, body = _strip_frontmatter(raw)
+    is_proofed = "proofreader" in fm
+    ms = list(verse_re.finditer(body))
+    picked: Dict[int, int] = {}
+    last_pos = -1
+    for vn in range(1, exp + 1):
+      cands = [m for m in ms if int(m.group(1).translate(dev_map)) == vn and m.start() > last_pos]
+      if cands:
+        m = cands[0]
+        if vn == 1 and len(cands) > 1:
+          for cm in cands:
+            seg = body[cm.start():cm.start() + 700]
+            if pra_re.search(seg) or sagara_re.search(seg):
+              m = cm
+              break
+        picked[vn] = m.start()
+        last_pos = m.start()
+    out: Dict[int, Tuple[str, str]] = {}
+    keys = sorted(picked.keys())
+    for i, vn in enumerate(keys):
+      s = picked[vn]
+      e = picked[keys[i + 1]] if i + 1 < len(keys) else len(body)
+      chunk = body[s:e].strip()
+      if vn == exp:
+        mc = tail_cut_re.search(chunk)
+        if mc:
+          chunk = chunk[:mc.start()].strip()
+      m_sg = sagara_re.search(chunk)
+      m_pr = pra_re.search(chunk)
+      if m_sg:
+        pre = chunk[:m_sg.start()].strip()
+        post = chunk[m_sg.end():].strip()
+        m_ta = tat_re.search(post)
+        if m_ta:
+          sa = post[:m_ta.start()].strip()
+          ta = post[m_ta.start():].strip()
+        else:
+          sa = post
+          ta = ""
+        kn_pre = pre[m_pr.start():].strip() if m_pr and m_pr.start() < m_sg.start() else pre
+        kn_txt = (kn_pre + ("\n\n" + ta if ta else "")).strip()
+        out[vn] = (sa, kn_txt)
+      else:
+        # Fallback when (स-गा-र) banner was omitted between प्र॥ and ता॥
+        m_ta = tat_re.search(chunk)
+        pre_ta = chunk[:m_ta.start()].strip() if m_ta else chunk
+        ta = chunk[m_ta.start():].strip() if m_ta else ""
+        kn_body = pre_ta[m_pr.start():].strip() if m_pr and m_pr.start() < len(pre_ta) else pre_ta
+        paras = [p.strip() for p in re.split(r"\n\s*\n", kn_body) if p.strip()]
+        if len(paras) >= 2 and not re.search(r"[ॆॊ]", paras[-1]):
+          sa = paras[-1]
+          kn_pre = "\n\n".join(paras[:-1]).strip()
+          kn_txt = (kn_pre + ("\n\n" + ta if ta else "")).strip()
+          out[vn] = (sa, kn_txt)
+        else:
+          kn_txt = (kn_body + ("\n\n" + ta if ta else "")).strip()
+          out[vn] = ("", kn_txt)
+    return is_proofed, out
+
+  upgraded = 0
+  filled = 0
+  for c in range(1, 11):
+    for d in range(1, 11):
+      fp_src = os.path.join(kn_root, f"{c:02d}", f"{d:02d}.md")
+      dec_dir = os.path.join(SARVA_ROOT, f"{c:02d}", f"{d:02d}")
+      if not os.path.exists(fp_src) or not os.path.isdir(dec_dir):
+        continue
+      exp = 13 if (c == 2 and d == 7) else 11
+      is_proofed, parsed = _parse_file(fp_src, exp)
+      pfiles = sorted(f for f in os.listdir(dec_dir) if re.match(r"^\d{2}_.*\.md$", f))
+      for pf in pfiles:
+        vn = int(pf[:2])
+        if vn not in parsed:
+          continue
+        sa_txt, kn_txt = parsed[vn]
+        fp_h = os.path.join(dec_dir, pf)
+        orig = open(fp_h, encoding="utf-8").read()
+        has_kalki = "<summary>कल्कि-नरसिंहः" in orig
+        # Only touch files if source decade is proofread OR target is missing kalki altogether
+        if not is_proofed and has_kalki:
+          continue
+        sa_title = TITLE_KALKI_SA if is_proofed else TITLE_KALKI_SA_RAW
+        kn_title = TITLE_KALKI_KN if is_proofed else TITLE_KALKI_KN_RAW
+        fm_h, bd_h = _strip_frontmatter(orig)
+        top_h = _parse_top_details(bd_h)
+        st_h = next((b for b in top_h if b.title.strip() == "सर्वाष् टीकाः"), None)
+        if not st_h:
+          continue
+        inner_h = _parse_top_details(st_h.body)
+        new_inner: List[str] = []
+        kn_placed = False
+        for ib in inner_h:
+          t_ib = ib.title.strip()
+          if t_ib == TITLE_ANUVADA:
+            a_subs = []
+            sa_placed = False
+            for sb in _parse_top_details(ib.body):
+              tsb = sb.title.strip()
+              if tsb in (TITLE_KALKI_SA, TITLE_KALKI_SA_RAW):
+                if sa_txt:
+                  a_subs.append(_build_details(sa_title, sa_txt))
+                  sa_placed = True
+                elif not is_proofed:
+                  a_subs.append(ib.body[sb.start:sb.end].strip())
+                  sa_placed = True
+              else:
+                a_subs.append(ib.body[sb.start:sb.end].strip())
+            if sa_txt and not sa_placed:
+              # Insert right before Satyamurthi Ayyangar (or at end of अनुवादाः)
+              ins_at = next((idx for idx, b in enumerate(a_subs) if "Satyamurthi Ayyangar" in b), len(a_subs))
+              a_subs.insert(ins_at, _build_details(sa_title, sa_txt))
+            new_inner.append(_build_details(TITLE_ANUVADA, "\n\n".join(a_subs)))
+          elif t_ib in (TITLE_KALKI_KN, TITLE_KALKI_KN_RAW):
+            if kn_txt:
+              new_inner.append(_build_details(kn_title, kn_txt))
+              kn_placed = True
+          else:
+            new_inner.append(st_h.body[ib.start:ib.end].strip())
+        if kn_txt and not kn_placed:
+          ins_k = next((idx for idx, b in enumerate(new_inner) if "Satyamurthi Ayyangar - Notes" in b), len(new_inner))
+          new_inner.insert(ins_k, _build_details(kn_title, kn_txt))
+        new_st = _build_details("सर्वाष् टीकाः", "\n\n".join(new_inner))
+        new_h = (fm_h + "\n\n" if fm_h else "") + (bd_h[:st_h.start] + new_st + bd_h[st_h.end:]).lstrip("\n")
+        assert new_h.count("<details") == new_h.count("</details>"), fp_h
+        if new_h != orig:
+          if not dry_run:
+            open(fp_h, "w", encoding="utf-8").write(new_h)
+          if has_kalki:
+            upgraded += 1
+          else:
+            filled += 1
+
+  print(f"=== KALKI-NARASIMHA INTERLEAVE: upgraded_proofread={upgraded}, filled_missing={filled} ===")
+
+
 def main():
   ap = argparse.ArgumentParser()
   ap.add_argument("--dry-run", action="store_true")
   ap.add_argument("--venkata-shesha-only", action="store_true")
+  ap.add_argument("--kalki-only", action="store_true")
   args = ap.parse_args()
   if args.venkata_shesha_only:
     interleave_venkata_shesha(dry_run=args.dry_run)
+  elif args.kalki_only:
+    interleave_kalki_narasimha(dry_run=args.dry_run)
   else:
     run(dry_run=args.dry_run)
     interleave_venkata_shesha(dry_run=args.dry_run)
+    interleave_kalki_narasimha(dry_run=args.dry_run)
 
 
 if __name__ == "__main__":
