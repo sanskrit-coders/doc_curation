@@ -266,11 +266,14 @@ def repair_paragraphs(
             raw_txt = agy_generate_fn("agy", None, canvas, prompt, model_id)
             data = json.loads(raw_txt or "{}")
             kn = str(_coerce_val(data.get("kannada", ""), "kannada")).strip()
+            indic_len = len(re.findall(r"[\u0900-\u097F]", t["text"]))
             if not kn:
+                if indic_len < 25 and isinstance(data, dict) and "kannada" in data:
+                    return {"para_id": t["para_id"], "status": "ok", "kannada": "", "devanagari": ""}
                 raise ValueError(f"Empty kannada field: {list(data.keys())}")
             dev = _kn_to_dev(kn)
-            if len(t["text"]) > 120 and len(dev) < 0.50 * len(t["text"]):
-                raise ValueError(f"Truncated repair: {len(dev)} < 0.50*{len(t['text'])}")
+            if indic_len > 120 and len(dev) < 0.45 * indic_len:
+                raise ValueError(f"Truncated repair: {len(dev)} < 0.45*{indic_len}")
             return {"para_id": t["para_id"], "status": "ok", "kannada": kn, "devanagari": dev}
         except Exception as exc:
             return {"para_id": t["para_id"], "status": "error", "error": f"{type(exc).__name__}: {str(exc)[:220]}"}
@@ -291,10 +294,10 @@ def repair_paragraphs(
                         err_n += 1
                         consec += 1
                         print(f"  [ERR {err_n}] {res['para_id']}: {res['error']}", flush=True)
-                        if consec >= 3:
+                        if consec >= 8:
                             for f2 in futs:
                                 f2.cancel()
-                            raise RuntimeError("Aborting after 3 consecutive errors.")
+                            raise RuntimeError("Aborting after 8 consecutive errors.")
     finally:
         for d in pdfs.values():
             d.close()
@@ -335,7 +338,7 @@ def apply_repairs(jsonl_p: Path, dry_run: bool = False) -> Tuple[int, int]:
                     changed_blk = True
                     pc += 1
             if changed_blk:
-                new_body = "\n\n".join(paras)
+                new_body = "\n\n".join(x for x in paras if x)
                 repls.append((b.start, b.end, f"<details><summary>{MB_TITLE}</summary>\n\n{new_body}\n</details>"))
         if not repls:
             continue

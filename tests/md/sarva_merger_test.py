@@ -1501,5 +1501,109 @@ def test_host_cluster_ignores_multi_verse_dump_and_renders_standalone_chapter():
   assert md.index("विजयध्वजः (पद-रत्नावली)") < md.index("सत्यधर्मतीर्थः (भागवत-टिप्पनी)")
 
 
+def test_parse_wrapped_host_preserves_vp_variants_avatarika_and_open_tippani():
+  from doc_curation.md.content_processor.commentary.sarva_merger import (
+    insert_commentaries_into_wrapped_host,
+    parse_wrapped_host_clusters,
+  )
+
+  host_md = """+++
+title = "०१"
++++
+
+<details open><summary>विश्वास-प्रस्तुतिः</summary>
+
+गद्यम् १ ।
+</details>
+
+<details open><summary>विश्वास-टिप्पनी</summary>
+
+बाह्य-टिप्पनी ।
+</details>
+
+<details><summary>सर्वाष् टीकाः</summary>
+
+<details><summary>मूलम्</summary>
+
+गद्यम् १ ।
+</details>
+</details>
+
+<details><summary>सर्वा अवतारिकाः</summary>
+
+<details><summary>अवतारिका</summary>
+
+प्रस्तावः ।
+</details>
+</details>
+
+<details open><summary>विश्वास-प्रस्तुतिः (सं॰प॰)</summary>
+
+श्लोकः १ ॥
+</details>
+
+<details><summary>सर्वाष् टीकाः</summary>
+
+<details><summary>मूलम् (सं॰प॰)</summary>
+
+श्लोकः १ ॥
+</details>
+</details>
+
+<details open><summary>विश्वास-टिप्पनी</summary>
+
+पर-टिप्पनी ।
+</details>
+
+<details open><summary>विश्वास-प्रस्तुतिः (त॰प॰)</summary>
+
+पाशुरम् १ ॥
+</details>
+
+<details><summary>सर्वाष् टीकाः</summary>
+
+<details><summary>मूलम् (त॰प॰)</summary>
+
+पाशुरम् १ ॥
+</details>
+</details>
+"""
+  fm, tokens, clusters = parse_wrapped_host_clusters(
+    host_md,
+    mula_titles=("मूलम्", "मूलम् (सं॰प॰)", "मूलम् (त॰प॰)"),
+  )
+  assert len(clusters) == 3
+  merged = insert_commentaries_into_wrapped_host(
+    fm,
+    tokens,
+    {
+      0: [("टीका", "व्याख्या ०")],
+      1: [("टीका", "व्याख्या १")],
+      2: [("टीका", "व्याख्या २")],
+    },
+    rename_mula_to=None,
+  )
+  top_blks = parse_details(merged, recursive=False)
+  assert [b.title.strip() for b in top_blks] == [
+    "विश्वास-प्रस्तुतिः",
+    "विश्वास-टिप्पनी",
+    "सर्वाष् टीकाः",
+    "सर्वा अवतारिकाः",
+    "विश्वास-प्रस्तुतिः (सं॰प॰)",
+    "सर्वाष् टीकाः",
+    "विश्वास-टिप्पनी",
+    "विश्वास-प्रस्तुतिः (त॰प॰)",
+    "सर्वाष् टीकाः",
+  ]
+  assert "open" in top_blks[1].attrs.lower().split()
+  assert "open" in top_blks[6].attrs.lower().split()
+  sts = [b for b in top_blks if b.title.strip() == "सर्वाष् टीकाः"]
+  assert len(sts) == 3
+  assert "व्याख्या ०" in sts[0].body_raw
+  assert "व्याख्या १" in sts[1].body_raw
+  assert "व्याख्या २" in sts[2].body_raw
+
+
+
 
 

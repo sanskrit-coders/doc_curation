@@ -1887,6 +1887,7 @@ def parse_wrapped_host_clusters(
   wrapper_title: str = "सर्वाष् टीकाः",
   mula_titles: Sequence[str] = ("मूलम्", "मूलम् (गोरक्षपुरम्)"),
   boundary_titles: Sequence[str] = ("मूलम् (वचनम्)", "मूलम् (वाचनम्)", "मूलम् (समाप्तिः)"),
+  avatarika_titles: Sequence[str] = ("सर्वा अवतारिकाः", "विस्तारः (द्रष्टुं नोद्यम्)", "विनियोगसङ्ग्रहः"),
 ) -> Tuple[str, List[Tuple[str, object]], List[HostCluster]]:
   """Parse an already-wrapped (or mixed wrapped/unwrapped) ``सर्वाष् टीकाः`` host Markdown file.
 
@@ -1901,6 +1902,7 @@ def parse_wrapped_host_clusters(
 
   mula_set = set(mula_titles)
   boundary_set = set(boundary_titles)
+  pre_cluster_set = set(avatarika_titles)
 
   tokens: List[Tuple[str, object]] = []
   clusters: List[HostCluster] = []
@@ -1908,7 +1910,15 @@ def parse_wrapped_host_clusters(
 
   def _is_vp_title(title: str) -> bool:
     t = title.strip()
-    return t == vp_title or t.startswith(vp_title + " -")
+    return t == vp_title or t.startswith((vp_title + " -", vp_title + " ("))
+
+  def _is_stop_block(blk_obj: DetailBlock, has_post_block: bool) -> bool:
+    bt = blk_obj.title.strip()
+    if _is_vp_title(bt) or bt in boundary_set or bt in pre_cluster_set:
+      return True
+    if has_post_block and "open" in blk_obj.attrs.lower().split():
+      return True
+    return False
 
   i = 0
   n = len(pieces)
@@ -1942,11 +1952,12 @@ def parse_wrapped_host_clusters(
       continue
 
     # Collect all contiguous post-VP blocks (wrapped or unwrapped, including split wrappers)
-    # up to the next VP, speaker/colophon boundary, or non-whitespace gap (such as a heading).
+    # up to the next VP, speaker/colophon boundary, next-cluster avatārikā, or non-whitespace gap.
     post_pieces: List[Tuple[Optional[DetailBlock], str]] = []
     j = i + 1
     while j < n:
       pblk, pseg = pieces[j]
+      has_post_blk = any(pb is not None for pb, _ in post_pieces)
       if pblk is None:
         if pseg.strip():
           break
@@ -1956,14 +1967,13 @@ def parse_wrapped_host_clusters(
         if (
           k < n
           and pieces[k][0] is not None
-          and not _is_vp_title(pieces[k][0].title)
-          and pieces[k][0].title.strip() not in boundary_set
+          and not _is_stop_block(pieces[k][0], has_post_blk)
         ):
           post_pieces.append(pieces[j])
           j += 1
           continue
         break
-      if _is_vp_title(pblk.title) or pblk.title.strip() in boundary_set:
+      if _is_stop_block(pblk, has_post_blk):
         break
       post_pieces.append(pieces[j])
       j += 1
@@ -2265,9 +2275,34 @@ def insert_commentaries_into_wrapped_host(
       drop_set = (replace_titles_by_cluster or {}).get(cl.idx)
 
       out_parts.append(cl.vp_raw)
-      post_blks = [pblk for pblk, _ in post_pieces if pblk is not None]
+      # Preserve any leading explicitly-open blocks (e.g. <details open><summary>विश्वास-टिप्पनी</summary>)
+      # verbatim outside सर्वाष् टीकाः before processing the remaining post-VP blocks.
+      rem_start = 0
+      while rem_start < len(post_pieces):
+        pblk0, pseg0 = post_pieces[rem_start]
+        if pblk0 is None:
+          # Only emit whitespace gap if an explicitly-open block follows it
+          k_open = rem_start + 1
+          while k_open < len(post_pieces) and post_pieces[k_open][0] is None:
+            k_open += 1
+          if (
+            k_open < len(post_pieces)
+            and post_pieces[k_open][0] is not None
+            and "open" in post_pieces[k_open][0].attrs.lower().split()
+          ):
+            out_parts.append(pseg0)
+            rem_start += 1
+            continue
+          break
+        if "open" in pblk0.attrs.lower().split():
+          out_parts.append(pblk0.raw)
+          rem_start += 1
+          continue
+        break
+      rem_pieces = post_pieces[rem_start:]
+      post_blks = [pblk for pblk, _ in rem_pieces if pblk is not None]
       if len(post_blks) == 1 and post_blks[0].title.strip() == wrapper_title:
-        for pblk, pseg in post_pieces:
+        for pblk, pseg in rem_pieces:
           if pblk is None:
             out_parts.append(pseg)
           else:
@@ -2276,7 +2311,7 @@ def insert_commentaries_into_wrapped_host(
         # Unwrapped, split-wrapper, or empty post-VP cluster: flatten any inner wrapper_title
         # blocks and wrap all existing inner blocks + new blocks into one wrapper_title block.
         inner_rendered: List[str] = []
-        for pblk, _ in post_pieces:
+        for pblk, _ in rem_pieces:
           if pblk is None:
             continue
           if pblk.title.strip() == wrapper_title:
