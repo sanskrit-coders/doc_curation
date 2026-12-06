@@ -43,7 +43,6 @@ def make_content_files(base_dir):
     "saMskRtam/madhvaH/sarvASh_TIkAH",
     "saMskRtam/abhinava-guptaH/sarvASh_TIkAH",
     "saMskRtam/vallabhaH/sarvASh_TIkAH",
-    "saMskRtam/shrIdhara-svAmI",
     "saMskRtam/gauDIyam",
     "saMskRtam/anyAH_TIkAH",
     "english/sarvASh_TIkAH",

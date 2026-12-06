@@ -8,7 +8,7 @@ from doc_curation.md.file import MdFile
 from doc_curation_projects.sites.iitk.bhagavadgiitaa import content as gita_content
 
 
-def test_make_content_files_includes_gaudiya_and_anyah_after_shridhara(tmp_path, monkeypatch):
+def test_make_content_files_includes_gaudiya_and_anyah_after_vallabha(tmp_path, monkeypatch):
   base_dir = tmp_path / "sarva-prastutiH"
   ch_dir = base_dir / "01"
   ch_dir.mkdir(parents=True)
@@ -35,7 +35,6 @@ def test_make_content_files_includes_gaudiya_and_anyah_after_shridhara(tmp_path,
     "मध्वः",
     "अभिनव-गुप्तः",
     "वल्लभः",
-    "श्रीधर-स्वामी",
     "गौडीयम्",
     "अन्याः टीकाः",
     "English",
@@ -43,3 +42,4 @@ def test_make_content_files_includes_gaudiya_and_anyah_after_shridhara(tmp_path,
   ]
   assert "/saMskRtam/gauDIyam/01/01.md" in result
   assert "/saMskRtam/anyAH_TIkAH/01/01.md" in result
+  assert "shrIdhara-svAmI" not in result
