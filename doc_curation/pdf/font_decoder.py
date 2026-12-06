@@ -395,6 +395,85 @@ _LATEX_FLOATING_ACCENT_MAP: Dict[str, str] = {
 _LATEX_UNDERDOT_BASES = frozenset("tdnsrhmlTDNSRHML")
 
 
+NEO_DEVANAGARI_FONT_FAMILIES = (
+  "neonatraj",
+  "neoyogesh",
+  "neoshridhar",
+  "neonilesh",
+  "neoshivaji",
+  "neosurekh",
+  "neodevanagari",
+)
+
+NEO_DEVANAGARI_CHAR_MAP: Dict[int, str] = {
+  0x20: " ", 0x21: "!", 0x22: '"', 0x23: "#", 0x24: "$", 0x25: "%", 0x26: "&", 0x27: "'",
+  0x28: "(", 0x29: ")", 0x2A: "*", 0x2B: "+", 0x2C: ",", 0x2D: "-", 0x2E: ".", 0x2F: "/",
+  0x30: "०", 0x31: "१", 0x32: "२", 0x33: "३", 0x34: "४", 0x35: "५", 0x36: "६", 0x37: "७", 0x38: "८", 0x39: "९",
+  0x3A: "ः", 0x3B: ";", 0x3C: "‘", 0x3D: "=", 0x3E: "’", 0x3F: "?", 0x40: "।",
+  0x44: "ऽ", 0x45: "अ", 0x46: "इ", 0x47: "उ", 0x48: "ऊ", 0x4A: "ऋ", 0x4B: "ऌ", 0x4C: "ए",
+  0x4D: "क्", 0x4E: "क", 0x4F: "क्त", 0x50: "ख्", 0x51: "ख", 0x52: "स्न्",
+  0x53: "ग्", 0x54: "ग", 0x55: "घ्", 0x56: "घ", 0x57: "ङ",
+  0x58: "च्", 0x59: "च", 0x5A: "छ", 0x5B: "ज्", 0x5C: "ज", 0x5D: "इ", 0x5E: "झ",
+  0x60: "ञ्", 0x61: "ञ", 0x62: "ट", 0x63: "ट्ट", 0x65: "ठ", 0x67: "ड", 0x68: "ड्ड", 0x69: "ड्ढ", 0x6A: "ढ",
+  0x6C: "ण्", 0x6D: "ण", 0x6E: "त्", 0x6F: "त", 0x70: "ळ", 0x71: "क्ष", 0x72: "ज्ञ", 0x73: "थ", 0x74: "द",
+  0x75: "\uE001",  # visual short-i matra (reordered right)
+  0x77: "ृ", 0x78: "ॄ", 0x79: "ी", 0x7A: "े", 0x7B: "ै",
+  0x7C: "\uE002",  # visual repha (reordered left; इ + repha -> ई)
+  0x7D: "ँ", 0x7E: "्र",
+  0x80: "च्च्", 0x81: "क्व", 0x82: "ङ्ग", 0x83: "ङ्ग्र", 0x84: "ङ्घ्र", 0x85: "ङ्क्त",
+  0x86: "ध्", 0x87: "ध", 0x88: "ङ्ख्य", 0x8B: "न्", 0x8C: "न", 0x8E: "त्र्य",
+  0x91: "न्न्", 0x92: "्न", 0x93: "द्ब्र", 0x94: "्क", 0x95: "्ग", 0x96: "्म",
+  0x98: "ङ्ख", 0x99: "ङ्घ", 0x9A: "श्ल", 0x9B: "प्", 0x9C: "प", 0x9D: "द्ग्र", 0x9E: "्व", 0x9F: "प्र",
+  0xA0: " ", 0xA2: "फ", 0xA3: "ब्", 0xA4: "ब", 0xA5: "भ्", 0xA6: "ज्ज्", 0xA7: "भ", 0xA8: "ल्ल",
+  0xA9: "म्", 0xAA: "म", 0xAB: "य्", 0xAC: "ङ्क्ष", 0xAE: "य", 0xAF: "ञ्च्",
+  0xB0: "्य", 0xB1: "ञ्ज्", 0xB2: "क्क", 0xB3: "श्च्", 0xB5: "द्द्व", 0xB7: "द्द्र", 0xB8: "ळ्",
+  0xBA: "र", 0xBB: "रु", 0xBD: "्", 0xBE: "श्व्", 0xBF: "रू",
+  0xC0: "्र", 0xC1: "ल्", 0xC2: "ल", 0xC3: "व्", 0xC4: "व", 0xC5: "श्", 0xC6: "श", 0xC7: "श्", 0xC8: "श्र",
+  0xC9: "ष्", 0xCA: "ष", 0xCB: "स्", 0xCC: "स", 0xCD: "स्त्र्", 0xCE: "स्न्", 0xCF: "स्र्",
+  0xD0: "दृ", 0xD1: "ह्", 0xD2: "ह", 0xD3: "हृ", 0xD4: "ह्ण", 0xD5: "ह्न", 0xD6: "ह्म",
+  0xD8: "ह्य", 0xD9: "ह्र", 0xDA: "ह्ल", 0xDB: "ह्व", 0xDC: "त्त्", 0xDE: "त्र", 0xDF: "क्ष्",
+  0xE0: "त्र्", 0xE1: "थ्", 0xE2: "्", 0xE3: "", 0xE4: "़", 0xE5: "ँ", 0xE6: "ं", 0xE7: "ा",
+  0xE8: "द्ग", 0xE9: "द्घ", 0xEA: "द्ब", 0xEB: "ीं", 0xEC: "ु", 0xED: "ु", 0xEE: "ू", 0xEF: "ू",
+  0xF0: "त्त", 0xF1: "द्द", 0xF2: "द्ध", 0xF4: "द्भ", 0xF5: "ें", 0xF6: "द्म", 0xF8: "ैं", 0xF9: "द्य",
+  0xFA: "\uE002ं",  # repha + anusvara
+  0xFB: "द्व", 0xFC: "द्र", 0xFE: "",
+}
+
+
+def decode_neo_devanagari(text: str) -> str:
+  """Decode NeoNatraj / NeoYogesh / NeoShridhar / NeoNilesh (Symbol-PUA 0xF020..0xF0FF) Devanāgarī."""
+  if not text:
+    return text
+  has_pua = any(0xF020 <= ord(ch) <= 0xF0FF for ch in text)
+  out: List[str] = []
+  for ch in text:
+    cp = ord(ch)
+    if 0xF020 <= cp <= 0xF0FF:
+      out.append(NEO_DEVANAGARI_CHAR_MAP.get(cp - 0xF000, ch))
+    elif not has_pua and 0x20 <= cp <= 0xFF:
+      out.append(NEO_DEVANAGARI_CHAR_MAP.get(cp, ch))
+    else:
+      out.append(ch)
+  s = "".join(out)
+  # Half-consonant + ा (0xE7) -> full consonant (e.g. च्च्+ा -> च्च, श्व्+ा -> श्व, न्न्+ा -> न्न)
+  s = re.sub(r"([\u0915-\u0939])्ा", r"\1", s)
+  # Independent vowel combinations
+  s = s.replace("इ\uE002", "ई")
+  s = s.replace("अाे", "ओ").replace("अाै", "औ").replace("अाें", "ओं").replace("अाैं", "ौं").replace("अा", "आ")
+  s = s.replace("एे", "ऐ").replace("एॅ", "ऍ")
+  # Matra combinations: ा + े/ै/ें/ैं -> ो/ौ/ों/ौं; collapse duplicate ेें -> ें
+  s = s.replace("ाे", "ो").replace("ाै", "ौ").replace("ाें", "ों").replace("ाैं", "ौं").replace("ेें", "ें")
+  s = s.replace("््", "्")
+  # Reorder visual short-i (\uE001) right past consonant cluster
+  s = re.sub(r"\uE001((?:[\u0915-\u0939]़?्)*[\u0915-\u0939]़?)", r"\1ि", s)
+  s = s.replace("\uE001", "ि")
+  # Reorder visual repha (\uE002) left before consonant cluster + matras
+  s = re.sub(r"((?:[\u0915-\u0939]़?्)*[\u0915-\u0939]़?[\u093e-\u094c\u0962\u0963]*)\uE002", r"र्\1", s)
+  s = s.replace("\uE002", "र्")
+  s = s.replace("।।", "॥")
+  return s
+
+
 def reattach_latex_floating_accents(raw_dict: dict) -> int:
   """Re-attach LaTeX/dvips and OUP ``AdvP``/``AdvPi3`` floating accents and underdots onto base chars.
 
@@ -415,6 +494,7 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
     DV_TT_FONT_FAMILIES
     + SD_TT_FONT_FAMILIES
     + SHREE_DEV7_FONT_FAMILIES
+    + NEO_DEVANAGARI_FONT_FAMILIES
     + SHUSHA_FONT_FAMILIES
     + SANSKRIT98_FONT_FAMILIES
     + SANSKRIT99_FONT_FAMILIES
@@ -1437,6 +1517,10 @@ class PdfFontExtractor:
     return matches_font_family(font_name, SHREE_DEV7_FONT_FAMILIES)
 
   @staticmethod
+  def _is_neo_devanagari_font(font_name: str) -> bool:
+    return matches_font_family(font_name, NEO_DEVANAGARI_FONT_FAMILIES)
+
+  @staticmethod
   def _is_sanskrit99_font(font_name: str) -> bool:
     return matches_font_family(font_name, SANSKRIT99_FONT_FAMILIES)
 
@@ -1587,6 +1671,8 @@ class PdfFontExtractor:
       if base_fn in self._get_macroman_shree_dev7_pages().get(page_num, ()):
         text = self._macroman_to_cp1252(text, is_0701=("0701" in base_fn))
       return decode_shree_dev7(text)
+    if self._is_neo_devanagari_font(font_name):
+      return decode_neo_devanagari(text)
     if self._is_sanskrit98_font(font_name):
       return decode_sanskrit99(text, is_sanskrit98=True)
     if self._is_sanskrit99_font(font_name):
@@ -2700,6 +2786,7 @@ __all__ = [
   "SANSKRIT99_FONT_FAMILIES",
   "SD_TT_CHAR_MAP",
   "SD_TT_FONT_FAMILIES",
+  "NEO_DEVANAGARI_FONT_FAMILIES",
   "SHREE_DEV7_FONT_FAMILIES",
   "SHUSHA_FONT_FAMILIES",
   "Sanskrit98Converter",
@@ -2721,6 +2808,7 @@ __all__ = [
   "decode_egrantamil",
   "decode_latha_glyph_name",
   "decode_mylai_sri_tamil",
+  "decode_neo_devanagari",
   "decode_sanskrit99",
   "decode_sd_tt",
   "decode_shree_dev7",

@@ -791,6 +791,41 @@ def test_reattach_latex_floating_accents_springer_advp4c4e51_underdot():
   assert out == "Key: Maṇḍala ·"
 
 
+def test_decode_neo_devanagari_and_extractor():
+  from doc_curation.pdf.font_decoder import decode_neo_devanagari
+
+  # Symbol-PUA 0xF020..0xF0FF (NeoNatraj / NeoYogesh)
+  raw_pua = "".join(chr(0xF000 + b) for b in (
+    0x4E, 0xFE, 0xE7, 0xC5, 0xAE, 0x9C, 0x72, 0xE7, 0x8C, 0x4E, 0xFE, 0xE7, 0x6C, 0x67, 0x3A
+  ))
+  assert decode_neo_devanagari(raw_pua) == "काश्यपज्ञानकाण्डः"
+  # Short-i reordering, repha, and compound vowel/conjunct handling:
+  # "तप का फल सिद्ध हुआ।"
+  raw_hi = "".join(chr(0xF000 + b) for b in (
+    0x6F, 0x9C, 0x20, 0x4E, 0xFE, 0xE7, 0x20, 0xA2, 0xFE, 0xC2, 0x20, 0x75, 0xCC, 0xF2, 0x20, 0xD2, 0xEC, 0x45, 0xE7, 0x40
+  ))
+  assert decode_neo_devanagari(raw_hi) == "तप का फल सिद्ध हुआ।"
+  ext = PdfFontExtractor("dummy.pdf")
+  assert ext.decode_span_text(1, "GAAAAA+NeoNatrajBold", raw_pua) == "काश्यपज्ञानकाण्डः"
+  assert ext.decode_span_text(1, "FNTSBS+NeoYogeshMedium", raw_hi) == "तप का फल सिद्ध हुआ।"
+
+
+KASHYAPA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/vaikhAnasaH/AgamaH/kAshyapaH_jNAnakANDaH.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(KASHYAPA_PDF),
+  reason="Local NeoNatraj sample PDF unavailable",
+)
+def test_extract_neo_natraj_kashyapa_pdf():
+  pytest.importorskip("pymupdf")
+  ext = PdfFontExtractor(KASHYAPA_PDF)
+  p40 = ext.extract_text(start_page=40, end_page=40)
+  assert "षडुत्तरशततमोऽध्यायः" in p40
+  assert "अष्टाक्षरमहामन्त्रकल्पः" in p40
+  assert not any(0xF020 <= ord(ch) <= 0xF0FF for ch in p40)
+
+
 def test_xelatex_zero_width_reph_reordering_preserves_real_final_r():
   ext = PdfFontExtractor("dummy.pdf", min_char_gap_space=1.5)
   # Simulated XeLaTeX Sanskrit2003 span: 'वत' + zero-width 'र्' + 'येत्' ('वर्तयेत्')
