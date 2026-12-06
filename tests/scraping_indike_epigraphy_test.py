@@ -82,3 +82,23 @@ def test_match_regional_to_corpus_avoids_generic_false_positive():
         by_vol,
     )
     assert miss is None
+
+
+def test_convert_coin_legend_and_chronology():
+    # Greek legend stays untouched; Gāndhārī Prākṛt transliterates cleanly to Devanāgarī
+    grk, did_grk = ie.convert_coin_legend("ΒΑΣΙΛΙΣΣΗΣ ΑΓΑΘΟΚΛΕΙΑΣ", "pgd", "Latn")
+    assert not did_grk and "ΒΑΣΙΛΙΣΣΗΣ" in grk
+
+    pgd, did_pgd = ie.convert_coin_legend("maharajasa tratarasa dhramikasa stratasa", "pgd", "Latn")
+    assert did_pgd and "महरजस त्रतरस" in pgd
+
+    vij, did_vij = ie.convert_coin_legend("S'ri Pratâpa Achyuta Râya", "sa", "Latn")
+    assert did_vij and "श्री प्रताप अच्युत राय" in vij
+
+    ar, did_ar = ie.convert_coin_legend("ضرب پتن سنه ۱۱۹۵", "arabic", "Arab")
+    assert not did_ar and "ضرب" in ar
+
+    # Chronological list starts with punch-marked and ends with Mysore
+    assert ie.COIN_DYNASTIES[0][1] == "punch-marked"
+    assert ie.COIN_DYNASTIES[-1][1] == "mysore"
+
