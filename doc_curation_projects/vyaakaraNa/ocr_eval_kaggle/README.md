@@ -13,7 +13,7 @@ Evaluates open-weights vision OCR models listed in the `text-extraction-ocr` ski
 
 ## Page provenance
 
-Page files, source PDFs, PDF/printed page numbers, dpi and the exact `pymupdf` re-render snippet are tabulated in the notes page **<https://vishvasa.github.io/notes/computing/content/books/ocr/comparison/>** (source: `~/gitland/vishvAsa/notes/content/computing/content/books/ocr/comparison.md`). The benchmark tables themselves are the sibling TOMLs in that same directory (`open-weight-models.toml`, `paid-vision-models.toml`) — update those, not a Markdown copy.
+Page files, source PDFs, PDF/printed page numbers, dpi and the exact `pymupdf` re-render snippet are tabulated in **<https://sanskrit-coders.github.io/llm-eval/ocr/comparison/>** (source: `~/gitland/sanskrit-coders/llm-eval/content/ocr/comparison.md`; collated dataset/runners/outputs in `sanskrit-coders/llm-eval/ocr/`). The benchmark tables themselves are the sibling TOMLs in that same directory (`open-weight-models.toml`, `paid-vision-models.toml`) — update those, not a Markdown copy.
 
 Only the 7 Mahābhāṣya pages are in the Kaggle dataset; the 2 Kannada pages were scored locally (Gemini/Claude/Drive) from `/tmp/opencode/ocr_eval_dataset/`, which `/tmp` wipes — re-render them as described on that page.
 
@@ -25,7 +25,7 @@ Only the 7 Mahābhāṣya pages are in the Kaggle dataset; the 2 Kannada pages w
 
 ## Measured Results (2026-12-02/03, Kaggle `2×T4`)
 
-Raw run log (includes a `Loops` column). The canonical, sortable comparison is the notes page above.
+Raw run log (includes a `Loops` column). The canonical, sortable comparison is the `llm-eval` page above.
 
 | Model | All CER | Charu (Deva) | Sub (Mixed) | Inline Deva | Tamil | IAST Recall | Svara | `s/pg` | Loops |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|

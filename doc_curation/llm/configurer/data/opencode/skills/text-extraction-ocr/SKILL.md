@@ -63,11 +63,11 @@ Run custom or Kaggle VLM OCR when explicitly directed or when Drive/PDF extracti
 
 ### Choosing an open-weights vision / OCR model (ordered by empirical benchmark)
 
-Benchmarked head-to-head on 7 hard Mahābhāṣya pages on Kaggle `2×T4` — 2 pure Devanāgarī Sanskrit+Hindi+footnote pages from Charudev Shastri, 5 mixed English+IAST+inline Devanāgarī+Vedic-accent+Tamil+footnote pages from Subrahmanya Sastri Vol. I. **The CER tables live in the notes site, not in this file** (they are TOML spreadsheets so they stay editable and sortable):
+Benchmarked head-to-head on 7 hard Mahābhāṣya pages on Kaggle `2×T4` — 2 pure Devanāgarī Sanskrit+Hindi+footnote pages from Charudev Shastri, 5 mixed English+IAST+inline Devanāgarī+Vedic-accent+Tamil+footnote pages from Subrahmanya Sastri Vol. I. **The CER tables live in `sanskrit-coders/llm-eval`, not in this file** (they are TOML spreadsheets so they stay editable and sortable):
 
-- `~/gitland/vishvAsa/notes/content/computing/content/books/ocr/open-weight-models.toml` — open-weights + Drive OCR baseline
-- `~/gitland/vishvAsa/notes/content/computing/content/books/ocr/paid-vision-models.toml` — Gemini 4 / Claude 5.5 / Muse
-- Both rendered, with page provenance and the exact re-render/re-score commands, in `…/books/ocr/comparison.md` → <https://vishvasa.github.io/notes/computing/content/books/ocr/comparison/>
+- `~/gitland/sanskrit-coders/llm-eval/content/ocr/open-weight-models.toml` — open-weights + Drive OCR baseline
+- `~/gitland/sanskrit-coders/llm-eval/content/ocr/paid-vision-models.toml` — Gemini 4 / Claude 5.5 / Muse
+- Both rendered, with page provenance and the exact re-render/re-score commands, in `content/ocr/comparison.md` → <https://sanskrit-coders.github.io/llm-eval/ocr/comparison/>
 
 Numbers there are our own measurements unless marked *vendor*; `-` means the model has not been run in this harness yet. **Add or refresh a row in the TOML after a run — do not re-inline tables here.**
 
@@ -113,7 +113,7 @@ Numbers there are our own measurements unless marked *vendor*; `-` means the mod
 
 **Eval assets (re-render & re-score before trusting or adding a row):** all **15 hard benchmark pages** (7 *Mahābhāṣya* + 3 Kannada + 2 old Telugu with `అథచాస్యాదర్శాన్`/nakāra-pollu + 3 hard Kane pages), verified `ground_truth/*.txt`, `score_eval.py`, runners, and raw JSONLs are collated in **[`sanskrit-coders/llm-eval/ocr`](https://github.com/sanskrit-coders/llm-eval/tree/master/ocr)** (and `doc_curation_projects/vyaakaraNa/ocr_eval_kaggle/`). Kaggle dataset **`vishvasvasuki/indic-ocr-eval`** (all 15 pages, CC0; legacy 7-page `vishvasvasuki/mahabhashya-ocr-eval`) and kernels **`vishvasvasuki/indic-ocr-eval-open`** (`Chitrapathak-2`, `GLM-OCR`, `mitra-sanskrit-ocr`, `surya-ocr-2.5` on T4), `vishvasvasuki/mahabhashya-ocr-eval-hf` / `…-qwen3vl`.
 
-- **Page provenance** (source PDFs, PDF/printed page numbers, dpi, the 0-based Kannada indices) is tabulated in the comparison page: `~/gitland/vishvAsa/notes/content/computing/content/books/ocr/comparison.md` → <https://vishvasa.github.io/notes/computing/content/books/ocr/comparison/>.
+- **Page provenance** (source PDFs, PDF/printed page numbers, dpi, the 0-based Kannada indices) is tabulated in the comparison page: `~/gitland/sanskrit-coders/llm-eval/content/ocr/comparison.md` → <https://sanskrit-coders.github.io/llm-eval/ocr/comparison/>.
 - Render with `pymupdf`: `doc[pno - 1].get_pixmap(dpi=220).save(...)`; for the Kannada pages `doc[idx].get_pixmap(dpi=200, colorspace=pymupdf.csRGB)`.
 - Score: `~/gitland/python_venv/bin/python doc_curation_projects/vyaakaraNa/ocr_eval_kaggle/score_eval.py out1.jsonl out2.jsonl …`; each JSONL row is `{model, file, status, elapsed_s, text}` (`elapsed_s` → `s/pg`).
 - **Adding a model:** copy `run_surya2()` (model id + `log_row`) in `hf_eval/eval_hf_models.py` and add it to the `for fn in (...)` loop, or stage it with `python -m doc_curation.pdf.ocr.datalab_ocr stage --model <hf-id>` (unknown ids fall through to the surya prompt). Then add or refresh the row in the relevant TOML (see *Choosing an open-weights vision / OCR model* above).
@@ -122,7 +122,7 @@ Numbers there are our own measurements unless marked *vendor*; `-` means the mod
 
 Evaluated head-to-head on **9 hard pages** (`doc_curation_projects/vyaakaraNa/ocr_eval_kaggle/`; page files, source PDFs/pages and re-score commands in *Eval assets* above — only the 7 Mahābhāṣya pages are in the Kaggle dataset): the 7 *Mahābhāṣya* pages (2 Charudev pure Devanāgarī Sanskrit+Hindi+footnotes+svara, 5 Subrahmanya Sastri mixed English+IAST+inline Devanāgarī+svara+Tamil) **plus** 2 *Sāracandrikā* Kannada pages (`kn_smk_p030.png` prose+Sanskrit quotes, `kn_smk_p050.png` Kannada-script Sanskrit ślokas; Drive OCR baseline on all 9: `4.77%` `All7` / `5.16%` `All9` / `6.63%` Kannada). Use these for **targeted hard pages, Vedic-accented scans, or paragraph-level repair** (`doc_curation.pdf.ocr.gemini_repair` sends only garbled paragraphs) rather than burning quotas on bulk 500-page books.
 
-**The full 17-row table (All9/All7 CER, per-script CER, cost, `s/pg`, `agy` CLI ids and caveats) is the TOML spreadsheet `~/gitland/vishvAsa/notes/content/computing/content/books/ocr/paid-vision-models.toml`, rendered in `…/books/ocr/comparison.md` → <https://vishvasa.github.io/notes/computing/content/books/ocr/comparison/>.** Refresh rows there after a run. Headline (15-page suite): `gemini-4-hydrogen-medium` is the default (`1.53%` Telugu, `1.20%` Kannada, `100%` nakāra-pollu, `0.44%` Kane prose — note Gemini 4 hits copyright blocks on Kane 2-col index `p1312`), `gemini-4-neon-low` is the fast ~1% tier, `gemini-4-neon-high` the accuracy ceiling, and `claude-opus-5-5-low` is the #1 Claude tier (`1.78%` All15, `0.47%` on Kane `p1312` with no copyright block).
+**The full 17-row table (All9/All7 CER, per-script CER, cost, `s/pg`, `agy` CLI ids and caveats) is the TOML spreadsheet `~/gitland/sanskrit-coders/llm-eval/content/ocr/paid-vision-models.toml`, rendered in `content/ocr/comparison.md` → <https://sanskrit-coders.github.io/llm-eval/ocr/comparison/>.** Refresh rows there after a run. Headline (15-page suite): `gemini-4-hydrogen-medium` is the default (`1.53%` Telugu, `1.20%` Kannada, `100%` nakāra-pollu, `0.44%` Kane prose — note Gemini 4 hits copyright blocks on Kane 2-col index `p1312`), `gemini-4-neon-low` is the fast ~1% tier, `gemini-4-neon-high` the accuracy ceiling, and `claude-opus-5-5-low` is the #1 Claude tier (`1.78%` All15, `0.47%` on Kane `p1312` with no copyright block).
 
 **Gemini vs. Muse vs. Claude decision guide:**
 
