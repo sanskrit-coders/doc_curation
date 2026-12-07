@@ -1440,10 +1440,10 @@ _STUTTER_PHRASE_RE = regex.compile(
   r"(?:[ \t]*\n?[ \t]*\1){1,}"
 )
 _BROKEN_DEVA_CONJUNCT_WRAP_RE = regex.compile(
-  r"(?<=[\u0900-\u097F]\u094d)[ \t]*\n+[ \t]*(?=[\u0900-\u097F])"
+  r"(?<=[\u0900-\u097F]\u094d)[ \t]*\n(?![ \t]*\n)[ \t]*(?=[\u0900-\u097F])"
 )
 _BROKEN_DEVA_MATRA_WRAP_RE = regex.compile(
-  r"(?<=[\u0900-\u097F])[ \t]*\n+[ \t]*(?=[\u093e-\u094d\u0902\u0903])"
+  r"(?<=[\u0900-\u097F])[ \t]*\n(?![ \t]*\n)[ \t]*(?=[\u093e-\u094d\u0902\u0903])"
 )
 _SANSKRIT_VIPSA_TOKENS = frozenset({
   "यदा", "तदा", "यत्र", "तत्र", "यथा", "तथा", "ये", "ते", "यं", "तं", "या", "सा",

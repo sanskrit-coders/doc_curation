@@ -75,3 +75,10 @@ def test_assess_ocr_quality_soft_cap_and_escalation():
   assert r_esc["exceeds_soft_cap"]
   assert r_esc["recommendation"] == "escalate_kaggle_or_confirm_paid_vision"
 
+
+def test_broken_deva_wrap_ignores_blank_line_paragraph_breaks():
+  para_text = "आभारनिवेदनम्\n\nसर्वप्रथमं नमः।\n"
+  rep = ocr_helper.detect_faux_bold_stuttering(para_text)
+  assert not rep["has_stuttering"]
+  assert ocr_helper.clean_faux_bold_stuttering(para_text) == para_text
+
