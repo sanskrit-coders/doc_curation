@@ -99,6 +99,7 @@ Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere:
 - **Biographies & scholar/ācārya life sketches**: Place biographies of Hindu scholars, ācāryas, gurus, and notable persons under `notes/content/sapiens/branches/Aryan/satem/indo-iranian/indo-aryan/jAti-varNa-practice/v1/persons/` (never under `rAmAnujIyam/content/paramparA/articles/` or similar sampradāya repos):
   - Check existing person/gotra pages under `v1/persons/sage-bloodlines/` first (e.g., `bhRguH/.../jamadagniH/articles/` for Śrīvatsa-gotra / Śrīraṅga Mahāguru, `AngIrasaH/...`, `kashyapaH/...`, `vasiShThaH/...`, `vishvAmitraH/...`, `atriH/...`, `agastyaH/...`).
   - If the person's gotra is unknown, place under `v1/persons/sage-bloodlines/ajJNAta-gotrAH/articles/` (or `v1/persons/abrAhmaNAH/` for non-Brāhmaṇa persons).
+- **Vaikhānasa Sūtra vs. Āgama**: Place Vaikhānasa Sūtra texts/studies (Gṛhya, Śrauta, Dharma, Mantra-saṃhitā) under `vedAH_yajuH/content/taittirIyam/sUtram/vaikhAnasaH/{gRhyam,shrautam,dharma-sUtram}/` (not under `AgamaH_vaiShNavaH/content/vaikhAnasaH/`, which holds Vaikhānasa Āgama texts/studies).
 
 ## Sidebars
 
