@@ -63,6 +63,13 @@ Run custom or Kaggle VLM OCR when explicitly directed or when Drive/PDF extracti
 
 - **Rely on Kaggle — do NOT use Google Colab unless the user explicitly asks for Colab.** Colab requires manual user intervention (opening the notebook, selecting a GPU runtime, mounting Drive, clicking Run all) and dies on ~90 min idle / ~12 h. Keep remote GPU jobs unattended on Kaggle.
 - **Kaggle dataset readiness rule:** After `kaggle datasets create` / `version`, always wait until `kaggle datasets status <owner/slug>` reports `ready` **before** calling `kaggle kernels push` (pushing while the dataset is still processing can wedge the kernel in `QUEUED` while holding one of the 2 concurrent batch GPU slots).
+- **Bypassing a stuck Kaggle batch queue (unattended):** If `kaggle kernels push` stays `QUEUED` despite available GPU quota (`kagglesdk` batch-scheduler incident), run the script unattended via Kaggle's **interactive session API** (`create_kernel_session` + Jupyter REST/WebSocket) using `doc_curation.remote_jobs`:
+  ```bash
+  ~/gitland/python_venv/bin/python -m doc_curation.remote_jobs kaggle-run \
+    --slug vishvasvasuki/<kernel-slug> --script path/to/run.py \
+    --out-dir /tmp/opencode/out --output-file results.jsonl
+  ```
+  It uploads the script, launches it detached, polls PID liveness (acting as keepalive) while snapshotting `run.log` + `--output-file`s every 60 s, and always cancels the GPU session in `finally` (`kaggle-cancel --session-id <id>` for manual cleanup). Always cancel queued sessions before `kernels_delete` so Kaggle doesn't retain phantom sessions.
 
 ### Choosing an open-weights vision / OCR model (ordered by empirical benchmark)
 

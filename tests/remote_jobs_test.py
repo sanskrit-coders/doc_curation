@@ -1,5 +1,6 @@
 """Tests for remote-GPU (Kaggle/Colab) batch packaging in ``doc_curation.remote_jobs``."""
 import json
+from pathlib import Path
 import zipfile
 
 import pytest
@@ -191,3 +192,140 @@ def test_drive_upload_mime_and_ids(tmp_path, monkeypatch):
   )
   assert batch.drive_file_ids == ("id_1", "id_2")
   assert [mime for _, mime in uploads] == ["application/zip", "application/json"]
+
+
+def test_jupyter_upload_download_and_exec(tmp_path, monkeypatch):
+  import base64
+  import sys
+  import types
+
+  sess = remote_jobs.KaggleInteractiveSession(
+    slug="owner/demo", session_id=999, jupyter_url="https://example.test/proxy", kernel_id="k1",
+  )
+
+  puts = []
+  gets = {
+    "https://example.test/proxy/api/contents/out.txt": (200, {"format": "text", "content": "hello\n"}),
+    "https://example.test/proxy/api/contents/bin.dat": (200, {"format": "base64", "content": base64.b64encode(b"\x80\xff").decode()}),
+    "https://example.test/proxy/api/contents/missing.txt": (404, {}),
+  }
+
+  class _FakeResp:
+    def __init__(self, status_code, payload=None, text=""):
+      self.status_code = status_code
+      self._payload = payload or {}
+      self.text = text
+
+    def json(self):
+      return self._payload
+
+  def _fake_put(url, json=None, timeout=60):
+    puts.append((url, json))
+    return _FakeResp(201)
+
+  def _fake_get(url, timeout=60):
+    code, payload = gets[url]
+    return _FakeResp(code, payload)
+
+  monkeypatch.setitem(sys.modules, "requests", types.SimpleNamespace(put=_fake_put, get=_fake_get))
+
+  txt_f = tmp_path / "script.py"
+  txt_f.write_text("print(1)\n", encoding="utf-8")
+  bin_f = tmp_path / "raw.bin"
+  bin_f.write_bytes(b"\x80\x81")
+
+  assert remote_jobs.jupyter_upload_file(sess, txt_f) == "script.py"
+  assert remote_jobs.jupyter_upload_file(sess, bin_f, remote_path="/sub/raw.bin") == "sub/raw.bin"
+  assert puts[0][1]["format"] == "text"
+  assert puts[1][1]["format"] == "base64"
+
+  dl_txt = remote_jobs.jupyter_download_file(sess, "out.txt", tmp_path / "dl.txt")
+  assert dl_txt.read_text(encoding="utf-8") == "hello\n"
+  dl_bin = remote_jobs.jupyter_download_file(sess, "bin.dat", tmp_path / "dl.bin")
+  assert dl_bin.read_bytes() == b"\x80\xff"
+  assert remote_jobs.jupyter_download_file(sess, "missing.txt", tmp_path / "nope.txt") is None
+
+  # Test jupyter_exec over mocked websocket
+  sent_ids = []
+
+  class _FakeWS:
+    def __init__(self):
+      self._msgs = []
+      self.closed = False
+
+    def send(self, raw):
+      msg = json.loads(raw)
+      mid = msg["header"]["msg_id"]
+      sent_ids.append(mid)
+      self._msgs = [
+        json.dumps({"parent_header": {"msg_id": "other"}, "msg_type": "stream", "content": {"text": "ignore"}}),
+        json.dumps({"parent_header": {"msg_id": mid}, "msg_type": "stream", "content": {"text": "PID=42\n"}}),
+        json.dumps({"parent_header": {"msg_id": mid}, "msg_type": "status", "content": {"execution_state": "idle"}}),
+      ]
+
+    def recv(self):
+      return self._msgs.pop(0)
+
+    def close(self):
+      self.closed = True
+
+  fake_ws = _FakeWS()
+  monkeypatch.setitem(
+    sys.modules,
+    "websocket",
+    types.SimpleNamespace(create_connection=lambda url, timeout=120: fake_ws),
+  )
+  assert remote_jobs.jupyter_exec(sess, "print(1)") == "PID=42\n"
+  assert fake_ws.closed
+
+
+def test_run_on_kaggle_interactive_lifecycle_and_cancel_on_error(tmp_path, monkeypatch):
+  sess = remote_jobs.KaggleInteractiveSession(
+    slug="owner/job", session_id=12345, jupyter_url="https://example.test/proxy", kernel_id="k1",
+  )
+  cancelled = []
+  uploaded = []
+  exec_calls = []
+
+  monkeypatch.setattr(remote_jobs, "start_kaggle_session", lambda slug, **kw: sess)
+  monkeypatch.setattr(remote_jobs, "cancel_kaggle_session", lambda sid: cancelled.append(sid) or {"cancelled": True})
+  monkeypatch.setattr(remote_jobs, "jupyter_upload_file", lambda s, lp, remote_path=None: uploaded.append(remote_path or Path(lp).name) or (remote_path or Path(lp).name))
+
+  def _fake_download(s, rpath, lpath):
+    lp = Path(lpath)
+    lp.parent.mkdir(parents=True, exist_ok=True)
+    lp.write_text(f"data:{rpath}", encoding="utf-8")
+    return lp
+
+  monkeypatch.setattr(remote_jobs, "jupyter_download_file", _fake_download)
+
+  def _fake_exec(s, code, **kw):
+    exec_calls.append(code)
+    if "Popen" in code:
+      return "PID=77\n"
+    return "ALIVE\n" if len(exec_calls) == 2 else "DONE\n"
+
+  monkeypatch.setattr(remote_jobs, "jupyter_exec", _fake_exec)
+  monkeypatch.setattr(remote_jobs.time, "sleep", lambda _s: None)
+
+  script = tmp_path / "job.py"
+  script.write_text("print('hi')\n", encoding="utf-8")
+  res = remote_jobs.run_on_kaggle_interactive(
+    "owner/job",
+    script,
+    out_dir=tmp_path / "out",
+    output_files=("results.jsonl",),
+    poll_interval_s=0.0,
+  )
+  assert res["completed"] is True
+  assert res["pid"] == 77
+  assert res["session_id"] == 12345
+  assert cancelled == [12345]
+  assert (tmp_path / "out" / "results.jsonl").read_text(encoding="utf-8") == "data:results.jsonl"
+
+  # Ensure cancel_kaggle_session still runs when launch fails
+  cancelled.clear()
+  monkeypatch.setattr(remote_jobs, "jupyter_exec", lambda s, code, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
+  with pytest.raises(RuntimeError, match="boom"):
+    remote_jobs.run_on_kaggle_interactive("owner/job", script, out_dir=tmp_path / "out2")
+  assert cancelled == [12345]
