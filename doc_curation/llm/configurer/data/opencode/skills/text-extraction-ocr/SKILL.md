@@ -86,6 +86,17 @@ Numbers there are our own measurements unless marked *vendor*; `-` means the mod
 1. **Default first pass — Google Drive OCR (`doc_curation.pdf.drive_ocr`):** At `2.9–7.7 s/page` (`4.77%` All7, `9.38%` All15, zero GPU quota), always try `drive_ocr` first (`small_pdf_pages=10`). Escalate to Kaggle VLM OCR when Drive drops short inline Devanāgarī, strips Roman IAST diacritics (`36%`), misses archaic Telugu/Kannada curled nakāra-pollu (`46%`), or struggles on degraded scans.
 2. **#1 measured open-weights multi-script Indic OCR — [`krutrim-ai-labs/Chitrapathak-2`](https://huggingface.co/krutrim-ai-labs/Chitrapathak-2)** (`3B`, `Qwen2.5-VL` Indic SFT, Krutrim Community / research-only license, `1×T4`):
    - **Beats every other open-weights model and Drive OCR across all 15 hard pages** (`3.62%` All15, `2.67%` All7, `2.77%` All9, `0` loops, `109 s/pg` on T4): `2.34%` pure Devanāgarī, `2.86%` mixed, `2.17%` inline Devanāgarī, `2.86%` Tamil (ahead of `tadeva` on `sub_p087`), `2.96%` Kannada (3 pp), `7.94%` Telugu (2 pp), and `3.64%` Kane (all 3 pp incl. 2-col index `p1312` at `4.35%`, zero copyright blocks).
+   - *CLI (`doc_curation.pdf.ocr.chitrapathak_ocr`):*
+     ```bash
+     ~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.chitrapathak_ocr stage \
+       --doc-id book --source /path/to/book.pdf --pages 1-20 --staging-dir /tmp/opencode/chitra_stage --push
+     ~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.chitrapathak_ocr push-kernel \
+       --kernel-dir /tmp/opencode/chitra_kernel --dry-run   # or omit --dry-run for batch push
+     ~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.chitrapathak_ocr run-interactive \
+       --out-dir /tmp/opencode/chitra_out   # unattended Kaggle interactive T4 (bypasses stuck batch queues)
+     ~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.chitrapathak_ocr export \
+       --jsonl /tmp/opencode/chitra_out/chitrapathak_ocr_results.jsonl --dest /tmp/opencode/book.md
+     ```
    - *Limits:* Research-only license (Qwen2.5-VL); drops Vedic svaras (`0%`), `43%` IAST, and misreads archaic Telugu curled nakāra-pollu (`54%` Pollu, e.g. `అథచాస్యాదర్భాక్`).
 3. **#1 OpenRAIL general multi-script / pure Devanāgarī — [`datalab-to/surya-ocr-2`](https://huggingface.co/datalab-to/surya-ocr-2) (`0.65B`) & [`datalab-to/surya-ocr-2.5`](https://huggingface.co/datalab-to/surya-ocr-2.5) (`0.7B`)** (`qwen3_5`, OpenRAIL-M, `1×T4`):
    - **`surya-ocr-2.5`** leads open-weights on **pure Devanāgarī (`2.09%`)** and clean Kannada (`2.04%` `kn_hamsa`, `3.28%` `kn_smk_p030`; `8.29%` All15, `0` loops, `111 s/pg`) — emits `<|BlockLabel|><|x0|><|y0|><|x1|><|y1|>` special tokens (strip `<|[^|>]*|>` before plain text) and **fails on inline Tamil (`100%` Tamil — turns Tamil lines into Devanāgarī)**.
