@@ -196,8 +196,9 @@ def account_for_sitemap(sitemap_url: str) -> str:
 
 def _account_credentials_paths(account: str) -> tuple[str, str]:
   if account == "kashcidv":
-    key = KASHCIDV_GOOGLE_KEY if os.path.exists(KASHCIDV_GOOGLE_KEY) else default_google_key()
-    return key, KASHCIDV_TOKEN_PATH
+    # Reuse the active OAuth client (kashcit/native_client_id.json is deleted_client)
+    # while storing kashcidv's refresh token separately in kashcit/searchconsole_tokens.json.
+    return default_google_key(), KASHCIDV_TOKEN_PATH
   return default_google_key(), default_token_file()
 
 
