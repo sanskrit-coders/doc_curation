@@ -125,6 +125,13 @@ Return ONLY a single JSON object (no markdown fences):
 }"""
 
 
+def _natural_rel_key(p: Path) -> Tuple[Tuple[int, str], ...]:
+    return tuple(
+        (int(m.group(1)), part) if (m := re.match(r"^(\d+)", part)) else (999999, part)
+        for part in p.relative_to(SARVA_DIR).parts
+    )
+
+
 def find_adh_sarva_files(adh_num: int) -> List[Path]:
     hits = sorted(SARVA_DIR.glob(f"*/{adh_num:02d}_*"))
     if not hits:
@@ -132,7 +139,7 @@ def find_adh_sarva_files(adh_num: int) -> List[Path]:
     target = hits[0]
     if target.is_file():
         return [target]
-    return sorted(p for p in target.rglob("*.md") if p.name != "_index.md")
+    return sorted((p for p in target.rglob("*.md") if p.name != "_index.md"), key=_natural_rel_key)
 
 
 def rename_author_in_sarva(dry_run: bool = False) -> Tuple[int, int]:
@@ -240,6 +247,7 @@ def proofread_pages(
             }
 
     ok_n, err_n, consec = 0, 0, 0
+    failed_idxs: List[int] = []
     try:
         with ThreadPoolExecutor(max_workers=max(1, max_workers)) as pool:
             futs = {pool.submit(_run_one, idx): idx for idx in pending}
@@ -259,11 +267,30 @@ def proofread_pages(
                     else:
                         err_n += 1
                         consec += 1
+                        failed_idxs.append(int(row["pdf_idx"]))
                         print(f"  [ERR {err_n}] v{vol} idx={row['pdf_idx']}: {row['error']}", flush=True)
                         if consec >= 5:
                             for f2 in futs:
                                 f2.cancel()
                             raise RuntimeError("Aborting after 5 consecutive VLM errors.")
+        # Retry single transient failures sequentially once
+        for ridx in failed_idxs:
+            if ridx in done:
+                continue
+            print(f"  [retry] v{vol} idx={ridx}...", flush=True)
+            row = _run_one(ridx)
+            with cp.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+            if row["status"] == "ok":
+                done[int(row["pdf_idx"])] = row
+                ok_n += 1
+                err_n = max(0, err_n - 1)
+                print(
+                    f"  [retry ok] v{vol} idx={ridx} (p.{row.get('page_num', '?')}, segs={len(row['segments'])})",
+                    flush=True,
+                )
+            else:
+                print(f"  [retry ERR] v{vol} idx={ridx}: {row['error']}", flush=True)
     finally:
         doc.close()
 
