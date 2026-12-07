@@ -653,11 +653,11 @@ def _compute_fragment_similarity_matrix(
       if fnums and cnums[c]:
         s += 4.0 * len(fnums & cnums[c])
       if kind == "en":
-        for x in fs:
+        for x in sorted(fs):
           if x in cskel[c]:
             s += 2.2 * _idf_sk(x)
           elif len(x) >= 4:
-            for cs in cskel_long[c]:
+            for cs in sorted(cskel_long[c]):
               if x in cs or cs in x:
                 s += 1.2 * _idf_sk(cs)
                 break
@@ -668,11 +668,11 @@ def _compute_fragment_similarity_matrix(
               break
         s *= cnorm[c]
       elif kind == "sa":
-        for w in tk:
+        for w in sorted(tk):
           if w in ctok[c]:
             s += 1.3 * _idf_tok(w)
           elif len(w) >= 4:
-            for cw in ctok[c]:
+            for cw in sorted(ctok[c]):
               if len(cw) >= 4 and (w in cw or cw in w):
                 s += 0.7 * _idf_tok(cw)
                 break
@@ -683,11 +683,11 @@ def _compute_fragment_similarity_matrix(
           elif any(st[:4] in cjn[c] for st in pstems if len(st) >= 5):
             s += 2.5
       else:
-        for w in tk:
+        for w in sorted(tk):
           if w in ctok[c]:
             s += 1.4 * _idf_tok(w)
           elif len(w) >= 4:
-            for cw in ctok[c]:
+            for cw in sorted(ctok[c]):
               if len(cw) >= 4 and (w in cw or cw in w):
                 s += 0.8 * _idf_tok(cw)
                 break
