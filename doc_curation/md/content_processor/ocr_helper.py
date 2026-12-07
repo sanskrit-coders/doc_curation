@@ -1440,7 +1440,7 @@ _STUTTER_PHRASE_RE = regex.compile(
   r"(?:[ \t]*\n?[ \t]*\1){1,}"
 )
 _BROKEN_DEVA_CONJUNCT_WRAP_RE = regex.compile(
-  r"(?<=[\u0900-\u097F]\u094d)[ \t]*\n(?![ \t]*\n)[ \t]*(?=[\u0900-\u097F])"
+  r"(?<=[\u0915-\u0939]\u094d)[ \t]*\n(?![ \t]*\n)[ \t]*(?=[\u0915-\u0939][\u093e-\u094c\u0902\u0903]?(?![\u0900-\u097F]))"
 )
 _BROKEN_DEVA_MATRA_WRAP_RE = regex.compile(
   r"(?<=[\u0900-\u097F])[ \t]*\n(?![ \t]*\n)[ \t]*(?=[\u093e-\u094d\u0902\u0903])"
