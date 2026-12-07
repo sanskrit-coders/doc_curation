@@ -640,10 +640,13 @@ def run_on_kaggle_interactive(
     for rel, src in (extra_uploads or {}).items():
       jupyter_upload_file(session, src, remote_path=rel)
 
+    done_marker = f"/kaggle/working/.{Path(remote_script).stem}.done"
     launch_code = (
-      "import subprocess\n"
-      f"p = subprocess.Popen(['python3', '-u', '/kaggle/working/{remote_script}'], "
-      f"stdout=open('/kaggle/working/{log_name}', 'w'), stderr=subprocess.STDOUT, start_new_session=True)\n"
+      "import os, subprocess\n"
+      f"if os.path.exists({done_marker!r}): os.remove({done_marker!r})\n"
+      f"cmd = ['bash', '-lc', 'python3 -u /kaggle/working/{remote_script} > /kaggle/working/{log_name} 2>&1; "
+      f"rc=$?; echo $rc > {done_marker}']\n"
+      "p = subprocess.Popen(cmd, start_new_session=True)\n"
       "print(f'PID={p.pid}')\n"
     )
     launch_out = jupyter_exec(session, launch_code)
@@ -656,8 +659,18 @@ def run_on_kaggle_interactive(
     consec_err = 0
     while (time.monotonic() - t0) < max_wait_s:
       try:
-        st = jupyter_exec(session, f"import os; print('ALIVE' if os.path.exists('/proc/{pid}') else 'DONE')", timeout_s=30)
-        alive = "ALIVE" in st
+        probe_code = (
+          "import os\n"
+          f"if os.path.exists({done_marker!r}):\n"
+          "  print('DONE')\n"
+          f"elif not os.path.exists('/proc/{pid}/stat'):\n"
+          "  print('DONE')\n"
+          "else:\n"
+          f"  st = open('/proc/{pid}/stat').read().split(') ')[-1].split()[0]\n"
+          "  print('DONE' if st == 'Z' else 'ALIVE')\n"
+        )
+        st = jupyter_exec(session, probe_code, timeout_s=30)
+        alive = "ALIVE" in st and "DONE" not in st
         consec_err = 0
       except Exception:
         consec_err += 1
