@@ -112,7 +112,7 @@ def fetch_cached(
 
 
 _KOYIL_FOOTER_START_RE = re.compile(
-  r"^(?:In the next article|We shall next consider|adiy[eE]n\s+(?:sarathy|ramanuja|krishNa)|अडिये[न्ऩ]्\s+[^\n]*रामा[नऩ]ुज|"
+  r"^(?:In the next article|We shall (?:next consider|move on to)|adiy[eE]n\s+(?:sarathy|ramanuja|krishNa)|अडिये[न्ऩ]्\s+[^\n]*रामा[नऩ]ुज|"
   r"அடியேன்|ಅಡಿಯೇನ್|అడియేన్|वलैत्तळम्\s*[–-]\s*<?https?://|(?:मूल|मूलमु|स्रोत|आधार|Source)\s*[-–:]\s*<?https?://|"
   r"पॊंदुपरिचिन\s+स्थानमु|आर्कैव्\s+माडलागिदॆ|"
   r"archived in |pramEyam \(goal\)|प्रमेय[मं]ु?\s*\()",
@@ -126,8 +126,8 @@ def unwrap_koyil_links_and_fake_newlines(text: str) -> str:
   text = re.sub(r"\[!\[[^\]]*\]\([^)\n]+\)\]\([^)\n]+\)\s*", "", text)
   text = re.sub(r"!\[[^\]]*\]\([^)\n]+\)\s*", "", text)
 
-  # 2. Unwrap [text](https?://...koyil.org...) links (including multi-line [text\n] wraps and typoed https:://)
-  koyil_link_pat = re.compile(r"\[([^\[\]]+)\]\(https?:+/+[^()\s]*koyil\.org[^()]*\)")
+  # 2. Unwrap [text](https?://...koyil.org...) links (including scheme-less & multi-line wraps)
+  koyil_link_pat = re.compile(r"\[([^\[\]]+)\]\((?:https?:+/+)?[^()\s]*koyil\.org[^()]*\)")
   while koyil_link_pat.search(text):
     text = koyil_link_pat.sub(lambda m: re.sub(r"\s*\n\s*", " ", m.group(1)), text)
 
@@ -135,12 +135,16 @@ def unwrap_koyil_links_and_fake_newlines(text: str) -> str:
   # Note: run footer check BEFORE stripping bare URLs so "मूल- <https://...koyil.org>" matches _KOYIL_FOOTER_START_RE!
   raw_lines = text.splitlines()
   trimmed: List[str] = []
-  for ln in raw_lines:
+  for idx_ln, ln in enumerate(raw_lines):
     if _KOYIL_FOOTER_START_RE.match(ln.strip()):
-      break
+      # Only break if this signature/footer is at the end (not a mid-page signature before *****)
+      tail_w = "\n".join(raw_lines[idx_ln + 1:idx_ln + 8])
+      if not tail_w.strip() or re.search(r"koyil\.org|archived in|pramEyam|वलैत्तळम्|प्रमेय|வலைத்தளம்|ப்ரமேயம்|ಪ್ರಮೇಯ|ప్రమేయ", tail_w, re.I) or re.match(r"^(?:In the next article|We shall )", ln.strip(), re.I):
+        break
+      continue
     trimmed.append(ln)
 
-  text = re.sub(r"\s*<?https?:+/+[^\s>]*koyil\.org[^\s>]*>?", "", "\n".join(trimmed))
+  text = re.sub(r"\s*<?(?:https?:+/+)?[^\s>()\[\]]*koyil\.org[^\s>()\[\]]*>?", "", "\n".join(trimmed))
 
   # Clean split bold spans like "**Highlights from ****piLLAn****‘s**" or stray "**  **"
   text = re.sub(r"\*\*(\s*)\*\*", r"\1", text)
@@ -175,8 +179,9 @@ def unwrap_koyil_links_and_fake_newlines(text: str) -> str:
 
 def clean_koyil_markdown(md: str, convert_headings_to_bold: bool = True) -> str:
   """Strip koyil.org WordPress boilerplate (invocation, breadcrumbs, Listen, footer) and optionally bold headings."""
+  lines = md.splitlines()
   out: List[str] = []
-  for ln in md.splitlines():
+  for idx, ln in enumerate(lines):
     s = ln.strip()
     if re.match(r"^(?:SrI:|srI:|श्री:|ஸ்ரீ:|ಶ್ರೀ:|శ్రీ:)\s*(?:SrImathE|srImathE|श्रीमते|ஸ்ரீமதே|ಶ್ರೀಮತೇ|శ్రీమతే|$)", s, re.I):
       continue
@@ -194,8 +199,13 @@ def clean_koyil_markdown(md: str, convert_headings_to_bold: bool = True) -> str:
       continue
     if re.match(r"^#*\s*\[?\s*(?:<<|\<\<|\\<\\<)\s*[\d.]+\s*[–-]", s):
       continue
-    if re.match(r"^(?:In the next article|We shall next consider|adiy[eE]n\s+(?:sarathy|krishNa)|अडियेन्|அடியேன்|ಅಡಿಯೇನ್|అడియేన్)\b", s, re.I):
+    if re.match(r"^(?:In the next article|We shall (?:next consider|move on to))\b", s, re.I):
       break
+    if re.match(r"^(?:adiy[eE]n\s+(?:sarathy|krishNa|rAmAnuja|ramanuja)|अडियेन्|அடியேன்|ಅಡಿಯೇನ್|అడియేన్)\b", s, re.I):
+      tail_window = "\n".join(lines[idx + 1:idx + 8])
+      if not tail_window.strip() or re.search(r"koyil\.org|archived in|pramEyam|वलैत्तळम्|प्रमेय|வலைத்தளம்|ப்ரமேயம்|ಪ್ರಮೇಯ|ప్రమేయ", tail_window, re.I):
+        break
+      continue
     if s.startswith(("archived in ", "pramEyam (goal)", "Source: ", "periyAzhwAr thirumozhi", "[periyAzhwAr thirumozhi]", "[periya thirumozhi]")):
       if s.startswith("[periyAzhwAr thirumozhi]") or s.startswith("[periya thirumozhi]"):
         continue
@@ -207,9 +217,9 @@ def clean_koyil_markdown(md: str, convert_headings_to_bold: bool = True) -> str:
     if re.match(r"^\[?!\[[^\]]*\]\(https?://[^)]+\)(?:\]\([^)]+\))?$", s):
       continue
     if convert_headings_to_bold:
-      m_h = re.match(r"^#{1,6}\s+(.*)$", s)
+      m_h = re.match(r"^#{1,6}(?:\s+(.*))?$", s)
       if m_h:
-        htxt = m_h.group(1).strip()
+        htxt = (m_h.group(1) or "").strip()
         if not htxt or htxt == "Listen":
           continue
         if not (htxt.startswith("**") and htxt.endswith("**")):
@@ -247,7 +257,7 @@ def split_pasuram_sections(html: str) -> Dict[str, str]:
     pandoc_extra_args=["--markdown-headings=atx", "--wrap=none"],
   )
   sec_pat = re.compile(
-    r"(?im)^(?:#{1,4}\s+(?:\*\*)?|\*\*)(Introduction for this pAsuram|Highlights from avathArikai[^\n*]*|avathArikai\s*\(Introduction\)|pAsuram(?:\s+\d+)?|Word-by-Word\s+meanings?|Simple\s+transa?lations?|vyAkyAnams\s*\(commentaries\)|Highlights from vyAkyAnam[^\n*]*|vyAkhyAnam)[^\n]*$"
+    r"(?im)^(?:#{1,4}\s+\*{0,3}\s*|\*{2,3}\s*)(Introduction\s+(?:for|of)\s+this\s+pAsuram|Highlights\s+from\s+avathArikai[^\n*]*|avathArikai(?:\s*\([^\)]*\))?|pAsuram(?:\s+\d+)?|Word[-–\s]+by[-–\s]+Word(?:\s+meanings?)?|padha\s+padhArththam[^\n*]*|Simple\s+transa?lations?|vyAkyAnams?(?:\s*\([^\)]*\))?|Highlights\s+from\s+vyAkyAnam[^\n*]*|vyAkhyAnam(?:\s*\([^\)]*\))?)[^\n]*$"
   )
   ms = list(sec_pat.finditer(md_raw))
   sections = {"intro": "", "wbw": "", "trans": "", "comm": ""}
@@ -256,9 +266,10 @@ def split_pasuram_sections(html: str) -> Dict[str, str]:
     hdr = m.group(1).lower()
     chunk = clean_koyil_markdown(md_raw[m.end():end])
     if hdr.startswith(("introduction", "highlights from avatharikai", "avatharikai")):
-      # For periyAzhwAr, avathArikai is followed directly by the 4-line italic Tamil pAsuram without a heading
+      # For periyAzhwAr / thirumAlai, avathArikai can be followed directly by the Tamil pAsuram without a pAsuram heading
       if hdr.startswith("avatharikai"):
         chunk = re.sub(r"(?:^|\n+)(?:\*[^\n*]+\*(?:  )?\n?){2,6}\s*$", "", chunk).strip()
+        chunk = re.sub(r"(?:^|\n+)(?:[\u0b80-\u0bff][^\n]+\n?){2,6}\s*$", "", chunk).strip()
       stripped_lines = [
         ln.strip() for ln in chunk.splitlines()
         if ln.strip() and not ln.strip().startswith(("**Highlights", "No specific introduction", "See ["))
@@ -267,7 +278,7 @@ def split_pasuram_sections(html: str) -> Dict[str, str]:
         sections["intro"] = chunk
     elif hdr.startswith("pasuram"):
       continue
-    elif hdr.startswith("word-by-word"):
+    elif hdr.startswith(("word", "padha")):
       m_tr = re.search(r"(?im)^\*\*Simple\s+transa?lation[^\n]*\*\*\s*\n", chunk)
       if m_tr:
         sections["wbw"] = chunk[:m_tr.start()].strip()
