@@ -211,5 +211,18 @@ def test_rejoin_devanagari_linewrap_hyphens():
     assert fixer.rejoin_devanagari_linewrap_hyphens(kept) == kept
 
 
+def test_fix_lazy_anusvaara_preserve_brackets():
+    src = "संसारः [[संग्रह|संग्रहः]] तथा [[अंते|अंते]] एवं [[तत्र|??]] [[P12]] अंकः।"
+    # Default behavior normalizes everything (backward-compatible)
+    default_out = fixer.fix_lazy_anusvaara(src)
+    assert "[[सङ्ग्रह|सङ्ग्रहः]]" in default_out
+    assert "[[अन्ते|अन्ते]]" in default_out
+
+    # preserve_brackets=True keeps OLD verbatim while normalizing NEW and plain text
+    safe_out = fixer.fix_lazy_anusvaara(src, preserve_brackets=True)
+    assert safe_out == "संसारः [[संग्रह|सङ्ग्रहः]] तथा [[अंते|अन्ते]] एवं [[तत्र|??]] [[P12]] अङ्कः।"
+
+
+
 
 

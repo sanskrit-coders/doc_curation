@@ -28,12 +28,39 @@ def fix_avagrahas(text):
     text = regex.sub(pattern, replacement, text)
   return text
 
-def fix_lazy_anusvaara(text, script=sanscript.DEVANAGARI):
+_BRACKET_EDIT_RE = regex.compile(r"\[\[([^|\[\]]*)\|([^\[\]]*)\]\]")
+
+
+def _fix_lazy_anusvaara_core(text, script=sanscript.DEVANAGARI):
   text = regex.sub("ं+", "ं", text)
   text = regex.sub("ंऽ", "ऽं", text)
   text = regex.sub("ं(?= +[।॥])", "म्", text)
   text = sanscript.SCHEMES[script].fix_lazy_anusvaara(text, ignore_padaanta=True, omit_yrl=True)
   return text
+
+
+def fix_lazy_anusvaara(text, script=sanscript.DEVANAGARI, preserve_brackets=False):
+  """Convert lazy anusvāra to homorganic nasals while preserving padānta/y-r-l.
+
+  When ``preserve_brackets=True``, inline proofreading annotations of the form
+  ``[[OLD|NEW]]`` keep ``OLD`` verbatim while normalizing ``NEW`` and all
+  surrounding plain text (and ``[[??]]`` / ``[[Pnnn]]`` markers stay intact).
+  """
+  if not preserve_brackets or "[[" not in text:
+    return _fix_lazy_anusvaara_core(text, script=script)
+
+  parts = []
+  last = 0
+  for match in _BRACKET_EDIT_RE.finditer(text):
+    if match.start() > last:
+      parts.append(_fix_lazy_anusvaara_core(text[last:match.start()], script=script))
+    old_side, new_side = match.group(1), match.group(2)
+    fixed_new = _fix_lazy_anusvaara_core(new_side, script=script) if new_side.strip() != "??" else new_side
+    parts.append(f"[[{old_side}|{fixed_new}]]")
+    last = match.end()
+  if last < len(text):
+    parts.append(_fix_lazy_anusvaara_core(text[last:], script=script))
+  return "".join(parts)
 
 def fix_bad_visargas(text):
   replacements = {r"(?<=[ि-ौ])ः(?=\s+[अ-औगघङजझञदधनडढणबभमयलवह])": r"र्",
