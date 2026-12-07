@@ -550,5 +550,67 @@ def fix_tamil_ocr_midword_spaces(text: str) -> str:
   return s
 
 
+_DEVA_LINEWRAP_HYPHEN_RE = regex.compile(
+  r"(?<=[\u0901-\u0963\u0971-\u097F])-\s+(?=[\u0905-\u0963\u0971-\u097F])"
+)
+_KN_OCR_ANUSVARA_MID_RE = regex.compile(r"(?<=[\u0905-\u0963])॰(?=[\u0905-\u0963])")
+_KN_OCR_ANUSVARA_END_RE = regex.compile(r"(?<=[\u0905-\u0963]{2})॰(?![\u0905-\u0963.,])")
+_KN_OCR_VISARGA8_TIGHT_RE = regex.compile(r"(?<=[\u0905-\u0963])8(?!\s*नॆय|[\d०-९.])")
+_KN_OCR_VISARGA8_SPACED_RE = regex.compile(
+  r"(?<!श्लोक)(?<!अध्याय)(?<!पुट)(?<!पृष्ठ)(?<=[\u0905-\u0963])['\"‘’ \t]+8"
+  r"(?=\s*[-–—.,;:!?।\u0900-\u097f”\"]|$)(?!\s*नॆय)"
+)
+_KN_LENGTH_MARKS_SPACED_RE = regex.compile(r"(?<= )[\u0cd5\u0cd6]+ ")
+_KN_LENGTH_MARKS_RE = regex.compile(r"[\u0cd5\u0cd6]+")
+
+
+def rejoin_devanagari_linewrap_hyphens(text: str) -> str:
+  """Rejoin Devanāgarī words split across a line-wrap hyphen and whitespace.
+
+  Preserves intentional single-line hyphenated compounds (no whitespace after
+  ``-``) and dash separators (whitespace before ``-``).
+  """
+  if not text:
+    return text or ""
+  return _DEVA_LINEWRAP_HYPHEN_RE.sub("", text)
+
+
+def fix_kannada_ocr_devanagari(
+  text: str,
+  *,
+  rejoin_linewrap_hyphens: bool = False,
+) -> str:
+  """Repair Devanāgarī transliterated from Kannada letterpress OCR.
+
+  Skips leading TOML frontmatter (``+++...+++``) verbatim. Repairs:
+  1. Mid-word and non-abbreviation word-final ``॰`` (from Kannada zero ``೦``) -> ``ं``,
+     preserving abbreviations like ``(छा॰,``.
+  2. Kannada OCR visarga ``8`` after Devanāgarī letters -> ``ः``, while preserving
+     genuine numbers and ordinals like ``(8)``, ``18``, ``8नॆय``, ``श्लोक 8``.
+  3. Stray Kannada length marks (``\\u0cd5``, ``\\u0cd6``) left untransliterated.
+
+  Set ``rejoin_linewrap_hyphens=True`` to also rejoin Devanāgarī line-wrap hyphens
+  via :func:`rejoin_devanagari_linewrap_hyphens`.
+  """
+  if not text:
+    return text or ""
+  m_fm = _TOML_FRONTMATTER_RE.match(text)
+  fm = m_fm.group(0) if m_fm else ""
+  s = text[len(fm):]
+  if not s:
+    return text
+
+  s = _KN_OCR_ANUSVARA_MID_RE.sub("ं", s)
+  s = _KN_OCR_ANUSVARA_END_RE.sub("ं", s)
+  s = _KN_OCR_VISARGA8_TIGHT_RE.sub("ः", s)
+  s = _KN_OCR_VISARGA8_SPACED_RE.sub("ः", s)
+  s = _KN_LENGTH_MARKS_SPACED_RE.sub("", s)
+  s = _KN_LENGTH_MARKS_RE.sub("", s)
+  if rejoin_linewrap_hyphens:
+    s = rejoin_devanagari_linewrap_hyphens(s)
+  return fm + s
+
+
+
 
 

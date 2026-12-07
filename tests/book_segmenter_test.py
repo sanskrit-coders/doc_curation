@@ -204,3 +204,102 @@ def test_audit_commentary_redirects_healthy_chained_and_wrong_neighbor():
   assert by_verse[5]["target"] == 1
   assert by_verse[5]["suggested_target"] == 4
   assert by_verse[5]["suggested_score"] > by_verse[5]["target_score"]
+
+
+def test_rejoin_mid_sentence_paragraphs():
+  paras = [
+    "इल्लि कृच्छ्रचान्द्राय",
+    "णादि व्रतगळू",
+    "आचरिसल्पडुत्तवॆ।",
+    "द्वितीयं वाक्यम्।",
+    "तृतीयं वाक्यम् ॥ १ ॥",
+    "चतुर्थम्.",
+    "पञ्चमम्",
+    "षष्ठम्।",
+  ]
+  rejoined, stats = bs.rejoin_mid_sentence_paragraphs(paras)
+  assert rejoined == [
+    "इल्लि कृच्छ्रचान्द्रायणादि व्रतगळू आचरिसल्पडुत्तवॆ।",
+    "द्वितीयं वाक्यम्।",
+    "तृतीयं वाक्यम् ॥ १ ॥",
+    "चतुर्थम्.",
+    "पञ्चमम् षष्ठम्।",
+  ]
+  assert stats == {"rejoin_nospace": 1, "rejoin_space": 2}
+
+  # Custom continuation_prefixes
+  custom_out, custom_stats = bs.rejoin_mid_sentence_paragraphs(
+    ["धर्म", "क्षेत्रे कुरुक्षेत्रे।"],
+    continuation_prefixes=["क्षेत्रे"],
+  )
+  assert custom_out == ["धर्मक्षेत्रे कुरुक्षेत्रे।"]
+  assert custom_stats == {"rejoin_nospace": 1, "rejoin_space": 0}
+  assert bs.rejoin_mid_sentence_paragraphs(["", "  "]) == ([], {"rejoin_nospace": 0, "rejoin_space": 0})
+
+
+def test_repair_pratikas_from_canon():
+  canon_bhashya = (
+    "यतो हि भगवत्प्रीणनकर्मयोग्यतापादनस्य करणम् स्नान-दान-तपःप्रभृति, "
+    "तथा द्वादश्युपवासादेः फलम् अपि अत्र अभिप्रेतम् इति।"
+  )
+  commentary = (
+    "द्वादश्यु पवासादॆः - इदर अर्थवु एनेंदरॆ व्रतगळिंद फलवु हॊंदुत्तदॆ। "
+    "तथा “भगवणन कर योग तापादनस णम” - इदु भगवद्भक्तिय स्वरूपवु। "
+    "मत्तु कृच्छ्रचान्द्रायणादि व्रतगळिंद इदरिंद फलवु हॊंदुत्तदॆ - इदु कन्नड वाक्यवु।"
+  )
+  repaired, replacements = bs.repair_pratikas_from_canon(commentary, canon_bhashya)
+  assert "द्वादश्युपवासादेः - इदर अर्थवु" in repaired
+  assert "“भगवत्प्रीणनकर्मयोग्यतापादनस्य करणम्” - इदु" in repaired
+  # Kannada prose must NEVER be modified even when preceding a gloss dash!
+  assert "कृच्छ्रचान्द्रायणादि व्रतगळिंद इदरिंद फलवु हॊंदुत्तदॆ - इदु कन्नड वाक्यवु।" in repaired
+  assert replacements == [
+    ("भगवणन कर योग तापादनस णम", "भगवत्प्रीणनकर्मयोग्यतापादनस्य करणम्"),
+    ("द्वादश्यु पवासादॆः", "द्वादश्युपवासादेः"),
+  ]
+
+  # Unquoted pratīka with leading Sanskrit connective preserved
+  unquoted = "तथा भगवणन कर योग तापादनस णम - इदर अर्थवु।"
+  rep_unq, reps_unq = bs.repair_pratikas_from_canon(unquoted, canon_bhashya)
+  assert "भगवत्प्रीणनकर्मयोग्यतापादनस्य करणम् - इदर अर्थवु।" in rep_unq
+  assert reps_unq
+
+  # Preserves leading connective when trailing pratīka matches canon almost exactly
+  with_lead = "अत्र द्वादश्यु पवासादॆः - अस्य फलम्।"
+  rep_lead, _ = bs.repair_pratikas_from_canon(with_lead, canon_bhashya)
+  assert rep_lead == "अत्र द्वादश्युपवासादेः - अस्य फलम्।"
+
+
+def test_extract_unique_apparatus_segments():
+  canon_texts = [
+    "धर्मक्षेत्रे कुरुक्षेत्रे समवेता युयुत्सवः। मामकाः पाण्डवाश्चैव किमकुर्वत सञ्जय॥",
+    "अत्र भाष्यकारः आह यत् सर्वधर्मान्परित्यज्य मामेकं शरणं व्रजेति तात्पर्यचन्द्रिकायां स्पष्टम्।",
+  ]
+  lines = [
+    "श्रीभगवद्गीताभाष्यम्",
+    "अत्र भाष्यकारः आह यत् सर्वधर्मान्-",
+    "परित्यज्य मामेकं शरणं व्रजेति तात्पर्यचन्द्रिकायां स्पष्टम्।",
+    "१. अत्र पाठान्तरे तु कश्चिद्विशेषो दृश्यते यतो हि",
+    "प्राचीनकोशेषु पाठः एवं पठ्यते।",
+    "तात्पर्यचन्द्रिका — २४",
+    "| द्वितीयायां टिप्पण्यां विस्तरः",
+    "श्रीमद्भगवद्गीता",
+    "अत्रैव ग्रन्थान्तरे समुपलभ्यते।",
+    "१. धर्मक्षेत्रे कुरुक्षेत्रे समवेता युयुत्सवः।",
+    "मामकाः पाण्डवाश्चैव किमकुर्वत सञ्जय॥",
+  ]
+  notes = bs.extract_unique_apparatus_segments(lines, canon_texts)
+  assert len(notes) == 2
+  assert notes[0] == "१. अत्र पाठान्तरे तु कश्चिद्विशेषो दृश्यते यतो हि प्राचीनकोशेषु पाठः एवं पठ्यते।"
+  assert notes[1] == "| द्वितीयायां टिप्पण्यां विस्तरः अत्रैव ग्रन्थान्तरे समुपलभ्यते।"
+
+  # Hyphenated canonical Candrikā line with corrupted leading marker is still dropped
+  lines_hyphen_canon = [
+    "| सर्वधर्मान्-",
+    "परित्यज्य मामेकं शरणं व्रजेति तात्पर्यचन्द्रिकायां स्पष्टम्।",
+    "२. अत्र केषांचित् कोशानां पाठः विलक्षणः।",
+  ]
+  assert bs.extract_unique_apparatus_segments(lines_hyphen_canon, canon_texts) == [
+    "२. अत्र केषांचित् कोशानां पाठः विलक्षणः।"
+  ]
+
+

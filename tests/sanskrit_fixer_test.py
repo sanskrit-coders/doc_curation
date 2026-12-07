@@ -180,4 +180,36 @@ def test_fix_tamil_ocr_midword_spaces_negative():
     assert fixer.fix_tamil_ocr_midword_spaces("") == ""
 
 
+def test_fix_kannada_ocr_devanagari_positive_and_negative():
+    # Mid-word and non-abbreviation word-final ॰ -> ं, preserving abbreviations like (छा॰,
+    assert fixer.fix_kannada_ocr_devanagari("स॰सारः फल॰। (छा॰, ३.१४.१) अ॰") == "संसारः फलं। (छा॰, ३.१४.१) अ॰"
+    assert fixer.fix_kannada_ocr_devanagari("कि॰ कथ॰।") == "किं कथं।"
+
+    # Kannada OCR visarga 8 -> ः after Devanāgarī letters
+    assert fixer.fix_kannada_ocr_devanagari("राम8 गच्छति। कृष्ण 8 उवाच। राम'8") == "रामः गच्छति। कृष्णः उवाच। रामः"
+
+    # Genuine numbers and labels like (8), 18, 8नॆय, श्लोक 8 stay untouched
+    preserved = "(8) 18 8नॆय तथा श्लोक 8 अध्याय 8. पुट 8"
+    assert fixer.fix_kannada_ocr_devanagari(preserved) == preserved
+    assert fixer.fix_kannada_ocr_devanagari("गीता\n8. अत्र उच्यते") == "गीता\n8. अत्र उच्यते"
+
+    # Stray Kannada length marks (\u0cd5 / \u0cd6) removed
+    assert fixer.fix_kannada_ocr_devanagari("गीता\u0cd5 भाष्यम् \u0cd5 अपि\u0cd6") == "गीता भाष्यम् अपि"
+
+    # TOML frontmatter preserved verbatim
+    doc = '+++\ntitle = "स॰सारः राम8"\n+++\nस॰सारः राम8।\n'
+    assert fixer.fix_kannada_ocr_devanagari(doc) == '+++\ntitle = "स॰सारः राम8"\n+++\nसंसारः रामः।\n'
+    assert fixer.fix_kannada_ocr_devanagari("") == ""
+
+
+def test_rejoin_devanagari_linewrap_hyphens():
+    assert fixer.rejoin_devanagari_linewrap_hyphens("शारीरक-\nभाष्यम् अस्ति- अत्र") == "शारीरकभाष्यम् अस्तिअत्र"
+    # Optional flag on fix_kannada_ocr_devanagari
+    assert fixer.fix_kannada_ocr_devanagari("स॰सा-\nर8", rejoin_linewrap_hyphens=True) == "संसारः"
+    # Preserves intentional single-line compound hyphens, dash separators, and digit ranges
+    kept = "भगवद्-गीता तथा कर्म - ज्ञान १-\n२"
+    assert fixer.rejoin_devanagari_linewrap_hyphens(kept) == kept
+
+
+
 
