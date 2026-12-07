@@ -1,6 +1,6 @@
 ---
 name: comm
-description: Handles external communication — Gmail API OAuth 2.0 (curation_utils.google.gmail), LinkedIn Posts API (curation_utils.social.linkedin), X API v2 (curation_utils.social.x_post), Instagram Login Publishing API (curation_utils.social.instagram), and drafts/statuses for WhatsApp and Telegram. Use when looking up a mailing-list thread, authenticating social/email OAuth, or drafting/posting announcements.
+description: Handles external communication — Gmail API OAuth 2.0 (curation_utils.google.gmail), Telegram MTProto chats/channels/PDFs (curation_utils.social.telegram), LinkedIn Posts API (curation_utils.social.linkedin), X API v2 (curation_utils.social.x_post), Instagram Login Publishing API (curation_utils.social.instagram), and drafts/statuses for WhatsApp and Telegram Stories. Use when looking up a mailing-list thread, reading Telegram messages or downloading channel PDFs (e.g. Granthamala), authenticating social/email OAuth/MTProto, or drafting/posting announcements.
 ---
 
 Inspect and publish external communications cleanly in `~/gitland/python_venv`.
@@ -13,7 +13,8 @@ Inspect and publish external communications cleanly in `~/gitland/python_venv`.
 | **LinkedIn** | `curation_utils.social.linkedin` | `[linkedin]` (`client_id`, `client_secret`/`gen`, `redirect_uri="http://localhost:18765/callback"`) in `tokens.toml`, token `kunchikA/social/linkedin_tokens.json` |
 | **X (`x.com`)** | Draft-only by default (`curation_utils.social.x_post`) | **X API posting requires payment** — draft to fit X's 280-char limit (doubles as WhatsApp Status). Only use `[x]` OAuth (`http://localhost:18766/callback`, `kunchikA/social/x_tokens.json`) if paid API credits are confirmed |
 | **Instagram** | `curation_utils.social.instagram` | `[instagram]` (`app_id`, `app_secret`, `redirect_uri`) in `tokens.toml`, token `kunchikA/social/instagram_tokens.json`; Business/Creator account + public `https://` media URL required |
-| **WhatsApp / Telegram Status** | Draft-only | Personal WhatsApp Status and Telegram User Stories lack an official personal-account API here (`jyotir_bot` has `can_connect_to_business: False`, no MTProto session) — prepare concise status text/links (`<= 280`-char X drafts double cleanly as WA Status) |
+| **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (Telethon MTProto) | `[telegram]` (`api_id`, `api_hash` from `my.telegram.org`) in `tokens.toml`, session `kunchikA/social/telegram.session` (`0o600`); reads personal chats & public/private subscribed channels and downloads PDFs up to 2 GB (`botfather_http` / `jyotir_bot` is Bot-API-only and cannot read user chats or channel history) |
+| **WhatsApp / Telegram Status** | Draft-only | Personal WhatsApp Status and Telegram User Stories lack a supported personal-account posting API here — prepare concise status text/links (`<= 280`-char X drafts double cleanly as WA Status) |
 
 Never print, log, or commit `tokens.toml` values or cached OAuth token JSON contents.
 
@@ -29,6 +30,29 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 6. Batch reply manifests (reconciled from archived mail streams via `doc_curation.mail_stream.reconciler`):
    - Dry-run validate: `python -m curation_utils.google.gmail send-manifest send_manifest.json --recipient-mode list-only|preserve-groups|self-only`
    - Live send (resumable via `sent_log.json`, rate-limited with 403/429 backoff; only after user approval): add `--execute --delay 6.0` (add `--only D01,D02` / `--skip ...` as needed). `bvparishat` is excluded by default.
+
+### Telegram (`curation_utils.social.telegram`, Telethon MTProto)
+
+> **Why MTProto instead of `botfather_http` (`jyotir_bot`):** Bot API tokens cannot read personal chats, private/subscribed channel histories (such as **Granthamala**), or files >20 MB. `curation_utils.social.telegram` uses Telethon MTProto with a personal user session (`telethon` in `~/gitland/python_venv`).
+
+1. **One-time API credentials:** Create an app at `https://my.telegram.org` (**API development tools**) and add `api_id` / `bhaTa_api_id` (integer) and `api_hash` / `bhaTa_api_hash` (string) under `[telegram]` in `~/gitland/vvasuki-git/sysconf/kunchikA/tokens.toml` (optional: `phone = "+91..."`).
+2. **One-time login** (caches `~/gitland/vvasuki-git/sysconf/kunchikA/social/telegram.session` with `0o600`):
+   - Phone + OTP (+ optional 2FA password): `python -m curation_utils.social.telegram auth`
+   - Or QR code scan (Telegram app -> Settings -> Devices -> Link Desktop Device): `python -m curation_utils.social.telegram auth --qr`
+   - Verify: `python -m curation_utils.social.telegram whoami`
+3. **Find channels / chats (e.g. Granthamala):**
+   `python -m curation_utils.social.telegram dialogs --query Granthamala`
+4. **Read / search messages & list PDFs:**
+   - Recent messages: `python -m curation_utils.social.telegram messages --chat Granthamala --limit 30`
+   - PDFs only (supports `--search`, `--after YYYY-MM-DD`, `--before YYYY-MM-DD`, `--json`):
+     `python -m curation_utils.social.telegram messages --chat Granthamala --pdfs-only --limit 50`
+5. **Download channel PDFs (e.g. Granthamala) with incremental sync checkpoint:**
+   - Dry-run preview: `python -m curation_utils.social.telegram download --chat Granthamala --out-dir ~/Downloads/granthamala --pdfs-only --state-file ~/gitland/vishvAsa/vishvAsa.github.io/content/interests/private/pdf-lib/telegram_sync_state.json --dry-run`
+   - Download only messages newer than the saved `last_message_id` / `last_message_date` (writes `<out-dir>/manifest.json` and advances `--state-file` atomically on completion; skips identical existing files and disambiguates name collisions with `__<msg_id>`):
+     `python -m curation_utils.social.telegram download --chat Granthamala --out-dir ~/Downloads/granthamala --pdfs-only --state-file ~/gitland/vishvAsa/vishvAsa.github.io/content/interests/private/pdf-lib/telegram_sync_state.json`
+   - You can also pass `--state-file ...` to `messages` to list only fresh posts since the last checkpoint (override anytime with `--min-id` or `--after YYYY-MM-DD`).
+6. **Send a message (only after `--dry-run` + user approval):**
+   `python -m curation_utils.social.telegram send --chat ... --body-file msg.md --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
 
 ### LinkedIn (`curation_utils.social.linkedin`)
 

@@ -69,6 +69,7 @@ LEGACY_BROWSER_LAUNCHERS = {
 IMPORTS_MUST_WORK = [
   "doc_curation.remote_jobs",
   "doc_curation.pdf",
+  "doc_curation.pdf.compressor",
   "doc_curation.pdf.drive_ocr",
   "doc_curation.pdf.ocr.kaggle_common",
   "doc_curation.pdf.ocr.qwen_vl",
