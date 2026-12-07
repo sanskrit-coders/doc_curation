@@ -946,6 +946,19 @@ def test_extract_adobe_devanagari_type1_paramukha_pdf():
   assert "अतितुङ्गादपि यस्मात्" in p1
 
 
+def test_decode_south_asia_roman_and_extractor():
+  from doc_curation.pdf.font_decoder import decode_south_asia_roman
+
+  raw = "Marå†hå Bråhma~a pa~\x01itas Çivåj\uf0da dh¨¬apå†\uf0da \uf0fdi¬ak Alaμkåra ¸g Veda Ga\x02gådhar"
+  assert decode_south_asia_roman(raw) == (
+    "Marāṭhā Brāhmaṇa paṇḍitas Śivājī dhūḷapāṭī Ṭiḷak Alaṃkāra Ṛg Veda Gaṅgādhar"
+  )
+  ext = PdfFontExtractor("dummy.pdf")
+  assert ext.decode_span_text(1, "CrsqqqQfkdrdQmfngwSouthAsiaRoman-Plain", raw) == (
+    "Marāṭhā Brāhmaṇa paṇḍitas Śivājī dhūḷapāṭī Ṭiḷak Alaṃkāra Ṛg Veda Gaṅgādhar"
+  )
+
+
 def test_xelatex_zero_width_reph_reordering_preserves_real_final_r():
   ext = PdfFontExtractor("dummy.pdf", min_char_gap_space=1.5)
   # Simulated XeLaTeX Sanskrit2003 span: 'वत' + zero-width 'र्' + 'येत्' ('वर्तयेत्')

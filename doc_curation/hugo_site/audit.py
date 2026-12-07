@@ -35,7 +35,7 @@ def _norm_sanskrit_skeleton(text: str) -> str:
       pass
   s = unicodedata.normalize("NFKD", s)
   s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn").lower()
-  # Fold HK/Optitrans/IAST orthographic variants (tApinI/tApiny, chapeTikA/capetika, etc.)
+  # Fold HK/Optitrans/IAST orthographic variants (tApinI/tApiny, chapeTikA/capetika, kautUhalam/kutUhalam, etc.)
   for src, dst in (
     ("sh", "s"),
     ("ch", "c"),
@@ -47,6 +47,8 @@ def _norm_sanskrit_skeleton(text: str) -> str:
     ("bh", "b"),
     ("jn", "gn"),
     ("zh", "l"),
+    ("au", "u"),
+    ("ai", "i"),
     ("x", "ks"),
     ("v", "w"),
   ):
@@ -55,21 +57,7 @@ def _norm_sanskrit_skeleton(text: str) -> str:
   return re.sub(r"[^a-z0-9]+", "", s)
 
 
-def find_vishvasa_duplicates(
-  query: str | Sequence[str],
-  vishvasa_dir: str | os.PathLike[str] = VISHVASA_DIR,
-  *,
-  min_token_len: int = 4,
-  limit: int = 30,
-) -> list[tuple[str, str, str]]:
-  """Search ALL ``<vishvasa_dir>/*/content/`` repos for pages matching ``query`` by path OR frontmatter ``title``.
-
-  Transliterates Devanāgarī titles/queries and normalizes IAST/Optitrans/HK spelling variants
-  (e.g. ``tApinI`` vs ``tApiny``, ``chapeTikA`` vs ``capetika``) so cross-repo duplicates are never missed.
-  Returns ``[(rel_path, title, site_url), ...]`` sorted by match strength.
-  """
-  from doc_curation.hugo_site import md_to_site_path
-
+def _tokenize_dup_query(query: str | Sequence[str], *, min_token_len: int = 4) -> list[str]:
   raw_tokens = [query] if isinstance(query, str) else list(query)
   tokens: list[str] = []
   for item in raw_tokens:
@@ -77,12 +65,26 @@ def find_vishvasa_duplicates(
       sk = _norm_sanskrit_skeleton(part)
       if len(sk) >= min_token_len and sk not in tokens:
         tokens.append(sk)
-  if not tokens:
-    return []
+  return tokens
+
+
+def find_vishvasa_duplicates_batch(
+  queries: Sequence[str | Sequence[str]],
+  vishvasa_dir: str | os.PathLike[str] = VISHVASA_DIR,
+  *,
+  min_token_len: int = 4,
+  limit: int = 30,
+) -> list[list[tuple[str, str, str]]]:
+  """Batch-search ALL ``<vishvasa_dir>/*/content/`` repos with a single directory walk."""
+  from doc_curation.hugo_site import md_to_site_path
+
+  tokenized = [_tokenize_dup_query(q, min_token_len=min_token_len) for q in queries]
+  if not any(tokenized):
+    return [[] for _ in queries]
 
   root = Path(vishvasa_dir)
-  hits: list[tuple[int, int, str, str, str]] = []
   skip_dir_names = {".git", "node_modules", "themes", ".hugo_build_lock", "images"}
+  entries: list[tuple[str, str, str]] = []  # (rel, title, hay)
 
   for cdir in sorted(root.glob("*/content")):
     if not cdir.is_dir() or cdir.parent.name.startswith("vishvAsa.github"):
@@ -107,14 +109,39 @@ def find_vishvasa_duplicates(
             title = m_t.group(1).strip()
         except OSError:
           pass
-        hay = _norm_sanskrit_skeleton(rel + " " + title)
-        score = sum(1 for tok in tokens if tok in hay)
-        if score == len(tokens) or (len(tokens) >= 3 and score >= len(tokens) - 1):
-          site_url = md_to_site_path(rel)
-          hits.append((-score, len(rel), rel, title, site_url))
+        entries.append((rel, title, _norm_sanskrit_skeleton(rel + " " + title)))
 
-  hits.sort()
-  return [(rel, title, url) for _, _, rel, title, url in hits[:limit]]
+  results: list[list[tuple[str, str, str]]] = []
+  for tokens in tokenized:
+    if not tokens:
+      results.append([])
+      continue
+    hits: list[tuple[int, int, str, str, str]] = []
+    for rel, title, hay in entries:
+      score = sum(1 for tok in tokens if tok in hay)
+      if score == len(tokens) or (len(tokens) >= 3 and score >= len(tokens) - 1):
+        hits.append((-score, len(rel), rel, title, md_to_site_path(rel)))
+    hits.sort()
+    results.append([(rel, title, url) for _, _, rel, title, url in hits[:limit]])
+  return results
+
+
+def find_vishvasa_duplicates(
+  query: str | Sequence[str],
+  vishvasa_dir: str | os.PathLike[str] = VISHVASA_DIR,
+  *,
+  min_token_len: int = 4,
+  limit: int = 30,
+) -> list[tuple[str, str, str]]:
+  """Search ALL ``<vishvasa_dir>/*/content/`` repos for pages matching ``query`` by path OR frontmatter ``title``.
+
+  Transliterates Devanāgarī titles/queries and normalizes IAST/Optitrans/HK spelling variants
+  (e.g. ``tApinI`` vs ``tApiny``, ``chapeTikA`` vs ``capetika``, ``kautUhalam`` vs ``kutUhalam``)
+  so cross-repo duplicates are never missed. Returns ``[(rel_path, title, site_url), ...]``.
+  """
+  return find_vishvasa_duplicates_batch(
+    [query], vishvasa_dir, min_token_len=min_token_len, limit=limit
+  )[0]
 
 
 @dataclass

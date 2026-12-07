@@ -475,6 +475,37 @@ def decode_neo_devanagari(text: str) -> str:
   return s
 
 
+SOUTH_ASIA_ROMAN_FONT_FAMILIES = ("southasiaroman",)
+
+SOUTH_ASIA_ROMAN_CHAR_MAP: Dict[str, str] = {
+  "\x01": "ḍ",
+  "\x02": "ṅ",
+  "~": "ṇ",
+  "¨": "ū",
+  "ª": "ḥ",
+  "¬": "ḷ",
+  "®": "ṛ",
+  "¸": "Ṛ",
+  "Å": "Ā",
+  "å": "ā",
+  "Ç": "Ś",
+  "ç": "ś",
+  "‚": "ṣ",
+  "†": "ṭ",
+  "\uf0da": "ī",
+  "\uf0fd": "Ṭ",
+  "μ": "ṃ",
+}
+_SOUTH_ASIA_ROMAN_TRANS = str.maketrans(SOUTH_ASIA_ROMAN_CHAR_MAP)
+
+
+def decode_south_asia_roman(text: str) -> str:
+  """Decode ``SouthAsiaRoman`` IAST legacy/subset glyph characters to NFC Unicode."""
+  if not text:
+    return text
+  return text.translate(_SOUTH_ASIA_ROMAN_TRANS)
+
+
 def reattach_latex_floating_accents(raw_dict: dict) -> int:
   """Re-attach LaTeX/dvips and OUP ``AdvP``/``AdvPi3`` floating accents and underdots onto base chars.
 
@@ -1589,6 +1620,10 @@ class PdfFontExtractor:
     return matches_font_family(font_name, BALARAM_FONT_FAMILIES)
 
   @staticmethod
+  def _is_south_asia_roman_font(font_name: str) -> bool:
+    return matches_font_family(font_name, SOUTH_ASIA_ROMAN_FONT_FAMILIES)
+
+  @staticmethod
   def _is_transindic_font(font_name: str) -> bool:
     return matches_font_family(font_name, TRANSINDIC_FONT_FAMILIES)
 
@@ -1725,6 +1760,8 @@ class PdfFontExtractor:
       return decode_chanakya(text)
     if self._is_balaram_font(font_name):
       return decode_balaram_iast(text)
+    if self._is_south_asia_roman_font(font_name):
+      return decode_south_asia_roman(text)
     if self._is_shusha_font(font_name):
       return decode_shusha(text)
     if self._is_adhawin_tamil_font(font_name):
@@ -2872,6 +2909,7 @@ __all__ = [
   "SD_TT_FONT_FAMILIES",
   "NEO_DEVANAGARI_FONT_FAMILIES",
   "SHREE_DEV7_FONT_FAMILIES",
+  "SOUTH_ASIA_ROMAN_FONT_FAMILIES",
   "SHUSHA_FONT_FAMILIES",
   "Sanskrit98Converter",
   "Sanskrit99Converter",
@@ -2895,6 +2933,7 @@ __all__ = [
   "decode_mylai_sri_tamil",
   "decode_neo_devanagari",
   "decode_sanskrit99",
+  "decode_south_asia_roman",
   "decode_sd_tt",
   "decode_shree_dev7",
   "decode_shusha",

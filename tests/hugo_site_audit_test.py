@@ -5,6 +5,7 @@ from doc_curation.hugo_site.audit import (
   audit_hugo_collisions,
   audit_markdown_tree,
   find_vishvasa_duplicates,
+  find_vishvasa_duplicates_batch,
 )
 
 
@@ -106,12 +107,18 @@ def test_audit_catalog_site_paths(tmp_path):
 def test_find_vishvasa_duplicates_cross_repo_and_variants(tmp_path):
   p1 = tmp_path / "rAmAnujIyam" / "content" / "tattvam" / "kRShNa" / "chapetika.md"
   p2 = tmp_path / "AgamaH_vaiShNavaH" / "content" / "vaikhAnasaH" / "venkaTesha-tApiny_upaniShat" / "01_pUrvA.md"
-  p1.parent.mkdir(parents=True)
-  p2.parent.mkdir(parents=True)
+  p3 = tmp_path / "rAmAnujIyam" / "content" / "tattvam" / "kRShNa" / "vAvadUka-kutUhalam" / "_index.md"
+  for p in (p1, p2, p3):
+    p.parent.mkdir(parents=True, exist_ok=True)
   p1.write_text('+++\ntitle = "परमुख-चपेटिका"\n+++\n', encoding="utf-8")
   p2.write_text('+++\ntitle = "०१ पूर्वा"\n+++\n', encoding="utf-8")
+  p3.write_text('+++\ntitle = "+वावदूक-कुतूहलम्"\n+++\n', encoding="utf-8")
 
-  hits1 = find_vishvasa_duplicates("paramukha chapetika", tmp_path)
-  assert hits1 and hits1[0][0].endswith("chapetika.md")
-  hits2 = find_vishvasa_duplicates("venkatesha tapini", tmp_path)
-  assert hits2 and "venkaTesha-tApiny_upaniShat" in hits2[0][0]
+  res = find_vishvasa_duplicates_batch(
+    ["paramukha chapetika", "venkatesha tapini", "vavaduka kautuhalam"],
+    tmp_path,
+  )
+  assert res[0] and res[0][0][0].endswith("chapetika.md")
+  assert res[1] and "venkaTesha-tApiny_upaniShat" in res[1][0][0]
+  assert res[2] and "vAvadUka-kutUhalam" in res[2][0][0]
+  assert find_vishvasa_duplicates("vavaduka kautuhalam", tmp_path) == res[2]
