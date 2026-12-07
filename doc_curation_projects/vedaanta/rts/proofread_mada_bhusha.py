@@ -463,14 +463,13 @@ def build_adhikara_units(
                 })
                 page_unit_idxs.append(len(units) - 1)
 
-        # Attach each footnote on this page to the unit that cites `N)` (or fallback to last unit on page)
+        # Store unit-level fallback footnotes separately so they attach AFTER all page continuations are stitched!
         if page_fns and page_unit_idxs:
             for orig_num, fn_id, fn_body in page_fns:
                 if any(fid == fn_id for ui in page_unit_idxs for fid, _ in units[ui]["footnotes"]):
                     continue
                 placed = False
-                # Match `N)` not already followed by `[^` (avoid double tagging)
-                pat = re.compile(rf"(?<!\[)\b{re.escape(orig_num)}\)(?!\[\^)")
+                pat = re.compile(rf"(?:(?<=^)|(?<=[\s\(\"“\'\.,।॥])){re.escape(orig_num)}\)(?!\[\^)")
                 for ui in page_unit_idxs:
                     if pat.search(units[ui]["body"]):
                         units[ui]["body"] = pat.sub(f"{orig_num})[^{fn_id}]", units[ui]["body"], count=1)
@@ -479,11 +478,14 @@ def build_adhikara_units(
                         break
                 if not placed:
                     ui = page_unit_idxs[-1]
-                    units[ui]["body"] = units[ui]["body"].rstrip() + f"[^{fn_id}]"
-                    units[ui]["footnotes"].append((fn_id, fn_body))
+                    units[ui].setdefault("unplaced_footnotes", []).append((fn_id, fn_body))
 
-    # Format each unit cleanly & attach its footnotes near use
+    # Attach any unplaced page footnotes at a clean sentence/paragraph boundary AFTER page continuations!
     for u in units:
+        for fn_id, fn_body in u.get("unplaced_footnotes", []):
+            # Prefer attaching at the end of the body (never mid-word across page breaks)
+            u["body"] = u["body"].rstrip() + f"[^{fn_id}]"
+            u["footnotes"].append((fn_id, fn_body))
         parts = []
         if u["heading"]:
             parts.append(f"**{u['heading'].strip('*').strip()}**")
