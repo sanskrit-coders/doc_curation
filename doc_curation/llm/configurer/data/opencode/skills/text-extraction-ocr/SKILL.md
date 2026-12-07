@@ -41,7 +41,7 @@ Fall back to fresh OCR whenever text extraction yields garbage or scans must be 
 
 In case you have a 2-page scan, or multi-column pages, consider splitting before OCR (use and modify as needed `doc_curation.pdf.splitter` for splitting two-up scanned PDFs into single pages, or `doc_curation.md.content_processor.ocr_helper.split_two_column_image` / `split_two_column_images` for cropping two-column page images around the whitespace gutter).
 
-**Default: Google Drive OCR via `doc_curation`'s `pdf/drive_ocr`.** OCR yourself only if explicitly directed otherwise — never run custom OCR jobs on the local machine.
+**Default: Google Drive OCR via `doc_curation`'s `pdf/drive_ocr`.** OCR yourself only if explicitly directed otherwise — never run custom OCR jobs on the local machine, never pre-render entire books to `png/` directories during Drive OCR, and respect the **1 page per 5 soft cap** on local `read()` vision checks (`assess_ocr_quality` flags when `> 1 in 5` pages need re-OCR; escalate to Kaggle VLM OCR, or ask the user for confirmation if paid vision genuinely helps).
 
 Split large PDFs into small chunks before OCR — Drive's OCR quality degrades on long files:
 
@@ -155,7 +155,7 @@ Evaluated head-to-head on **9 hard pages** (`doc_curation_projects/vyaakaraNa/oc
 2. **Antigravity Claude (`claude-opus-5-5-low` vs `claude-sonnet-5-5-low`):**
    - If Gemini quota is constrained or on **Mixed English+IAST+Tamil+Kannada+Svara** scans, **`claude-opus-5-5-low`** (`1.55%` `All9`, `0.70%` Mixed, `0.00%` Tamil, `1.53%` Kannada, `100%` IAST/svara, `21.3 s/pg`) is strong and outperforms `Opus 5.5 #medium/#high`. Note that Claude lags Gemini 4 on **pure Devanāgarī Sanskrit+Hindi** (`2.98%–3.45%` Charu vs `0.94%–1.68%` Neon/Hydrogen).
    - **`claude-sonnet-5-5`** (`#low` `1.76%`) is acceptable only on non-Vedic Mixed/Kannada (`1.60%` Kannada at `#low`); **never use `Claude Sonnet 5.5` on Vedic-accented scans** (`0%` svara at `#medium/#high`, `52%` at `#low`).
-3. **Bulk baseline first, frontier VLM only for targeted hard pages/paragraphs:** For bulk 500-page books, run `tadevaOCR` (Maṇipravāḷa), `drive_ocr`, or Kaggle `datalab_ocr` (`surya-ocr-2` / `chandra-ocr-2` / `sansar-ocr-2b`) first, and send only genuinely garbled spans or Vedic-accented pages to `Gemini 4` / `Opus 5.5 #low`.
+3. **Bulk baseline first, frontier VLM only with 1-in-5 soft cap + user confirmation:** For bulk 500-page books, run `tadevaOCR` (Maṇipravāḷa), `drive_ocr`, or Kaggle `chitrapathak_ocr` / `datalab_ocr` (`surya-ocr-2` / `chandra-ocr-2` / `sansar-ocr-2b`) first. Keep paid/in-session vision (`Gemini 4` / `Opus 5.5 #low` / `read()` on page PNGs) within a **soft limit of 1 page per 5 pages** (preferring cropped garbled spans via `gemini_repair`), and **get explicit confirmation from the user** before exceeding 1 in 5 pages when paid vision genuinely helps (e.g., Vedic svaras, degraded tables, or non-Latin/Indic drops where Drive and Kaggle VLMs fail).
 4. **Muse (`muse-wonder-1.0`) — targeted non-Vedic hard pages only:** Matches `Gemini 4` on clean non-Vedic Devanāgarī (`1.95%`) and mixed English+IAST (`0.77%`), **but** hits `429 Subscription quota exhausted` after ~5 dense image OCR pages in a 5-hour window, drops Vedic accents (`0%`), and requires `--json --disable-shell --disable-write --approval-mode never` (`run_terminal.text`). Skip `muse-ember-1.0` and do not use Muse for bulk OCR.
 
 ### Kaggle execution

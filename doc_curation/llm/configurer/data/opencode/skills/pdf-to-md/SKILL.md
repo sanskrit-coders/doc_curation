@@ -21,7 +21,7 @@ If the source is a Google Drive share/view-only link (or bare file id), download
 
 Hand off text extraction and OCR to the `text-extraction-ocr` skill:
 - Always audit fonts/layout and attempt zero-OCR font-aware or content-stream text extraction (`PdfFontExtractor`, `PdfContentStreamExtractor`) first before falling back to OCR.
-- Fall back to OCR (Google Drive OCR or Kaggle VLM/Tesseract per `text-extraction-ocr`) only when text extraction yields garbage or scans must be read visually — no text layer, `GlyphLessFont` / noisy OCR, undecodable mojibake, broken layout, missing footnotes/accents, or dense `...[[??]]`. Skip image-only / `GlyphLessFont` PDFs when operating under a zero-OCR workflow.
+- Fall back to OCR (Google Drive OCR or Kaggle VLM/Tesseract per `text-extraction-ocr`) only when text extraction yields garbage or scans must be read visually — no text layer, `GlyphLessFont` / noisy OCR, undecodable mojibake, broken layout, missing footnotes/accents, or dense `...[[??]]`. Do **not** bulk-render PNGs locally for agent `read()` inspection; run `ocr_helper.assess_ocr_quality(...)` after `drive_ocr` and escalate to Kaggle VLM OCR (`chitrapathak_ocr` / `datalab_ocr`) — or ask the user for confirmation — whenever `> 1 page per 5` needs visual recovery. Skip image-only / `GlyphLessFont` PDFs when operating under a zero-OCR workflow.
 - Retain any metadata returned by the `text-extraction-ocr` skill in the Markdown (notably `text_extraction_tools`, e.g. `["drive 20261206"]` or `["indic_transliteration_font 20261206"]`).
 
 ## Proofreading, Hyphenation, and Validation

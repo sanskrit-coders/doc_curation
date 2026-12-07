@@ -15,6 +15,7 @@ Inspect and publish external communications cleanly in `~/gitland/python_venv`.
 | **Instagram** | `curation_utils.social.instagram` | `[instagram]` (`app_id`, `app_secret`, `redirect_uri`) in `tokens.toml`, token `kunchikA/social/instagram_tokens.json`; Business/Creator account + public `https://` media URL required |
 | **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (Telethon MTProto) | `[telegram]` (`api_id`, `api_hash` from `my.telegram.org`) in `tokens.toml`, session `kunchikA/social/telegram.session` (`0o600`); reads personal chats & public/private subscribed channels and downloads PDFs up to 2 GB (`botfather_http` / `jyotir_bot` is Bot-API-only and cannot read user chats or channel history) |
 | **WhatsApp / Telegram Status** | Draft-only | Personal WhatsApp Status and Telegram User Stories lack a supported personal-account posting API here — prepare concise status text/links (`<= 280`-char X drafts double cleanly as WA Status) |
+| **GitHub** (issues, PRs, comments) | `gh` CLI | Prepend the same `Sent by <LLM name> on behest of vishvAsa's prompt - {<PROMPT>}` attribution line as emails and other non-short posts |
 
 Never print, log, or commit `tokens.toml` values or cached OAuth token JSON contents.
 
@@ -79,7 +80,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 
 - **Mandatory draft approval before publishing/sending:** Always run `--dry-run`, show the exact recipient/platform, thread/target, and full text to the user, and wait for explicit approval before sending/posting.
 - **Draft presentation format:** When displaying email/post drafts in review artifacts or replies (including messages already sent), render them as proper Markdown inside `<details open><summary>...</summary>...</details>` blocks — **not** inside raw fenced code blocks (` ```text `).
-- **Always prepend attribution with the actual LLM name (except short messages):** Every non-short message (emails, LinkedIn posts, long Instagram captions, etc.) sent or drafted on the user's behalf must begin with:
+- **Always prepend attribution with the actual LLM name (except short messages):** Every non-short message or post (emails, Telegram messages, GitHub issues/PRs/comments, LinkedIn posts, long Instagram captions, etc.) sent, posted, or drafted on the user's behalf must begin with:
   ```text
   Sent by <LLM name> on behest of vishvAsa's prompt - {<PROMPT>}
   ```
