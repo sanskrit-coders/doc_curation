@@ -16,6 +16,10 @@
 ## Compute
 
 - Do NOT run CPU-heavy or RAM-heavy tasks (including local LLM inference/weights like `vLLM`, `Ollama`, or `Qwen3-14B`) on the local machine; offload them to Kaggle or Google Colab instead. Avoid grinding the local CPU or pushing the machine into swap.
+- **Vision & PDF image budget (soft cap 1 page per 5):**
+  - Never perform bulk OCR locally via multimodal `read()` on page PNGs, never pre-render full books to `png/` directories alongside `drive_ocr` (render on demand only for isolated checks or Kaggle staging), and never pass bulk `png/` directories to proofreading subagents.
+  - Keep local/in-session paid vision inspection (`read()` on PDF/scan images) within a **soft limit of 1 page per 5 pages** (`max(1, ceil(N / 5))`; on long books also prefer cropped paragraph strips over full pages).
+  - If `> 1 in 5` pages require visual reading/re-OCR, escalate to **Kaggle VLM OCR** (`doc_curation.pdf.ocr.chitrapathak_ocr` / `datalab_ocr`). If paid/in-session vision genuinely helps beyond the 1-in-5 limit (e.g., Vedic svaras, dense mixed-script tables, or degraded prints where Drive and Kaggle VLMs fail), **get explicit user confirmation first** before proceeding.
 - **Memory budget (32 GiB total RAM, max 4 GiB per LLM process):** Keep every single LLM process (`agy`, `opencode`, `kilo`, `copilot`, `muse`, `vibe`, and spawned `*-tui` or workflow workers) under **4 GiB RAM**:
   - Before spawning concurrent LLM runs (`*-tui`, `run_workflow`, multiple subagents), check headroom with `free -h` and cap concurrency so total memory stays comfortably within 32 GiB alongside the IDE and desktop.
   - When launching headless LLM CLI processes via shell, enforce a 4 GiB ceiling where practical — e.g. `systemd-run --user --scope -p MemoryMax=4G ...` (with `GOMEMLIMIT=3500MiB` for Go binaries such as `agy`, or `NODE_OPTIONS="--max-old-space-size=3584"` for Node CLIs).

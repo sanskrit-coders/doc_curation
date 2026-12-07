@@ -1,4 +1,5 @@
 from collections.abc import Sequence
+import math
 import os
 from pathlib import Path
 import statistics
@@ -1517,4 +1518,73 @@ def clean_faux_bold_stuttering(text: str, *, fix_deva_wraps: bool = True) -> str
     )
 
   return fm + body
+
+
+_STRAY_OCR_SCRIPT_RE = regex.compile(
+  r"[\u0600-\u06FF\u0400-\u04FF\u4E00-\u9FFF\u3040-\u30FF\uAC00-\uD7AF\uFFFD]"
+)
+_DOUBTFUL_OCR_SPAN_RE = regex.compile(r"\[\[(?:[^\[\]|]+\|)?\?\?\]\]|\.\.\.\[\[\?\?\]\]")
+
+
+def assess_ocr_quality(
+  text: str,
+  *,
+  min_chars_per_page: int = 80,
+  allow_cjk_or_arabic: bool = False,
+  max_stray_script_chars: int = 3,
+  soft_cap_ratio: float = 0.20,
+) -> dict:
+  """Assess extracted/OCR'd page-marked text (``[[P1]]..[[PN]]``) and compute the 1-in-5 vision cap.
+
+  Flags pages that look blank/truncated, carry dense ``[[??]]`` / ``[[...|??]]`` spans,
+  contain replacement or stray-script artifacts (CJK/Arabic/Cyrillic/U+FFFD on non-CJK scans),
+  or show faux-bold overprint stuttering. Returns a summary dict with ``local_vision_soft_cap``
+  (``max(1, ceil(total_pages * soft_cap_ratio))``, defaulting to 1 page per 5) and
+  ``recommendation`` (``"ok"``, ``"spot_check_within_cap"``, or
+  ``"escalate_kaggle_or_confirm_paid_vision"``).
+  """
+  _, segments = extract_page_segments(text or "")
+  if not segments:
+    segments = [("1", text or "")]
+
+  flagged_pages: list[dict] = []
+  for pid, slice_text in segments:
+    stripped = slice_text.strip()
+    reasons: list[str] = []
+    if len(stripped) < min_chars_per_page:
+      reasons.append(f"short_or_empty({len(stripped)} chars)")
+    doubtful_count = len(_DOUBTFUL_OCR_SPAN_RE.findall(stripped))
+    if doubtful_count >= 2:
+      reasons.append(f"doubtful_spans({doubtful_count})")
+    if not allow_cjk_or_arabic:
+      stray_hits = _STRAY_OCR_SCRIPT_RE.findall(stripped)
+      if len(stray_hits) > max_stray_script_chars:
+        reasons.append(f"stray_script_chars({len(stray_hits)})")
+    stutter = detect_faux_bold_stuttering(stripped)
+    if stutter["has_stuttering"]:
+      reasons.append("faux_bold_stuttering")
+    if reasons:
+      flagged_pages.append({"page": pid, "reasons": reasons})
+
+  total_pages = len(segments)
+  soft_cap = max(1, math.ceil(total_pages * soft_cap_ratio))
+  flagged_count = len(flagged_pages)
+  exceeds_soft_cap = flagged_count > soft_cap
+  if flagged_count == 0:
+    recommendation = "ok"
+  elif exceeds_soft_cap:
+    recommendation = "escalate_kaggle_or_confirm_paid_vision"
+  else:
+    recommendation = "spot_check_within_cap"
+
+  return {
+    "total_pages": total_pages,
+    "flagged_pages": flagged_pages,
+    "flagged_count": flagged_count,
+    "flagged_ratio": round(flagged_count / total_pages, 4),
+    "local_vision_soft_cap": soft_cap,
+    "exceeds_soft_cap": exceeds_soft_cap,
+    "recommendation": recommendation,
+  }
+
 
