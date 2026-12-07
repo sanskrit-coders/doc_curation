@@ -104,17 +104,28 @@ def load_credentials(
 
   creds: Credentials | None = None
   if os.path.exists(tok_path):
-    creds = Credentials.from_authorized_user_file(tok_path, req_scopes)
-    if hasattr(creds, "has_scopes") and not creds.has_scopes(req_scopes):
-      creds = None
+    try:
+      saved = json.loads(Path(tok_path).read_text(encoding="utf-8"))
+      saved_scopes = set(saved.get("scopes") or ())
+    except Exception:
+      saved_scopes = set()
+    if set(req_scopes).issubset(saved_scopes):
+      creds = Credentials.from_authorized_user_file(tok_path, req_scopes)
+      if hasattr(creds, "has_scopes") and not creds.has_scopes(req_scopes):
+        creds = None
 
   if creds and creds.valid:
     return creds
 
   if creds and creds.expired and creds.refresh_token:
-    creds.refresh(Request())
-    _write_token_file(tok_path, creds)
-    return creds
+    try:
+      creds.refresh(Request())
+      _write_token_file(tok_path, creds)
+      return creds
+    except Exception:
+      if not interactive:
+        raise
+      creds = None
 
   if not interactive:
     raise RuntimeError(
@@ -162,7 +173,7 @@ def build_site_verification_service(
     scopes=scopes,
     interactive=interactive,
   )
-  return build("siteverification", "v1", credentials=creds, cache_discovery=False)
+  return build("siteVerification", "v1", credentials=creds, cache_discovery=False)
 
 
 def verify_and_add_site(
@@ -298,6 +309,7 @@ def ensure_sitemaps(
   unregistered: list[str] = []
   unverified: list[str] = []
   verified: list[str] = []
+  verify_errors: dict[str, str] = {}
 
   existing_by_prop: dict[str, dict[str, str]] = {}
   inaccessible_props: set[str] = set()
@@ -336,8 +348,8 @@ def ensure_sitemaps(
         target_prop = root_prop
         verified.append(root_prop)
         existing_by_prop.setdefault(root_prop, {})
-      except Exception:
-        pass
+      except Exception as exc:
+        verify_errors[root_prop] = str(exc)[:300]
 
     if not target_prop:
       unregistered.append(sm_url)
@@ -369,6 +381,8 @@ def ensure_sitemaps(
     out["unverified"] = unverified
   if verified:
     out["verified"] = list(dict.fromkeys(verified))
+  if verify_errors:
+    out["verify_errors"] = verify_errors
   return out
 
 
