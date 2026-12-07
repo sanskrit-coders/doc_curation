@@ -959,6 +959,45 @@ def test_decode_south_asia_roman_and_extractor():
   )
 
 
+def test_normalize_cup_oup_diacritics_and_floating_macron():
+  from doc_curation.pdf.font_decoder import (
+    normalize_cup_oup_diacritics,
+    reattach_latex_floating_accents,
+  )
+
+  raw_txt = "Banzan (\uf731\uf736\uf731\uf739–\uf731\uf736\uf739\uf731) Ro¯nin To¯ju Chıˉn Maˉs S´ raˉddha"
+  assert normalize_cup_oup_diacritics(raw_txt) == (
+    "Banzan (1619–1691) Rōnin Tōju Chīn Mās Śrāddha"
+  )
+  raw_dict = {
+    "blocks": [
+      {
+        "type": 0,
+        "lines": [
+          {
+            "spans": [
+              {
+                "font": "TimesNewRomanPS-ItalicMT",
+                "size": 10.0,
+                "chars": [
+                  {"c": "C", "bbox": (10.0, 20.0, 17.0, 30.0), "origin": (10.0, 28.0)},
+                  {"c": "h", "bbox": (17.0, 20.0, 22.0, 30.0), "origin": (17.0, 28.0)},
+                  {"c": "ı", "bbox": (22.0, 20.0, 25.0, 30.0), "origin": (22.0, 28.0)},
+                  {"c": "ˉ", "bbox": (22.2, 18.0, 25.2, 20.0), "origin": (22.2, 20.0)},
+                  {"c": "n", "bbox": (25.0, 20.0, 30.0, 30.0), "origin": (25.0, 28.0)},
+                ],
+              }
+            ]
+          }
+        ],
+      }
+    ]
+  }
+  assert reattach_latex_floating_accents(raw_dict) == 1
+  out = "".join(c["c"] for c in raw_dict["blocks"][0]["lines"][0]["spans"][0]["chars"])
+  assert out == "Chīn"
+
+
 def test_xelatex_zero_width_reph_reordering_preserves_real_final_r():
   ext = PdfFontExtractor("dummy.pdf", min_char_gap_space=1.5)
   # Simulated XeLaTeX Sanskrit2003 span: 'वत' + zero-width 'र्' + 'येत्' ('वर्तयेत्')

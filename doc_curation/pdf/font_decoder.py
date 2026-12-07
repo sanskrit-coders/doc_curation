@@ -382,6 +382,7 @@ def reattach_tex_cm_overprints(raw_dict: dict) -> int:
 
 _LATEX_FLOATING_ACCENT_MAP: Dict[str, str] = {
   "¯": "\u0304",
+  "ˉ": "\u0304",
   "´": "\u0301",
   "˜": "\u0303",
   "˙": "\u0307",
@@ -506,6 +507,37 @@ def decode_south_asia_roman(text: str) -> str:
   return text.translate(_SOUTH_ASIA_ROMAN_TRANS)
 
 
+_CUP_OUP_PUA_TRANS = str.maketrans(
+  {
+    **{chr(0xF730 + i): str(i) for i in range(10)},
+    **{chr(0xF761 + i): chr(ord("a") + i) for i in range(26)},
+  }
+)
+
+
+def normalize_cup_oup_diacritics(text: str) -> str:
+  """Normalize Cambridge/Oxford Press PUA oldstyle digits (``U+F730``–``U+F739``), PUA small caps
+  (``U+F761``–``U+F77A``), dotless ``ı`` + spacing macron ``¯``/``ˉ``, and spacing acute ``´``
+  into NFC Unicode."""
+  if not text:
+    return text
+  import unicodedata
+
+  s = text.translate(_CUP_OUP_PUA_TRANS)
+  s = re.sub(
+    r"([ıaeiouAEIOU])[¯ˉ]\s*(?=[a-zA-Z\u0100-\u024F\u1E00-\u1EFF]|$|\W)",
+    lambda m: unicodedata.normalize("NFC", ("i" if m.group(1) == "ı" else m.group(1)) + "\u0304"),
+    s,
+  )
+  # Collapse stray spacing after floating acute (e.g. "S´ ra¯ddha" -> "Śrāddha")
+  s = re.sub(
+    r"([sScCnNzZrRlLaeiouAEIOU])´(?:\s+(?=[a-zA-Z\u0100-\u024F\u1E00-\u1EFF]))?",
+    lambda m: unicodedata.normalize("NFC", m.group(1) + "\u0301"),
+    s,
+  )
+  return unicodedata.normalize("NFC", s)
+
+
 def reattach_latex_floating_accents(raw_dict: dict) -> int:
   """Re-attach LaTeX/dvips and OUP ``AdvP``/``AdvPi3`` floating accents and underdots onto base chars.
 
@@ -545,7 +577,7 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
     + SUNTOMMY_FONT_FAMILIES
     + ("egrantamil", "akruti", "brh", "natraj", "indica", "latha", "nirmala", "arialunicode", "mangal")
   )
-  _NON_ASCII_ACCENTS = frozenset("¯´˜˙¨˘˚")
+  _NON_ASCII_ACCENTS = frozenset("¯ˉ´˜˙¨˘˚")
   _ADVP_EXTRA_ACCENTS = frozenset("¸ˆ_\x01")
   _SPRINGER_UNDERDOT_BASES = frozenset("ndtsrmhlNDTSRMHL")
 
@@ -682,7 +714,7 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
           continue
         dy = ay0 - by0
         base_ch = "i" if bc["c"] == "ı" else bc["c"]
-        if ach == "¯":
+        if ach in ("¯", "ˉ"):
           comb = "\u0304" if base_ch.lower() in ("a", "e", "i", "o", "u") else ("\u0331" if dy > bsz * 0.25 else "\u0304")
         elif ach == "˙":
           comb = "\u0323" if dy > bsz * 0.25 else "\u0307"
@@ -2945,6 +2977,7 @@ __all__ = [
   "find_system_font",
   "flattened_glyf_signature",
   "merge_same_y_lines",
+  "normalize_cup_oup_diacritics",
   "normalize_font_family",
   "reattach_latex_floating_accents",
   "reorder_tamil_visual",

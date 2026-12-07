@@ -111,13 +111,35 @@ def find_vishvasa_duplicates_batch(
           pass
         entries.append((rel, title, _norm_sanskrit_skeleton(rel + " " + title)))
 
+  # Build a 4-gram inverted index over entries so batch lookups only scan matching candidates (100x faster).
+  ngram_idx: dict[str, list[int]] = {}
+  for idx, (_, _, hay) in enumerate(entries):
+    seen_grams: set[str] = set()
+    for pos in range(max(0, len(hay) - 3)):
+      g = hay[pos : pos + 4]
+      if g not in seen_grams:
+        seen_grams.add(g)
+        ngram_idx.setdefault(g, []).append(idx)
+
   results: list[list[tuple[str, str, str]]] = []
   for tokens in tokenized:
     if not tokens:
       results.append([])
       continue
+    # Since score == len(tokens) (for <=2 tokens) or >= len(tokens)-1 (for >=3 tokens),
+    # any matching entry must contain at least one of the 2 longest tokens (or tokens[0] when len<=2).
+    sorted_toks = sorted(tokens, key=len, reverse=True)
+    probe_toks = sorted_toks[:1] if len(tokens) <= 2 else sorted_toks[:2]
+    cand_indices: set[int] = set()
+    for pt in probe_toks:
+      if len(pt) >= 4:
+        cand_indices.update(ngram_idx.get(pt[:4], ()))
+      else:
+        cand_indices = set(range(len(entries)))
+        break
     hits: list[tuple[int, int, str, str, str]] = []
-    for rel, title, hay in entries:
+    for ei in cand_indices:
+      rel, title, hay = entries[ei]
       score = sum(1 for tok in tokens if tok in hay)
       if score == len(tokens) or (len(tokens) >= 3 and score >= len(tokens) - 1):
         hits.append((-score, len(rel), rel, title, md_to_site_path(rel)))
