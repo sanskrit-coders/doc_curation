@@ -44,7 +44,7 @@ PDF_V1 = SMK_DIR / "rts-kn_smk_1.pdf"
 TXT_V1 = SMK_DIR / "rts-kn_smk_1.pdf.txt"
 PDF_V2 = SMK_DIR / "rts-kn_smk_2.pdf"
 DEFAULT_JSONL = Path("/tmp/opencode/rts_mada_bhusha_repair.jsonl")
-MB_TITLE = "माडभूषणं कृष्णमाचार्यः (क) (यान्त्रिक-पाठः)"
+MB_TITLE = "माडभूषण-कृष्णमाचार्यः (क) (यान्त्रिक-पाठः)"
 
 
 def _find_adh_sarva_files(adh_num: int) -> List[Path]:

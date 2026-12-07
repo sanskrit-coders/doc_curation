@@ -27,7 +27,7 @@ RTS_BASE = Path(
 )
 SARVA_DIR = RTS_BASE / "sarva-prastutiH"
 MB_DIR = RTS_BASE / "kn/mADa-bhUSha-kRShNamAchAryaH_kn"
-MB_TITLE = "माडभूषणं कृष्णमाचार्यः (क) (यान्त्रिक-पाठः)"
+MB_TITLE = "माडभूषण-कृष्णमाचार्यः (क) (यान्त्रिक-पाठः)"
 
 _NOISE_RE = re.compile(
     r"^(?:[\d०-९\s.,:;!\?\-_`'\"।॥*+=/\\<>|]{1,12}|"
