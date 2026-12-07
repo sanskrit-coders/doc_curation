@@ -1029,6 +1029,24 @@ def test_xelatex_zero_width_reph_reordering_preserves_real_final_r():
   assert ext.decode_span_text(1, "Sanskrit2003", raw2) == "योर्"
 
 
+DEVARAJA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/shrIvaiShNavaH/theses/devarAja-siddhAnta-chandrikA_sunIlaH.pdf"
+
+
+@pytest.mark.skipif(
+  not os.path.exists(DEVARAJA_PDF),
+  reason="Local CIDFont+F3 Sanskrit2003 sample PDF unavailable",
+)
+def test_pdf_font_extractor_cidfont_embedded_sanskrit2003_pua():
+  pytest.importorskip("pymupdf")
+  pytest.importorskip("fontTools")
+  from doc_curation.pdf.font_decoder import extract_pdf_text
+
+  p31 = extract_pdf_text(DEVARAJA_PDF, start_page=31, end_page=31)
+  assert "स्मृत्यादुपबृंहणेनैव" in p31
+  assert "वेदाथ" in p31 or "वेदार्थज्ञानं" in p31
+  assert not any(0xE000 <= ord(ch) <= 0xF8FF for ch in p31)
+
+
 SHIVADHARMAMRTA_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/shaivaH/sivadharma-project/02_shivadharmAmRta_essays.pdf"
 
 

@@ -1505,17 +1505,86 @@ class PdfFontExtractor:
     self._checked_fonts.add(fam)
 
     fpath = self._explicit_font_paths.get(fam) or find_system_font(font_name, self.extra_font_dirs)
-    if not fpath:
+    if fpath:
+      try:
+        pmap = build_opentype_devanagari_pua_map(fpath)
+        if pmap:
+          self._pua_maps[fam] = pmap
+          logger.info("Loaded OpenType Devanagari PUA map (%d glyphs) for %s from %s",
+                      len(pmap), font_name, fpath)
+          return pmap
+      except Exception as exc:
+        logger.warning("Failed to build OpenType PUA map for %s (%s): %s", font_name, fpath, exc)
+    pmap = self._get_embedded_pua_map(font_name)
+    if pmap:
+      self._pua_maps[fam] = pmap
+      return pmap
+    return None
+
+  def _get_embedded_pua_map(self, font_name: str) -> Optional[Dict[str, str]]:
+    """Build an OpenType Devanagari PUA map from an embedded TTF (e.g. ``CIDFont+F3``)."""
+    import io
+    import os
+    import tempfile
+
+    if not os.path.exists(self.pdf_path):
       return None
+    target_base = strip_subset_prefix(font_name)
     try:
-      pmap = build_opentype_devanagari_pua_map(fpath)
-      if pmap:
-        self._pua_maps[fam] = pmap
-        logger.info("Loaded OpenType Devanagari PUA map (%d glyphs) for %s from %s",
-                    len(pmap), font_name, fpath)
-        return pmap
+      import pymupdf
+      from fontTools.ttLib import TTFont
+    except Exception:
+      return None
+
+    try:
+      with pymupdf.open(self.pdf_path) as doc:
+        seen_xrefs: set = set()
+        for pg in doc:
+          for f in pg.get_fonts(full=True):
+            xref, bn = f[0], f[3]
+            if xref in seen_xrefs:
+              continue
+            seen_xrefs.add(xref)
+            if bn != font_name and strip_subset_prefix(bn) != target_base:
+              continue
+            _, ext, _, buf = doc.extract_font(xref)
+            if ext != "ttf" or not buf:
+              continue
+            tt = TTFont(io.BytesIO(buf))
+            cmap = tt.getBestCmap() or {}
+            has_pua = any(0xE000 <= cp <= 0xF8FF for cp in cmap)
+            if has_pua and "GSUB" in tt:
+              tmp_fd, tmp_path = tempfile.mkstemp(suffix=".ttf")
+              try:
+                os.write(tmp_fd, buf)
+                os.close(tmp_fd)
+                pmap = build_opentype_devanagari_pua_map(tmp_path)
+                if pmap:
+                  logger.info(
+                    "Loaded OpenType Devanagari PUA map (%d glyphs) for %s from embedded TTF (xref=%d)",
+                    len(pmap), font_name, xref,
+                  )
+                  return pmap
+              finally:
+                if os.path.exists(tmp_path):
+                  os.remove(tmp_path)
+            if "name" in tt:
+              for rec in tt["name"].names:
+                if rec.nameID in (6, 1):
+                  try:
+                    sys_path = find_system_font(rec.toUnicode(), self.extra_font_dirs)
+                  except Exception:
+                    sys_path = None
+                  if sys_path:
+                    pmap = build_opentype_devanagari_pua_map(sys_path)
+                    if pmap:
+                      logger.info(
+                        "Loaded OpenType Devanagari PUA map (%d glyphs) for %s via embedded name %s (%s)",
+                        len(pmap), font_name, rec.toUnicode(), sys_path,
+                      )
+                      return pmap
     except Exception as exc:
-      logger.warning("Failed to build OpenType PUA map for %s (%s): %s", font_name, fpath, exc)
+      logger.warning("Failed to inspect embedded TTF for %s in %s: %s", font_name, self.pdf_path, exc)
     return None
 
   def _get_egrantamil_map(self) -> Dict[str, str]:
