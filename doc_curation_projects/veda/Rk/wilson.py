@@ -7,7 +7,6 @@ from bs4 import BeautifulSoup
 
 from doc_curation_projects.veda import Rk
 from curation_utils import scraping
-from doc_curation import md
 from md_curation.file import MdFile
 from doc_curation.scraping import wisdom_lib
 from doc_curation.scraping.html_scraper import souper

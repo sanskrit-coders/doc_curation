@@ -1,7 +1,6 @@
 import regex, os
 import logging
 import time
-from doc_curation import md
 from md_curation import library
 from md_curation.file import MdFile
 from curation_utils import scraping, file_helper
