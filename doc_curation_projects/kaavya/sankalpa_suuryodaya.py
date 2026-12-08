@@ -2,11 +2,11 @@ import os.path
 
 from indic_transliteration import sanscript
 
-from doc_curation.md import library, content_processor
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
-from doc_curation.md.content_processor import details as details_helper
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper
+from md_curation import library, content_processor
+from md_curation.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor import details as details_helper
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper
 
 
 def fix_footnotes(dir_path):

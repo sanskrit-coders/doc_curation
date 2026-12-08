@@ -9,9 +9,9 @@ import re
 import shutil
 from typing import Sequence
 
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.details.common import parse_top_level_details
-from doc_curation.md.content_processor.include import seeker as include_seeker, transformer
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.details.common import parse_top_level_details
+from md_curation.content_processor.include import seeker as include_seeker, transformer
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.norm import normalize_phonetic
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.section_parser import _split_top_level_chunks

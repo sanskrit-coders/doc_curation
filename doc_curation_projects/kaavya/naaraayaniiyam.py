@@ -7,9 +7,9 @@ from selenium.webdriver.chrome import options
 from selenium.webdriver.remote.remote_connection import LOGGER
 
 from curation_utils import scraping
-from doc_curation.md import library
-from doc_curation.md.content_processor import details as details_helper
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.content_processor import details as details_helper
+from md_curation.file import MdFile
 from indic_transliteration import sanscript
 
 LOGGER.setLevel(logging.WARNING)

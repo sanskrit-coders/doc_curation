@@ -20,8 +20,8 @@ import re
 from collections import Counter, defaultdict
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from doc_curation.md.content_processor.commentary import sarva_merger
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.commentary import sarva_merger
+from md_curation.content_processor.details import common as details_common
 from doc_curation_projects.vedaanta.brahma_suutra.interleave_pramana_tikas import (
     align_en_monotonic_dp,
     non_ws_len,

@@ -3,9 +3,9 @@ Wikisource scraping.
 """
 from urllib.parse import urljoin
 
-from doc_curation.md import library
-from doc_curation.md.file import MdFile  # noqa: F401  # used in commented code
-from doc_curation.md.library import metadata_helper
+from md_curation import library
+from md_curation.file import MdFile  # noqa: F401  # used in commented code
+from md_curation.library import metadata_helper
 from doc_curation import sanskrit as sanskrit_helper  # noqa: F401  # used in commented code
 
 

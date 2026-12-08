@@ -12,8 +12,8 @@ import re
 from pathlib import Path
 from typing import Sequence
 
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker as include_seeker
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent.reconciler import syllables_with_marks
 from doc_curation.sanskrit.accent.shatapatha_solver import _join_virama_vowels
 from doc_curation_projects.veda import suutra_includer

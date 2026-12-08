@@ -24,9 +24,9 @@ from collections.abc import Sequence
 logger = logging.getLogger(__name__)
 
 
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker as include_seeker
-from doc_curation.md.content_processor.include import transformer
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker as include_seeker
+from md_curation.content_processor.include import transformer
 from doc_curation.sanskrit.accent import reconciler as accent_reconciler
 from doc_curation.sanskrit.accent.provenance import (
   MAJOR_AUTO_CORPORA,

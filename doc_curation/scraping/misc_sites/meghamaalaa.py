@@ -3,13 +3,13 @@ from indic_transliteration import sanscript
 from collections import OrderedDict
 
 from curation_utils import scraping
-from doc_curation.md.library import arrangement
-from doc_curation.md import content_processor
-from doc_curation.md.content_processor import section_helper, space_helper
+from md_curation.library import arrangement
+from md_curation import content_processor
+from md_curation.content_processor import section_helper, space_helper
 from curation_utils.file_helper import get_storage_name
 from doc_curation import sanskrit as sanskrit_helper
 
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 import logging
 import os, regex
 

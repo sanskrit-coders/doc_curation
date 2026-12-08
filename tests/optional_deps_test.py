@@ -83,7 +83,6 @@ IMPORTS_MUST_WORK = [
   "doc_curation.blog",
   "doc_curation.blog.rss",
   "doc_curation.scraping.misc_sites.sambhashana_sandesha",
-  "doc_curation.md.content_processor.commentary.sutra_aligner",
   "doc_curation.llm.gemini",
   "doc_curation.llm.claude",
   "doc_curation.llm.opencode",

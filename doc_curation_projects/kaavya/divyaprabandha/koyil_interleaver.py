@@ -12,7 +12,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Dict, List, Optional, Tuple
 
-from doc_curation.md.content_processor.details.common import parse_details
+from md_curation.content_processor.details.common import parse_details
 from doc_curation.scraping.misc_sites import koil
 
 TITLE_TOTADRI_SARATHI = "तोताद्रि-सारथिः"

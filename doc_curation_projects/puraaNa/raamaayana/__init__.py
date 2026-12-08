@@ -1,16 +1,16 @@
 import os
 
-import doc_curation.md.library
+import md_curation.library
 import regex
 
-import doc_curation.md.library.arrangement
-from doc_curation.md.file import MdFile
-from doc_curation.md import library
-from doc_curation.md.library import arrangement
+import md_curation.library.arrangement
+from md_curation.file import MdFile
+from md_curation import library
+from md_curation.library import arrangement
 
 
 def get_adhyaaya_md_files(md_file_path):
-    md_files = doc_curation.md.library.get_md_files_from_path(dir_path=md_file_path, file_pattern="**/*.md", file_name_filter=lambda x: regex.match("^\\d\\d\\d_", os.path.basename(x)) is not None)
+    md_files = md_curation.library.get_md_files_from_path(dir_path=md_file_path, file_pattern="**/*.md", file_name_filter=lambda x: regex.match("^\\d\\d\\d_", os.path.basename(x)) is not None)
     return md_files
 
 

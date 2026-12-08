@@ -1,5 +1,5 @@
 from doc_curation.ebook import calibre_helper
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 from indic_transliteration import sanscript
 import glob, json, os, regex
 

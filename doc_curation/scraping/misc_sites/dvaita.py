@@ -2,12 +2,12 @@ from indic_transliteration import sanscript
 
 from curation_utils import scraping
 from doc_curation.ebook import pandoc_helper
-from doc_curation.md.content_processor import section_helper, space_helper
+from md_curation.content_processor import section_helper, space_helper
 from curation_utils.file_helper import get_storage_name
 from doc_curation import sanskrit as sanskrit_helper
 
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import arrangement
+from md_curation.file import MdFile
+from md_curation.library import arrangement
 import logging
 import os, regex
 

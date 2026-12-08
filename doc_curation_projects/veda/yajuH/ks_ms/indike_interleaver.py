@@ -23,8 +23,8 @@ from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
 from doc_curation.llm.proofreader.translation_aligner import align_cores_to_translation_dp
-from doc_curation.md.content_processor.commentary.helper import upsert_detail_before_anchor
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.commentary.helper import upsert_detail_before_anchor
+from md_curation.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent.reconciler import bare_devanagari
 from doc_curation.scraping.misc_sites import indike
 from doc_curation_projects.veda.yajuH.ks_ms.reference_index import skeleton_key

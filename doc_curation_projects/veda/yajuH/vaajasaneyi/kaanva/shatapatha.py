@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from curation_utils import file_helper
-from doc_curation.md import library
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.file import MdFile
 from doc_curation.scraping.misc_sites import svarupa
 from indic_transliteration import sanscript
 

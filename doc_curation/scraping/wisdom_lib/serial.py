@@ -2,7 +2,7 @@ import os
 
 import regex
 
-from doc_curation.md.library import combination
+from md_curation.library import combination
 from doc_curation.scraping import wisdom_lib
 
 from doc_curation.scraping.html_scraper import souper

@@ -5,9 +5,9 @@ from urllib.request import urlopen
 import regex
 from bs4 import BeautifulSoup
 
-from doc_curation.md import library
-from doc_curation.md.content_processor import include as include_helper
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.content_processor import include as include_helper
+from md_curation.file import MdFile
 
 
 def dump_chapter(chapter_id, dest_dir):

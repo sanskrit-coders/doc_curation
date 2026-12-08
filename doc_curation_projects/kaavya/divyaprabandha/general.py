@@ -7,11 +7,11 @@ import regex
 from doc_curation import sanskrit as sanskrit_helper
 from doc_curation.utils import text_utils
 from curation_utils import file_helper
-from doc_curation.md import library, content_processor
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
-from doc_curation.md.content_processor import include as include_helper, details as details_helper, section_helper
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper, combination, arrangement
+from md_curation import library, content_processor
+from md_curation.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor import include as include_helper, details as details_helper, section_helper
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper, combination, arrangement
 from doc_curation_projects.kaavya import divyaprabandha
 from indic_transliteration import sanscript
 

@@ -1,13 +1,13 @@
 import os
 
-import doc_curation.md.library
+import md_curation.library
 import regex
 
-from doc_curation.md import library
+from md_curation import library
 
-from doc_curation.md.content_processor import include as include_helper
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper, arrangement, combination, content_helper
+from md_curation.content_processor import include as include_helper
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper, arrangement, combination, content_helper
 from doc_curation.scraping.sacred_texts import para_translation
 
 content_dir_base = "/home/vvasuki/gitland/vishvAsa/vedAH_sAma/content/kauthumam/sUtram/drAhyAyaNaH/khAdira-gRhyam"
@@ -113,7 +113,7 @@ def fix_oldenberg():
 
 
 def fix_includes():
-  md_files = doc_curation.md.library.get_md_files_from_path(dir_path=os.path.join(content_dir_base, "sarva-prastutiH"), file_pattern="**/[0-9]*.md")
+  md_files = md_curation.library.get_md_files_from_path(dir_path=os.path.join(content_dir_base, "sarva-prastutiH"), file_pattern="**/[0-9]*.md")
   dir_path = os.path.join(content_dir_base, "sarva-prastutiH")
 
   def include_fixer(x, current_file_path, *args):

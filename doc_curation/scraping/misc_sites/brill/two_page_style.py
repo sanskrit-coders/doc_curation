@@ -1,7 +1,7 @@
 from doc_curation.ebook import pandoc_helper
 from doc_curation.scraping.misc_sites.brill import get_devanaagarii_page_md, fix_footnote_refs, get_footnote_def_md
-from doc_curation.md.content_processor import details as details_helper
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor import details as details_helper
+from md_curation.content_processor.footnote import helper as footnote_helper
 
 import logging
 

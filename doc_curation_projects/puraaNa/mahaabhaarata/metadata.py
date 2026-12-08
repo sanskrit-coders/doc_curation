@@ -4,9 +4,9 @@ import os
 import shutil
 
 from curation_utils import file_helper
-from doc_curation.md.library import metadata_helper
+from md_curation.library import metadata_helper
 from doc_curation_projects.puraaNa import mahaabhaarata
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 # Remove all handlers associated with the root logger object.
 from indic_transliteration import sanscript

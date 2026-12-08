@@ -12,7 +12,7 @@ from selenium.webdriver.remote.remote_connection import LOGGER
 import time
 from bs4 import BeautifulSoup
 
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 LOGGER.setLevel(logging.WARNING)
 from urllib3.connectionpool import log as urllibLogger

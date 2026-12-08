@@ -4,10 +4,10 @@ import re
 import unicodedata
 import regex
 
-from doc_curation.md import library
-from doc_curation.md.content_processor import include as include_helper
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.content_processor import include as include_helper
+from md_curation.content_processor.details import common as details_common
+from md_curation.file import MdFile
 from doc_curation_projects.veda.yajuH import taittiriiyam
 
 def migrate_and_include_mantras(dir_path, title_pattern="विश्वास-प्रस्तुतिः - ऋक्", mantra_dir="Rk"):

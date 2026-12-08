@@ -6,8 +6,8 @@ from pathlib import Path
 import regex
 from bs4 import BeautifulSoup
 
-from doc_curation.md.content_processor.commentary import sutra_aligner
-from doc_curation.md.library import arrangement
+from md_curation.content_processor.commentary import sutra_aligner
+from md_curation.library import arrangement
 from doc_curation.scraping.html_scraper import souper
 from doc_curation.scraping.wisdom_lib import para_translation
 from indic_transliteration import sanscript

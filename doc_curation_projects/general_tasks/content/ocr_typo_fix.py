@@ -4,13 +4,13 @@ import regex
 
 from doc_curation import llm
 from doc_curation.llm import claude, gemini, opencode
-from doc_curation.md import library, content_processor
-from doc_curation.md.content_processor import include as include_helper, section_helper, details as details_helper, ocr_helper, space_helper
-from doc_curation.md.content_processor.footnote import helper
+from md_curation import library, content_processor
+from md_curation.content_processor import include as include_helper, section_helper, details as details_helper, ocr_helper, space_helper
+from md_curation.content_processor.footnote import helper
 from doc_curation import sanskrit as sanskrit_helper
 from doc_curation.utils import patterns
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper
 from indic_transliteration import sanscript
 
 

@@ -1,12 +1,12 @@
-import doc_curation.md.library
-from doc_curation.md import library
-from doc_curation.md.content_processor import details as details_helper
-from doc_curation.md.file import MdFile
+import md_curation.library
+from md_curation import library
+from md_curation.content_processor import details as details_helper
+from md_curation.file import MdFile
 from indic_transliteration import sanscript
 
 
 
-dest_files = doc_curation.md.library.get_md_files_from_path(dir_path="/home/vvasuki/gitland/vishvAsa/bhAShAntaram/content/tamiL/padyam/tiruk-kuraL/sarva-prastutiH/")
+dest_files = md_curation.library.get_md_files_from_path(dir_path="/home/vvasuki/gitland/vishvAsa/bhAShAntaram/content/tamiL/padyam/tiruk-kuraL/sarva-prastutiH/")
 
 
 def sa():

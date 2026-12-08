@@ -53,9 +53,9 @@ import string
 
 import regex
 
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.details.maker import (
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.details.maker import (
   translation_details)
 
 def _canon_text(s):
@@ -523,7 +523,7 @@ def _translation_files_sorted(translation_path, start_file=None,
     single ``*.md`` file path.
   :param start_file: basename to start from (e.g. ``"12.md"``); ``None``
     starts with the first file.  Uses
-    :func:`doc_curation.md.library.get_md_files_from_path` (skips
+    :func:`md_curation.library.get_md_files_from_path` (skips
     dotfiles and ``_``-prefixed files) by default, but an explicitly
     requested ``start_file`` that exists on disk (e.g. ``"_index.md"``,
     the pāda preface) is honoured and placed first, followed by the
@@ -535,7 +535,7 @@ def _translation_files_sorted(translation_path, start_file=None,
     the final batch would be forced to swallow foreign tail material.
   :return: list of absolute file paths, this file and later siblings.
   """
-  from doc_curation.md.library import get_md_files_from_path
+  from md_curation.library import get_md_files_from_path
 
   if os.path.isfile(translation_path):
     paths = [os.path.abspath(translation_path)]

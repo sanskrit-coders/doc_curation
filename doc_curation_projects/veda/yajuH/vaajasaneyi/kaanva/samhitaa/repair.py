@@ -10,7 +10,7 @@ import regex
 from indic_transliteration import sanscript
 
 from doc_curation.llm.proofreader import block_splitter
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 from doc_curation.sanskrit import fixer
 from doc_curation.sanskrit.accent import us_converter
 from doc_curation_projects.veda.yajuH.vaajasaneyi.kaanva.samhitaa.config import (

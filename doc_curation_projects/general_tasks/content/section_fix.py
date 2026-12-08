@@ -1,8 +1,8 @@
 import regex
 
-from doc_curation.md import library
-from doc_curation.md.content_processor import include as include_helper, section_helper
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.content_processor import include as include_helper, section_helper
+from md_curation.file import MdFile
 
 
 def migrate_and_include_sections():

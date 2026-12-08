@@ -6,8 +6,8 @@ import os
 import regex
 
 from doc_curation import book_data
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.file import MdFile
+from md_curation.content_processor import section_helper
+from md_curation.file import MdFile
 from doc_curation.scraping.misc_sites import titus
 from indic_transliteration import sanscript
 

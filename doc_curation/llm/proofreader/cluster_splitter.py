@@ -19,7 +19,7 @@ from doc_curation.llm.proofreader.block_splitter import (
 from doc_curation.llm.proofreader.translation_aligner import (
   align_cores_to_formatted_translation,
 )
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 
 DEFAULT_TRANSLATION_TITLE_PATTERN = (
   r"^(?:GPT(?:[- ]\d+(?:\.\d+)?\s+(?:Sol\.?|Th\?))(?:\s*\(हिन्दी\))?|Claude)$"

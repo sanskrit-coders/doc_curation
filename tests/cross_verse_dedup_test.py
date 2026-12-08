@@ -1,6 +1,6 @@
-"""Unit tests for ``doc_curation.md.content_processor.commentary.cross_verse_dedup``."""
+"""Unit tests for ``md_curation.content_processor.commentary.cross_verse_dedup``."""
 
-from doc_curation.md.content_processor.commentary import cross_verse_dedup as cvd
+from md_curation.content_processor.commentary import cross_verse_dedup as cvd
 
 
 def test_parse_details_spans_stack_based_nested():
@@ -308,7 +308,7 @@ def test_verify_chapter_commentaries_detects_all_failure_modes():
 
 
 def test_verify_chapter_commentaries_enforces_intra_detail_headings():
-  from doc_curation.md.content_processor.details.transformer import bold_detail_headings
+  from md_curation.content_processor.details.transformer import bold_detail_headings
 
   bad = {
     1: (

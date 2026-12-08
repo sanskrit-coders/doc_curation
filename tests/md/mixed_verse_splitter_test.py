@@ -1,16 +1,16 @@
 import regex
 
-from doc_curation.md.content_processor.commentary.helper import (
+from md_curation.content_processor.commentary.helper import (
   reorder_cluster_details_before_anchor,
 )
-from doc_curation.md.content_processor.commentary.mixed_verse_splitter import (
+from md_curation.content_processor.commentary.mixed_verse_splitter import (
   classify_mixed_verse_commentary,
   extract_adjacent_vipra_for_mula,
   format_interleaved_verse_commentary,
   load_chapter_verse_lookup,
   split_glued_verse_leadins,
 )
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 from doc_curation_projects.darshana.tantraloka import (
   fix_known_tantraloka_curated_bugs,
   format_tantraloka_chapter,

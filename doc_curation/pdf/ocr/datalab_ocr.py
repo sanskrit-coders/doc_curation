@@ -100,7 +100,7 @@ def stage_datalab_ocr_dataset(
 
   for base_id, doc_id, page_num, im_rgb in iter_target_images(targets, dpi=dpi):
     if split_two_column:
-      from doc_curation.md.content_processor.ocr_helper import split_two_column_image
+      from md_curation.content_processor.ocr_helper import split_two_column_image
 
       left_im, right_im = split_two_column_image(im_rgb)
       _save_page(left_im, f"{base_id}_L", doc_id, page_num, "left")

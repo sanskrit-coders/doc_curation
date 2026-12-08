@@ -1,4 +1,4 @@
-from doc_curation.md import library, content_processor
+from md_curation import library, content_processor
 from doc_curation_projects.general_tasks.content.transliteration_fix import devanaagarify
 from doc_curation_projects.smRti import utexas
 from indic_transliteration import sanscript

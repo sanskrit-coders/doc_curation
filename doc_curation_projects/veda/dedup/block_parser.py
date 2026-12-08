@@ -5,9 +5,9 @@ import dataclasses
 import re
 from typing import Sequence
 
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.details.common import parse_top_level_details
-from doc_curation.md.content_processor.include import seeker as include_seeker
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.details.common import parse_top_level_details
+from md_curation.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.section_parser import render_js_include_stub
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.tika_merger import format_details_block

@@ -1,9 +1,9 @@
 import os
 from indic_transliteration import sanscript
-from doc_curation.md.library import arrangement
-from doc_curation.md import library
+from md_curation.library import arrangement
+from md_curation import library
 from doc_curation_projects.puraaNa.raamaayana import dump
-from doc_curation.md.library import metadata_helper
+from md_curation.library import metadata_helper
 
 BASE_DIR = "/home/vvasuki/gitland/vishvAsa/rAmAyaNam/content/vAlmIkIyam"
 DRA_MULA = os.path.join(BASE_DIR, "drAviDa-pAThaH/mUlam/7_uttarakANDam")

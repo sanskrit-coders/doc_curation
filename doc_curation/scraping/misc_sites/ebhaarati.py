@@ -6,13 +6,13 @@ from selenium.common import WebDriverException
 from indic_transliteration import sanscript, detect
 from curation_utils import scraping
 from urllib.parse import urljoin
-from doc_curation.md import library
-from doc_curation.md.library import arrangement
+from md_curation import library
+from md_curation.library import arrangement
 from doc_curation.scraping.html_scraper import selenium
 
-from doc_curation.md.file import MdFile, file_helper
-from doc_curation.md.content_processor import ocr_helper
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
+from md_curation.file import MdFile, file_helper
+from md_curation.content_processor import ocr_helper
+from md_curation.content_processor.footnote import helper as footnote_helper
 from doc_curation.ebook import pandoc_helper
 import logging
 import os, regex

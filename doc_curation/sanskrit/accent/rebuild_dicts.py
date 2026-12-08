@@ -9,7 +9,7 @@ Implements the dictionary-regeneration and local-cache refresh steps of the
    inside ``vedAH_Rk`` / ``vedAH`` / ``vedAH_yajuH``), explicit ``--corpora``,
    or ``--from-git``.
 2. Optionally refreshes prefilled transitive ``js_include`` containers first via
-   :func:`doc_curation.md.content_processor.include.transformer.surgical_prefill_transitive`.
+   :func:`md_curation.content_processor.include.transformer.surgical_prefill_transitive`.
 3. Runs the affected ``padasvara`` builders followed by a single batched
    ``prakrti_svara`` invocation under ``~/gitland/indic-dict/dict-curation``
    (writing only ``.babylon`` + ``README.md`` to ``stardict-sanskrit-kAvya/``).
@@ -279,7 +279,7 @@ def detect_corpora_for_path(
       except OSError:
         text = ""
       if "पद-पाठः" in text:
-        from doc_curation.md.content_processor.details import common as details_common
+        from md_curation.content_processor.details import common as details_common
 
         for blk in details_common.parse_details(text, skip_js_includes=True, leaves_only=True):
           m = _PADAPATHA_SUMMARY_RE.match(f"<summary>{blk.title}</summary>")
@@ -451,7 +451,7 @@ def rebuild_svara_dicts_and_caches(
   if sync_prefill and all_paths:
     static_paths = [p for p in all_paths if "/static/" in p.replace("\\", "/")]
     if static_paths:
-      from doc_curation.md.content_processor.include import transformer
+      from md_curation.content_processor.include import transformer
 
       existing_roots = [r for r in prefill_roots if os.path.isdir(r)]
       refreshed = transformer.surgical_prefill_transitive(

@@ -1,4 +1,4 @@
-from doc_curation.md import library
+from md_curation import library
 import os
 import regex
 import glob

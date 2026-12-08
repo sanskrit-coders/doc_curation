@@ -7,9 +7,9 @@ from bs4 import BeautifulSoup
 from tqdm import tqdm
 
 from doc_curation import book_data
-from doc_curation.md import get_md_with_pandoc, library
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper, arrangement
+from md_curation import get_md_with_pandoc, library
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper, arrangement
 from doc_curation.scraping.misc_sites import iitk
 from doc_curation.scraping.html_scraper import souper
 from doc_curation_projects.puraaNa.raamaayana.dump import fix_metadata_and_paths

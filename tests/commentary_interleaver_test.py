@@ -1,5 +1,5 @@
-"""Unit tests for ``doc_curation.md.content_processor.commentary.interleaver``."""
-from doc_curation.md.content_processor.commentary import interleaver
+"""Unit tests for ``md_curation.content_processor.commentary.interleaver``."""
+from md_curation.content_processor.commentary import interleaver
 
 
 def test_interleave_tika_below_mula_vedic_accents_bold_and_custom_title(tmp_path):

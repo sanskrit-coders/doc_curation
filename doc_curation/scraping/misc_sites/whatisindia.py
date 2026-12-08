@@ -7,8 +7,8 @@ from bs4 import BeautifulSoup
 
 from curation_utils import file_helper
 from doc_curation.ebook import pandoc_helper
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper
 from doc_curation.scraping.html_scraper import souper
 
 

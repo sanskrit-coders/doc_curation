@@ -1,5 +1,5 @@
-from doc_curation.md import library
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.file import MdFile
 from indic_transliteration import sanscript
 
 if __name__ == '__main__':

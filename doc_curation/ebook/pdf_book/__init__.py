@@ -7,7 +7,7 @@ import tempfile
 
 import regex
 
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 # NOTE: rarfile, img2pdf, pypdf and fpdf are extras-only and must stay
 # function-level imports below, so that `import doc_curation.ebook` keeps

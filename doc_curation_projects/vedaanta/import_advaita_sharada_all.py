@@ -25,8 +25,8 @@ from indic_transliteration import sanscript
 from curation_utils import file_helper
 from doc_curation.hugo_site import md_to_site_path
 from doc_curation.hugo_site.catalog import get_catalog_source_path, tsv_store
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.library import arrangement
+from md_curation.content_processor.details import common as details_common
+from md_curation.library import arrangement
 from doc_curation.scraping.misc_sites.advaita_shaaradaa import (
     build_multitika_units,
     clean_split_html as clean_html,

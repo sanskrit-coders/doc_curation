@@ -470,9 +470,9 @@ def repair_markdown_file(
   dry_run: bool = False,
 ) -> dict[str, object]:
   """Find garbled pages in ``md_path``, repair via Gemini Vision, and optionally merge back."""
-  from doc_curation.md.content_processor import ocr_helper
-  from doc_curation.md.content_processor.details.model import Detail
-  from doc_curation.md.file import MdFile
+  from md_curation.content_processor import ocr_helper
+  from md_curation.content_processor.details.model import Detail
+  from md_curation.file import MdFile
 
   md = MdFile(str(md_path))
   metadata, full_content = md.read()

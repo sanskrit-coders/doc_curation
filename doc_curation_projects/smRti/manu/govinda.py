@@ -3,9 +3,9 @@ import logging
 import regex
 
 from doc_curation_projects.smRti.manu import content
-from doc_curation.md import library, content_processor
-from doc_curation.md.content_processor import include as include_helper, details as details_helper
-from doc_curation.md.file import MdFile
+from md_curation import library, content_processor
+from md_curation.content_processor import include as include_helper, details as details_helper
+from md_curation.file import MdFile
 from indic_transliteration import sanscript
 
 

@@ -1,14 +1,14 @@
 import logging
 import os
 
-import doc_curation.md.library
+import md_curation.library
 import regex
 
-import doc_curation.md.library.arrangement
-from doc_curation.md import library
-from doc_curation.md.content_processor import include as include_helper
+import md_curation.library.arrangement
+from md_curation import library
+from md_curation.content_processor import include as include_helper
 
-from doc_curation.md.library import arrangement
+from md_curation.library import arrangement
 from doc_curation_projects.sites.iitk import bhagavadgiitaa
 from indic_transliteration import sanscript
 
@@ -34,7 +34,7 @@ def title_from_folder_path(folder_path):
 
 def make_content_files(base_dir):
   static_dir_base = base_dir.replace("/content/", "/static/")
-  md_files = doc_curation.md.library.get_md_files_from_path(dir_path=base_dir, file_pattern="**/*.md")
+  md_files = md_curation.library.get_md_files_from_path(dir_path=base_dir, file_pattern="**/*.md")
   comment_groups = [
     "saMskRtam/vishvAsa-prastutiH",
     "saMskRtam/mUlam",

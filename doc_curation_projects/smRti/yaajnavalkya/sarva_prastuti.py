@@ -2,7 +2,7 @@
 
 Reads the 44 prakaraṇas under ``content/dharmaH/smRtiH/yAJNavalkyaH/sarva-prastutiH/``,
 aligns Mitākṣarā (विज्ञानेश्वरः), Aparārka (अपरार्कः), and Bālakrīḍā (विश्वरूपः)
-commentaries via ``doc_curation.md.content_processor.commentary.lemma_aligner``,
+commentaries via ``md_curation.content_processor.commentary.lemma_aligner``,
 writes per-verse unwrapped leaf files to ``static/smRtiH/yAjJNavalkyaH/sarvASh_TIkAH/``,
 rewrites ``sarva-prastutiH/`` with inline ``विश्वास-प्रस्तुतिः``, ``सर्वा अवतारिकाः``
 (where present), and prefilled ``सर्वाष् टीकाः`` includes matching ``manuH/``.
@@ -18,12 +18,12 @@ from pathlib import Path
 
 import regex
 from curation_utils import file_helper
-from doc_curation.md.content_processor.commentary.helper import (
+from md_curation.content_processor.commentary.helper import (
   add_verse_ids_to_prastuti,
   upsert_detail_before_anchor,
   wrap_commentaries_in_details,
 )
-from doc_curation.md.content_processor.commentary.lemma_aligner import (
+from md_curation.content_processor.commentary.lemma_aligner import (
   CommentaryAlignment,
   VerseSpec,
   align_commentary_sections,
@@ -32,11 +32,11 @@ from doc_curation.md.content_processor.commentary.lemma_aligner import (
   parse_footnotes_markdown,
   strip_frontmatter,
 )
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
-from doc_curation.md.content_processor.include import seeker as include_seeker
-from doc_curation.md.content_processor.include import transformer as include_transformer
-from doc_curation.md.file import MdFile
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor.include import seeker as include_seeker
+from md_curation.content_processor.include import transformer as include_transformer
+from md_curation.file import MdFile
 from doc_curation.scraping.misc_sites import indike
 from indic_transliteration import sanscript
 

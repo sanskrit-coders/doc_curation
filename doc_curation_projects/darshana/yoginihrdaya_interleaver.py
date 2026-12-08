@@ -22,8 +22,8 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
 from indic_transliteration import sanscript
-from doc_curation.md.content_processor.details.common import parse_details
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor.details.common import parse_details
+from md_curation.content_processor.footnote import helper as footnote_helper
 
 YH_ROOT = (
   "/home/vvasuki/gitland/vishvAsa/AgamaH_shaivaH/content/"

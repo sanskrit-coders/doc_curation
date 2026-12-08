@@ -7,9 +7,9 @@ import time
 import regex
 from tqdm import tqdm
 
-from doc_curation.md import content_processor as md_content_processor
-from doc_curation.md.content_processor import details as details_helper
-from doc_curation.md.file import MdFile
+from md_curation import content_processor as md_content_processor
+from md_curation.content_processor import details as details_helper
+from md_curation.file import MdFile
 
 from .backend import LlmBackend
 from .text_chunker import _as_file_path, _dump_md_file_atomic, _provider_tag, TAG_PATTERN

@@ -2,7 +2,7 @@
 name: md-processing
 description: Processes Markdown (md) files — bulk transforms, details blocks, footnotes, commentary, include directives, and file splitting — using doc_curation's md/ toolkit. Use when Markdown files need structured content edits beyond simple text replacement.
 ---
-Where appropriate, process Markdown with the `doc_curation.md` toolkit (venv: `~/gitland/python_venv`).
+Where appropriate, process Markdown with the `md_curation` toolkit (venv: `~/gitland/python_venv`).
 
 **Fix toolkit shortcomings; don't work around them.** When a toolkit function mishandles the case at hand (wrong output, dropped content, mangled formatting), fix the function in `doc_curation` source with a regression test in `tests/` and run the suite — never paper over it with a one-off bypass script while leaving the bug for the next user.
 
@@ -12,12 +12,12 @@ Where appropriate, process Markdown with the `doc_curation.md` toolkit (venv: `~
 
 For `js_include` parameters (`detailsPattern`, `newLevelForH1`, `includeTitle`, etc.), Hugo path resolution (`include.resolve_include_file_path`), refreshing prefills (`surgical_prefill_transitive` / `prefill_includes`), and `include.deinclude`, see the `website` skill. When processing Markdown files containing `js_include` directives:
 
-- **Forbid ad-hoc `<div ...js_include...>` regexes and tag-counting hacks — `include` package reuse is mandatory:** **Never** write ad-hoc `<div[^>]*js_include[^>]*>.*?</div>`, `<div\b` regexes, `.count("<div") == .count("</div>")` comparisons, or hand-rolled `<div>`/`</div>` depth loops to match, strip, extract URLs/attributes from, serialize, or validate `js_include` directives. Ad-hoc regexes truncate at inner `</div>` tags of nested prefilled `js_include` snapshots or nested plain `<div>`s, fail on multi-class attributes (`class="collapsed js_include"`), case, or attribute ordering, and `.count("<div") == .count("</div>")` misses tag underflow (`</div><div>`). Always use `doc_curation.md.content_processor.include` (and `details.common.get_js_include_spans`):
+- **Forbid ad-hoc `<div ...js_include...>` regexes and tag-counting hacks — `include` package reuse is mandatory:** **Never** write ad-hoc `<div[^>]*js_include[^>]*>.*?</div>`, `<div\b` regexes, `.count("<div") == .count("</div>")` comparisons, or hand-rolled `<div>`/`</div>` depth loops to match, strip, extract URLs/attributes from, serialize, or validate `js_include` directives. Ad-hoc regexes truncate at inner `</div>` tags of nested prefilled `js_include` snapshots or nested plain `<div>`s, fail on multi-class attributes (`class="collapsed js_include"`), case, or attribute ordering, and `.count("<div") == .count("</div>")` misses tag underflow (`</div><div>`). Always use `md_curation.content_processor.include` (and `details.common.get_js_include_spans`):
   - **Parsing, spans & attributes:** `include.JsIncludeBlock`, `include.parse_js_includes(..., recursive=..., url_pattern=..., title_pattern=..., require_url=...)`, `include.get_js_include_spans`, `include.innermost_js_include`, `include.is_js_include_open_tag`, `include.extract_include_url`, `include.parse_open_tag_attrs`, `include.format_open_tag`, `include.get_tag_attr`, `include.set_tag_attr`, `include.set_collapsed_class`, `include.attrs_to_dict`, `include.resolve_include_file_path`, `include.resolve_hugo_include_file_path`, `include.audit_includes`.
   - **Tag balance:** `include.has_balanced_divs`, `include.has_balanced_tags`, `include.check_tag_balance` (replaces every `<div` vs `</div>` string/regex count).
   - **Creating & serializing:** `include.Include(..., collapsed=..., unfilled=..., include_title=..., body=...).to_html_str()`, `include.vishvAsa_include_maker`, `include.static_include_path_maker`.
   - **Transforming & stripping:** `include.replace_js_includes`, `include.strip_js_includes`, `include.transform_include_lines`, `include.surgical_prefill_content`, `include.surgical_prefill_includes`, `include.surgical_prefill_transitive`, `include.deinclude_content`, `include.deinclude`, `include.fix_include_titles`, `include.audit_include_heading_levels`, `include.fix_include_heading_levels`, `details.common.transform_outside_spans`.
-  - If a needed `include` primitive is missing or mishandles an edge case, extend `doc_curation.md.content_processor.include` with regression tests in `tests/md/include_test.py` rather than writing a one-off regex or loop.
+  - If a needed `include` primitive is missing or mishandles an edge case, extend `md_curation.content_processor.include` with regression tests in `tests/md/include_test.py` rather than writing a one-off regex or loop.
 - **Treat `js_include` divs as atomic boundaries when transforming host files:**
   - Never let a host-file `<details>` or heading scanner reach inside a `js_include` wrapper unless intentionally syncing an inline prose include (`includetitle="false"`), or inner `<details><summary>मूलम्</summary>` / `###` headings inside prefilled `सर्वाष् टीकाः` includes will be misparsed or split across `</div>` tags (`skip_js_includes=True` in `details.common` / `section_helper`).
   - **Nested `js_include` inside `<details>`:** A top-level `<details>` (e.g. `भट्टभास्कर-टीका`, `विश्वास-प्रस्तुतिः`, or a recension-variant section like `आन्ध्रपाठे ऽधिकाः`) may itself contain inline `<div class="js_include">` quotes. Use `details.common.get_js_include_spans(content)` and `details.common.get_top_level_detail_spans(content, skip_js_includes=True)` (or `details.common.transform_outside_spans`), keeping top-level spans strictly disjoint so emitting both never duplicates an include or unbalances `</details>`.
@@ -26,13 +26,13 @@ For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarv
 
 
 ### Details blocks
-`doc_curation.md.content_processor.details` has several nifty utilities. See `common`, `model`, `maker`, `transformer`, `seeker` subpackages. For wrapping bare Sanskrit text into `विश्वास-प्रस्तुतिः` / `मूलम्` details blocks or splitting existing coarse blocks into fine sense-unit blocks, use the `text_to_blocks` skill. For cluster anatomy, commentary/translation interleaving, and wrapping non-`विश्वास-प्रस्तुतिः` clusters into `सर्वा अवतारिकाः` / `सर्वाष् टीकाः`, see the `commentary_translation` skill.
+`md_curation.content_processor.details` has several nifty utilities. See `common`, `model`, `maker`, `transformer`, `seeker` subpackages. For wrapping bare Sanskrit text into `विश्वास-प्रस्तुतिः` / `मूलम्` details blocks or splitting existing coarse blocks into fine sense-unit blocks, use the `text_to_blocks` skill. For cluster anatomy, commentary/translation interleaving, and wrapping non-`विश्वास-प्रस्तुतिः` clusters into `सर्वा अवतारिकाः` / `सर्वाष् टीकाः`, see the `commentary_translation` skill.
 
-- **Forbid ad-hoc `<details>` regexes — `details` package reuse is mandatory:** **Never** write ad-hoc regexes (e.g. `<details[^>]*>.*?</details>`, `re.finditer(r"<details...", ...)`) or hand-rolled line/depth-tracking loops to parse, extract, count, wrap, or transform `<details>` blocks. Ad-hoc scanners fail on nested `<details>`, tag attributes, and prefilled `js_include` snapshots. Always use `doc_curation.md.content_processor.details`:
+- **Forbid ad-hoc `<details>` regexes — `details` package reuse is mandatory:** **Never** write ad-hoc regexes (e.g. `<details[^>]*>.*?</details>`, `re.finditer(r"<details...", ...)`) or hand-rolled line/depth-tracking loops to parse, extract, count, wrap, or transform `<details>` blocks. Ad-hoc scanners fail on nested `<details>`, tag attributes, and prefilled `js_include` snapshots. Always use `md_curation.content_processor.details`:
   - **Scanning, parsing & in-place transforms:** `details.common.DetailBlock`, `details.common.DetailTitleCapture`, `details.common.parse_details(..., recursive=..., leaves_only=..., title_pattern=..., skip_js_includes=..., require_summary=...)`, `details.common.split_details_and_gaps(...)`, `details.common.replace_detail_blocks(...)`, `details.common.remove_details(...)`, `details.common.has_balanced_details(...)`, `details.common.count_details_tags(...)`, `details.common.check_details_balanced(...)`, `details.common.normalize_details_spacing(...)`, `details.common.find_detail_captures_by_title_id(...)`, `details.common.get_detail_int_map(...)`, `details.common.get_js_include_spans`, `details.common.get_top_level_detail_spans(..., skip_js_includes=True)`, `details.common.parse_top_level_details(..., skip_js_includes=True)`, `details.common.transform_top_level_details(...)`, `details.common.transform_outside_spans(...)`, `details.transformer.transform_details_with_soup`, `details.transformer.transform_detail_tags_with_soup`, `details.transformer.bold_detail_headings`, `details.transformer.transliterate_details`.
   - **Creating, interleaving & wrapping:** `details.maker.interleave_from_file(..., dest_title_id_pattern=..., source_title_id_pattern=...)`, `commentary.helper.move_detail_to_matching_file(..., source_title_id_pattern=..., dest_title_pattern=..., dest_body_pattern=...)`, `details.maker.paragraphs_to_details`, `details.maker.pattern_to_details`, `details.maker.wrap_into_detail`, `details.maker.non_detail_parts_to_detail`, `details.model.Detail`, `details.transformer.merge_successive`.
   - **Querying:** `details.seeker.*`.
-  - If an existing `details` helper mishandles a case (such as skipping `js_include`s/existing details or supporting recursion), fix or extend the helper inside `doc_curation.md.content_processor.details` with a regression test in `tests/md/` instead of writing a bespoke parser.
+  - If an existing `details` helper mishandles a case (such as skipping `js_include`s/existing details or supporting recursion), fix or extend the helper inside `md_curation.content_processor.details` with a regression test in `tests/md/` instead of writing a bespoke parser.
 
 #### Preserving `<details>` block structure & invariants
 
@@ -43,10 +43,10 @@ For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarv
 - **Nested-`<details>` hazard:** Whenever inner `<details>` blocks (e.g. commentaries, translations, `मूलम्`, `पद-पाठः`) live inside outer wrapper blocks (`सर्वाष् टीकाः`, `सर्वा अवतारिकाः` — see the `commentary_translation` skill), shallow regexes swallow the first inner child `</details>` into the outer block. Always parse and transform hierarchically using `details.common.parse_details`, `details.common.split_details_and_gaps`, `details.common.replace_detail_blocks`, `details.common.parse_top_level_details`, `details.common.transform_top_level_details`, or `details.transformer.transform_detail_tags_with_soup` (never custom `<details>` regexes).
 
 ### Footnotes
-`doc_curation.md.content_processor.footnote` — has useful code. `footnote_helper.define_footnotes_near_use` is the usual entry point; other fixers (`fix_plain_footnotes`, `fix_sup_footnotes`, `add_page_id_to_ref_ids`, `comments_to_footnotes`) are shown in `doc_curation_projects/general_tasks/content/footnote_fix.py`.
+`md_curation.content_processor.footnote` — has useful code. `footnote_helper.define_footnotes_near_use` is the usual entry point; other fixers (`fix_plain_footnotes`, `fix_sup_footnotes`, `add_page_id_to_ref_ids`, `comments_to_footnotes`) are shown in `doc_curation_projects/general_tasks/content/footnote_fix.py`.
 
 ### Sections and headings
-`doc_curation.md.content_processor.section_helper` reuse is mandatory to the maximum extent — **never** duplicate ad-hoc `re.split(r"(?m)(?=^## )", ...)`, `^#{1,6}\s+` heading matchers, manual heading-level shifts, or `#`-stripping regexes across files.
+`md_curation.content_processor.section_helper` reuse is mandatory to the maximum extent — **never** duplicate ad-hoc `re.split(r"(?m)(?=^## )", ...)`, `^#{1,6}\s+` heading matchers, manual heading-level shifts, or `#`-stripping regexes across files.
 
 - **Span-safe scanning & raw-preserving section splitting:** `section_helper.HeadingMatch`, `section_helper.RawSection`, `section_helper.find_headings(..., min_level=..., max_level=..., skip_details=..., skip_js_includes=..., skip_frontmatter=True, skip_fenced_code=True)`, `section_helper.split_raw_sections(...)`, `section_helper.split_preamble_and_raw_sections(...)`.
 - **Stripping & converting headings:** `section_helper.strip_headings(..., title_pattern=..., skip_details=..., skip_js_includes=..., remove_prefix_only=...)`, `section_helper.fix_headers(content, h1_level)`, `section_helper.headings_to_bold`, `section_helper.bold_to_headings`, `details.transformer.bold_detail_headings`, `section_helper.convert_heading_style`, `section_helper.reduce_section_depth`.
@@ -55,7 +55,7 @@ For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarv
 
 ## Editing Metadata
 
-Files should have proper TOML metadata (preferred over YAML). Useful functions in `doc_curation.md.library.metadata_helper`:
+Files should have proper TOML metadata (preferred over YAML). Useful functions in `md_curation.library.metadata_helper`:
 
 - `set_title_from_filename` — title from the file name.
 - `set_filename_from_title` — file name from the title.
@@ -65,11 +65,11 @@ See `doc_curation_projects/general_tasks/metadata_fix.py` for usage.
 
 ## Bulk transforms
 
-`doc_curation.md.library.apply_function` runs a transform over every Markdown file under a path:
+`md_curation.library.apply_function` runs a transform over every Markdown file under a path:
 
 ```python
-from doc_curation.md import library
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.file import MdFile
 
 library.apply_function(fn=MdFile.transform, dir_path=dir_path,
                        content_transformer=my_transformer, dry_run=False)
@@ -101,7 +101,7 @@ library.apply_function(fn=MdFile.split_to_bits, dir_path=path_to_md,
 Whenever you create markdown files in a directory within a `vishvAsa/*/content` path, fix the index files there:
 
 ```python
-from doc_curation.md.library import arrangement
+from md_curation.library import arrangement
 arrangement.fix_index_files(dir_path=dir_path, transliteration_target=sanscript.DEVANAGARI, dry_run=False)
 ```
 

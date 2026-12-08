@@ -1,6 +1,6 @@
-from doc_curation.md import library, content_processor
-from doc_curation.md.content_processor import details as details_helper
-from doc_curation.md.file import MdFile
+from md_curation import library, content_processor
+from md_curation.content_processor import details as details_helper
+from md_curation.file import MdFile
 
 
 def prose():

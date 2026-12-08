@@ -9,7 +9,7 @@ In doing this, heed what has been said in the `md-processing` skill.
 
 **Required imports:**
 ```python
-from doc_curation.md.content_processor.commentary import helper, interleaver
+from md_curation.content_processor.commentary import helper, interleaver
 ```
 
 ## Preparation
@@ -99,11 +99,11 @@ interleaver.verify_sentence_order(dest_file, commentary_file, tika_title="भट
 ```
 Both file arguments are **file paths (str)**, not `MdFile` objects; `tika_title` defaults to `"टीका"` across `interleave_TIkA_below_mUla`, `verify_sentence_order`, `remove_commentary_blocks`, and `realign_TIkA_below_mUla`.
 
-3. **Multi-source `sarva-prastutiH` consolidation (`doc_curation.md.content_processor.commentary.sarva_merger`):**
+3. **Multi-source `sarva-prastutiH` consolidation (`md_curation.content_processor.commentary.sarva_merger`):**
    When consolidating multiple commentary / translation editions (e.g. Purāṇa/Śāstra multi-author bold-mūla editions, unlabelled interleaved mūla+ṭīkā files, or English/vernacular lecture transcripts with backward class recaps) into a `विश्वास-प्रस्तुतिः` host tree wrapped in `सर्वाष् टीकाः` / `सर्वा अवतारिकाः`:
 
 ```python
-from doc_curation.md.content_processor.commentary import sarva_merger
+from md_curation.content_processor.commentary import sarva_merger
 
 fm, tokens, clusters = sarva_merger.parse_host_clusters(host_md)
 parsed = sarva_merger.parse_bold_mula_multi_commentator(src_md, header_handlers)
@@ -168,7 +168,7 @@ Commentaries are inserted after `मूलम्`.
 Applies across **all** commentary-bearing texts (Śāstric, Smṛti, Vedānta, Gītā, Kāvya, Vedic — not Veda-specific):
 
 - **Default wrapping rule:** By default, wrap non-`विश्वास-प्रस्तुतिः` blocks in a cluster into `<details><summary>सर्वाष् टीकाः</summary>` — especially whenever there are multiple post-`विश्वास-प्रस्तुतिः` blocks (e.g. translation + `मूलम्` + `*-टीका`, or multiple commentaries/translations) — and wrap pre-`विश्वास-प्रस्तुतिः` avatārikā/viniyoga/bhūmikā blocks into `<details><summary>सर्वा अवतारिकाः</summary>`.
-- Use `doc_curation.md.content_processor.commentary.helper.wrap_commentaries_in_details(..., block_name="सर्वाष् टीकाः", exclude=(r"विश्वास-प्रस्तुति", r"^विनियोगसङ्ग्रहः$"), avatarika_block_name="सर्वा अवतारिकाः", skip_js_includes=True, exclude_open_patterns=(r"^विश्वास-टिप्पनी",))` (or `helper.wrap_vedic_details`, which is a preset alias with those exact defaults). It:
+- Use `md_curation.content_processor.commentary.helper.wrap_commentaries_in_details(..., block_name="सर्वाष् टीकाः", exclude=(r"विश्वास-प्रस्तुति", r"^विनियोगसङ्ग्रहः$"), avatarika_block_name="सर्वा अवतारिकाः", skip_js_includes=True, exclude_open_patterns=(r"^विश्वास-टिप्पनी",))` (or `helper.wrap_vedic_details`, which is a preset alias with those exact defaults). It:
   - treats balanced `js_include` divs as atomic boundaries,
   - splits contiguous commentary vs. avatārikā runs (`DEFAULT_AVATARIKA_PATTERNS`: `अवतारिका`, `विनियोग(?!सङ्ग्रह|संग्रह)`, `प्रस्तावः`, `भूमिका`, `^विषयः$`, `^त्रिभुवनः - Note$`) between `विश्वास-प्रस्तुतिः` blocks,
   - routes leading-compatible blocks (`मूलम् (संयुक्तम्)`, `संयुक्त-मूलम्`, `विस्तारः`, `विश्वास-टिप्पनी*`) and file-top bhūmikās to `सर्वा अवतारिकाः` when pre-VP / paired with avatārikā, and post-VP translations/`मूलम्`/commentaries to `सर्वाष् टीकाः`,
@@ -211,7 +211,7 @@ That allows another file to selectively embed individual verses via `<div class=
 Keep trailing verse summaries in `<details><summary>विनियोगसङ्ग्रहः</summary>`.
 
 #### Footnotes & endnotes inside `<details>` blocks
-**`footnote_helper.define_footnotes_near_use` is preferred** (`from doc_curation.md.content_processor.footnote import helper as footnote_helper`):
+**`footnote_helper.define_footnotes_near_use` is preferred** (`from md_curation.content_processor.footnote import helper as footnote_helper`):
 
 - Keep standard Markdown footnote syntax (`[^id]` references and `[^id]: ...` definitions) inside the owning `<details><summary>...</summary>...</details>` block (or section/anuvāka intro `<details>` block) and run `define_footnotes_near_use(..., preserve_ids=True)` so each `[^id]: ...` definition sits immediately below the paragraph referencing it.
 - Do **not** strip `^` from `[^id]` to `[id]`, and **never undo existing `define_footnotes_near_use` placement** when transforming, splitting, or extracting `*- अवतारिका` blocks (do not move unrelated `[^id]: ...` definitions to the bottom of the block or duplicate numeric variants).
@@ -222,7 +222,7 @@ Keep trailing verse summaries in `<details><summary>विनियोगसङ�
 ### Include directives
 **`js_include` (`vishvAsa-prastutiH` / `sarvASh_TIkAH` / shared `sarva-prastutiH`) targets:**
 
-- **Required `title` attributes:** Include `vishvAsa-prastutiH/` files within `sarva-prastutiH/` files with `title="विश्वास-प्रस्तुतिः"` or `title="विश्वास-प्रस्तुतिः - <ID>"` **only** (no opening words/incipit, no `includetitle="true"`, no top-level `includetitle="false"`; **exceptions:** nested inside another `vishvAsa-prastutiH` file/block or quoted `quote="1"` inside a `<details>` note, where `includetitle="false"` with no `title` attribute is used). Include `sarvASh_TIkAH/` files with `title="सर्वाष् टीकाः"` (typically `class="js_include collapsed"`), and include combined `sarva-prastutiH/` files (which already contain both inner `<details>` blocks) with `includetitle="false"`. Bulk-normalize existing trees via `doc_curation.md.content_processor.include.fix_include_titles(..., enforce_sarva_vp_title_id_only=True)` (with `propagate_transitive=True` when propagating prefills upward) and explicitly audit any remaining violations via `include.audit_vp_include_titles(...)`.
+- **Required `title` attributes:** Include `vishvAsa-prastutiH/` files within `sarva-prastutiH/` files with `title="विश्वास-प्रस्तुतिः"` or `title="विश्वास-प्रस्तुतिः - <ID>"` **only** (no opening words/incipit, no `includetitle="true"`, no top-level `includetitle="false"`; **exceptions:** nested inside another `vishvAsa-prastutiH` file/block or quoted `quote="1"` inside a `<details>` note, where `includetitle="false"` with no `title` attribute is used). Include `sarvASh_TIkAH/` files with `title="सर्वाष् टीकाः"` (typically `class="js_include collapsed"`), and include combined `sarva-prastutiH/` files (which already contain both inner `<details>` blocks) with `includetitle="false"`. Bulk-normalize existing trees via `md_curation.content_processor.include.fix_include_titles(..., enforce_sarva_vp_title_id_only=True)` (with `propagate_transitive=True` when propagating prefills upward) and explicitly audit any remaining violations via `include.audit_vp_include_titles(...)`.
 - **Selective verse inclusion from `sarva-prastutiH/` / `vishvAsa-prastutiH/`:** When referencing specific verses from a chapter/prakaraṇa file whose `विश्वास-प्रस्तुतिः` blocks carry `- <VERSE_ID>` suffixes (`विश्वास-प्रस्तुतिः - ५.१ श्रुत्वैतान्` or `विश्वास-प्रस्तुतिः - ७० तद् अप्य् (13/23 व्यत्यस्त-स्वराः)`), take advantage of regex to match **only the stable unique prefix** (verse/ordinal ID or invariant base words + `.*`, e.g. `detailsPattern="^विश्वास-प्रस्तुतिः - ५\.१(?:\s|$).*"` or `detailsPattern="^विश्वास-प्रस्तुतिः - ७०(?:\s|$).*"` / `detailsPattern="विश्वास-प्रस्तुतिः - ७० तद् अप्य्.*"`) instead of escaping volatile tags like `(13/23 व्यत्यस्त-स्वराः)` or `(यन्त्र-स्वरः)` that break when future svara fixes change or remove the suffix (and set `includeTitle="false"` when embedded inline; see the `website` skill). Patterns are compiled by browser JS via `new RegExp(pattern, "us")` (`handleIncludes.js`), so **never** use Python `re.escape()` identity escapes like `\-` or `\ ` (which throw `SyntaxError: Invalid escape` in JS `/u` mode) and **never** use ASCII-only `\b` next to Devanagari characters (use `(?:\s|$)` instead); prefer `doc_curation_projects.veda.suutra_includer.make_details_pattern`.
 - When a mantra or passage is included via `js_include` from a `sarvASh_TIkAH` file or a shared `sarva-prastutiH` file, place its intrinsic translation (e.g. `<details><summary>त्रिभुवनः</summary>`) and any missing commentary directly inside that included `sarvASh_TIkAH` / shared `sarva-prastutiH` file (alongside existing translations above `मूलम्` and commentaries below `मूलम्`) — stripping host-specific numbering (`1\. `, `2\. `) and host-context viniyoga footnotes — and run `transformer.prefill_includes` / `surgical_prefill_transitive` (see the `website` skill).  
 

@@ -1,7 +1,7 @@
 import os.path
 
-from doc_curation.md import library
-from doc_curation.md.library import arrangement
+from md_curation import library
+from md_curation.library import arrangement
 
 base_dir_dest = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/ArSheya-kANDa-vibhAgaH"
 

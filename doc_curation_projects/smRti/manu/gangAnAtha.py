@@ -8,8 +8,8 @@ import regex
 from bs4 import BeautifulSoup
 
 from doc_curation_projects.smRti.manu import medhaatithi
-from doc_curation.md import get_md_with_pandoc
-from doc_curation.md.file import MdFile
+from md_curation import get_md_with_pandoc
+from md_curation.file import MdFile
 
 
 def get_canonical_verse_id(soup, chapter_id):

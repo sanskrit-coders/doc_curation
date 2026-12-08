@@ -1,16 +1,16 @@
 import logging
 import os
 
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
-import doc_curation.md
+import md_curation
 from curation_utils import scraping, file_helper
 
 
 def get_text(url):
     (soup, _) = scraping.get_soup(url=url)
     text = soup.select_one("div.entry-content").text
-    text = doc_curation.md.markdownify_plain_text(text)
+    text = md_curation.markdownify_plain_text(text)
     title_p = soup.select_one("p[style=\"font-family:https://adishila.com/wpcontent/uploads/2021/06/AdishilaSanBoldB.ttf;font-size:40px;color:#23883D;text-align:center\"]")
     title = title_p.text
     text = text.replace("।।", "॥")

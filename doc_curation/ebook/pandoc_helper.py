@@ -6,7 +6,7 @@ import subprocess
 import regex
 import yaml
 
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 
 os.environ.setdefault('PYPANDOC_PANDOC', '/usr/bin/pandoc')
@@ -200,6 +200,6 @@ def to_pdf(epub_path, paper_size="a4"):
 
 
 if __name__ == '__main__':
-  pandoc_from_md_file(md_path=MdFile(file_path="/doc_curation/md/library/test_local.md"), dest_path="/doc_curation/md/library/test_local.md.epub", dest_format="epub", metadata={"title": "mUlam-1.1", "author": "mUlam"})
+  pandoc_from_md_file(md_path=MdFile(file_path="/md_curation/library/test_local.md"), dest_path="/md_curation/library/test_local.md.epub", dest_format="epub", metadata={"title": "mUlam-1.1", "author": "mUlam"})
 
 

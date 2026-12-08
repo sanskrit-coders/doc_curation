@@ -1,5 +1,5 @@
-import doc_curation.md.library.arrangement
-from doc_curation.md import library
+import md_curation.library.arrangement
+from md_curation import library
 import os
 import regex
 import glob

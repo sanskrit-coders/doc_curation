@@ -17,8 +17,8 @@ from typing import Sequence
 
 from indic_transliteration import sanscript
 
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.library import arrangement
+from md_curation.content_processor.details import common as details_common
+from md_curation.library import arrangement
 from doc_curation.sanskrit.accent.provenance import VedicCorpusCounter
 from doc_curation.sanskrit.accent.shatapatha_solver import UnifiedVedicLexicon
 from doc_curation_projects.veda.yajuH.ks_ms.padapatha_builder import (

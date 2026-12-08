@@ -2,9 +2,9 @@ from doc_curation.scraping.misc_sites import veda_com
 from doc_curation.scraping.misc_sites.veda_com import ForceMode
 from doc_curation_projects.veda import saama
 import os, regex, logging
-from doc_curation.md import library, content_processor
-from doc_curation.md.library import arrangement
-from doc_curation.md.content_processor import details as details_helper
+from md_curation import library, content_processor
+from md_curation.library import arrangement
+from md_curation.content_processor import details as details_helper
 from urllib.parse import urljoin
 
 

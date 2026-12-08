@@ -1,12 +1,12 @@
 import os
 
-from doc_curation.md.library import metadata_helper, arrangement
-from doc_curation.md.content_processor import details as details_helper
+from md_curation.library import metadata_helper, arrangement
+from md_curation.content_processor import details as details_helper
 from doc_curation.utils import patterns
 import regex
-from doc_curation.md import library, content_processor
-from doc_curation.md.file import MdFile
-from doc_curation.md.content_processor import include as include_helper
+from md_curation import library, content_processor
+from md_curation.file import MdFile
+from md_curation.content_processor import include as include_helper
 from indic_transliteration import sanscript
 
 CONTENT_DIR = "/home/vvasuki/gitland/vishvAsa/AgamaH/content/AryaH/hinduism/branches/brAhmaH/shrI-sampradAyaH/venkaTanAthaH/tattva-muktA-kalApaH/"

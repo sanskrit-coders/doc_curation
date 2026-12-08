@@ -1,4 +1,4 @@
-from doc_curation.md import library, content_processor
+from md_curation import library, content_processor
 from doc_curation.utils import patterns
 
 CONTENT_DIR_SAMHITA = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/saMhitA/sAyaNaH"

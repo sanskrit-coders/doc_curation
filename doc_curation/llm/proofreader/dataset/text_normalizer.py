@@ -7,7 +7,7 @@ import tomllib
 import regex
 
 from doc_curation.llm.proofreader.guards import canonical_sandhi_skeleton
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 
 ANNO_PLUS_RE = regex.compile(r"\+\+\+\(.*?\)\+\+\+", flags=regex.DOTALL)
 SUG_SPAN_RE = regex.compile(r"\[\[([^|\]]+)\|([^\]]+)\]\]")

@@ -1,13 +1,13 @@
 import os
 
-import doc_curation.md.library
+import md_curation.library
 import regex
 from bs4 import BeautifulSoup
 
-import doc_curation.md.library.arrangement
-from doc_curation.md import library
-from doc_curation.md.content_processor import include as include_helper
-from doc_curation.md.library import metadata_helper
+import md_curation.library.arrangement
+from md_curation import library
+from md_curation.content_processor import include as include_helper
+from md_curation.library import metadata_helper
 from doc_curation.scraping.html_scraper import souper
 from doc_curation.scraping.wisdom_lib import para_translation
 
@@ -28,7 +28,7 @@ def fix_filenames():
 
 
 def fix_includes():
-  md_files = doc_curation.md.library.get_md_files_from_path(dir_path="/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/baudhAyanaH/gRhyam/sUtra-TIkAH", file_pattern="[0-9][0-9]*.md")
+  md_files = md_curation.library.get_md_files_from_path(dir_path="/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/baudhAyanaH/gRhyam/sUtra-TIkAH", file_pattern="[0-9][0-9]*.md")
   md_files = [f for f in md_files if os.path.basename(f.file_path) ]
   
   def include_fixer(match):

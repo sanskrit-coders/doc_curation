@@ -189,7 +189,7 @@ def fix_yaNs(text):
   return c
 
 def fix_anunaasikaadi(text, level=0, *args, **kwargs):
-  from doc_curation.md.content_processor import ocr_helper
+  from md_curation.content_processor import ocr_helper
   text = ocr_helper.misc_manipravaala_typos(text)
   text = fix_bad_anunaasikas(text)
   text = fix_lazy_anusvaara(text)
@@ -309,7 +309,7 @@ def accept_minor_changes(text, suggestion_pattern=SUGGESTION_PATTERN, *args, **k
 
   :param text: text containing [[OLD|NEW]] suggestions.
   :param suggestion_pattern: pattern matching a suggestion, with OLD in group 1 and NEW in group 2. It should not let OLD or NEW span nested markers or lines (see :const:`SUGGESTION_PATTERN`).
-  :return: text with minor suggestions applied. Extra args (eg. metadata passed by :meth:`doc_curation.md.file.MdFile.transform`) are ignored.
+  :return: text with minor suggestions applied. Extra args (eg. metadata passed by :meth:`md_curation.file.MdFile.transform`) are ignored.
   """
   def replacer(match):
     old, new = match.group(1), match.group(2)

@@ -5,9 +5,9 @@ import sys  # noqa: F401  # used in commented code
 import tqdm
 
 from curation_utils import file_helper, scraping
-from doc_curation.md.content_processor import transliterate
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import arrangement
+from md_curation.content_processor import transliterate
+from md_curation.file import MdFile
+from md_curation.library import arrangement
 from indic_transliteration import sanscript
 
 

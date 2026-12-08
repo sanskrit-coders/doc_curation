@@ -5,9 +5,9 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
-import doc_curation.md
+import md_curation
 from curation_utils import file_helper
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 from indic_transliteration import sanscript
 
 
@@ -21,7 +21,7 @@ def get_text(src_file):
       return ""
     texts = [content_element.text for content_element in content_elements]
     text = "\n\n".join(texts)
-    text = doc_curation.md.markdownify_plain_text(text)
+    text = md_curation.markdownify_plain_text(text)
     return text
 
 

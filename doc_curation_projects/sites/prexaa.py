@@ -1,5 +1,5 @@
 from doc_curation.scraping.misc_sites import prexaa
-from doc_curation.md.library import combination
+from md_curation.library import combination
 # Series id may be had from source of dropdown in https://www.prekshaa.in/archive?field_preksha_series_tid=7830
 def dvg():
   pass

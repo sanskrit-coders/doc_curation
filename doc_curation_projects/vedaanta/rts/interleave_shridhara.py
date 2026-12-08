@@ -15,15 +15,15 @@ import sys
 from typing import Dict, List, Optional, Sequence, Tuple
 
 sys.path.insert(0, "/home/vvasuki/gitland/sanskrit-coders/doc_curation")
-from doc_curation.md.content_processor.commentary.lemma_aligner import strip_frontmatter
-from doc_curation.md.content_processor.commentary.sarva_merger import (
+from md_curation.content_processor.commentary.lemma_aligner import strip_frontmatter
+from md_curation.content_processor.commentary.sarva_merger import (
     CommentaryItem,
     HostCluster,
     align_items_dp,
     make_4grams,
     norm_dev_to_slp1,
 )
-from doc_curation.md.content_processor.details.common import split_details_and_gaps
+from md_curation.content_processor.details.common import split_details_and_gaps
 
 RTS_BASE = Path(
     "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/tattvam/"

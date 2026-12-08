@@ -17,8 +17,8 @@ from pathlib import Path
 import regex
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.details import common as details_common
 from .block_splitter import _ANNO_RE, _is_metrical_pair, _verse_chain_length, split_into_danda_segments
 from .guards import canonical_sandhi_skeleton
 from .interleave_aligner import (

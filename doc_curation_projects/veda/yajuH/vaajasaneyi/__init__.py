@@ -5,7 +5,7 @@ from functools import lru_cache
 
 import regex
 
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 
 SAMHITA_DIR_STATIC = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/vAjasaneyam/mAdhyandinam/saMhitA/Rk/"

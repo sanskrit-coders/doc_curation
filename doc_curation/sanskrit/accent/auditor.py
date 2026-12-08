@@ -63,8 +63,8 @@ from typing import Sequence
 
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker as include_seeker
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent import reconciler, validator
 from doc_curation.sanskrit.accent.provenance import (
   VedicCorpusCounter,

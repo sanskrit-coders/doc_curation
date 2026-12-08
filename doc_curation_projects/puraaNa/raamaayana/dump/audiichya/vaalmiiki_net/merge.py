@@ -19,7 +19,7 @@ logging.basicConfig(
   level=logging.INFO,
   format="%(levelname)s:%(asctime)s:%(module)s:%(lineno)d %(message)s")
 
-from doc_curation.md.content_processor.commentary_merger import merge_valmiki_net
+from md_curation.content_processor.commentary_merger import merge_valmiki_net
 
 DEST_BASE = "/home/vvasuki/gitland/vishvAsa/rAmAyaNam/content/vAlmIkIyam/goraxapura-pAThaH/hindy-anuvAdaH"
 DEFAULT_CACHE = "/tmp/opencode/vr_cache"

@@ -22,8 +22,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 from bs4 import BeautifulSoup
 from indic_transliteration import sanscript
 
-from doc_curation.md.content_processor.commentary import sarva_merger
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.commentary import sarva_merger
+from md_curation.content_processor.details import common as details_common
 
 CACHE_DIR = "/tmp/opencode/advaita_sharada_cache"
 SARVA_DIR = (

@@ -240,7 +240,7 @@ def convert_tree_to_us_accents(
   When ``dry_run=True``, ``changed_files`` is populated without writing files; host refreshes
   only execute when ``dry_run=False`` so updated source contents are present on disk.
   """
-  from doc_curation.md.library import apply_function
+  from md_curation.library import apply_function
 
   results = apply_function(
     convert_file_to_us_accents,
@@ -257,7 +257,7 @@ def convert_tree_to_us_accents(
 
   updated_hosts: list[str] = []
   if changed_files and refresh_host_dirs and not dry_run:
-    from doc_curation.md.content_processor.include.transformer import surgical_prefill_transitive
+    from md_curation.content_processor.include.transformer import surgical_prefill_transitive
 
     updated = surgical_prefill_transitive(
       [str(p) for p in refresh_host_dirs],

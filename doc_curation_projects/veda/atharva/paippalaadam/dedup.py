@@ -15,7 +15,7 @@ import re
 from collections import defaultdict
 from collections.abc import Sequence
 
-from doc_curation.md.content_processor.include import transformer
+from md_curation.content_processor.include import transformer
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
 
 from doc_curation_projects.veda.atharva.paippalaadam.prepare import (

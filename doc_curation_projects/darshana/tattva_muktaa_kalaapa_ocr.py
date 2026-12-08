@@ -17,8 +17,8 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from doc_curation.md.content_processor.details import common
-from doc_curation.md.file import MdFile
+from md_curation.content_processor.details import common
+from md_curation.file import MdFile
 
 
 STATIC_DIR_BASE = "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/static/tattvam/venkaTa-nAtha-shAkhA/venkaTanAthaH/tattva-muktA-kalApaH/sarvASh_TIkAH"
@@ -1732,7 +1732,7 @@ def llm_proofread_layer_with_agy(
     import threading
     from doc_curation import llm
     from doc_curation.llm.proofreader.guards import rejoin_merger_violations
-    from doc_curation.md.content_processor import ocr_helper
+    from md_curation.content_processor import ocr_helper
 
     sara_path = os.path.join(sarvash_dir, sara_dir)
     idx_path = os.path.join(sara_path, "_index.md")

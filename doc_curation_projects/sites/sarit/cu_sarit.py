@@ -2,13 +2,13 @@ import logging
 import os
 
 from indic_transliteration import sanscript
-from doc_curation.md.library import arrangement
-from doc_curation.md import content_processor
+from md_curation.library import arrangement
+from md_curation import content_processor
 from curation_utils.file_helper import clear_bad_chars
 from doc_curation import tei
-from doc_curation.md import library
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper
+from md_curation import library
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper
 
 
 def dump_cu_sarit_markdown(tei_path, md_path, xsl=os.path.join(os.path.dirname(__file__), "xslt/tei-to-markdown-cu-sarit.xsl"), overwrite=False, dry_run=False):

@@ -1,7 +1,7 @@
 import os.path
 
 from doc_curation.scraping.misc_sites import ebhaarati
-from doc_curation.md import library
+from md_curation import library
 
 
 def sv():

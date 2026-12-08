@@ -2,9 +2,9 @@ import logging
 import os.path, regex
 
 from curation_utils.file_helper import get_storage_name
-from doc_curation.md import library
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper, arrangement
+from md_curation import library
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper, arrangement
 from doc_curation.scraping.misc_sites import meghamaalaa
 from indic_transliteration import sanscript, aksharamukha_helper
 

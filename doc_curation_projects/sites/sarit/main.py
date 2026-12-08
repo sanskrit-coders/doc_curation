@@ -4,7 +4,7 @@ from pathlib import Path
 
 from curation_utils.file_helper import clear_bad_chars
 from doc_curation import tei
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 
 def dump_sarit_markdown(src_dir, dest_dir):

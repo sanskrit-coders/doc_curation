@@ -31,9 +31,9 @@ from doc_curation.llm.proofreader.interleave_aligner import (
   score_segment_against_cores,
 )
 from doc_curation.llm.proofreader.translation_aligner import find_core_anchor_hits
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.commentary.helper import wrap_vedic_details
-from doc_curation.md.content_processor.details.common import parse_details
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.commentary.helper import wrap_vedic_details
+from md_curation.content_processor.details.common import parse_details
 from doc_curation.sanskrit.accent.reconciler import (
   DEVANAGARI_VOWELS,
   PadapathaItem,

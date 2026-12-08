@@ -19,7 +19,7 @@ import tempfile
 import urllib.request
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-SISTER_PACKAGES = ("curation_utils", "indic_transliteration", "chandas")
+SISTER_PACKAGES = ("curation_utils", "md_curation", "indic_transliteration", "chandas")
 
 WHEEL_VERIFY_SCRIPT = """
 import importlib, pathlib, pkgutil, doc_curation
@@ -78,7 +78,7 @@ def check_sister_repos() -> list[str]:
             if m:
                 local_ver = m.group(1)
         try:
-            with urllib.request.urlopen(f"https://pypi.org/pypi/{pkg}/json", timeout=5) as resp:
+            with urllib.request.urlopen(f"https://pypi.org/pypi/{pkg.replace('_', '-')}/json", timeout=5) as resp:
                 pypi_ver = json.loads(resp.read())["info"]["version"]
         except Exception as exc:
             pypi_ver = f"<unreachable: {exc}>"

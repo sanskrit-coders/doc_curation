@@ -4,9 +4,9 @@ from pathlib import Path
 
 from curation_utils.file_helper import clear_bad_chars
 from doc_curation import tei
-from doc_curation.md import content_processor
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import content_helper
+from md_curation import content_processor
+from md_curation.file import MdFile
+from md_curation.library import content_helper
 from indic_transliteration import sanscript
 
 

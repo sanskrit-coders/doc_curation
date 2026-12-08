@@ -12,8 +12,8 @@ from __future__ import annotations
 import json
 import regex
 
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.details import common as details_common
 from .interleave_aligner import align_commentary_segments, refine_interleave_plan
 from .prompts import INTERLEAVER_SYSTEM_PROMPT
 

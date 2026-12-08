@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 from dateutil import parser as dateparser
 
 from curation_utils import file_helper
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 logging.basicConfig(
     level=logging.INFO,

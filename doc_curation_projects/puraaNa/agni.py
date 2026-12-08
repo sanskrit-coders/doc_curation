@@ -1,13 +1,13 @@
 import os
 
-import doc_curation.md.library
+import md_curation.library
 import regex
 
-from doc_curation.md import library, content_processor
+from md_curation import library, content_processor
 
-from doc_curation.md.library import arrangement
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper
+from md_curation.library import arrangement
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper
 from indic_transliteration import sanscript
 
 
@@ -15,7 +15,7 @@ BASE_DIR = "/home/vvasuki/gitland/vishvAsa/purANam/content/agni-purANam/"
 
 
 def set_titles(dry_run=False):
-  md_files = doc_curation.md.library.get_md_files_from_path(dir_path=BASE_DIR, file_pattern="**/???.md")
+  md_files = md_curation.library.get_md_files_from_path(dir_path=BASE_DIR, file_pattern="**/???.md")
   chapter_id_to_file = {}
   for md_file in md_files:
     chapter_id = int(os.path.basename(md_file.file_path).replace(".md", ""))

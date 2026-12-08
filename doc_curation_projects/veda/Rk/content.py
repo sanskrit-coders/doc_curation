@@ -1,11 +1,11 @@
 import os
 import textwrap
 
-from doc_curation.md.content_processor import include as include_helper
+from md_curation.content_processor import include as include_helper
 from doc_curation_projects.veda.Rk import json_lib
 from doc_curation.utils import text_utils
-from doc_curation.md import library
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.file import MdFile
 from indic_transliteration import sanscript
 
 static_dir_base = "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/"

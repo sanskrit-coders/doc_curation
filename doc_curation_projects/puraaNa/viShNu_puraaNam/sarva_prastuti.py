@@ -1,6 +1,6 @@
 """Consolidate Viṣṇu Purāṇa commentaries into ``viShNu-purANam/sarva-prastutiH``.
 
-Uses :mod:`doc_curation.md.content_processor.commentary.sarva_merger` to align,
+Uses :mod:`md_curation.content_processor.commentary.sarva_merger` to align,
 reconcile, and wrap:
 - Host: Gita Press Gorakhpur text + Hindi translation (``मूलम् (गोरक्षपुरम्)``).
 - Śrīdhara + Viṣṇucitta + Jīva Gosvāmī (hyphenated ``shrIdhara-viShNu-chittau/``).
@@ -16,8 +16,8 @@ from pathlib import Path
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from doc_curation.md.content_processor.commentary.lemma_aligner import strip_frontmatter
-from doc_curation.md.content_processor.commentary.sarva_merger import (
+from md_curation.content_processor.commentary.lemma_aligner import strip_frontmatter
+from md_curation.content_processor.commentary.sarva_merger import (
   CommentaryItem,
   HostCluster,
   ReconciliationReport,
@@ -37,7 +37,7 @@ from doc_curation.md.content_processor.commentary.sarva_merger import (
   transform_details_bodies_recursive,
   verify_merged_markdown,
 )
-from doc_curation.md.content_processor.details.common import parse_details
+from md_curation.content_processor.details.common import parse_details
 
 VISHNU_SAMPRADAYA_GROUP_ORDER: Tuple[str, ...] = (
   "रामानुजीयाः",

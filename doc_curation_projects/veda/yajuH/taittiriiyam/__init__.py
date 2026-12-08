@@ -2,8 +2,8 @@ from bs4 import BeautifulSoup, Tag, Comment
 import logging
 
 import regex
-from doc_curation.md import content_processor
-from doc_curation.md.content_processor import include as include_helper, details as details_helper
+from md_curation import content_processor
+from md_curation.content_processor import include as include_helper, details as details_helper
 
 
 def migrate_and_include_mantra_details(md_file, title_pattern="विश्वास-प्रस्तुतिः", comment_title_pattern="मूलम्.*|.*भाष्यम्|.*टीका|Keith", mantra_dir="Rk", dry_run=False):
@@ -30,7 +30,7 @@ def migrate_and_include_mantra_details(md_file, title_pattern="विश्व�
       matching_index = matching_index + 1
       mantra_title = include_helper.init_word_title_maker(text_matched=detail.content, index=matching_index, file_title=metadata["title"])
       mantra_text_path = include_helper.static_include_path_maker(mantra_title, md_file.file_path, path_replacements={"content": "static", "(brAhmaNam|saMhitA|AraNyakam|kAThakam)/sarva-prastutiH": rf"\1/{mantra_dir}/vishvAsa-prastutiH", ".md": ""},)
-      from doc_curation.md.file import MdFile
+      from md_curation.file import MdFile
       md_file_dest = MdFile(file_path=mantra_text_path)
       md_file_dest.replace_content_metadata(new_metadata={"title": mantra_title}, new_content=detail.content, dry_run=dry_run)
       comment_text_path   = mantra_text_path.replace("vishvAsa-prastutiH", "sarvASh_TIkAH")

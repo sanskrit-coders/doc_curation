@@ -1,11 +1,11 @@
-"""Unit tests for ``doc_curation.md.content_processor.commentary.book_segmenter``."""
+"""Unit tests for ``md_curation.content_processor.commentary.book_segmenter``."""
 
 import re
 
 import pytest
 from indic_transliteration import sanscript
 
-from doc_curation.md.content_processor.commentary import book_segmenter as bs
+from md_curation.content_processor.commentary import book_segmenter as bs
 
 
 _KN_PROSE_RE = re.compile(

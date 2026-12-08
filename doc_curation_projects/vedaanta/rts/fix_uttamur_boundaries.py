@@ -8,8 +8,8 @@ import sys
 from typing import Dict, List, Optional, Tuple
 
 sys.path.insert(0, "/home/vvasuki/gitland/sanskrit-coders/doc_curation")
-from doc_curation.md.content_processor.details.common import parse_details
-from doc_curation.md.content_processor.details.model import Detail
+from md_curation.content_processor.details.common import parse_details
+from md_curation.content_processor.details.model import Detail
 from doc_curation_projects.vedaanta.rts.proofread_mada_bhusha import (
     SARVA_DIR,
     find_adh_sarva_files,

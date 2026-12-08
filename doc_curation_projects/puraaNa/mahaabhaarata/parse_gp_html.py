@@ -6,8 +6,8 @@ import regex
 
 from curation_utils import scraping
 from curation_utils.file_helper import get_storage_name
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper
 from doc_curation.scraping.html_scraper import souper, soup_to_details, get_detail_type
 from doc_curation_projects.puraaNa import mahaabhaarata
 from indic_transliteration import sanscript

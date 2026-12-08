@@ -4,7 +4,7 @@ import time
 import regex
 
 from curation_utils import scraping
-from doc_curation.md import library
+from md_curation import library
 from doc_curation.scraping.misc_sites import aandhrab
 from doc_curation_projects.puraaNa.bhaagavatam.gp.hindi import dest_path
 

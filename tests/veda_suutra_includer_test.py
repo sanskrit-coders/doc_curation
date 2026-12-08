@@ -1,6 +1,6 @@
 """Tests for doc_curation_projects.veda.suutra_includer."""
 
-from doc_curation.md.content_processor.include import transformer
+from md_curation.content_processor.include import transformer
 from doc_curation_projects.veda.suutra_includer import (
   audit_slp1_mantra_coverage,
   extract_rk_vps_to_static,

@@ -2,9 +2,9 @@ import re
 import unicodedata
 from pathlib import Path
 
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker as include_seeker
-from doc_curation.md.file import MdFile
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker as include_seeker
+from md_curation.file import MdFile
 
 SRC_DIR = "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA"
 URL_PREFIX = "/vedAH_Rk/shAkalam/saMhitA"

@@ -13,8 +13,8 @@ from typing import Sequence
 
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
-from doc_curation.md.content_processor import include
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor import include
+from md_curation.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent import auditor, padapatha_fixer, reconciler, validator
 from doc_curation.sanskrit.accent.provenance import VedicCorpusCounter
 from doc_curation.sanskrit.accent.shatapatha_solver import UnifiedVedicLexicon

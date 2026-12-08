@@ -16,7 +16,7 @@ from selenium.webdriver.remote.remote_connection import LOGGER
 
 from curation_utils import scraping, file_helper
 from doc_curation.ebook import pandoc_helper
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 LOGGER.setLevel(logging.WARNING)
 from urllib3.connectionpool import log as urllibLogger

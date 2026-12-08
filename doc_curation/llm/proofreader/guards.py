@@ -18,7 +18,7 @@ import difflib
 import regex
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
-from doc_curation.md.content_processor.details.common import replace_detail_blocks
+from md_curation.content_processor.details.common import replace_detail_blocks
 
 _SUG_OR_TAG_RE = regex.compile(
   r"\[\[[^\]]+\]\]|<<MULAM_\d{4}>>|<!--.*?-->|<[^>]+>"
@@ -99,7 +99,7 @@ def mask_protected_blocks(
     return key
 
   if protect_markdown_containers and "js_include" in work:
-    from doc_curation.md.content_processor.include import get_js_include_spans
+    from md_curation.content_processor.include import get_js_include_spans
 
     spans = get_js_include_spans(work)
     if spans:

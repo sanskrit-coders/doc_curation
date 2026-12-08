@@ -6,9 +6,9 @@ import pathlib
 import re
 from collections.abc import Sequence
 
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include.transformer import surgical_prefill_transitive
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include.transformer import surgical_prefill_transitive
 from doc_curation.sanskrit.accent.us_converter import split_frontmatter_verbatim
 
 US_UDATTA = "\u1cd3"

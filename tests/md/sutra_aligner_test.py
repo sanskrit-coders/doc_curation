@@ -1,8 +1,8 @@
-"""Unit tests for doc_curation.md.content_processor.commentary.sutra_aligner."""
+"""Unit tests for md_curation.content_processor.commentary.sutra_aligner."""
 
 import regex
 
-from doc_curation.md.content_processor.commentary.sutra_aligner import (
+from md_curation.content_processor.commentary.sutra_aligner import (
   BuhlerUnit,
   SanskritCluster,
   align_buhler_to_clusters,

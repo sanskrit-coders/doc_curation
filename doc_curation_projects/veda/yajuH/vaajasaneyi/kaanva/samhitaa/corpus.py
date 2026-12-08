@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from typing import Mapping, Sequence
 
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent import samhita_splitter
 from doc_curation_projects.veda.yajuH.vaajasaneyi.kaanva.samhitaa.config import (
   _VP_STRIP_RE,

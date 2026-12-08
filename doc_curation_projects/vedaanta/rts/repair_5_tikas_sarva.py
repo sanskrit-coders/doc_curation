@@ -12,11 +12,11 @@ import threading
 from typing import Any, Dict, List, Tuple
 
 sys.path.insert(0, "/home/vvasuki/gitland/sanskrit-coders/doc_curation")
-from doc_curation.md.content_processor.commentary.sarva_merger import (
+from md_curation.content_processor.commentary.sarva_merger import (
     make_4grams,
     norm_dev_to_slp1,
 )
-from doc_curation.md.content_processor.details.common import parse_details
+from md_curation.content_processor.details.common import parse_details
 from doc_curation_projects.vedaanta.rts.interleave_uttamur import to_manipravala_devanagari
 from doc_curation_projects.vedaanta.rts.repair_5_tikas import (
     PDF_DIR,

@@ -7,8 +7,8 @@ from indic_transliteration import sanscript
 
 from curation_utils.file_helper import get_storage_name
 from doc_curation.ebook import pandoc_helper
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.file import MdFile
+from md_curation.content_processor import section_helper
+from md_curation.file import MdFile
 
 from curation_utils import scraping, file_helper
 from doc_curation.scraping.html_scraper.souper import get_tags_matching_first_css

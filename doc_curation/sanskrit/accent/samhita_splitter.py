@@ -20,14 +20,14 @@ from indic_transliteration import sanscript
 from indic_transliteration.sanscript import transliterate
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.details.common import (
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.details.common import (
   get_top_level_detail_spans,
   has_balanced_details,
   parse_details,
   parse_top_level_details,
 )
-from doc_curation.md.content_processor.include import seeker as include_seeker
+from md_curation.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent.reconciler import US_SVARITA, US_UDATTA
 from doc_curation.sanskrit.fixer import normalize_mAdhyandina
 

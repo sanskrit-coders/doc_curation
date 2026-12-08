@@ -12,9 +12,9 @@ import regex
 from indic_transliteration import sanscript
 
 from doc_curation.llm.proofreader import cross_recension, interleave_aligner, interleave_helper
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker as include_seeker
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent.provenance import normalize_panini_abbreviations
 
 STATIC_SAMHITA_DIR = pathlib.Path(

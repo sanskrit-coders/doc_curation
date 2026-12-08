@@ -19,10 +19,10 @@ import numpy as np
 import regex
 
 sys.path.insert(0, "/home/vvasuki/gitland/sanskrit-coders/doc_curation")
-from doc_curation.md.content_processor import space_helper
-from doc_curation.md.content_processor.commentary import bilingual_aligner as ba
-from doc_curation.md.content_processor.commentary import book_segmenter as bs
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor import space_helper
+from md_curation.content_processor.commentary import bilingual_aligner as ba
+from md_curation.content_processor.commentary import book_segmenter as bs
+from md_curation.content_processor.details import common as details_common
 from doc_curation.sanskrit import fixer
 from indic_transliteration import aksharamukha_helper, sanscript
 
@@ -1055,7 +1055,7 @@ def run_interleave(*, dry_run: bool = True, refresh_prefills: bool = True) -> Di
         fp.write_text(new_txt, encoding="utf-8")
 
   if not dry_run and refresh_prefills and changed_paths:
-    from doc_curation.md.content_processor import include
+    from md_curation.content_processor import include
 
     include.surgical_prefill_transitive(
       [str(STATIC_ROOT), str(HOST_DIR)],

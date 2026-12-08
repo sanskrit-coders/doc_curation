@@ -1,7 +1,7 @@
 import os
 
 from curation_utils.file_helper import clean_file_path
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 
 def dump_posts(objs, dest_dir, post_field_to_json_field, section_fields, dry_run=False):

@@ -82,8 +82,8 @@ blocks_md = text_to_vipra_mula_blocks(
 ### C. Bulk-Process a Directory of Markdown Files
 
 ```python
-from doc_curation.md import library
-from doc_curation.md.content_processor import details_helper
+from md_curation import library
+from md_curation.content_processor import details_helper
 from doc_curation.sanskrit.hyphenator import hyphene
 
 # Example: hyphenate only विश्वास-प्रस्तुतिः blocks while leaving मूलम् untouched

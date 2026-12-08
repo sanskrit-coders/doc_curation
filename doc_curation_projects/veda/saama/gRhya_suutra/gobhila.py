@@ -1,16 +1,16 @@
 import os
 import shutil
 
-import doc_curation.md.library
+import md_curation.library
 import regex
 from bs4 import BeautifulSoup
 
 import doc_curation_projects.veda.suutra
 from doc_curation_projects import veda
-from doc_curation.md import library
-from doc_curation.md.content_processor import include as include_helper
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper, combination, arrangement
+from md_curation import library
+from md_curation.content_processor import include as include_helper
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper, combination, arrangement
 from doc_curation.scraping import sacred_texts
 from doc_curation.scraping.html_scraper import souper
 from doc_curation.scraping.wisdom_lib import para_translation
@@ -23,7 +23,7 @@ ref_dir = os.path.join(static_dir_base, "mUlam")
 
 
 def fix_includes():
-  md_files = doc_curation.md.library.get_md_files_from_path(dir_path=os.path.join(content_dir_base, "sarva-prastutiH"), file_pattern="*/[0-9][0-9]*.md")
+  md_files = md_curation.library.get_md_files_from_path(dir_path=os.path.join(content_dir_base, "sarva-prastutiH"), file_pattern="*/[0-9][0-9]*.md")
   md_files = [f for f in md_files if os.path.basename(f.file_path) ]
   dir_path = os.path.join(content_dir_base, "sarva-prastutiH")
   def include_fixer(inc, file_path):

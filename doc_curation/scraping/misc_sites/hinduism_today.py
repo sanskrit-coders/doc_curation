@@ -10,8 +10,8 @@ from bs4 import BeautifulSoup
 
 from curation_utils import file_helper
 from doc_curation.ebook import pandoc_helper
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.file import MdFile
+from md_curation.content_processor import section_helper
+from md_curation.file import MdFile
 
 # Configurable settings
 BASE_URL = "https://www.hinduismtoday.com/category/magazine/"

@@ -4,8 +4,8 @@ import regex
 
 from doc_curation_projects.puraaNa import raamaayana
 from doc_curation_projects.puraaNa.raamaayana import  content
-from doc_curation.md.file import MdFile
-from doc_curation.md import library
+from md_curation.file import MdFile
+from md_curation import library
 
 # Remove all handlers associated with the root logger object.
 from indic_transliteration import sanscript

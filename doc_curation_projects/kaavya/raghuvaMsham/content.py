@@ -1,20 +1,20 @@
 import os
 
-import doc_curation.md.library
-import doc_curation.md.library.metadata_helper
+import md_curation.library
+import md_curation.library.metadata_helper
 import regex
 
-import doc_curation.md.library.arrangement
-from doc_curation.md import library, content_processor
-from doc_curation.md.file import MdFile
-from doc_curation.md.content_processor import include as include_helper
+import md_curation.library.arrangement
+from md_curation import library, content_processor
+from md_curation.file import MdFile
+from md_curation.content_processor import include as include_helper
 from indic_transliteration import sanscript
 
-from doc_curation.md.library import arrangement
+from md_curation.library import arrangement
 
 
 def fix_includes():
-  md_files = doc_curation.md.library.get_md_files_from_path(dir_path="/home/vvasuki/gitland/vishvAsa/kAvyam/content/TIkA/padyam/kAlidAsaH/raghuvaMsham/mallinAthaH", file_pattern="[0-9][0-9]*.md")
+  md_files = md_curation.library.get_md_files_from_path(dir_path="/home/vvasuki/gitland/vishvAsa/kAvyam/content/TIkA/padyam/kAlidAsaH/raghuvaMsham/mallinAthaH", file_pattern="[0-9][0-9]*.md")
 
   for md_file in md_files:
     include_helper.transform_include_lines(md_file=md_file, transformer=old_include_remover)
@@ -29,7 +29,7 @@ def get_title_id(text_matched):
 def title_maker(text_matched, index, file_title):
   title_id = get_title_id(text_matched=text_matched)
   text_without_id = regex.sub(" *([०-९]+) *$", "", text_matched)
-  title = doc_curation.md.library.metadata_helper.title_from_text(text=text_without_id, num_words=3, target_title_length=None,
+  title = md_curation.library.metadata_helper.title_from_text(text=text_without_id, num_words=3, target_title_length=None,
                                                                   title_id=title_id)
   return title
 

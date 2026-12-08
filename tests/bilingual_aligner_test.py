@@ -1,8 +1,8 @@
-"""Unit tests for ``doc_curation.md.content_processor.commentary.bilingual_aligner``."""
+"""Unit tests for ``md_curation.content_processor.commentary.bilingual_aligner``."""
 
 import pytest
 
-from doc_curation.md.content_processor.commentary import bilingual_aligner as ba
+from md_curation.content_processor.commentary import bilingual_aligner as ba
 
 
 def test_split_english_sentences_unclosed_brackets_never_glue_rest():

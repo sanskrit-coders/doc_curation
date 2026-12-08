@@ -6,7 +6,7 @@ from ordered_set import OrderedSet
 
 from doc_curation_projects.veda import Rk
 from curation_utils import scraping
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 strata_meanings = {
   "A": "Archaic",

@@ -80,7 +80,7 @@ _FRONTMATTER_RE = re.compile(r"^(\+\+\+\n.*?\n\+\+\+\n+|---\n.*?\n---\n+)", flag
 
 def mask_mulam(text: str) -> tuple[str, dict[str, str]]:
   try:
-    from doc_curation.md.content_processor.details.common import replace_detail_blocks
+    from md_curation.content_processor.details.common import replace_detail_blocks
     masks: dict[str, str] = {}
 
     def _r(block):

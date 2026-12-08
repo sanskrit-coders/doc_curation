@@ -3,8 +3,8 @@ import os
 import regex
 from indic_transliteration import sanscript
 
-from doc_curation.md import library
-from doc_curation.md.library import metadata_helper, arrangement
+from md_curation import library
+from md_curation.library import metadata_helper, arrangement
 from doc_curation.scraping.misc_sites import veda_com
 from doc_curation.scraping.misc_sites.veda_com import ForceMode
 from doc_curation_projects.veda.yajuH import vaajasaneyi

@@ -4,11 +4,11 @@ from urllib.request import urlopen
 
 from bs4 import BeautifulSoup
 
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 from doc_curation.scraping.html_scraper import souper
 from curation_utils.file_helper import get_storage_name
 
-from doc_curation.md import library
+from md_curation import library
 import regex
 
 from doc_curation.book_data import get_subunit_data

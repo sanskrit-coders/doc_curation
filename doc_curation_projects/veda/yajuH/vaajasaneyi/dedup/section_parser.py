@@ -5,8 +5,8 @@ import dataclasses
 import re
 from typing import Sequence
 
-from doc_curation.md.content_processor.details.common import parse_top_level_details
-from doc_curation.md.content_processor.include import seeker as include_seeker
+from md_curation.content_processor.details.common import parse_top_level_details
+from md_curation.content_processor.include import seeker as include_seeker
 
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.tika_merger import (
   format_details_block,

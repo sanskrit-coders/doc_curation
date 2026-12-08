@@ -4,7 +4,7 @@ import os
 import regex
 
 from curation_utils import scraping
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 logging.basicConfig(
     level=logging.DEBUG,

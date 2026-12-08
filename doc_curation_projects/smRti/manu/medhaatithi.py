@@ -1,10 +1,10 @@
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor.footnote import helper as footnote_helper
 import regex
 
 from doc_curation_projects.smRti.manu import content
-from doc_curation.md import library, content_processor
-from doc_curation.md.content_processor import include as include_helper
-from doc_curation.md.file import MdFile
+from md_curation import library, content_processor
+from md_curation.content_processor import include as include_helper
+from md_curation.file import MdFile
 
 
 def get_canonical_verse_number(verse_num, chapter_id):

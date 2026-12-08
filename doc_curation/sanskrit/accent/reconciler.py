@@ -9,8 +9,8 @@ import os
 import re
 from typing import AbstractSet, Callable, Sequence
 
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker as include_seeker
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker as include_seeker
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 

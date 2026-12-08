@@ -3,11 +3,11 @@ from urllib.parse import urljoin
 from doc_curation.scraping import wikisource
 from doc_curation.scraping.wikisource import enumerated, serial
 from indic_transliteration import sanscript
-from doc_curation.md.library import metadata_helper
-from doc_curation.md import content_processor
+from md_curation.library import metadata_helper
+from md_curation import content_processor
 from indic_transliteration import sanscript
-from doc_curation.md import library
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.file import MdFile
 
 def lakshmiinaaraayana():
   title_maker = lambda x, y: sanscript.transliterate(y, _to=sanscript.DEVANAGARI)

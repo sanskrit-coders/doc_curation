@@ -1,8 +1,8 @@
-"""Unit tests for doc_curation.md.content_processor.commentary.sarva_merger."""
+"""Unit tests for md_curation.content_processor.commentary.sarva_merger."""
 
 import re
 
-from doc_curation.md.content_processor.commentary.sarva_merger import (
+from md_curation.content_processor.commentary.sarva_merger import (
   CommentaryItem,
   align_items_dp,
   align_lecture_runs_dp,
@@ -21,7 +21,7 @@ from doc_curation.md.content_processor.commentary.sarva_merger import (
   set_containment,
   verify_merged_markdown,
 )
-from doc_curation.md.content_processor.details.common import parse_details
+from md_curation.content_processor.details.common import parse_details
 from doc_curation_projects.puraaNa.viShNu_puraaNam.sarva_prastuti import (
   SVC_HEADER_HANDLERS,
   SVC_SKIP_LINE_RE,
@@ -589,7 +589,7 @@ title = "+विल्लिवलं-यतिः"
 
 
 def test_wrapped_host_parse_rename_and_insert():
-  from doc_curation.md.content_processor.commentary.sarva_merger import (
+  from md_curation.content_processor.commentary.sarva_merger import (
     insert_commentaries_into_wrapped_host,
     parse_wrapped_host_clusters,
     rename_mulam_in_markdown,
@@ -725,7 +725,7 @@ title = "०१"
 
 
 def test_parse_verse_delimited_multi_commentator():
-  from doc_curation.md.content_processor.commentary.sarva_merger import (
+  from md_curation.content_processor.commentary.sarva_merger import (
     parse_verse_delimited_multi_commentator,
   )
 
@@ -808,14 +808,14 @@ title = "२४"
   assert "पञ्चविंशोऽध्यायः" not in v24.commentaries[2].text
 
   # Regression: bare cross-reference without dandas (e.g. `१.२.२८१\]`) must NOT match as verse marker
-  from doc_curation.md.content_processor.commentary.sarva_merger import parse_verse_marker_line
+  from md_curation.content_processor.commentary.sarva_merger import parse_verse_marker_line
 
   assert parse_verse_marker_line(r"१.२.२८१\]") is None
   assert parse_verse_marker_line("**॥ ७.५.३१ ]।**") == (7, 5, [31], [])
 
 
 def test_sampradaya_subgroup_wrapping_idempotent_and_bbt_parser():
-  from doc_curation.md.content_processor.commentary.sarva_merger import (
+  from md_curation.content_processor.commentary.sarva_merger import (
     insert_commentaries_into_wrapped_host,
     parse_bbt_verse_markdown,
     parse_wrapped_host_clusters,
@@ -1009,7 +1009,7 @@ This chapter describes the incarnations.
 
 
 def test_clean_lecture_pdf_artifacts_and_recursive_transform():
-  from doc_curation.md.content_processor.commentary.sarva_merger import (
+  from md_curation.content_processor.commentary.sarva_merger import (
     clean_lecture_pdf_artifacts,
     transform_details_bodies_recursive,
   )
@@ -1121,7 +1121,7 @@ Clean prose here.
 
 
 def test_madhva_parser_sparse_align_wrapper_ordering_and_heading_strip():
-  from doc_curation.md.content_processor.commentary.sarva_merger import (
+  from md_curation.content_processor.commentary.sarva_merger import (
     CommentaryItem,
     align_items_sparse_dp,
     insert_commentaries_into_wrapped_host,
@@ -1368,7 +1368,7 @@ Let us meditate on the Supreme Lord.
 
 
 def test_parse_pothi_commentary_chapters_strips_mula_rejoins_and_inlines_footnotes():
-  from doc_curation.md.content_processor.commentary.sarva_merger import (
+  from md_curation.content_processor.commentary.sarva_merger import (
     parse_pothi_commentary_chapters,
     parse_wrapped_host_clusters,
   )
@@ -1449,7 +1449,7 @@ title = "१२"
 
 
 def test_host_cluster_ignores_multi_verse_dump_and_renders_standalone_chapter():
-  from doc_curation.md.content_processor.commentary.sarva_merger import (
+  from md_curation.content_processor.commentary.sarva_merger import (
     DetailsMulaVerseGroup,
     HostCluster,
     has_balanced_details,
@@ -1502,7 +1502,7 @@ def test_host_cluster_ignores_multi_verse_dump_and_renders_standalone_chapter():
 
 
 def test_parse_wrapped_host_preserves_vp_variants_avatarika_and_open_tippani():
-  from doc_curation.md.content_processor.commentary.sarva_merger import (
+  from md_curation.content_processor.commentary.sarva_merger import (
     insert_commentaries_into_wrapped_host,
     parse_wrapped_host_clusters,
   )

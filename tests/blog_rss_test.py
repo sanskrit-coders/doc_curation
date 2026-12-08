@@ -1,7 +1,7 @@
 import os
 
 from doc_curation.blog import rss
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 
 def _write_archived(dest_dir, rel_path, upstream_url):

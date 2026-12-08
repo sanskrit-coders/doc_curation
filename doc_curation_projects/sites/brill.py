@@ -1,9 +1,9 @@
 from doc_curation.scraping.misc_sites import brill
 import os
 import logging
-from doc_curation.md.library import metadata_helper
-from doc_curation.md.library.content_helper import content_processor
-from doc_curation.md import library
+from md_curation.library import metadata_helper
+from md_curation.library.content_helper import content_processor
+from md_curation import library
 from indic_transliteration import sanscript
 
 def haribhakti():

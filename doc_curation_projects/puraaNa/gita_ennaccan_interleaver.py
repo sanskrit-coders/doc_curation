@@ -22,11 +22,11 @@ import numpy as np
 import regex as re
 
 sys.path.insert(0, "/home/vvasuki/gitland/sanskrit-coders/doc_curation")
-from doc_curation.md.content_processor import space_helper
-from doc_curation.md.content_processor.commentary import bilingual_aligner as ba
-from doc_curation.md.content_processor.commentary import book_segmenter as bs
-from doc_curation.md.content_processor.commentary import cross_verse_dedup as cvd
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor import space_helper
+from md_curation.content_processor.commentary import bilingual_aligner as ba
+from md_curation.content_processor.commentary import book_segmenter as bs
+from md_curation.content_processor.commentary import cross_verse_dedup as cvd
+from md_curation.content_processor.details import common as details_common
 from doc_curation.sanskrit import fixer
 from indic_transliteration import sanscript
 

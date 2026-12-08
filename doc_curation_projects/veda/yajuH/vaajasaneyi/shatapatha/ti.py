@@ -18,10 +18,10 @@ from indic_transliteration.sanscript.schemes import brahmic
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
 from doc_curation.scraping.misc_sites import titus
-from doc_curation.md import library, content_processor
-from doc_curation.md.library import metadata_helper
+from md_curation import library, content_processor
+from md_curation.library import metadata_helper
 from doc_curation import book_data
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 base_dir = os.path.join(shatapatha.CONTENT_BASE, "vishvAsa-prastutiH/")
 devanagari = sanscript.SCHEMES[sanscript.DEVANAGARI]

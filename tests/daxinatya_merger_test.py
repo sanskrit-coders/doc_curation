@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 from doc_curation_projects.puraaNa.mahaabhaarata import daxinatya_merger as dm
 
 

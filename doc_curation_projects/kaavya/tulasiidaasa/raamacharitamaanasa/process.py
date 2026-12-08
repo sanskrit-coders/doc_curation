@@ -1,18 +1,18 @@
 import os
 
-import doc_curation.md.library
-import doc_curation.md.library.metadata_helper
+import md_curation.library
+import md_curation.library.metadata_helper
 import regex
 
-import doc_curation.md.library.arrangement
-from doc_curation.md import library, content_processor
-from doc_curation.md.content_processor import include as include_helper
-from doc_curation.md.library import metadata_helper
+import md_curation.library.arrangement
+from md_curation import library, content_processor
+from md_curation.content_processor import include as include_helper
+from md_curation.library import metadata_helper
 from indic_transliteration import sanscript
 
 
 def fix_includes():
-  md_files = doc_curation.md.library.get_md_files_from_path(dir_path="/home/vvasuki/gitland/vishvAsa/kalpAntaram/content/smRtiH/yAjJNavalkyaH/prastutiH", file_pattern="[0-9][0-9]*.md")
+  md_files = md_curation.library.get_md_files_from_path(dir_path="/home/vvasuki/gitland/vishvAsa/kalpAntaram/content/smRtiH/yAjJNavalkyaH/prastutiH", file_pattern="[0-9][0-9]*.md")
 
   for md_file in md_files:
     include_helper.transform_include_lines(md_file=md_file, transformer=include_helper.old_include_remover)
@@ -31,7 +31,7 @@ def get_title_id(text_matched, index, file_title):
 
 def title_maker_shloka(text_matched, index, file_title):
   title_id = get_title_id(text_matched, index, file_title)
-  title = doc_curation.md.library.metadata_helper.title_from_text(text=text_matched, num_words=2, target_title_length=None,
+  title = md_curation.library.metadata_helper.title_from_text(text=text_matched, num_words=2, target_title_length=None,
                                                                   title_id=title_id)
   return title
 

@@ -8,10 +8,10 @@ import pathlib
 import re
 
 from curation_utils import file_helper
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.commentary import helper as commentary_helper
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker, transformer
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.commentary import helper as commentary_helper
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker, transformer
 from doc_curation.sanskrit.accent import us_converter
 from doc_curation.sanskrit.accent.samhita_splitter import strip_vedic_accents
 from indic_transliteration import sanscript
@@ -285,7 +285,7 @@ def extract_rk_vps_to_static(
 ) -> dict:
   """Extract referenced inline ``विश्वास-प्रस्तुतिः - ऋक्`` blocks from a canonical file to static files.
 
-  Uses :func:`doc_curation.md.content_processor.commentary.helper.iter_prastuti_sequence`
+  Uses :func:`md_curation.content_processor.commentary.helper.iter_prastuti_sequence`
   for top-level VP & ``EXT_VP`` enumeration so ``01``..``NN`` naming respects pre-existing
   extracted includes. Preserves ``<details>``/``<div>`` tag balance and writes paired
   ``vishvAsa-prastutiH`` / ``sarvASh_TIkAH`` static files for ``sArasvata-vibhAgaH``

@@ -6,7 +6,7 @@ Typical usage::
     add_pada("/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sArasvata-vibhAgaH/saMhitA/sarva-prastutiH/1/8_rAjasUyAdi/11_abhiShekArthajalagrahaNAdi.md")
 
     # Batch over a directory (apply_function passes each file path):
-    from doc_curation.md import library
+    from md_curation import library
     library.apply_function(fn=add_pada, dir_path=".../sarva-prastutiH/1/8_rAjasUyAdi", dry_run=True)
 
 The function:
@@ -32,12 +32,12 @@ from functools import lru_cache
 
 import regex
 from bs4 import BeautifulSoup, NavigableString
-from doc_curation.md import library
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.content_processor.details import common as details_common
+from md_curation.file import MdFile
 
 try:
-  from doc_curation.md.content_processor import include as include_helper
+  from md_curation.content_processor import include as include_helper
 except Exception:  # pragma: no cover
   include_helper = None
 
@@ -421,7 +421,7 @@ def get_top_mulas(md_path):
   """
   md_file = MdFile(file_path=str(md_path))
   metadata, content = md_file.read()
-  from doc_curation.md import content_processor
+  from md_curation import content_processor
   soup = content_processor._soup_from_content(content=content, metadata=metadata)
   if soup is None:  # pragma: no cover
     soup = BeautifulSoup(f"<body>{content}</body>", "html.parser")
@@ -483,7 +483,7 @@ def collect_include_targets(md_path, hugo_base=DEFAULT_HUGO_BASE):
   """Resolve ``div.js_include`` urls to local static .md files."""
   md_file = MdFile(file_path=str(md_path))
   metadata, content = md_file.read()
-  from doc_curation.md import content_processor
+  from md_curation import content_processor
   soup = content_processor._soup_from_content(content=content, metadata=metadata)
   if soup is None:  # pragma: no cover
     return []
@@ -993,7 +993,7 @@ def process_single_file(md_path, pada_tokens, dry_run=False, max_span=45,
       entry["tag"].insert_after(NavigableString("\n\n"))
       inserted += 1
   if inserted and not dry_run:
-    from doc_curation.md import content_processor
+    from md_curation import content_processor
     new_content = content_processor._make_content_from_soup(soup=soup)
     new_content = regex.sub(r"([^\n])\n(<div\b)", r"\1\n\n\2", new_content)
     new_content = details_common.normalize_details_spacing(new_content)

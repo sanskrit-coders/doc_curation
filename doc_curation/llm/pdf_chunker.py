@@ -9,7 +9,7 @@ from tqdm import tqdm
 
 from doc_curation.llm import dump_to_md
 from doc_curation.llm.backend import LlmBackend
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 
 def scrub_response(obj):

@@ -2,15 +2,15 @@ import logging
 import os
 import shutil
 
-import doc_curation.md.library
+import md_curation.library
 import regex
 from bs4 import BeautifulSoup
 
 import doc_curation
-from doc_curation.md import library
-from doc_curation.md.content_processor import section_helper, include as include_helper, details as details_helper
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper, arrangement
+from md_curation import library
+from md_curation.content_processor import section_helper, include as include_helper, details as details_helper
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper, arrangement
 from doc_curation.scraping import sacred_texts
 from doc_curation.scraping.html_scraper import souper
 from doc_curation.scraping.wisdom_lib import para_translation
@@ -65,7 +65,7 @@ def missing_pages():
 
 
 def fix_cross_page_footnotes(dry_run=False):
-  md_files = doc_curation.md.library.get_md_files_from_path(dir_path=base_dir)
+  md_files = md_curation.library.get_md_files_from_path(dir_path=base_dir)
   for md_file in md_files:
     (metadata, old_content) = md_file.read()
     content = old_content
@@ -83,7 +83,7 @@ def fix_cross_page_footnotes(dry_run=False):
     if old_content.strip() == content.strip():
       continue
     content = regex.sub("sbe\d\d\d\d.htm(egg_\d+)", r"\1", content)
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor.footnote import helper as footnote_helper
     content = footnote_helper.define_footnotes_near_use(content=content)
     md_file.dump_to_file(metadata=metadata, content=content, dry_run=dry_run)
 

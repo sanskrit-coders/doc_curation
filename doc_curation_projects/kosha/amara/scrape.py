@@ -1,5 +1,5 @@
 from curation_utils import scraping
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 from curation_utils.file_helper import get_storage_name
 import os
 import regex

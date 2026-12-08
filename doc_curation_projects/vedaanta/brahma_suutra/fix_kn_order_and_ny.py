@@ -14,8 +14,8 @@ from typing import Dict, List, Sequence, Tuple
 
 from indic_transliteration import sanscript
 
-from doc_curation.md.content_processor.commentary import sarva_merger
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.commentary import sarva_merger
+from md_curation.content_processor.details import common as details_common
 from doc_curation.scraping.misc_sites import advaita_shaaradaa
 from doc_curation_projects.vedaanta.brahma_suutra.interleave_advaita_sharada import (
     SARVA_DIR,

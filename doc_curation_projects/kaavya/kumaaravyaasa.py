@@ -1,14 +1,14 @@
 import os
 
-import doc_curation.md.library.metadata_helper
+import md_curation.library.metadata_helper
 import regex
 
-import doc_curation.md.library.arrangement
+import md_curation.library.arrangement
 from curation_utils import file_helper
-from doc_curation.md import library, content_processor
-from doc_curation.md.content_processor import include as include_helper
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper, combination
+from md_curation import library, content_processor
+from md_curation.content_processor import include as include_helper
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper, combination
 from indic_transliteration import sanscript
 
 aux_source_list = ["vAchana", "sarva-TIkegaLu", "mUla"]
@@ -31,7 +31,7 @@ def dump_parva(parva_num, dir_path="/home/vvasuki/gitland/vishvAsa/kannaDa/stati
   doc_data = get_doc_data(parva_num=parva_num)
   for index, row in doc_data.iterrows():
     content = regex.sub("\n+", "  \n", row["P1_Padya"]).replace("||", "॥")
-    title = doc_curation.md.library.metadata_helper.title_from_text(text=content, num_words=2, target_title_length=24, title_id="%02d" % int(row["Padya1"]), script=sanscript.KANNADA)
+    title = md_curation.library.metadata_helper.title_from_text(text=content, num_words=2, target_title_length=24, title_id="%02d" % int(row["Padya1"]), script=sanscript.KANNADA)
     metadata = {"title": title}
     file_subpath = "%02d/%02d/%s.md" % (parva_num, int(row["Sandhi_no"]), file_helper.get_storage_name(text=title))
     md_file_muula = MdFile(file_path=os.path.join(dir_path, "mUla", file_subpath))

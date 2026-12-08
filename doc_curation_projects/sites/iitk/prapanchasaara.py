@@ -1,5 +1,5 @@
-import doc_curation.md.library.arrangement
-from doc_curation.md import library
+import md_curation.library.arrangement
+from md_curation import library
 from doc_curation.scraping import iitk
 from indic_transliteration import sanscript
 

@@ -4,7 +4,7 @@
 Aligns each commentary stream (dIpikA, AsvAdinI, prakAshikA, vivaraNI,
 sangrahaH) from ``5-tIkAH/<tika>/<vibhaga>/<adh>.md`` onto the fine-grained
 ``मूलम्`` / ``विश्वास-प्रस्तुतिः`` clusters across ``sarva-prastutiH/`` using
-``doc_curation.md.content_processor.commentary.sarva_merger``'s monotonic
+``md_curation.content_processor.commentary.sarva_merger``'s monotonic
 Viterbi DP (zero retyping, zero LLM cost).
 """
 from __future__ import annotations
@@ -17,8 +17,8 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 import regex
 
-from doc_curation.md.content_processor.commentary.lemma_aligner import strip_frontmatter
-from doc_curation.md.content_processor.commentary.sarva_merger import (
+from md_curation.content_processor.commentary.lemma_aligner import strip_frontmatter
+from md_curation.content_processor.commentary.sarva_merger import (
     CommentaryItem,
     HostCluster,
     align_items_dp,
@@ -26,7 +26,7 @@ from doc_curation.md.content_processor.commentary.sarva_merger import (
     norm_dev_to_slp1,
     set_containment,
 )
-from doc_curation.md.content_processor.details.common import (
+from md_curation.content_processor.details.common import (
     DetailBlock,
     count_details_tags,
     split_details_and_gaps,

@@ -28,7 +28,7 @@ from typing import Any, Callable, Sequence
 import requests
 from indic_transliteration import sanscript
 
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor.footnote import helper as footnote_helper
 
 BASE_URL = "https://indike.org/pramana"
 API_BASE_URL = f"{BASE_URL}/api/v1"
@@ -1160,8 +1160,8 @@ def interleave_indike_translation_into_markdown(
 ) -> tuple[str, dict[str, int]]:
   """Insert or idempotently update Pramāṇa translation blocks above ``मूलम्`` and optionally
   wrap each cluster's post-presentation blocks in ``<details><summary>सर्वाष् टीकाः</summary>``."""
-  from doc_curation.md.content_processor.commentary import helper as commentary_helper
-  from doc_curation.md.content_processor.details import common as details_common
+  from md_curation.content_processor.commentary import helper as commentary_helper
+  from md_curation.content_processor.details import common as details_common
 
   mula_blocks = details_common.parse_details(
     md_text,
@@ -1276,8 +1276,8 @@ def interleave_indike_work_into_dir(
   ``विश्वास-प्रस्तुतिः`` headers, and appends a collapsible attribution block to
   ``attribution_index_path``.
   """
-  from doc_curation.md.content_processor.commentary import helper as commentary_helper
-  from doc_curation.md.content_processor.details import common as details_common
+  from md_curation.content_processor.commentary import helper as commentary_helper
+  from md_curation.content_processor.details import common as details_common
 
   sa_json = sa_payload if sa_payload is not None else fetch_doc_json(sa_doc_path, cache_dir=cache_dir)
   en_json = en_payload if en_payload is not None else fetch_doc_json(en_doc_path, cache_dir=cache_dir)
@@ -1759,7 +1759,7 @@ def iast_to_devanagari_preserving_markup(
   inline English phrases, and converts LaTeX-style ``footnote{...}`` blocks into scoped
   Markdown footnotes defined near use.
   """
-  from doc_curation.md.content_processor import space_helper
+  from md_curation.content_processor import space_helper
   from doc_curation.sanskrit import fixer
 
   if not text:
@@ -2849,8 +2849,8 @@ def insert_commentary_or_translation_blocks(
   - ``position="below_mula"`` inserts at the end of the enclosing ``सर्वाष् टीकाः``
     block (or directly below ``मूलम्`` if unwrapped).
   """
-  from doc_curation.md.content_processor.commentary import helper as commentary_helper
-  from doc_curation.md.content_processor.details import common as details_common
+  from md_curation.content_processor.commentary import helper as commentary_helper
+  from md_curation.content_processor.details import common as details_common
 
   mula_blocks = details_common.parse_details(
     md_text,
@@ -4011,7 +4011,7 @@ def group_indike_commentary_chapters(
 
 
 def _extract_mula_blocks_from_md(md_text: str, mula_title_pattern: str = r"^मूलम्$") -> list[str]:
-  from doc_curation.md.content_processor.details import common as details_common
+  from md_curation.content_processor.details import common as details_common
 
   blks = details_common.parse_details(
     md_text,
@@ -4029,7 +4029,7 @@ def _extract_ref_en_per_mula(
   mula_title_pattern: str = r"^मूलम्$",
   ref_summary_pattern: str = r"^(?:Gemini 3\.8 Flash|AN Narasimhan|Narasimhan|English)$",
 ) -> list[str]:
-  from doc_curation.md.content_processor.details import common as details_common
+  from md_curation.content_processor.details import common as details_common
 
   mula_blocks = details_common.parse_details(
     md_text,

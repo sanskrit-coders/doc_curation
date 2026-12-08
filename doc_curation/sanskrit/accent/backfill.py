@@ -5,7 +5,7 @@ Wraps :func:`doc_curation.sanskrit.accent.provenance.backfill_corpora_in_padapat
 - pre-write structural invariants (balanced ``<details>`` tags, optional self-citation guard,
   no newly introduced bare ``*CORPUS*`` or ``*-0`` tags),
 - optional transitive ``js_include`` prefill propagation via
-  :func:`doc_curation.md.content_processor.include.transformer.surgical_prefill_transitive`.
+  :func:`md_curation.content_processor.include.transformer.surgical_prefill_transitive`.
 
 Example CLI invocation::
 
@@ -23,8 +23,8 @@ import os
 import re
 from typing import Sequence
 
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import transformer as include_transformer
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import transformer as include_transformer
 from doc_curation.sanskrit.accent.provenance import (
   CORPUS_TAGS,
   VedicCorpusCounter,

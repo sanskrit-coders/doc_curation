@@ -5,8 +5,8 @@ import pathlib
 import re
 from typing import Sequence
 
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker as include_seeker, transformer
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker as include_seeker, transformer
 
 from doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.norm import (
   VSK_SARVA_DIR,

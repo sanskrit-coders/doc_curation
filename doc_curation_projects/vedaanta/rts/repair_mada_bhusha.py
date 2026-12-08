@@ -21,11 +21,11 @@ from typing import Any, Dict, List, Optional, Tuple
 from indic_transliteration import sanscript
 
 sys.path.insert(0, "/home/vvasuki/gitland/sanskrit-coders/doc_curation")
-from doc_curation.md.content_processor.commentary.sarva_merger import (
+from md_curation.content_processor.commentary.sarva_merger import (
     make_4grams,
     norm_dev_to_slp1,
 )
-from doc_curation.md.content_processor.details.common import parse_details
+from md_curation.content_processor.details.common import parse_details
 from doc_curation_projects.vedaanta.rts.repair_5_tikas import (
     _coerce_val,
     garble_severity,

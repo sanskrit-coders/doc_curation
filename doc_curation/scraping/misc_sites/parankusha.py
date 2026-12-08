@@ -9,10 +9,10 @@ from selenium.webdriver.support.select import Select  # noqa: F401  # used in co
 
 import doc_curation
 from doc_curation import book_data
-from doc_curation.md import content_processor
-from doc_curation.md.file import MdFile
-from doc_curation.md.content_processor import details as details_helper
-from doc_curation.md.library import arrangement
+from md_curation import content_processor
+from md_curation.file import MdFile
+from md_curation.content_processor import details as details_helper
+from md_curation.library import arrangement
 from doc_curation.scraping.html_scraper import selenium
 from doc_curation.scraping.html_scraper.selenium import click_link_by_text
 from indic_transliteration import sanscript

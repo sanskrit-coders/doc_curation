@@ -29,7 +29,7 @@ Hand off text extraction and OCR to the `text-extraction-ocr` skill:
 Hand the extracted Markdown to the `proofreader-hyphenator` skill:
 - Hyphenate **Sanskrit only** (never English, Hindi, Kannada, or Tamil prose/verses), and spot-check `doc_curation.sanskrit.hyphenator.hyphene` output before proofreading.
 - Proofread with Gemini 4 Hydrogen (keeping concurrency ≤ 2 subagents within RAM budget) and record `proofreader = ["Gemini 4 Hydrogen"]` in frontmatter (maintaining `<details><summary>LLM proofreading state</summary>` in `_index.md` for multi-volume/multi-Kāṇḍa checkpoints and removing it upon completion).
-- Validate every converted file and directory with `doc_curation.md.content_processor.ocr_helper.audit_proofread_dir(..., strict_markers=True, check_headings=True)` and `audit_cross_file_pages(...)` before committing and pushing to the target `~/gitland/vishvAsa/` repository.
+- Validate every converted file and directory with `md_curation.content_processor.ocr_helper.audit_proofread_dir(..., strict_markers=True, check_headings=True)` and `audit_cross_file_pages(...)` before committing and pushing to the target `~/gitland/vishvAsa/` repository.
 
 ## Catalog Update
 

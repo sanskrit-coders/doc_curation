@@ -1,9 +1,9 @@
-from doc_curation.md.library import metadata_helper, arrangement
+from md_curation.library import metadata_helper, arrangement
 import logging
 import os.path
 
-from doc_curation.md import library, content_processor
-from doc_curation.md.file import MdFile
+from md_curation import library, content_processor
+from md_curation.file import MdFile
 from doc_curation_projects.kaavya import divyaprabandha
 from indic_transliteration import sanscript
 

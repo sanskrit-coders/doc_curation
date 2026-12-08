@@ -1,6 +1,6 @@
 """Consolidate Bhāgavatam ``goraxapura-pAThaH`` + ``gauDIya-prastutiH`` into ``sarva-prastutiH``.
 
-Thin project driver built on :mod:`doc_curation.md.content_processor.commentary.sarva_merger`:
+Thin project driver built on :mod:`md_curation.content_processor.commentary.sarva_merger`:
 - Parses all 335 chapters from ``gauDIya-prastutiH`` (including multi-chapter ``03/24`` and
   ``10/None.md`` covering 10.80–10.86) via ``parse_verse_delimited_multi_commentator``.
 - Normalizes commentator ``<summary>`` titles cleanly and omits empty ``*न व्याख्यातम्।*`` stubs.
@@ -23,8 +23,8 @@ import os
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from doc_curation.md.content_processor.commentary import sarva_merger as sm
-from doc_curation.md.content_processor.details.common import parse_details
+from md_curation.content_processor.commentary import sarva_merger as sm
+from md_curation.content_processor.details.common import parse_details
 
 BASE_DEFAULT = "/home/vvasuki/gitland/vishvAsa/purANam_vaiShNavam/content/bhAgavatam"
 SARVA_DEFAULT = os.path.join(BASE_DEFAULT, "sarva-prastutiH")

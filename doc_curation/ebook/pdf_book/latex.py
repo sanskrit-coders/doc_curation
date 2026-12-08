@@ -1,8 +1,8 @@
 import regex
 import subprocess, tempfile, os
 from curation_utils import file_helper
-from doc_curation.md.content_processor import quote_helper, details as details_helper
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor import quote_helper, details as details_helper
+from md_curation.content_processor.footnote import helper as footnote_helper
 
 
 def md_links_to_latex(content: str) -> str:

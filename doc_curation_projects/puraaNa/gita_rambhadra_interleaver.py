@@ -1,8 +1,8 @@
 import argparse
 import pathlib
 import re
-from doc_curation.md.content_processor.commentary import book_segmenter
-from doc_curation.md.content_processor import details, space_helper
+from md_curation.content_processor.commentary import book_segmenter
+from md_curation.content_processor import details, space_helper
 from doc_curation.sanskrit import fixer
 
 BASE_DIR = pathlib.Path("/home/vvasuki/gitland/vishvAsa/mahAbhAratam/static/vyAsaH/shlokashaH/06-bhIShma-parva/03-bhagavad-gItA-parva/saMskRtam")

@@ -18,9 +18,9 @@ from pathlib import Path
 
 import regex
 
-from doc_curation.md.content_processor.commentary import sutra_aligner
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor.commentary import sutra_aligner
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.footnote import helper as footnote_helper
 from doc_curation.scraping.misc_sites import indike
 
 KALPANTARAM_SMRTI_DIR = Path(

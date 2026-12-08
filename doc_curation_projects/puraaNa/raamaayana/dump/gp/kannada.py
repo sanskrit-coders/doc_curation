@@ -2,10 +2,10 @@ import os
 from collections import OrderedDict
 from copy import copy
 
-import doc_curation.md.library.arrangement
+import md_curation.library.arrangement
 from curation_utils import scraping
-from doc_curation.md import library
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.file import MdFile
 from doc_curation.scraping import html_scraper
 from doc_curation_projects.puraaNa import raamaayana
 from doc_curation_projects.puraaNa.raamaayana import dump

@@ -38,7 +38,7 @@ import re
 import sys
 from pathlib import Path
 
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 from doc_curation.translation.classifier import (
   _HINDI_RE, _SANSKRIT_GLUED_RE, _SANSKRIT_RE, classify_paragraph,
   score_paragraph)

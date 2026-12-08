@@ -18,7 +18,7 @@ import subprocess
 
 import regex
 
-from doc_curation.md.content_processor.commentary.lemma_aligner import (
+from md_curation.content_processor.commentary.lemma_aligner import (
   VerseSpec,
   _bind_inline_footnotes,
   _compact_and_grams,
@@ -30,14 +30,14 @@ from doc_curation.md.content_processor.commentary.lemma_aligner import (
   split_leading_and_trailing_italic_avatarika,
   strip_frontmatter,
 )
-from doc_curation.md.content_processor.commentary.helper import (
+from md_curation.content_processor.commentary.helper import (
   add_verse_ids_to_prastuti,
   upsert_detail_before_anchor,
 )
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
-from doc_curation.md.content_processor.include import seeker as include_seeker
-from doc_curation.md.content_processor.include import transformer as include_transformer
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor.include import seeker as include_seeker
+from md_curation.content_processor.include import transformer as include_transformer
 
 
 MANU_CONTENT_DIR = Path("/home/vvasuki/gitland/vishvAsa/kalpAntaram/content/dharmaH/smRtiH/manuH")

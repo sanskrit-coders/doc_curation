@@ -2,10 +2,10 @@ import codecs
 import json
 import os
 
-import doc_curation.md.library.arrangement
+import md_curation.library.arrangement
 from doc_curation.blog import json_importer
-from doc_curation.md import library
-from doc_curation.md.library import arrangement
+from md_curation import library
+from md_curation.library import arrangement
 
 
 def dump_svaasthya_posts(sheet_index, sheet_title_optitrans):

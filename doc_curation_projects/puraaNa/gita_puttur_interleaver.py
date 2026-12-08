@@ -117,7 +117,7 @@ def interleave_puttur_gita(
         open(fp, "w", encoding="utf-8").write(new_txt)
 
   if not dry_run and refresh_prefills and changed_paths:
-    from doc_curation.md.content_processor import include
+    from md_curation.content_processor import include
 
     include.surgical_prefill_transitive(
       [STATIC_ROOT, HOST_DIR],

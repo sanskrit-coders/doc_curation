@@ -6,9 +6,9 @@ import pathlib
 import re
 from collections.abc import Sequence
 
-from doc_curation.md.content_processor import include as include_helper, section_helper
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker as include_seeker
+from md_curation.content_processor import include as include_helper, section_helper
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker as include_seeker
 from indic_transliteration import sanscript
 
 from doc_curation_projects.veda.dedup import mulam_merger, static_fixer

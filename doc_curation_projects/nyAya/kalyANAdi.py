@@ -1,10 +1,10 @@
 import glob
 import json
 
-from doc_curation.md import library
-from doc_curation.md.content_processor import details as details_helper
-from doc_curation.md.content_processor.details import Detail
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.content_processor import details as details_helper
+from md_curation.content_processor.details import Detail
+from md_curation.file import MdFile
 
 
 DEST_PATH = "/home/vvasuki/gitland/vishvAsa/AgamaH/content/AryaH/hinduism/branches/nyAya-vaisheShike/aNNam-bhaTTaH_tarka-sangrahaH/kalyANa-prastutiH"

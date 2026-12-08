@@ -10,7 +10,7 @@ import threading
 import time
 from typing import Callable, Sequence
 
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 from doc_curation.sanskrit import hyphenator
 from doc_curation.sanskrit.accent.provenance import normalize_panini_abbreviations
 from doc_curation_projects.veda.yajuH.vaajasaneyi.kaanva.samhitaa.config import (

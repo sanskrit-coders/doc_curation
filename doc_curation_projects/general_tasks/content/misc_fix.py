@@ -1,8 +1,8 @@
 from doc_curation import sanskrit as sanskrit_helper
 import regex
-from doc_curation.md import library, content_processor
-from doc_curation.md.content_processor import details as details_helper, ocr_helper, space_helper, section_helper
-from doc_curation.md.file import MdFile
+from md_curation import library, content_processor
+from md_curation.content_processor import details as details_helper, ocr_helper, space_helper, section_helper
+from md_curation.file import MdFile
 from doc_curation.scraping.misc_sites import ebhaarati
 from doc_curation import sanskrit as sanskrit_helper
 from doc_curation.utils import patterns
@@ -10,7 +10,7 @@ from indic_transliteration import tamil_tools
 
 
 def fix_audio_tags():
-  library.apply_function(fn=MdFile.transform, dir_path="/home/vvasuki/gitland/vishvAsa/bhAShAntaram/content/tamiL/4k-divya-prabandha/02_tiruppAvai/_index.md", content_transformer=lambda x, y: doc_curation.md.content_processor.embed_helper.set_audio_caption_from_filename(x, prefix="vibhA"), dry_run=False, silent_iteration=True)
+  library.apply_function(fn=MdFile.transform, dir_path="/home/vvasuki/gitland/vishvAsa/bhAShAntaram/content/tamiL/4k-divya-prabandha/02_tiruppAvai/_index.md", content_transformer=lambda x, y: md_curation.content_processor.embed_helper.set_audio_caption_from_filename(x, prefix="vibhA"), dry_run=False, silent_iteration=True)
 
 
 def tamil_nna_fixer(x):

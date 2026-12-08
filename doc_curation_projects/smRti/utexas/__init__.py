@@ -1,4 +1,4 @@
-from doc_curation.md import library, content_processor
+from md_curation import library, content_processor
 
 
 def general_fix(dir_path):

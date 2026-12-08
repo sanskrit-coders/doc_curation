@@ -5,8 +5,8 @@ from selenium.webdriver.support.ui import Select
 from doc_curation.ebook import pandoc_helper
 import time
 
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import combination
+from md_curation.file import MdFile
+from md_curation.library import combination
 import logging
 import os, regex
 

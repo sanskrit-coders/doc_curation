@@ -79,7 +79,7 @@ interrupted, rate-limited, or pruned agent sessions:
   - For scripted updates, use `get_llm_proofreading_state`,
     `set_llm_proofreading_state`, `remove_llm_proofreading_state`, and
     `complete_llm_proofreading` in
-    `doc_curation.md.content_processor.ocr_helper`.
+    `md_curation.content_processor.ocr_helper`.
 
 ## Text cleanup and normalization
 
@@ -290,8 +290,8 @@ never insert blank lines between every sentence inside one paragraph.
 **Distilled local SLP1 neural hyphenator (`doc_curation.sanskrit.hyphenator`)** — fast local ONNX model (`doc_curation/data/models/sanskrit-hyphenator-slp1/hyphenator_slp1.onnx`, `60/60` on `hyphenations.toml`, `~3–16 ms`/sentence via `onnxruntime`, zero GPU/server needed), backed by `<2 ms` memory-mapped `BytesTrie` merger-veto & lexicon witnesses (`lexicon.py`, vocabulary in `doc_curation/llm/proofreader/data/vocabulary/`). Performs hyphenation and optional syntactic clause soft-breaks (`clause_newlines=True/False`) without editorial source-word changes, while preserving `<details><summary>मूलम्...</summary>` blocks, `+++(...)+++` glosses, and Vedic US accents (`᳓`/`᳙`):
 
 ```python
-from doc_curation.md import library
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.file import MdFile
 from doc_curation.sanskrit.hyphenator import hyphene, hyphenate_word
 
 # Single string or word:
@@ -365,7 +365,7 @@ Side-by-side testing across 6 real OCR inputs — Sanskrit (`sa`), Kannada-in-De
 ```python
 from doc_curation.llm import text_chunker
 from doc_curation.llm.proofreader import ProofreaderBackend, build_system_prompt, proofread_text
-from doc_curation.md import library
+from md_curation import library
 
 backend = ProofreaderBackend(base_url="https://<tunnel>/v1")
 
@@ -388,7 +388,7 @@ library.apply_function(
 import os
 from doc_curation import llm
 from doc_curation.llm import gemini
-from doc_curation.md import library
+from md_curation import library
 
 prompt_path = os.path.expanduser("~/gitland/vishvAsa/sanskrit/content/lekhanam/proofreader/llm/prompt/Sanskrit_devanAgarI_markdown.md")
 library.apply_function(
@@ -405,7 +405,7 @@ standalone detail blocks).
 
 ## Validation, two-column scans, and witness alignment (`ocr_helper`)
 
-`doc_curation.md.content_processor.ocr_helper` provides deterministic verification
+`md_curation.content_processor.ocr_helper` provides deterministic verification
 and scan/witness helpers for coding-agent proofreading passes:
 
 - **Strict marker & structure validation:** Run

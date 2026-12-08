@@ -4,20 +4,20 @@ import os
 
 import regex
 
-from doc_curation.md import library
-from doc_curation.md.content_processor import include as include_helper
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import arrangement
+from md_curation import library
+from md_curation.content_processor import include as include_helper
+from md_curation.file import MdFile
+from md_curation.library import arrangement
 from doc_curation_projects.veda.atharva import paippalaadam
 from indic_transliteration import sanscript
 
 import os
 import textwrap
 
-from doc_curation.md.content_processor import include as include_helper
+from md_curation.content_processor import include as include_helper
 from doc_curation.utils import text_utils
-from doc_curation.md import library
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.file import MdFile
 from indic_transliteration import sanscript
 
 

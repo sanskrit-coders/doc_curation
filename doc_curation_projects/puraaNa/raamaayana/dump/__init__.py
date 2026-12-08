@@ -5,9 +5,9 @@ import os
 import shutil
 from collections import OrderedDict
 
-from doc_curation.md.content_processor.details import Detail
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper
+from md_curation.content_processor.details import Detail
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper
 from doc_curation_projects.puraaNa import raamaayana
 from doc_curation_projects.puraaNa.raamaayana import get_adhyaaya_id
 from indic_transliteration import sanscript

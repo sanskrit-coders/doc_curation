@@ -5,9 +5,9 @@ from pathlib import Path
 
 import regex
 
-from doc_curation.md.content_processor import details as details_helper
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import combination
+from md_curation.content_processor import details as details_helper
+from md_curation.file import MdFile
+from md_curation.library import combination
 from doc_curation_projects.veda import Rk
 
 STATIC_ROOT = "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA"

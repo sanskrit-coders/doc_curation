@@ -87,7 +87,7 @@ backend = ProofreaderBackend(
 ```python
 from doc_curation.llm.proofreader import build_system_prompt, proofread_text
 from doc_curation.llm import text_chunker
-from doc_curation.md import library
+from md_curation import library
 
 # 1. Single Markdown string (post-guards run automatically!)
 cleaned_md = proofread_text(
@@ -98,7 +98,7 @@ cleaned_md = proofread_text(
     extra_instructions="Keep short śruti citations inline in double quotes.",
 )
 
-# 2. Whole directory via doc_curation.md.library.apply_function
+# 2. Whole directory via md_curation.library.apply_function
 prompt = build_system_prompt(clause_newlines=True, suggest_corrections=True)
 library.apply_function(
     fn=text_chunker.process_text_chunks,

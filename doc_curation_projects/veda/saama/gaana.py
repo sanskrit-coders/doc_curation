@@ -1,8 +1,8 @@
-from doc_curation.md import library
+from md_curation import library
 import os.path
-from doc_curation.md import content_processor
-from doc_curation.md.content_processor import include as include_helper, details as details_helper
-from doc_curation.md.file import MdFile
+from md_curation import content_processor
+from md_curation.content_processor import include as include_helper, details as details_helper
+from md_curation.file import MdFile
 
 import regex
 from indic_transliteration import sanscript

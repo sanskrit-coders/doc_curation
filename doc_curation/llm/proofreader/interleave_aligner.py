@@ -20,7 +20,7 @@ from pathlib import Path
 import tomllib
 import regex
 
-from doc_curation.md.content_processor import section_helper
+from md_curation.content_processor import section_helper
 
 _RULES_PATH = Path(__file__).resolve().parent / "data" / "interleave_rules.toml"
 with _RULES_PATH.open("rb") as _f:

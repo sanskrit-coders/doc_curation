@@ -6,14 +6,14 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urljoin
 
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor.footnote import helper as footnote_helper
 import regex
 from bs4 import BeautifulSoup, Tag, Comment, NavigableString
 
 
 from curation_utils import file_helper, scraping
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import arrangement
+from md_curation.file import MdFile
+from md_curation.library import arrangement
 
 logging.basicConfig(
   level=logging.DEBUG,
@@ -267,7 +267,7 @@ def insert_divs_between_tags(soup, css):
 
 
 def get_md_paragraphs_with_pandoc(tags, para_joiner="\n\n"):
-  from doc_curation.md import get_md_with_pandoc
+  from md_curation import get_md_with_pandoc
   return para_joiner.join([get_md_with_pandoc(content_in=str(x), source_format="html") for x in tags])
 
 

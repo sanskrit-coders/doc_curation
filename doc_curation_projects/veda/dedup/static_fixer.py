@@ -10,11 +10,11 @@ import subprocess
 import tomllib
 from typing import Sequence
 
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.include import seeker as include_seeker, transformer
-from doc_curation.md.content_processor.include.seeker import resolve_include_file_path
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.details.common import parse_top_level_details
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.include import seeker as include_seeker, transformer
+from md_curation.content_processor.include.seeker import resolve_include_file_path
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.details.common import parse_top_level_details
 from doc_curation.sanskrit.accent.reconciler import (
   format_suggested_vp_summary,
   parse_padapatha_header,

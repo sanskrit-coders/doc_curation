@@ -5,7 +5,7 @@ from doc_curation.llm.proofreader.cluster_splitter import (
   resplit_file_finely,
   split_mula_fine,
 )
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 
 
 def test_split_mula_fine_splits_multi_verse_and_preserves_page_markers():

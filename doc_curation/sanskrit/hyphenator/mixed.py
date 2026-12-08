@@ -19,7 +19,7 @@ from doc_curation.llm.proofreader.guards import (
   rejoin_merger_violations,
   restore_protected_blocks,
 )
-from doc_curation.md.content_processor.details.common import replace_detail_blocks
+from md_curation.content_processor.details.common import replace_detail_blocks
 
 DEFAULT_NON_SANSKRIT_WORDS: frozenset[str] = frozenset({
   "है", "हैं", "था", "थी", "थे", "का", "की", "के", "को", "में", "से", "पर", "ने", "और", "या",

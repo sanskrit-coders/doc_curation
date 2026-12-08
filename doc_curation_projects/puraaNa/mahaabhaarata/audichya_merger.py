@@ -3,10 +3,10 @@ Gorakhpur blocks with ``(गोरक्षपुर-पाठः)``, and incorp
 ``nIla-kaNTha-chatur-dharaH`` (commentary + differing mūla + extra verses/chapters).
 
 Reuses:
-- :mod:`doc_curation.md.content_processor.commentary.sarva_merger`
+- :mod:`md_curation.content_processor.commentary.sarva_merger`
   (cluster parsing, monotonic Viterbi DP, non-destructive insertion)
-- :mod:`doc_curation.md.content_processor.details.common`
-- :mod:`doc_curation.md.library.arrangement`
+- :mod:`md_curation.content_processor.details.common`
+- :mod:`md_curation.library.arrangement`
 - :func:`doc_curation.sanskrit.hyphenator.hyphene` (loaded lazily only for unmatched NK verses)
 """
 from __future__ import annotations
@@ -22,10 +22,10 @@ from typing import Dict, List, Optional, Sequence, Tuple
 
 from indic_transliteration import sanscript
 
-from doc_curation.md.content_processor.commentary import sarva_merger
-from doc_curation.md.content_processor.commentary.lemma_aligner import strip_frontmatter
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.library import arrangement
+from md_curation.content_processor.commentary import sarva_merger
+from md_curation.content_processor.commentary.lemma_aligner import strip_frontmatter
+from md_curation.content_processor.details import common as details_common
+from md_curation.library import arrangement
 
 logger = logging.getLogger(__name__)
 

@@ -4,8 +4,8 @@ import regex
 from bs4 import NavigableString
 from tqdm import tqdm
 
-from doc_curation.md import content_processor
-from doc_curation.md.content_processor.details import Detail, _normalize_spaces
+from md_curation import content_processor
+from md_curation.content_processor.details import Detail, _normalize_spaces
 
 
 def translate(text, source_language="en", dest_language="es", translator="google"):

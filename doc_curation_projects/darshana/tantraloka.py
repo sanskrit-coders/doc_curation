@@ -8,8 +8,8 @@ import time
 
 import regex
 
-from doc_curation.md.content_processor.commentary import mixed_verse_splitter
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.commentary import mixed_verse_splitter
+from md_curation.content_processor.details import common as details_common
 
 BASE_DIR = (
   "/home/vvasuki/gitland/vishvAsa/AgamaH_shaivaH/content/sampradAyaH/kaulaH_shAktaH/"

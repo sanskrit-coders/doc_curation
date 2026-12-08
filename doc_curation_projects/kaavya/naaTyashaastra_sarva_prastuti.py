@@ -31,8 +31,8 @@ from doc_curation.llm.proofreader import (
     interleave_helper,
     translation_aligner,
 )
-from doc_curation.md.content_processor.commentary import helper as comm_helper
-from doc_curation.md.content_processor.footnote import helper as fn_helper
+from md_curation.content_processor.commentary import helper as comm_helper
+from md_curation.content_processor.footnote import helper as fn_helper
 from doc_curation.sanskrit import hyphenator
 
 SARVA_DIR = Path(

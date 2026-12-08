@@ -20,7 +20,7 @@ import regex
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 from doc_curation.sanskrit import split_to_sentences
 from doc_curation.sanskrit.hyphenator import hyphene
 from .backend import ProofreaderBackend, proofread_text

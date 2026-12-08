@@ -38,10 +38,10 @@ from typing import Iterable
 import regex
 from curation_utils import file_helper
 from doc_curation.llm.proofreader import block_splitter
-from doc_curation.md.content_processor import include as include_proc
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import arrangement
+from md_curation.content_processor import include as include_proc
+from md_curation.content_processor.details import common as details_common
+from md_curation.file import MdFile
+from md_curation.library import arrangement
 from doc_curation.sanskrit.hyphenator import hyphene
 from indic_transliteration import sanscript
 

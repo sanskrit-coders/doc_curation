@@ -6,7 +6,7 @@ import logging
 import os
 from pathlib import Path
 
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 # NOTE: feedparser and trafilatura are extras-only and must stay a
 # function-level import in scrape(), so that `import doc_curation.blog`
@@ -43,7 +43,7 @@ def normalize_url(url):
 
 def get_archived_urls(dist_dir):
   """Normalized upstream_urls already saved under dist_dir (for dedup across scrapers)."""
-  from doc_curation.md import library
+  from md_curation import library
   urls = set()
   if not os.path.isdir(str(dist_dir)):
     return urls

@@ -17,15 +17,15 @@ from typing import Callable, Iterable, Optional
 
 import regex
 
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker as include_seeker
-from doc_curation.md.content_processor.include.seeker import file_path_from_url
-from doc_curation.md.content_processor.include.transformer import (
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker as include_seeker
+from md_curation.content_processor.include.seeker import file_path_from_url
+from md_curation.content_processor.include.transformer import (
   strip_js_includes,
   surgical_prefill_content,
   surgical_prefill_transitive,
 )
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 DEFAULT_HUGO_BASE_DIR = "/home/vvasuki/gitland/vishvAsa"
 EK_REL_BASE = Path("vedAH_yajuH/static/taittirIyam/sUtram/ApastambaH/gRhyam/ekAgnikANDam")

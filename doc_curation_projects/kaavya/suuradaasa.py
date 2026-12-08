@@ -3,9 +3,9 @@ from collections import OrderedDict
 from copy import copy
 
 from curation_utils import scraping
-from doc_curation.md import library
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper
+from md_curation import library
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper
 from doc_curation.scraping import html_scraper
 from doc_curation_projects.general_tasks import content_fix
 from doc_curation_projects.puraaNa import raamaayana

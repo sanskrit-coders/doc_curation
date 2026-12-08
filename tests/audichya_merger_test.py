@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 import doc_curation.sanskrit.hyphenator as hyphenator_mod
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 from doc_curation_projects.puraaNa.mahaabhaarata import audichya_merger as am
 
 

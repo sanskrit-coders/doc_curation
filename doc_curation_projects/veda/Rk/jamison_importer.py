@@ -5,9 +5,9 @@ from pathlib import Path
 import regex
 
 import doc_curation_projects.veda.Rk
-from doc_curation.md.library import arrangement
+from md_curation.library import arrangement
 from doc_curation_projects import veda
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 path_notes = "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/jamison_brereton_notes"
 thomson_solcum_dir = "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/thomson_solcum"

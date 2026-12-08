@@ -45,7 +45,7 @@ from typing import AbstractSet, Sequence
 from indic_transliteration import sanscript
 from indic_transliteration.sanscript.schemes.brahmic import accent
 
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 from doc_curation.sanskrit.accent import auditor, reconciler, validator
 from doc_curation.sanskrit.accent.reconciler import (
   US_SVARITA,
@@ -2751,7 +2751,7 @@ def repair_padapatha_directories(
   - optionally refreshes prefilled transitive ``js_include`` containers via
     ``surgical_prefill_transitive`` when ``prefill_roots`` is non-empty and ``dry_run=False``.
   """
-  from doc_curation.md.content_processor.include import transformer as include_transformer
+  from md_curation.content_processor.include import transformer as include_transformer
   from doc_curation.sanskrit.accent import backfill, provenance, shatapatha_solver
 
   vc = counter if counter is not None else provenance.VedicCorpusCounter.load_or_build()

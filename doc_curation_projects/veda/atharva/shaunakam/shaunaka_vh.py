@@ -4,7 +4,7 @@ import os
 from selenium.webdriver.common.by import By
 
 from doc_curation import book_data
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 from indic_transliteration import sanscript
 from selenium import webdriver
 from selenium.webdriver.chrome import options

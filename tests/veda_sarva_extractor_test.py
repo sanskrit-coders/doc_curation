@@ -5,7 +5,7 @@ import pathlib
 
 import pytest
 
-from doc_curation.md.content_processor.include import seeker as include_seeker
+from md_curation.content_processor.include import seeker as include_seeker
 from doc_curation_projects.veda.dedup.sarva_extractor import (
   discover_candidate_host_files,
   extract_missing_sarva_tikas,

@@ -26,12 +26,12 @@ logging.basicConfig(
 
 from tqdm import tqdm
 
-from doc_curation.md.content_processor import section_helper
-from doc_curation.md.content_processor.commentary import multi_merger as cm
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import transformer as include_transformer
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import get_md_files_from_path
+from md_curation.content_processor import section_helper
+from md_curation.content_processor.commentary import multi_merger as cm
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import transformer as include_transformer
+from md_curation.file import MdFile
+from md_curation.library import get_md_files_from_path
 
 BASE = "/home/vvasuki/gitland/vishvAsa/rAmAyaNam/content/kAvyam/bhAShAntaram/avadhI/tulasI-dAsaH/rAma-charita-mAnasa/goraxapura-pATha"
 KANDA_PAIRS = [
@@ -298,7 +298,7 @@ def repair_manas_file(path, dry_run=False):
     duplicate inserted (uniform triplet convention).
   Returns stats dict.
   """
-  from doc_curation.md.content_processor import commentary_merger as cm
+  from md_curation.content_processor import commentary_merger as cm
   stats = {"bare_deleted": 0, "bare_wrapped": 0, "vipras_added": 0, "mula_added": 0, "review": []}
   md = MdFile(file_path=path)
   (meta, content) = md.read()

@@ -238,7 +238,7 @@ def apply_hyphenation_map_to_details_text(
     and unmatched blocks untouched, enforces per-block ``canonical_sandhi_skeleton``
     parity, and checks ``has_balanced_details`` when edits occur.
   """
-  from doc_curation.md.content_processor.details import common as details_common
+  from md_curation.content_processor.details import common as details_common
 
   compiled = _compile_hyphenation_pattern(token_map) if _compiled is None else _compiled
   if not md_text or compiled[0] is None:
@@ -282,7 +282,7 @@ def collect_long_tokens_in_details_dir(
   recursive: bool = False,
 ) -> dict[str, str]:
   """Collect unique long unsplit Devanāgarī tokens -> sample line inside matching blocks."""
-  from doc_curation.md.content_processor.details import common as details_common
+  from md_curation.content_processor.details import common as details_common
 
   root = Path(dir_path)
   toks: dict[str, str] = {}

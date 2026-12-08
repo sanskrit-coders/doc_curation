@@ -21,9 +21,9 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple
 import numpy as np
 
 sys.path.insert(0, "/home/vvasuki/gitland/sanskrit-coders/doc_curation")
-from doc_curation.md.content_processor import space_helper
-from doc_curation.md.content_processor.commentary import book_segmenter as bs
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor import space_helper
+from md_curation.content_processor.commentary import book_segmenter as bs
+from md_curation.content_processor.details import common as details_common
 from doc_curation.sanskrit import fixer
 from indic_transliteration import sanscript
 
@@ -1301,7 +1301,7 @@ def run_interleave(
 
   prefill_updated = 0
   if not dry_run and refresh_prefills and changed_files:
-    from doc_curation.md.content_processor import include
+    from md_curation.content_processor import include
 
     changed_hosts: Set[str] = set()
     for hf in sorted(HOST_DIR.rglob("*.md")):

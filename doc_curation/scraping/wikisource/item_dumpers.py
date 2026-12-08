@@ -7,7 +7,7 @@ from selenium import webdriver
 from selenium.common.exceptions import NoSuchElementException
 from selenium.webdriver.chrome import options
 
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 browser = None
 

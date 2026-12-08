@@ -7,7 +7,7 @@ import regex
 from curation_utils import scraping
 from doc_curation.scraping.wikisource import enumerated
 
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 from doc_curation_projects.veda import Rk
 from indic_transliteration import sanscript

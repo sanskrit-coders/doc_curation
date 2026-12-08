@@ -3,8 +3,8 @@ import logging
 from doc_curation import blog
 from doc_curation.blog import wordpress, substack, rss, blogspot
 from doc_curation.scraping.misc_sites import sambhashana_sandesha
-from doc_curation.md.file import MdFile
-from doc_curation.md import library
+from md_curation.file import MdFile
+from md_curation import library
 
 # Remove all handlers associated with the root logger object.
 from indic_transliteration import sanscript

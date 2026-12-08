@@ -120,6 +120,7 @@ def test_split_simple_decade_page_multilingual():
   assert "Six." in verses[6]
 
   # Tamil transliteration check (handles pulli \u0bcd properly)
+  pytest.importorskip("aksharamukha")
   ta_html = (
     '<div class="inside-article"><div class="entry-content">'
     '<p>முன்னுரை.</p>'

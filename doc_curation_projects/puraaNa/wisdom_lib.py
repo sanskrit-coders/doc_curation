@@ -1,6 +1,6 @@
 import os
 
-from doc_curation.md.library import metadata_helper, arrangement, combination
+from md_curation.library import metadata_helper, arrangement, combination
 from doc_curation.scraping.wisdom_lib import serial
 
 

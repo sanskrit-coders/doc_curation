@@ -173,7 +173,7 @@ def parse_resnick_part(
 
     # Special case: structured `<details>` Resnick file (e.g. `5/1/120_AtmasUktam.md` with `रामकृष्णदीक्षितः (En)`)
     if "<details" in body:
-      from doc_curation.md.content_processor.details import common as details_common
+      from md_curation.content_processor.details import common as details_common
 
       mantras = []
       korvais = []

@@ -9,9 +9,9 @@ Apply the procedures below as need.
 
 **Required imports:**
 ```python
-from doc_curation.md import library
-from doc_curation.md.content_processor.details import maker
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.content_processor.details import maker
+from md_curation.file import MdFile
 ```
 
 ## Common non-details text

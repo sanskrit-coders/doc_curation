@@ -1,4 +1,4 @@
-from doc_curation.md.library import arrangement
+from md_curation.library import arrangement
 
 
 def combine_files(dir_path, author=None):

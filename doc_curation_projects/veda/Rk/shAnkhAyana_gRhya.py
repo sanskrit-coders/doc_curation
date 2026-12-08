@@ -9,10 +9,10 @@ from bs4 import BeautifulSoup
 from doc_curation_projects import veda
 from doc_curation_projects.veda import suutra
 from doc_curation.utils import text_utils
-from doc_curation.md import library, content_processor
-from doc_curation.md.content_processor import section_helper, include as include_helper
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper
+from md_curation import library, content_processor
+from md_curation.content_processor import section_helper, include as include_helper
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper
 from doc_curation.scraping import sacred_texts
 from doc_curation.scraping.html_scraper import souper
 from doc_curation.scraping.wisdom_lib import para_translation

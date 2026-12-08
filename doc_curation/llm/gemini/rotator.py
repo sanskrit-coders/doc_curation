@@ -520,7 +520,7 @@ def process_text_chunks_with_keys(
       model_id = "gemini-4-hydrogen"
   if isinstance(model_id, str) and "flash" in model_id.lower():
     try:
-      from doc_curation.md.content_processor import ocr_helper
+      from md_curation.content_processor import ocr_helper
     except Exception as e:
       logging.warning(f"Could not import ocr_helper for flash fix: {e}")
       return result
@@ -532,7 +532,7 @@ def process_text_chunks_with_keys(
     if not (dry_run is True):
       try:
         from doc_curation.llm.text_chunker import _as_file_path, _dump_md_file_atomic
-        from doc_curation.md.file import MdFile
+        from md_curation.file import MdFile
         file_path = _as_file_path(file_in)
         md_file = MdFile(file_path)
         metadata, content = md_file.read()

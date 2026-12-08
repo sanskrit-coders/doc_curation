@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
 
-from doc_curation.md.content_processor.details import common as details_common
+from md_curation.content_processor.details import common as details_common
 
 DEVA_DIGS = str.maketrans("0123456789", "०१२३४५६७८९")
 DEVA_TO_ASCII = str.maketrans("०१२३४५६७८९", "0123456789")

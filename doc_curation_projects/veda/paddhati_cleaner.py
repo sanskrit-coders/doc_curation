@@ -23,8 +23,8 @@ from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 import regex
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.content_processor.include import seeker, transformer
+from md_curation.content_processor.details import common as details_common
+from md_curation.content_processor.include import seeker, transformer
 from doc_curation.sanskrit.accent import us_converter
 
 DEFAULT_HUGO_BASE_DIR = "/home/vvasuki/gitland/vishvAsa"

@@ -28,8 +28,8 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import regex
 
 sys.path.insert(0, "/home/vvasuki/gitland/sanskrit-coders/doc_curation")
-from doc_curation.md.content_processor.commentary.lemma_aligner import strip_frontmatter
-from doc_curation.md.content_processor.commentary.sarva_merger import (
+from md_curation.content_processor.commentary.lemma_aligner import strip_frontmatter
+from md_curation.content_processor.commentary.sarva_merger import (
     CommentaryItem,
     HostCluster,
     align_items_dp,
@@ -38,7 +38,7 @@ from doc_curation.md.content_processor.commentary.sarva_merger import (
     norm_dev_to_slp1,
     parse_wrapped_host_clusters,
 )
-from doc_curation.md.content_processor.details.common import parse_details, split_details_and_gaps
+from md_curation.content_processor.details.common import parse_details, split_details_and_gaps
 from doc_curation_projects.vedaanta.rts.repair_5_tikas import (
     _ANCHOR_ARTIFACT_RE,
     _coerce_val,

@@ -6,7 +6,7 @@ import time
 import regex
 from tqdm import tqdm
 
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 
 from .backend import LlmBackend
 

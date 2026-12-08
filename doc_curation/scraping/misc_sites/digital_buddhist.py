@@ -8,10 +8,10 @@ import os
 import requests
 
 from curation_utils import scraping
-from doc_curation.md import library  # noqa: F401  # used in commented code
-from doc_curation.md.content_processor import space_helper  # noqa: F401  # used in commented code
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import arrangement
+from md_curation import library  # noqa: F401  # used in commented code
+from md_curation.content_processor import space_helper  # noqa: F401  # used in commented code
+from md_curation.file import MdFile
+from md_curation.library import arrangement
 from doc_curation.scraping.html_scraper import souper
 from indic_transliteration import sanscript  # noqa: F401  # used in commented code
 

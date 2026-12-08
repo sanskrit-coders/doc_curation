@@ -5,8 +5,8 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.remote.remote_connection import LOGGER
 
 from curation_utils import scraping
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import arrangement, metadata_helper
+from md_curation.file import MdFile
+from md_curation.library import arrangement, metadata_helper
 
 
 LOGGER.setLevel(logging.WARNING)

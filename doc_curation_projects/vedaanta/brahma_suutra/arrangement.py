@@ -1,8 +1,8 @@
 import os.path
 
-from doc_curation.md import library
-from doc_curation.md.content_processor import details as details_helper
-from doc_curation.md.library import arrangement, metadata_helper
+from md_curation import library
+from md_curation.content_processor import details as details_helper
+from md_curation.library import arrangement, metadata_helper
 from indic_transliteration import sanscript
 
 SUBFOLDER_MAPPINGS = {

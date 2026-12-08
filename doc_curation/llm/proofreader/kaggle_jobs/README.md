@@ -50,7 +50,7 @@ Then locally in `~/gitland/python_venv/bin/python`:
 ```python
 from doc_curation.llm.proofreader import ProofreaderBackend, build_system_prompt, proofread_text
 from doc_curation.llm import text_chunker
-from doc_curation.md import library
+from md_curation import library
 
 backend = ProofreaderBackend(
     base_url="https://<tunnel>.trycloudflare.com/v1",

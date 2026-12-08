@@ -1,4 +1,4 @@
-from doc_curation.md.content_processor.commentary.lemma_aligner import (
+from md_curation.content_processor.commentary.lemma_aligner import (
   VerseSpec,
   align_commentary_sections,
   build_sarva_tikah_entry,
@@ -233,7 +233,7 @@ _ग्रहशान्तिम् आह ।_
 
 
 def test_parse_paired_details_sections_recovers_malformed_blocks():
-  from doc_curation.md.content_processor.commentary.lemma_aligner import (
+  from md_curation.content_processor.commentary.lemma_aligner import (
     align_entry_stream_to_verses,
     parse_paired_details_sections,
   )
@@ -281,7 +281,7 @@ title = "०४"
 
 
 def test_extract_bold_shloka_sections_and_split_italic_avatarika():
-  from doc_curation.md.content_processor.commentary.lemma_aligner import (
+  from md_curation.content_processor.commentary.lemma_aligner import (
     extract_bold_shloka_sections,
     split_leading_and_trailing_italic_avatarika,
   )
@@ -350,7 +350,7 @@ _अभिगम्य प्रतिपूज्य किम् अब्र�
   assert l0 == "" and t0 == "" and c0 == no_av.strip()
 
   # Verify multi-verse bracketed kṣepaka does not split commentary and unbolded variant in मूलम् does not swallow commentary
-  from doc_curation.md.content_processor.commentary.lemma_aligner import parse_paired_details_sections
+  from md_curation.content_processor.commentary.lemma_aligner import parse_paired_details_sections
   ksep_md = """**मुख्यश्लोकः प्रथमः ॥ ९८ ॥**
 
 **\\[ अनर्हते यद्ददाति ॥३॥**

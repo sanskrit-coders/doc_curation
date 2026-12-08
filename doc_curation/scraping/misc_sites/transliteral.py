@@ -1,11 +1,11 @@
 import os
 
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 from doc_curation import sanskrit as sanskrit_helper
 
 from indic_transliteration import sanscript
-from doc_curation.md import library
-from doc_curation.md.library import arrangement, metadata_helper
+from md_curation import library
+from md_curation.library import arrangement, metadata_helper
 from doc_curation.scraping.html_scraper import souper
 
 

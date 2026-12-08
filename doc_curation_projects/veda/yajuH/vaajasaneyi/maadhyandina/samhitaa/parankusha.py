@@ -1,4 +1,4 @@
-from doc_curation.md.library import metadata_helper
+from md_curation.library import metadata_helper
 import logging
 import os
 import sys
@@ -9,8 +9,8 @@ from selenium.common.exceptions import NoSuchElementException
 from doc_curation import book_data
 from doc_curation.scraping.misc_sites import parankusha
 
-from doc_curation.md import library, content_processor
-from doc_curation.md.file import MdFile
+from md_curation import library, content_processor
+from md_curation.file import MdFile
 from indic_transliteration import sanscript
 
 from doc_curation.scraping.misc_sites import parankusha

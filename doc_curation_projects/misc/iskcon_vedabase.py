@@ -1,6 +1,6 @@
 import os.path
 
-from doc_curation.md.library import metadata_helper, arrangement
+from md_curation.library import metadata_helper, arrangement
 from doc_curation.scraping.misc_sites import iskcon_vedabase
 
 

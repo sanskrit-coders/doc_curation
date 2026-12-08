@@ -1,7 +1,7 @@
 import os
 
-from doc_curation.md import library
-from doc_curation.md.library import metadata_helper
+from md_curation import library
+from md_curation.library import metadata_helper
 from doc_curation.scraping.wisdom_lib import serial
 from doc_curation_projects.vedaanta.brahma_suutra import arrangement
 from indic_transliteration import sanscript

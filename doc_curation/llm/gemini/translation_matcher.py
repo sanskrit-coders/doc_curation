@@ -38,7 +38,7 @@ def insert_translation_details(md_path, translation_dir_path, start_file=None,
                              **matcher_kwargs):
   """Interleave translations into ``md_path`` (in place) via Gemini model.
 
-  Assumes :func:`doc_curation.md.content_processor.details.maker.generic_sanskrit_vipra_mUla`
+  Assumes :func:`md_curation.content_processor.details.maker.generic_sanskrit_vipra_mUla`
   has already run (every sentence already sits in its own मूलम् block):
   gathers the मूलम् sentences, maps them with
   :func:`seq_match_texts_to_translation`, and inserts just the Translation

@@ -5,10 +5,10 @@ from doc_curation_projects.veda.atharva import paippalaadam
 import regex
 
 from indic_transliteration import sanscript
-from doc_curation.md import library, content_processor
-from doc_curation.md.content_processor import details as details_helper, include as include_helper
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import combination, arrangement, metadata_helper, content_helper
+from md_curation import library, content_processor
+from md_curation.content_processor import details as details_helper, include as include_helper
+from md_curation.file import MdFile
+from md_curation.library import combination, arrangement, metadata_helper, content_helper
 from doc_curation.utils import patterns, text_utils
 
 

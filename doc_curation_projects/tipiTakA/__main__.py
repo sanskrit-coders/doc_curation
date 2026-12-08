@@ -5,11 +5,11 @@ import os
 
 from curation_utils import dir_helper
 
-from doc_curation.md.library import metadata_helper
+from md_curation.library import metadata_helper
 from indic_transliteration import sanscript
 
 from doc_curation import book_data
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 from doc_curation.scraping import html
 
 for handler in logging.root.handlers[:]:

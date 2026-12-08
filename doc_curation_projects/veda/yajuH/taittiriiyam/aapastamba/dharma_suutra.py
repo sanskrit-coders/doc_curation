@@ -1,16 +1,16 @@
 import functools
 import os
 
-import doc_curation.md.library
+import md_curation.library
 import regex
 from bs4 import BeautifulSoup
 
-import doc_curation.md.library.arrangement
+import md_curation.library.arrangement
 from curation_utils import dir_helper
-from doc_curation.md import library, content_processor
-from doc_curation.md.content_processor import include as include_helper
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper, combination
+from md_curation import library, content_processor
+from md_curation.content_processor import include as include_helper
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper, combination
 from doc_curation.scraping.html_scraper import souper
 from doc_curation.scraping.wisdom_lib import para_translation
 from indic_transliteration import sanscript
@@ -24,7 +24,7 @@ ref_dir = os.path.join(static_dir_base, "vishvAsa-prastutiH")
 @functools.lru_cache
 def get_suutra_id_to_md():
   suutra_id_to_md = {}
-  md_files = doc_curation.md.library.get_md_files_from_path(dir_path=ref_dir, file_pattern="**/[0-9][0-9]*.md")
+  md_files = md_curation.library.get_md_files_from_path(dir_path=ref_dir, file_pattern="**/[0-9][0-9]*.md")
   for md_file in md_files:
     file_path = str(md_file.file_path)
     match = regex.search(pattern=r"(\d)/(\d\d)/(\d\d)/(\d\d)_", string=file_path)
@@ -73,7 +73,7 @@ def suutra_include_maker(suutra_id_dev, text_path, *args, **kwargs):
 
 
 def replace_suutraid_with_includes():
-  md_files = doc_curation.md.library.get_md_files_from_path(dir_path="/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/dharma-sUtram/viShaya-vibhAgaH")
+  md_files = md_curation.library.get_md_files_from_path(dir_path="/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sUtram/ApastambaH/dharma-sUtram/viShaya-vibhAgaH")
   for md_file in md_files:
     include_helper.migrate_and_replace_texts(md_file=md_file, text_patterns=[r"(?<=[^०-९]|^)[०-९]+(?=[^०-९]|$)"], replacement_maker=suutra_include_maker, migrated_text_processor=None, destination_path_maker=lambda *args, **kwargs: None, title_maker=lambda *args, **kwargs: None, dry_run=False)
 

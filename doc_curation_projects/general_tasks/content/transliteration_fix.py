@@ -1,9 +1,9 @@
 import doc_curation.utils
 import regex
-from doc_curation.md import content_processor, library
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
-from doc_curation.md.content_processor import ocr_helper
-from doc_curation.md.file import MdFile
+from md_curation import content_processor, library
+from md_curation.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor import ocr_helper
+from md_curation.file import MdFile
 from doc_curation import sanskrit as sanskrit_helper
 from indic_transliteration import sanscript, aksharamukha_helper, tamil_tools
 from indic_transliteration.font_converter import gaudiya

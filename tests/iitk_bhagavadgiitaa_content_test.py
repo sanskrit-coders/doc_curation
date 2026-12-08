@@ -3,8 +3,8 @@
 import os
 import re
 
-from doc_curation.md.content_processor import include as include_helper
-from doc_curation.md.file import MdFile
+from md_curation.content_processor import include as include_helper
+from md_curation.file import MdFile
 from doc_curation_projects.sites.iitk.bhagavadgiitaa import content as gita_content
 
 
@@ -17,7 +17,7 @@ def test_make_content_files_includes_gaudiya_and_anyah_after_vallabha(tmp_path, 
 
   md_obj = MdFile(file_path=str(md_path))
   monkeypatch.setattr(
-    gita_content.doc_curation.md.library,
+    gita_content.md_curation.library,
     "get_md_files_from_path",
     lambda dir_path, file_pattern="**/*.md": [md_obj],
   )

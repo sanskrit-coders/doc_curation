@@ -2,9 +2,9 @@ import os
 
 import regex
 
-from doc_curation.md import library
-from doc_curation.md.library import combination
-from doc_curation.md.content_processor import include as include_helper
+from md_curation import library
+from md_curation.library import combination
+from md_curation.content_processor import include as include_helper
 
 
 STATIC_ROOT = "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/static/taittirIyam/sUtram/ApastambaH/shrautam"

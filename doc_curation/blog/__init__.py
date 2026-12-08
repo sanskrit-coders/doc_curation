@@ -7,7 +7,7 @@ import time
 from urllib.parse import urlsplit, urljoin, unquote
 import re
 from dateutil import parser
-import doc_curation.md.library
+import md_curation.library
 
 import regex
 from bs4 import BeautifulSoup
@@ -15,10 +15,10 @@ from bs4 import BeautifulSoup
 from curation_utils import file_helper
 from curation_utils.file_helper import get_storage_name
 from doc_curation.ebook import pandoc_helper
-from doc_curation.md import library
+from md_curation import library
 from doc_curation.scraping.html_scraper import souper
 from doc_curation.utils import text_utils
-from doc_curation.md.file import MdFile
+from md_curation.file import MdFile
 from doc_curation.scraping.html_scraper.souper import get_tags_matching_first_css
 from curation_utils import scraping
 
@@ -373,7 +373,7 @@ def get_file_path(date_obj, dir_path, file_name):
 
 def scrape_index_from_anchors(url, dir_path, article_scraper=scrape_post_markdown, browser=None, entry_css_list=None, anchor_css_list=["a[href]"], anchor_filter=lambda x: True, urlpattern=None, delay=None, dry_run=False):
   # standardize lengths of preexisting files to avoid duplication.
-  from doc_curation.md.library import metadata_helper
+  from md_curation.library import metadata_helper
   library.apply_function(fn=metadata_helper.truncate_file_name, max_length=50 + len("2020-02-10_"), dry_run=dry_run, dir_path=dir_path)
   ( post_html, soup) = get_post_html(url=url, entry_css_list=entry_css_list, browser=browser)
   if soup is None:
@@ -419,7 +419,7 @@ def scrape_index_from_anchors(url, dir_path, article_scraper=scrape_post_markdow
 
 
 def organize_by_date(dir_path, dry_run=False):
-  md_files = doc_curation.md.library.get_md_files_from_path(dir_path=dir_path)
+  md_files = md_curation.library.get_md_files_from_path(dir_path=dir_path)
   for md_file in md_files:
     (metadata, content) = md_file.read()
     if 'date' in metadata:

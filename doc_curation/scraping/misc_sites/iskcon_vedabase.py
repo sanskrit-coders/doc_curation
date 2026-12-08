@@ -1,8 +1,8 @@
 import os
 
-from doc_curation.md import library, content_processor
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import metadata_helper, arrangement
+from md_curation import library, content_processor
+from md_curation.file import MdFile
+from md_curation.library import metadata_helper, arrangement
 from doc_curation.scraping.html_scraper import souper
 from doc_curation import sanskrit as sanskrit_helper
 from indic_transliteration import sanscript

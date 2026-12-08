@@ -17,8 +17,8 @@ import os
 import re
 from typing import Dict, List, Optional, Tuple
 
-from doc_curation.md.content_processor.details.common import parse_details
-from doc_curation.md.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor.details.common import parse_details
+from md_curation.content_processor.footnote import helper as footnote_helper
 
 TVM_ROOT = (
   "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/"

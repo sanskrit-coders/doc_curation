@@ -47,9 +47,9 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
 from indic_transliteration import sanscript
 
-from doc_curation.md.content_processor.commentary import sarva_merger
-from doc_curation.md.content_processor.details import common as details_common
-from doc_curation.md.library import arrangement
+from md_curation.content_processor.commentary import sarva_merger
+from md_curation.content_processor.details import common as details_common
+from md_curation.library import arrangement
 from doc_curation_projects.puraaNa.mahaabhaarata import audichya_merger
 
 logger = logging.getLogger(__name__)

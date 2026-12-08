@@ -14,9 +14,9 @@ from indic_transliteration import sanscript
 
 from curation_utils import scraping
 from doc_curation.ebook.pandoc_helper import get_md_with_pandoc
-from doc_curation.md import content_processor
-from doc_curation.md.file import MdFile
-from doc_curation.md.library import arrangement
+from md_curation import content_processor
+from md_curation.file import MdFile
+from md_curation.library import arrangement
 
 # Base settings
 BASE_URL = "https://divyaprabandham.koyil.org/"

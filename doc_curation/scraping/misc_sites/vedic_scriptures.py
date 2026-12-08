@@ -3,9 +3,9 @@ import os
 from urllib.parse import urljoin
 import regex
 from doc_curation.utils import text_utils, patterns
-from doc_curation.md.file import MdFile
-from doc_curation.md.content_processor import details as details_helper
-from doc_curation.md.library import metadata_helper
+from md_curation.file import MdFile
+from md_curation.content_processor import details as details_helper
+from md_curation.library import metadata_helper
 
 from curation_utils import scraping
 from enum import Flag, auto
@@ -45,7 +45,7 @@ def check_mantra_match(soup, dest_path, strip_svaras=False):
   if "मूलम् (VS)" in content:
     (_, detail) = details_helper.get_detail(content=content, metadata=metadata, title="मूलम् (VS)")
     content = detail.content
-  from doc_curation.md.content_processor.details.common import remove_details
+  from md_curation.content_processor.details.common import remove_details
   content = remove_details(content, skip_js_includes=False, clean_newlines=False)
   (has_match, distance) = text_utils.edit_distance_match(a=content, b=mantra_svara, strip_svaras=strip_svaras, cutoff=.3)
   if not has_match:

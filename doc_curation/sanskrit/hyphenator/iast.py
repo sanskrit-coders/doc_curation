@@ -16,7 +16,7 @@ from doc_curation.llm.proofreader.guards import (
   forward_fuse_candidates,
   rejoin_merger_violations,
 )
-from doc_curation.md.content_processor.details.common import replace_detail_blocks
+from md_curation.content_processor.details.common import replace_detail_blocks
 
 _PROTECTED_RE = regex.compile(
   r"\[\[[^\]]+\]\]"

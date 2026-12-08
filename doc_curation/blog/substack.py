@@ -11,8 +11,8 @@ from curation_utils import scraping
 from curation_utils.file_helper import get_storage_name
 from doc_curation import blog
 from doc_curation.utils import text_utils
-from doc_curation.md import library
-from doc_curation.md.file import MdFile
+from md_curation import library
+from md_curation.file import MdFile
 
 for handler in logging.root.handlers[:]:
   logging.root.removeHandler(handler)
