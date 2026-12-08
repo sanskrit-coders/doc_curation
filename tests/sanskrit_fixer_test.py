@@ -223,6 +223,29 @@ def test_fix_lazy_anusvaara_preserve_brackets():
     assert safe_out == "संसारः [[संग्रह|सङ्ग्रहः]] तथा [[अंते|अन्ते]] एवं [[तत्र|??]] [[P12]] अङ्कः।"
 
 
+def test_fix_lazy_anusvaara_preserve_brackets_whitespace():
+    # Single spaces between adjacent edits must not duplicate.
+    assert fixer.fix_lazy_anusvaara("a [[x|y]] [[p|q]] b", preserve_brackets=True) == "a [[x|y]] [[p|q]] b"
+    assert fixer.fix_lazy_anusvaara("[[a|b]] [[c|d]]", preserve_brackets=True) == "[[a|b]] [[c|d]]"
+    # Pre-existing doubles are preserved verbatim (not collapsed or quadrupled).
+    assert fixer.fix_lazy_anusvaara("a  [[x|y]]  b", preserve_brackets=True) == "a  [[x|y]]  b"
+    assert fixer.fix_lazy_anusvaara("[[a|b]]  [[c|d]]", preserve_brackets=True) == "[[a|b]]  [[c|d]]"
+    assert fixer.fix_lazy_anusvaara("x [[a|b]]  [[c|d]] y", preserve_brackets=True) == "x [[a|b]]  [[c|d]] y"
+    # Standalone markers stay intact and surrounding whitespace is preserved.
+    assert fixer.fix_lazy_anusvaara("foo [[??]] bar", preserve_brackets=True) == "foo [[??]] bar"
+    assert fixer.fix_lazy_anusvaara("foo  [[??]]  bar", preserve_brackets=True) == "foo  [[??]]  bar"
+    assert fixer.fix_lazy_anusvaara("foo [[P12]] bar", preserve_brackets=True) == "foo [[P12]] bar"
+    assert fixer.fix_lazy_anusvaara("foo  [[P12]]  bar", preserve_brackets=True) == "foo  [[P12]]  bar"
+    # OLD stays verbatim (including doubles) while NEW/plain text is still normalized.
+    assert fixer.fix_lazy_anusvaara("a [[old  with|संस्कृतं]] b", preserve_brackets=True) == "a [[old  with|संस्कृतं]] b"
+    assert fixer.fix_lazy_anusvaara("X [[संग्रह|संग्रहः]] Y", preserve_brackets=True) == "X [[संग्रह|सङ्ग्रहः]] Y"
+    assert fixer.fix_lazy_anusvaara("संग्रहः [[??]] अंते", preserve_brackets=True) == "सङ्ग्रहः [[??]] अन्ते"
+    assert fixer.fix_lazy_anusvaara("संग्रहः [[P12]] अंते", preserve_brackets=True) == "सङ्ग्रहः [[P12]] अन्ते"
+    # Plain-text doubles are preserved while anusvāras are still fixed.
+    assert fixer.fix_lazy_anusvaara("संग्रहः  अंते", preserve_brackets=True) == "सङ्ग्रहः  अन्ते"
+    assert fixer.fix_lazy_anusvaara("संग्रहः  अंते") == "सङ्ग्रहः  अन्ते"
+
+
 
 
 

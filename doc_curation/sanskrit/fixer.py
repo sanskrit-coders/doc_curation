@@ -29,14 +29,30 @@ def fix_avagrahas(text):
   return text
 
 _BRACKET_EDIT_RE = regex.compile(r"\[\[([^|\[\]]*)\|([^\[\]]*)\]\]")
+_BRACKET_COMBINED_RE = regex.compile(
+  r"(?P<edit>\[\[(?P<old>[^|\[\]]*)\|(?P<new>[^\[\]]*)\]\])"
+  r"|(?P<protected>\[\[(?:\s*\?\?\s*|P[^\[\]\n|]*)\]\])"
+)
 
 
 def _fix_lazy_anusvaara_core(text, script=sanscript.DEVANAGARI):
   text = regex.sub("ं+", "ं", text)
   text = regex.sub("ंऽ", "ऽं", text)
   text = regex.sub("ं(?= +[।॥])", "म्", text)
-  text = sanscript.SCHEMES[script].fix_lazy_anusvaara(text, ignore_padaanta=True, omit_yrl=True)
-  return text
+  if not text:
+    return text
+  # Preserve whitespace exactly: the underlying sanscript routine splits on
+  # whitespace and rejoins with single spaces (and doubles whitespace-only
+  # strings), so apply it token-by-token to avoid collapsing/duplicating
+  # spaces adjacent to [[...]] markers.
+  tokens = regex.split(r"(\s+)", text)
+  fixed = []
+  for tok in tokens:
+    if tok == "" or regex.fullmatch(r"\s+", tok):
+      fixed.append(tok)
+    else:
+      fixed.append(sanscript.SCHEMES[script].fix_lazy_anusvaara(tok, ignore_padaanta=True, omit_yrl=True))
+  return "".join(fixed)
 
 
 def fix_lazy_anusvaara(text, script=sanscript.DEVANAGARI, preserve_brackets=False):
@@ -51,12 +67,16 @@ def fix_lazy_anusvaara(text, script=sanscript.DEVANAGARI, preserve_brackets=Fals
 
   parts = []
   last = 0
-  for match in _BRACKET_EDIT_RE.finditer(text):
+  for match in _BRACKET_COMBINED_RE.finditer(text):
     if match.start() > last:
       parts.append(_fix_lazy_anusvaara_core(text[last:match.start()], script=script))
-    old_side, new_side = match.group(1), match.group(2)
-    fixed_new = _fix_lazy_anusvaara_core(new_side, script=script) if new_side.strip() != "??" else new_side
-    parts.append(f"[[{old_side}|{fixed_new}]]")
+    if match.group("edit") is not None:
+      old_side, new_side = match.group("old"), match.group("new")
+      fixed_new = _fix_lazy_anusvaara_core(new_side, script=script) if new_side.strip() != "??" else new_side
+      parts.append(f"[[{old_side}|{fixed_new}]]")
+    else:
+      # Standalone [[??]] / [[Pnnn]] markers stay verbatim.
+      parts.append(match.group("protected"))
     last = match.end()
   if last < len(text):
     parts.append(_fix_lazy_anusvaara_core(text[last:], script=script))
