@@ -225,6 +225,9 @@ Do **not** package or upload Colab notebooks by default (Colab requires manual u
 - Kaggle publishes no logs or outputs until a kernel finishes, so `RUNNING` says nothing about progress. Prefer several short, targeted runs over one long one, and print per-chunk progress lines.
 - Colab: confirm the GPU runtime *before* loading weights (`!nvidia-smi`, `torch.cuda.is_available()`) — the default runtime is CPU and the run wastes the session. Mount Drive **before** the batch so output survives; `/content` and any pip installs are lost each session. Free tier limits are ~90 min idle and ~12 h total, so stage fewer pages per session and resume from the JSONL rather than restarting.
 - Colab free tier also throttles/refuses GPU allocation at busy times; if `nvidia-smi` fails repeatedly, switch to Kaggle or retry later instead of retrying the OCR loop.
+- **Dedicated CDP Chrome (`~/.local/bin/chrome-agent`) for unattended Kaggle/Colab web UI control:**
+  - When a browser session is needed (e.g. checking/stopping stuck sessions in Kaggle **Active Events** or clicking **Run all** / Drive OAuth in Colab without interrupting the user's main Chrome windows), launch/connect to the isolated profile via `/home/vvasuki/.local/bin/chrome-agent` (uses `--user-data-dir=~/.config/google-chrome-agent`, `--remote-debugging-port=9222`, `--remote-debugging-address=127.0.0.1`, pre-seeded with Google/Kaggle session state from `Default`).
+  - Connect from `~/gitland/python_venv/bin/python` via Playwright `sync_playwright().chromium.connect_over_cdp("http://127.0.0.1:9222")`; **never** pass `--remote-debugging-port` against the user's main `~/.config/google-chrome` directory or interrupt their active browsing windows.
 - If a bulk job stalls twice, stop retrying. Count exactly which pages are actually needed and OCR only those.
 
 ## Report

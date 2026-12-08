@@ -16,6 +16,7 @@
 ## Compute
 
 - Do NOT run CPU-heavy or RAM-heavy tasks (including local LLM inference/weights like `vLLM`, `Ollama`, or `Qwen3-14B`) on the local machine; offload them to Kaggle or Google Colab instead. Avoid grinding the local CPU or pushing the machine into swap.
+- **Be nice:** Run CPU/IO-heavy shell commands (`rg`, `find`, `grep`, `git` scans over large trees, builds, compression, PDF/image processing, etc.) under `nice -n 19 ionice -c3` (or at minimum `nice -n 19`) so interactive work stays responsive.
 - **Vision & PDF image budget (soft cap 1 page per 5):**
   - Never perform bulk OCR locally via multimodal `read()` on page PNGs, never pre-render full books to `png/` directories alongside `drive_ocr` (render on demand only for isolated checks or Kaggle staging), and never pass bulk `png/` directories to proofreading subagents.
   - Keep local/in-session paid vision inspection (`read()` on PDF/scan images) within a **soft limit of 1 page per 5 pages** (`max(1, ceil(N / 5))`; on long books also prefer cropped paragraph strips over full pages).
