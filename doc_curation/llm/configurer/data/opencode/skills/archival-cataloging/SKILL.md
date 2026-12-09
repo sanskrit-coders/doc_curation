@@ -1,6 +1,6 @@
 ---
 name: archival-cataloging
-description: Archives to and looks up archive.org items (ia CLI, curation_utils.archive_utility), curates and archives audio/YouTube collections (audio_curation), records source-to-site-page catalog mappings for the vishvAsa Hugo site (doc_curation.hugo_site + doc_curation.hugo_site.catalog), and archives blogs and mail streams. Use when archiving scans, audio/YouTube channels or playlists, blogs, or mail streams, looking up an archive.org item, or updating the spreadsheet catalog of a PDF/book conversion.
+description: Archives to and looks up archive.org items (ia CLI, curation_utils.archive_utility), curates and archives audio/YouTube collections (audio_curation), records source-to-site-page catalog mappings for the vishvAsa Hugo site (doc_curation.hugo_site + doc_curation.hugo_site.catalog), deduplicates Markdown etext dumps against vishvAsa content, and archives blogs and mail streams. Use when archiving scans, audio/YouTube channels or playlists, blogs, or mail streams, looking up an archive.org item, deduplicating Markdown etexts against vishvAsa repos, or updating the spreadsheet catalog of a PDF/book conversion.
 ---
 
 Archive.org work and the source-to-site-page catalog (venv: `~/gitland/python_venv`).
@@ -46,6 +46,23 @@ tsv_store.append_rows(rows)  # flock-protected, sorted, 1-line-per-row atomic wr
 
 Interact with archive.org through the `ia` command line (already configured) or
 `curation_utils.archive_utility` programmatically.
+
+## Markdown deduplication
+
+When a raw etext dump (e.g. `sanskrit/raw_etexts`, `sanskrit/telugu-texts`, ebhAratI sampat) overlaps `vishvAsa/*/{content,static}` repos: fingerprint, triage, and either delete, keep as a named variant, or migrate — never leave two clean copies of one text.
+
+- **Scope to real files only:** exclude submodule paths — filter with `git ls-files -s` (drop mode `160000` entries) so submodule checkouts underneath (e.g. `kAvyam/gadyam/adhyeta-data`, `mixed/vishvAsa/*`, `vyAkaraNam/*`) are never touched.
+- **Triage pipeline:** Winnowing fingerprint against vishvAsa content for a match table; word-level Jaccard/containment is authoritative for sandhi/orthographic variants (char-shingle under-reports); manually verify every cluster below ~85% before deleting.
+- **Disposition:** duplicate of existing clean text → delete the dump original; slight variant → keep as a named variant (below); text missing from vishvAsa → add to the appropriate repo (mark `[[TODO: Proofread]]` if it needs proofreading), then delete the original.
+- **Variant mūla location/naming** (the variant lives in the same folder as the canonical text):
+  - Canonical edition: `<work>/sarva-prastutiH/NN.md` (+ `_index.md`), e.g. `shAktam/kAlikA-purANam/sarva-prastutiH/`.
+  - Single-file variant recension: `<name>_alt.md` beside the canonical files, e.g. `shAktam/kAlikA-purANam/alt.md` (Muktabodha e-text).
+  - Multi-file variant recension: `<name>_alt/` directory, e.g. `upapurANam/vaisnava_brhannaradapurana_alt/`.
+  - Related excerpt kept next to its parent: `<parent>-mAhAtmyam_alt/`, e.g. `shAktam/devI-bhAgavata-mAhAtmyam_alt/`.
+  - Source-named mūlam: `mUlam_<source>.md`, e.g. `shAktam/kAlikA-purANam/mUlam_indike.md` — one file, `##` verse-number headings, mūlam text only (drop the prastuti layer only after verifying every prastuti/mūla pair identical), TOML header (`title`, `unicode_script`) plus a provenance line naming the edition and its indike pramāṇa ID (`in.purana.upa.sakta.kalika`).
+- **Placement:** vaiṣṇava upapurāṇas → `purANam_vaiShNavam/content/upapurANam/`; an excerpt ≥99% contained in a larger work (and missing files vs it) → delete, not `_alt`; same-work variant recensions (word-J ~0.7 with cross-found verses) → canonical plus one `_alt`; near-identical same work (≥96%) → delete (git history preserves it); distinct mūla/aṅga/rahasya texts sharing a cluster → keep all; kosha OCR dumps → `indic-dict`, not vishvAsa.
+- **Catalog follow-through:** after moves/consolidations, repoint `map.tsv` (`indike_library --update-moved --map-source LLM-<model> --apply`) and run `doc_curation.hugo_site.audit [dirs...] --pramana-dups --check-catalog` for duplicate Pramāṇa citations and drifted site paths.
+- **Commit hygiene:** work sequentially per target repo with `git commit --only` on exact paths; when `content/` is behind `origin/content` or has unrelated dirty state, push via a temp `git worktree` off `origin/content` — never `git pull --rebase --autostash`.
 
 ## Audio curation
 
