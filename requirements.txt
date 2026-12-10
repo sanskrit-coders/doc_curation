@@ -1,4 +1,4 @@
-curation_utils>=0.2.13
+curation_utils>=0.2.15
 md-curation>=0.1.1
 indic_transliteration>=2.3.108
 wordcloud

@@ -52,6 +52,10 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
    - Download only messages newer than the saved `last_message_id` / `last_message_date` (writes `<out-dir>/manifest.json` and advances `--state-file` atomically on completion; skips identical existing files and disambiguates name collisions with `__<msg_id>`):
      `python -m curation_utils.social.telegram download --chat Granthamala --out-dir ~/Downloads/granthamala --pdfs-only --state-file ~/gitland/vishvAsa/vishvAsa.github.io/content/interests/private/pdf-lib/telegram_sync_state.json`
    - You can also pass `--state-file ...` to `messages` to list only fresh posts since the last checkpoint (override anytime with `--min-id` or `--after YYYY-MM-DD`).
+   - Transfers are guarded by a stall watchdog (`--stall-timeout`, default 120s) and per-file `--retries`; a half-open connection can no longer hang a run forever.
+5b. **Backfill an entire channel (dedupe + resume, e.g. Granthamala archive):**
+   `python -m doc_curation.scraping.telegram.channel_pdfs --chat Granthamala --out-dir ~/Downloads/granthamala --dedupe-dir /media/vvasuki/vData/text/granthasangrahaH --unique-by-size --index-file <msgs.json>`
+   - `--dedupe-dir` skips any file whose exact byte size already exists in the local library; `--unique-by-size` keeps only the newest message id when the channel re-posts the same PDF; `--log-file` (`download_log.jsonl`) makes runs resumable; failed ids go to `<out-dir>/failed_ids.jsonl`.
 6. **Send a message (only after `--dry-run` + user approval):**
    `python -m curation_utils.social.telegram send --chat ... --body-file msg.md --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
 
