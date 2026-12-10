@@ -170,3 +170,28 @@ def test_dry_run_does_not_connect_and_reports_queued_bytes(tmp_path, monkeypatch
     assert summary["downloaded"] == 0
     assert summary["bytes"] == 30
     assert [item["status"] for item in summary["items"]] == ["would_download", "would_download"]
+
+
+def test_read_size_snapshot_accepts_list_and_dict(tmp_path):
+    lst = tmp_path / "sizes_list.json"
+    lst.write_text('["100", 200]', encoding="utf-8")
+    assert channel_pdfs.read_size_snapshot(lst) == {100, 200}
+    dct = tmp_path / "sizes_dict.json"
+    dct.write_text('{"100": 1, "300": 2}', encoding="utf-8")
+    assert channel_pdfs.read_size_snapshot(dct) == {100, 300}
+
+
+def test_logged_sizes_skips_previously_downloaded_sizes(tmp_path):
+    log = tmp_path / "download_log.jsonl"
+    log.write_text('{"id": 1, "size_bytes": 100}\n{"id": 2}\ngarbage\n', encoding="utf-8")
+    assert channel_pdfs.logged_sizes(log) == {100}
+
+
+def test_select_pending_skips_logged_sizes_across_runs():
+    messages = [_msg(1, "newest.pdf", 100), _msg(2, "old-duplicate.pdf", 100), _msg(3, "fresh.pdf", 300)]
+    pending = channel_pdfs.select_pending(
+        messages,
+        skip_sizes={100},
+        unique_by_size=True,
+    )
+    assert [m["id"] for m in pending] == [3]

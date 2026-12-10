@@ -136,6 +136,46 @@ def parse_download_log(path: str | os.PathLike[str]) -> set[int]:
     return done
 
 
+def read_size_snapshot(path: str | os.PathLike[str]) -> set[int]:
+    """Read a JSON size snapshot: either a list of sizes or a dict keyed by size.
+
+    Useful when the dedupe library gets recompressed over time: capture the
+    exact sizes *before* compression and keep passing the snapshot here.
+    """
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        keys = data.keys()
+    elif isinstance(data, list):
+        keys = data
+    else:
+        raise ValueError(f"size snapshot must be a JSON list or dict, got {type(data).__name__}")
+    sizes: set[int] = set()
+    for key in keys:
+        try:
+            sizes.add(int(key))
+        except (TypeError, ValueError):
+            continue
+    return sizes
+
+
+def logged_sizes(path: str | os.PathLike[str]) -> set[int]:
+    """Return sizes of files already downloaded according to the JSONL log."""
+    path = Path(path)
+    sizes: set[int] = set()
+    if not path.exists():
+        return sizes
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            size = int(json.loads(line).get("size_bytes") or 0)
+        except (ValueError, TypeError):
+            continue
+        if size > 0:
+            sizes.add(size)
+    return sizes
+
+
 def select_pending(
     messages: Sequence[Mapping[str, Any]],
     *,
@@ -348,6 +388,7 @@ def download_channel_pdfs(
     out_dir: str | os.PathLike[str],
     *,
     dedupe_dirs: Iterable[str | os.PathLike[str]] = (),
+    dedupe_sizes_file: str | os.PathLike[str] | None = None,
     extensions: Sequence[str] = DEFAULT_EXTENSIONS,
     index_file: str | os.PathLike[str] | None = None,
     log_file: str | os.PathLike[str] | None = None,
@@ -382,6 +423,9 @@ def download_channel_pdfs(
             save_message_index(messages, index_file)
 
     sizes = existing_sizes(dedupe_dirs, extensions=extensions)
+    sizes |= logged_sizes(log_file)
+    if dedupe_sizes_file:
+        sizes |= read_size_snapshot(dedupe_sizes_file)
     done_ids = parse_download_log(log_file)
     pending = select_pending(
         messages,
@@ -440,6 +484,11 @@ def _build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Skip files whose exact byte size exists under this directory (repeatable)",
     )
+    parser.add_argument(
+        "--dedupe-sizes-file",
+        default=None,
+        help="JSON list/dict of byte sizes to skip (useful when the library gets recompressed after a size snapshot)",
+    )
     parser.add_argument("--ext", default=".pdf", help="Comma-separated extensions to include (default: .pdf)")
     parser.add_argument("--index-file", default=None, help="Cached message-index JSON (fetched and saved if missing)")
     parser.add_argument("--log-file", default=None, help="JSONL download log for resume (default: OUT_DIR/download_log.jsonl)")
@@ -463,6 +512,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         args.chat,
         args.out_dir,
         dedupe_dirs=args.dedupe_dir,
+        dedupe_sizes_file=args.dedupe_sizes_file,
         extensions=extensions,
         index_file=args.index_file,
         log_file=args.log_file,
