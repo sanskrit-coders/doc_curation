@@ -21,6 +21,31 @@ A package for curating doc file collections. Prominent features:
 * [Web](https://pypi.python.org/pypi/doc_curation).
 
 ## Usage
+
+### OCR-ing with LLM help - simple recipe
+
+Want to OCR some Sanskrit text? Here's a simple recipe (from [email thread "ocr-ing with llm help - simple recipe", Dec 2026](https://groups.google.com/g/sanskrit-programmers)):
+
+1. Install some harness like [opencode.ai](https://opencode.ai) (has a GUI). Then ask it to set up <https://github.com/sanskrit-coders/doc_curation> (you can likely use the free `opencode iceman` model).
+2. Then ask it to set up global instructions and skills from <https://github.com/sanskrit-coders/doc_curation/tree/master/doc_curation/llm/configurer/data/opencode> (or - just replace your open code skills folder with a symlink to that; and you're all set.)
+3. Then whatever pdf you have, you ask it to OCR using the drive API.
+
+Prompts - say something like:
+
+```text
+use the text-extraction-ocr skill to get me drive ocr for xyz.pdf.
+```
+
+Also do this -
+
+```text
+use the text-extraction-ocr skill to give me vision ocr for xyz.pdf
+```
+
+See the [text-extraction-ocr skill](doc_curation/llm/configurer/data/opencode/skills/text-extraction-ocr/SKILL.md) for details (Drive OCR by default, Kaggle VLM OCR for hard pages).
+
+Note on web OCR alternatives (eg. <https://dharmamitra.org/ocr>, <https://sanskritai.org/>): per the thread, they sometimes fail, have size limits, and get less attention than this flow.
+
 ### Google Drive API wrapper
 - Enable Google Drive API and download service account key file having Google Driver API access. (See details in split_and_ocr_on_drive function documentation (eg. [github source](https://github.com/sanskrit-coders/doc_curation/blob/master/doc_curation/pdf/drive_ocr.py#L23)).)
 
