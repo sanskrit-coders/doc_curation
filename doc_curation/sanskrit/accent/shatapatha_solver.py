@@ -1,5 +1,12 @@
 """Deterministic Śatapatha Brāhmaṇa (Mādhyandina) Padapāṭha + US-Accent Solver.
 
+Rust-port note (partial): pure helper primitives are ported in
+``src/sanskrit/accent/shatapatha_solver.rs`` and exposed via ``_core`` bindings
+(``ss_*``). The stateful ``UnifiedVedicLexicon`` / Viterbi solver / corpus scan /
+pickle-cache and vidyut.kosha integration remain as Python seams in this shell
+(vidyut FST is a Python-only callable seam; pickle caches are not read from Rust;
+lexicon can be rebuilt from source babylon/corpora paths).
+
 Provides four reusable layers for scaling US-accent conversion and
 ``पद-पाठः (यान्त्रिकः)`` generation across the Mādhyandina Śatapatha Brāhmaṇa:
 

@@ -132,38 +132,113 @@ class VedicCorpusCounter:
   def _ingest_babylon(self, path: str, corpus: str) -> None:
     self._inner._ingest_babylon(path, corpus)
 
+  def _ingest_us_samhita_tokens(self, us_txt: str, corpus: str) -> None:
+    for tok in re.findall(r"[\u0900-\u0963\u0971-\u097f\u1cd0-\u1cff\-]+", us_txt):
+      if "ऽ" in tok or not re.search(r"[\u0900-\u097F]", tok):
+        continue
+      km = word_to_key_and_marks(tok)
+      if km is None:
+        continue
+      norm_key, marks = km
+      # normalize terminal anusvara to म् for stable lookup (matches word_to_key_and_marks on typical forms)
+      if norm_key.endswith('ं'):
+        norm_key = norm_key[:-1] + 'म्'
+      if sum(1 for mk in marks if mk) > 1:
+        # allow dual-accent-like? keep simple
+        pass
+      keys = [norm_key]
+      if (norm_key.endswith(('र्','स्','श्','ष्')) and len(norm_key) >= 3):
+        vis = norm_key[:-2] + 'ः'
+        if vis not in keys: keys.append(vis)
+      elif norm_key.endswith('ो') and norm_key not in ('अथो','उतो','मो','नो','आहो','उताहो','ओ','भो','अहो') and len(norm_key) >= 2:
+        vis = norm_key[:-1] + 'ः'
+        if vis not in keys: keys.append(vis)
+      for sk in keys:
+        self._add(corpus, sk, list(marks), freq=1, mode="sum")
+
   def _ingest_us_markdown_corpus(self, root_dir: str, corpus: str) -> None:
     import glob, os, re
     for fp in sorted(glob.glob(os.path.join(root_dir, "**", "*.md"), recursive=True)):
-      if os.path.basename(fp) in ("_index.md", "file_list.md"):
+      base = os.path.basename(fp)
+      if base in ("_index.md", "file_list.md"):
         continue
       txt = open(fp, encoding="utf-8", errors="ignore").read()
-      # find विश्वास-प्रस्तुतिः blocks
-      for m in re.finditer(r'(?s)<details[^>]*><summary[^>]*>\s*विश्वास-प्रस्तुतिः\s*</summary>(.*?)</details>', txt):
-        body = m.group(1)
-        if not has_us_accents(body):
+      if corpus not in ("VS-K", "ŚB", "SB-M", "SB-K"):
+        inc = find_js_include_spans(txt)
+        if inc:
+          # strip include spans
+          out=[]; last=0
+          for a,b in sorted(inc):
+            out.append(txt[last:a]); last=b
+          out.append(txt[last:])
+          txt=''.join(out)
+      sections = [s.raw for s in section_helper.split_raw_sections(txt, level=2)]
+      if not sections:
+        sections = [txt]
+      for sec in sections:
+        blocks = []
+        try:
+          for b in details_common.parse_details(sec, skip_js_includes=(corpus in ("ŚB", "SB-M", "SB-K")), leaves_only=True):
+            h = clean_vs_summary(b.title) if corpus == "VS-K" else b.title
+            blocks.append((h, b.body_raw))
+        except Exception:
+          # fallback: regex parse
+          for m in re.finditer(r'(?s)<details[^>]*><summary[^>]*>\s*(.*?)\s*</summary>(.*?)</details>', sec):
+            h = re.sub('<[^>]+>', '', m.group(1)).strip()
+            h = clean_vs_summary(h) if corpus == "VS-K" else h
+            blocks.append((h, m.group(2)))
+        # collect prefilled js_include details even when skipped
+        if corpus not in ("ŚB", "SB-M", "SB-K"):
+          # also pick up details inside js_include divs that were not stripped (VS-K case keeps them)
+          pass
+        if not blocks:
           continue
-        clean = re.sub(r"(?s)\+\+\+.*?\+\+\+|\[\^[^\]]+\]", " ", body)
-        clean = re.sub(r"\[\[([^|\]]+)\|([^\]]+)\]\]", r"\2", clean)
-        for tok in re.findall(r"[\u0900-\u0963\u0971-\u097f\u1cd0-\u1cff\-]+", clean):
-          if "ऽ" in tok:
-            continue
-          km = word_to_key_and_marks(tok)
-          if km is None:
-            continue
-          norm_key, marks = km
-          if sum(1 for mk in marks if mk) > 1:
-            continue
-          # add surface keys
-          keys = [norm_key]
-          if (norm_key.endswith(('र्','स्','श्','ष्')) and len(norm_key) >= 3):
-            vis = norm_key[:-2] + 'ः'
-            if vis not in keys: keys.append(vis)
-          elif norm_key.endswith('ो') and norm_key not in ('अथो','उतो','मो','नो','आहो','उताहो','ओ','भो','अहो') and len(norm_key) >= 2:
-            vis = norm_key[:-1] + 'ः'
-            if vis not in keys: keys.append(vis)
-          for sk in keys:
-            self._add(corpus, sk, list(marks), freq=1, mode="sum")
+        pp_trad = [b for h, b in blocks if h == "पद-पाठः" and ("\u0951" in b or "\u0952" in b)]
+        pp_mech = [b for h, b in blocks if h.startswith("पद-पाठः (यान्त्रिकः")]
+        vp_blocks = [b for h, b in blocks if h.startswith("विश्वास-प्रस्तुतिः") and has_us_accents(b)]
+        if pp_trad:
+          for body in pp_trad:
+            for piece in re.split(r"[।॥\s]+", body):
+              # classical -> US conversion is complex; try to extract key/marks directly
+              km = word_to_key_and_marks(piece)
+              if km is not None:
+                self._add(corpus, km[0], list(km[1]), freq=1, mode="sum")
+        elif pp_mech:
+          for body in pp_mech:
+            items = parse_padapatha_items(body)
+            if items:
+              for it in items:
+                if "?" in it.ref or not re.search(r"[\u0900-\u097F]", it.ref):
+                  continue
+                km = word_to_key_and_marks(it.ref)
+                if km is not None:
+                  self._add(corpus, km[0], list(km[1]), freq=1, mode="sum")
+            else:
+              for piece in re.split(r"[।॥\s]+", body):
+                if not piece or "?" in piece or not re.search(r"[\u0900-\u097F]", piece):
+                  continue
+                km = word_to_key_and_marks(piece)
+                if km is not None:
+                  self._add(corpus, km[0], list(km[1]), freq=1, mode="sum")
+        elif vp_blocks:
+          for body in vp_blocks:
+            clean = re.sub(r"(?s)\+\+\+.*?\+\+\+|\[\^[^\]]+\]", " ", body)
+            clean = re.sub(r"\[\[([^|\]]+)\|([^\]]+)\]\]", r"\2", clean)
+            self._ingest_us_samhita_tokens(clean, corpus)
+        elif corpus == "VS-K":
+          mula_blocks = [
+            b for h, b in blocks
+            if h in ("मूलम्", "मूलम् - काण्वम्", "मूलम् - काण्व-ब्राह्मणम्") and ("\u0951" in b or "\u0952" in b)
+          ]
+          weber_k_blocks = [b for h, b in blocks if h == "मूलम् - Weber" and "\u1cd8" in b]
+          for body in (mula_blocks or weber_k_blocks):
+            clean = re.sub(r"(?s)\+\+\+.*?\+\+\+|\[\^[^\]]+\]|<[^>]+>", " ", body)
+            try:
+              from indic_transliteration.sanscript.schemes.brahmic import accent as accent_mod
+              us_txt = accent_mod.to_US_accents(clean, pauses=r"[।॥,;]+")
+            except Exception:
+              us_txt = clean
+            self._ingest_us_samhita_tokens(us_txt, corpus)
 
 
   @classmethod

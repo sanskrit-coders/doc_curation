@@ -1,5 +1,9 @@
 """Śatapatha Brāhmaṇa (Mādhyandina) Vedic accent analysis, auditing, and US-notation conversion.
 
+Pure helpers are ported to Rust (``doc_curation._core``). This shell delegates to
+Rust when available. Complex VP↔PP alignment/audit and file-update orchestration
+remain as Python seam (they depend on reconciler internals and md_curation details/section APIs).
+
 In the Mādhyandina Śatapatha Brāhmaṇa:
 - ``᳘`` (U+1CD8) marks a syllable whose *following* syllable undergoes a pitch drop — either
   an udātta before an anudātta (dependent svarita) or pause, or an anudātta/udātta/svarita
@@ -27,6 +31,11 @@ import difflib
 import functools
 import os
 import re
+
+try:
+  from doc_curation import _core as _core_mod
+except Exception:
+  _core_mod = None
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -116,77 +125,51 @@ class SbAuditReport:
 
 def strip_weber_footnotes(text: str) -> str:
   """Remove Markdown footnote definitions and inline ``[^wbr_N]`` refs from ``मूलम् - Weber``."""
+  if _core_mod is not None and hasattr(_core_mod, 'sb_strip_weber_footnotes'):
+    return _core_mod.sb_strip_weber_footnotes(text)
   s = re.sub(r"(?m)^\[\^[^\]]+\]:.*$", "", text)
   s = re.sub(r"\[\^[^\]]+\]", "", s)
   return s.strip()
 
-
 def strip_shri_pratika(text: str) -> str:
   """Remove recitation-linkage pratīka parentheticals like ``(न्न᳘)`` or ``(न्ते᳘ ऽथ)`` from Śrīdharādi."""
+  if _core_mod is not None and hasattr(_core_mod, 'sb_strip_shri_pratika'):
+    return _core_mod.sb_strip_shri_pratika(text)
   s = re.sub(r"(?m)^\[\^[^\]]+\]:.*$", "", text)
   s = re.sub(r"\[\^[^\]]+\]", "", s)
   s = re.sub(r"\[\[!+\]\]", "", s)
   s = re.sub(r"\(\s*[\u0900-\u097f\u1cd0-\u1cff\u0951-\u0957\sऽ]{1,14}\)\s*", "", s)
   return s.strip()
 
-
 def normalize_kanva_mula_for_sb(text: str) -> str:
   """Normalize Kāṇva ``svarupa.org`` print quirks while preserving ``᳘``/``॑`` accents for ŚB audit."""
+  if _core_mod is not None and hasattr(_core_mod, 'sb_normalize_kanva_mula_for_sb'):
+    return _core_mod.sb_normalize_kanva_mula_for_sb(text)
   s = text.replace("\u200c", "").replace("\u200d", "").replace("`", "")
-  # Rejoin broken line-wrap hyphens (`सौम्यादा᳘ज्य- भागाद्यन्ति` -> `सौम्यादा᳘ज्यभागाद्यन्ति`) while keeping compound `य᳘था-यथा`.
   s = re.sub(r"(?<=[\u0900-\u097f\u1cd0-\u1cff\ua8f3])[-–]\s+", "", s)
   s = re.sub(r"(?<=[\u0900-\u097f\u1cd0-\u1cff\ua8f3]):", "ः", s)
   return s
 
-
 def normalize_sb_orthography(text: str) -> str:
-  """Clean Mādhyandina and Kāṇva print quirks from unaccented or ŚB-accented text for ``विश्वास-प्रस्तुतिः``.
-
-  - Strips footnotes, ``[[!!]]`` flags, and recitation-linkage pratīkas like ``(न्न᳘)``.
-  - Strips all ŚB/Vedic accent marks so US accents can be filled cleanly from ``पद-पाठः``.
-  - Removes Mādhyandina hiatus avagraha before independent vowels (``ऽउ``, ``ऽआ``, ``ऽए``, ``ऽइ``, ``ऽअ``, ``ऽओ``),
-    while preserving true *pūrvarūpa* elision avagraha (``सो ऽग्निम्``, ``ते ऽस्य``).
-  - Normalizes Kāṇva ``ꣳ`` (``U+A8F3``) / Mādhyandina *anunāsika* ``ᳫँ᳭``/``ᳫं``→``ं``,
-    stray backticks, ZWJ/ZWNJ, Devanagari-adjacent ``:``→``ः``, line-wrap ``- ``, and consonant geminations.
-  """
+  """Clean Mādhyandina and Kāṇva print quirks from unaccented or ŚB-accented text for ``विश्वास-प्रस्तुतिः``."""
+  if _core_mod is not None and hasattr(_core_mod, 'sb_normalize_sb_orthography'):
+    return _core_mod.sb_normalize_sb_orthography(text)
   s = normalize_kanva_mula_for_sb(strip_shri_pratika(text))
   s = accent.strip_accents(s)
   s = s.replace("᳟", "").replace("᳭", "").replace("ᳮ", "")
-  # Normalize Mādhyandina and Kāṇva anunāsika ligatures (collapsing `ंꣳ` -> `ंं` -> `ं`).
   s = re.sub(r"ᳫ[ंँ]?", "ं", s)
   s = re.sub(r"ं{2,}", "ं", s.replace("\ua8f3", "ं"))
-  # Drop hiatus avagraha placed immediately before an independent Devanagari vowel (e.g. `ऽउ`, `ऽआ`, `ऽए`, `ऽअ`).
   s = re.sub(r"ऽ(?=[अआइईउऊऋॠएऐओऔ])", "", s)
-  # Collapse Mādhyandina orthographic geminations.
   for src, dst in (
-    ("स्स्फ", "स्फ"),
-    ("व्व्र", "व्र"),
-    ("व्वै", "वै"),
-    ("व्वा", "वा"),
-    ("व्वे", "वे"),
-    ("व्वो", "वो"),
-    ("व्वि", "वि"),
-    ("व्वी", "वी"),
-    ("व्वृ", "वृ"),
-    ("व्वद", "वद"),
-    ("व्वज्र", "वज्र"),
-    ("व्वर्", "वर्"),
-    ("र्व्व", "र्व"),
-    ("र्द्ध", "र्ध"),
-    ("र्म्म", "र्म"),
-    ("र्न्न", "र्न"),
-    ("र्य्य", "र्य"),
-    ("र्त्त", "र्त"),
-    ("र्द्दी", "र्दी"),
-    ("र्द्द", "र्द"),
-    ("क्लृ", "कॢ"),
+    ("स्स्फ", "स्फ"),("व्व्र", "व्र"),("व्वै", "वै"),("व्वा", "वा"),("व्वे", "वे"),("व्वो", "वो"),
+    ("व्वि", "वि"),("व्वी", "वी"),("व्वृ", "वृ"),("व्वद", "वद"),("व्वज्र", "वज्र"),("व्वर्", "वर्"),
+    ("र्व्व", "र्व"),("र्द्ध", "र्ध"),("र्म्म", "र्म"),("र्न्न", "र्न"),("र्य्य", "र्य"),("र्त्त", "र्त"),
+    ("र्द्दी", "र्दी"),("र्द्द", "र्द"),("क्लृ", "कॢ"),
   ):
     s = s.replace(src, dst)
   s = re.sub(r" {2,}", " ", s)
   return s.strip()
 
-
-@functools.lru_cache(maxsize=2048)
 def _extract_sb_syllables_cached(text: str, source: str = "weber") -> tuple[SbSyllable, ...]:
   clean = strip_weber_footnotes(text) if source == "weber" else normalize_kanva_mula_for_sb(strip_shri_pratika(text))
   # Normalize Devanagari letters while keeping ŚB marks intact.
