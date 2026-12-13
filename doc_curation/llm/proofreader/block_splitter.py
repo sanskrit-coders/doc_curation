@@ -23,6 +23,7 @@ from indic_transliteration.sanscript.schemes.brahmic import accent
 from md_curation.content_processor.details import common as details_common
 from doc_curation.sanskrit import split_to_sentences
 from doc_curation.sanskrit.hyphenator import hyphene
+from doc_curation import _core
 from .backend import ProofreaderBackend, proofread_text
 
 _ANNO_RE = regex.compile(r"\+\+\+\((.*?)\)\+\+\+", flags=regex.DOTALL)
@@ -145,6 +146,14 @@ def _clean_slp_words(seg: str, *, use_local_hyphenator: bool = True) -> list[str
 def has_genuine_iti(seg: str, *, use_local_hyphenator: bool = True, precomputed_words: list[str] | None = None) -> bool:
   """Return True iff ``seg`` contains genuine quotative ``इति`` (explicit or sandhi-fused),
   never confusing ``√i`` (``उपैति``, ``पर्येति``, ``समवेति``, etc.) with ``इति``."""
+  # Deterministic core ported to Rust; fallback to Python for hyphenator-dependent edge cases.
+  try:
+    res = _core.bs_is_genuine_iti(seg)
+    # Rust handles the raw-token cases; if it returns True, trust it.
+    if res:
+      return True
+  except Exception:
+    pass
   no_anno = _ANNO_RE.sub(" ", seg)
   bare = accent.strip_accents(no_anno).replace("_", " ")
   raw_slp = sanscript.transliterate(bare, sanscript.DEVANAGARI, sanscript.SLP1)
@@ -169,16 +178,7 @@ def has_genuine_iti(seg: str, *, use_local_hyphenator: bool = True, precomputed_
 def _is_speaker_line(seg: str) -> bool:
   """Return True for short unaccented Purāṇa/Epic speaker introducers like
   ``सूत उवाच ।``, ``धरण्युवाच ॥``, ``राजोवाच ।``, ``देवा ऊचुः ॥``, ``विप्रावूचतुः ।``."""
-  s = seg.strip()
-  if not s or "\n" in s or regex.search(r"[\u0951-\u0954\u1cd0-\u1cff]", s):
-    return False
-  if _NUMBERED_DOUBLE_DANDA_RE.search(s):
-    return False
-  if not _SPEAKER_LINE_RE.fullmatch(s):
-    return False
-  if _SPEAKER_LINE_REJECT_RE.search(s):
-    return False
-  return len(s.split()) <= 5 and _akshara_count(s) <= 16
+  return _core.bs_is_speaker_line(seg)
 
 
 def split_into_danda_segments(text: str) -> list[str]:
@@ -779,7 +779,7 @@ def group_sense_unit_blocks(
 
 
 def _akshara_count(text: str) -> int:
-  return len(regex.findall(r"[\u0905-\u0914\u093e-\u094c]|(?<=[\u0915-\u0939])(?![\u093e-\u094d])", accent.strip_accents(text)))
+  return _core.bs_akshara_count(text)
 
 
 def re_is_metrical(seg_a: str, seg_b: str) -> bool:

@@ -1,10 +1,6 @@
 """Structural and fidelity auditor for ``विश्वास-प्रस्तुतिः`` / ``मूलम्`` block files.
 
-Promoted from batch Saṁhitā auditing: validates `<details>`/`<summary>` balance,
-``validate_accented_markdown`` and ``find_vp_integrity_issues``, source-to-``मूलम्``
-round-trip fidelity, colophon isolation, avagraha & canonical sandhi-skeleton parity,
-``्-अ`` splits, short prose clause-wrap lines, and oversized blocks — including files
-carrying interleaved commentary/viniyoga layers.
+Pure checks ported to Rust (``doc_curation._core``). Git subprocess fetch stays Python glue.
 """
 from __future__ import annotations
 
@@ -13,21 +9,11 @@ from pathlib import Path
 import subprocess
 import regex
 
-from md_curation.content_processor import section_helper
-from md_curation.content_processor.details import common as details_common
-from doc_curation.sanskrit.accent.validator import (
-  AccentValidationIssue,
-  find_vp_integrity_issues,
-  validate_accented_markdown,
-)
-from .guards import canonical_sandhi_skeleton
-from .interleave_helper import parse_markdown_clusters
+from doc_curation import _core
+from doc_curation.sanskrit.accent.validator import AccentValidationIssue
 
-_SVARA_RE = regex.compile(r"[\u0951-\u0954\u1cd0-\u1cff]")
-_NON_LETTER_RE = regex.compile(r"[^अ-हऀ-ॿa-zA-Z]")
-_HALANT_HYPH_VOW_RE = regex.compile(r"\S*्[-–][आअइईउऊएऐओऔ]\S*")
-_DEFAULT_COLOPHON_PATTERNS = ("इति शुक्लयजुः",)
-_DEFAULT_HEADING_TITLE_PATTERN = r"(?:ध्यायः|दशकः|प्रपाठकः|काण्डम्|अनुवाकः)"
+DEFAULT_COLOPHON_PATTERNS = ("इति शुक्लयजुः",)
+DEFAULT_HEADING_TITLE_PATTERN = r"(?:ध्यायः|दशकः|प्रपाठकः|काण्डम्|अनुवाकः)"
 
 
 @dataclass
@@ -60,16 +46,7 @@ class VipraMulaAuditReport:
 
 def extract_vipra_mula_pairs(md_text: str) -> list[tuple[str, str]]:
   """Extract ``(vp_body, mula_body)`` pairs from clusters even when extra layers intervene."""
-  _, clusters, _, mula_bodies = parse_markdown_clusters(md_text)
-  pairs: list[tuple[str, str]] = []
-  for cl, mu in zip(clusters, mula_bodies):
-    vp_raw = cl.get("vp", "")
-    vp_blocks = details_common.parse_details(
-      vp_raw, title_pattern=r"विश्वास-प्रस्तुतिः.*", recursive=False
-    )
-    vp_body = vp_blocks[0].body if vp_blocks else ""
-    pairs.append((vp_body, mu.strip()))
-  return pairs
+  return [(a, b) for a, b in _core.ba_extract_vipra_mula_pairs(md_text)]
 
 
 def check_source_roundtrip(
@@ -80,77 +57,40 @@ def check_source_roundtrip(
   strip_source_glosses: bool = True,
 ) -> tuple[int, int] | None:
   """Verify ``rendered_md`` preserves ``source_md`` characters across bare headings & ``मूलम्``."""
-  parts: list[str] = []
-  for blk, seg in details_common.split_details_and_gaps(rendered_md or "", skip_js_includes=False):
-    if blk is None:
-      parts.append(seg)
-    elif blk.title == "मूलम्" or blk.title.startswith("मूलम् "):
-      parts.append(blk.body)
-  joined = "".join(parts)
-  if heading_prefix_re is not None:
-    reconstructed = heading_prefix_re.sub("", joined)
-  else:
-    reconstructed = section_helper.strip_headings(
-      joined,
-      min_level=2,
-      max_level=2,
-      title_pattern=_DEFAULT_HEADING_TITLE_PATTERN,
-      remove_prefix_only=True,
-      skip_frontmatter=False,
-    )
-  cmp_src = regex.sub(r"\+\+\+\([^)]*\)\+\+\+", "", source_md) if strip_source_glosses else source_md
-  a = regex.sub(r"\s+", "", cmp_src)
-  b = regex.sub(r"\s+", "", reconstructed)
-  return None if a == b else (len(a), len(b))
+  pat = heading_prefix_re.pattern if heading_prefix_re is not None else None
+  res = _core.ba_check_source_roundtrip(rendered_md, source_md, heading_prefix_re=pat, strip_source_glosses=strip_source_glosses)
+  return tuple(res) if res is not None else None
 
 
 def audit_vipra_mula_blocks(
   rendered_md: str,
   *,
   source_md: str | None = None,
-  colophon_patterns: tuple[str, ...] = _DEFAULT_COLOPHON_PATTERNS,
+  colophon_patterns: tuple[str, ...] = DEFAULT_COLOPHON_PATTERNS,
   max_vp_chars: int = 500,
   max_mula_dandas: int = 6,
 ) -> VipraMulaAuditReport:
   """Audit a Markdown document produced by ``text_to_vipra_mula_blocks``."""
-  rep = VipraMulaAuditReport()
-  rep.tag_unbalanced = (
-    not details_common.has_balanced_details(rendered_md)
-    or rendered_md.count("<summary>") != rendered_md.count("</summary>")
+  d = _core.ba_audit_vipra_mula_blocks(
+    rendered_md,
+    source_md=source_md,
+    colophon_patterns=list(colophon_patterns),
+    max_vp_chars=max_vp_chars,
+    max_mula_dandas=max_mula_dandas,
   )
-  rep.validator_issues = validate_accented_markdown(rendered_md)
-  if source_md is not None:
-    rep.source_diff = check_source_roundtrip(rendered_md, source_md)
-
-  pairs = extract_vipra_mula_pairs(rendered_md)
-  rep.total_blocks = len(pairs)
-  for bi, (vp, mu) in enumerate(pairs):
-    if vp:
-      vp_errs = find_vp_integrity_issues(vp)
-      if vp_errs:
-        rep.vp_integrity_issues.append((bi, vp_errs))
-    if any(pat in mu or pat in vp for pat in colophon_patterns):
-      rep.colophons_inside_blocks.append((bi, mu[:120]))
-    if mu.lstrip().startswith("॥"):
-      rep.orphan_danda_starts.append((bi, mu[:120]))
-    danda_count = len(regex.findall(r"[।॥]", mu))
-    if len(vp) >= max_vp_chars or danda_count >= max_mula_dandas:
-      rep.giant_blocks.append((bi, len(vp), danda_count, mu[:140]))
-    vp_clean = _SVARA_RE.sub("", vp)
-    mu_clean = _SVARA_RE.sub("", mu)
-    if vp and canonical_sandhi_skeleton(vp_clean) != canonical_sandhi_skeleton(mu_clean):
-      rep.skeleton_diffs.append((bi, vp[:120], mu[:120]))
-    if vp and vp_clean.count("ऽ") != mu_clean.count("ऽ"):
-      rep.avagraha_diffs.append((bi, vp_clean.count("ऽ"), mu_clean.count("ऽ"), vp[:140]))
-    for hm in _HALANT_HYPH_VOW_RE.finditer(vp):
-      rep.halant_hyph_vowels.append((bi, hm.group(0)))
-    lines = [ln.strip() for ln in vp.splitlines() if ln.strip()]
-    if len(lines) >= 2:
-      for li, ln in enumerate(lines):
-        lets = len(_NON_LETTER_RE.sub("", ln))
-        stripped_ref = regex.sub(r"[०-९0-9()\s]+$", "", ln)
-        if (lets <= 10 and not regex.search(r"[।॥]$", stripped_ref)) or lets <= 6:
-          rep.short_multiline_vp_lines.append((bi, li, ln, vp[:160]))
+  rep = VipraMulaAuditReport()
+  rep.total_blocks = d["total_blocks"]
+  rep.tag_unbalanced = d["tag_unbalanced"]
+  rep.validator_issues = [AccentValidationIssue(line=t[0], message=t[1]) for t in d["validator_issues"]]
+  rep.vp_integrity_issues = [(t[0], list(t[1])) for t in d["vp_integrity_issues"]]
+  rep.source_diff = tuple(d["source_diff"]) if d["source_diff"] is not None else None
+  rep.colophons_inside_blocks = [(t[0], t[1]) for t in d["colophons_inside_blocks"]]
+  rep.orphan_danda_starts = [(t[0], t[1]) for t in d["orphan_danda_starts"]]
+  rep.avagraha_diffs = [(t[0], t[1], t[2], t[3]) for t in d["avagraha_diffs"]]
+  rep.skeleton_diffs = [(t[0], t[1], t[2]) for t in d["skeleton_diffs"]]
+  rep.halant_hyph_vowels = [(t[0], t[1]) for t in d["halant_hyph_vowels"]]
+  rep.short_multiline_vp_lines = [(t[0], t[1], t[2], t[3]) for t in d["short_multiline_vp_lines"]]
+  rep.giant_blocks = [(t[0], t[1], t[2], t[3]) for t in d["giant_blocks"]]
   return rep
 
 
@@ -161,7 +101,7 @@ def audit_vipra_mula_dir(
   git_repo: str | Path | None = None,
   git_rel_dir: str | None = None,
   file_pattern: str = "[0-9][0-9].md",
-  colophon_patterns: tuple[str, ...] = _DEFAULT_COLOPHON_PATTERNS,
+  colophon_patterns: tuple[str, ...] = DEFAULT_COLOPHON_PATTERNS,
 ) -> dict[str, object]:
   """Audit every matching Markdown file under ``dir_path`` against optional source/git HEAD."""
   root = Path(dir_path)

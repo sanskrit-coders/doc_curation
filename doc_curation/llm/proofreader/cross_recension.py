@@ -27,6 +27,7 @@ from .interleave_aligner import (
   _ITI_RE,
   align_commentary_segments,
 )
+from doc_curation import _core
 from .interleave_helper import join_prose_segments, parse_markdown_clusters, split_quote_safe_segments
 
 _TRAILING_ORD_RE = regex.compile(
@@ -87,7 +88,7 @@ def _norm_surface_with_map(raw: str) -> tuple[str, list[int]]:
 
 
 def _clean_m_norm(text: str) -> str:
-  return _norm_surface_with_map(_STRIP_TRAIL_NUM_RE.sub("", text or ""))[0]
+  return _core.cr_clean_m_norm(text or "")
 
 
 def clean_mahidhara_raw(body: str) -> str:
