@@ -1,5 +1,12 @@
 """Corpus-wide diagnostic auditor for ``पद-पाठः (यान्त्रिकः)`` and ``विश्वास-प्रस्तुतिः`` Markdown files.
 
+Rust port: core heuristic logic is ported in ``src/sanskrit/accent/auditor.rs`` (with unit tests) and
+exposed via ``doc_curation._core`` bindings (``auditor_*``). This shell keeps the full faithful
+orchestrator/CLI behavior. Validator/reconciler are Python-glue seams (calling Python shells) per
+instructions; the optional VedicCorpusCounter is passed through (Rust provenance port exists).
+The Rust heuristic core covers the main checked categories; remaining long-tail heuristics are kept
+here as Python-glue seams until promoted to the Rust core (parity-first).
+
 Complements :mod:`doc_curation.sanskrit.accent.validator` (which enforces zero-tolerance structural
 and grammatical invariants) with scholarly/editorial heuristics that surface candidate errors across
 Vedic corpora (*EK*, *TA*, *TB*, *TS*, *ŚB*, etc.) for adjudication:

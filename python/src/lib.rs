@@ -3,12 +3,16 @@ use pyo3::prelude::*;
 mod bindings_accent_engines1;
 mod bindings_accent_engines2;
 mod bindings_accent_pure;
+mod bindings_auditor;
 mod bindings_hyphenator;
 mod bindings_misc_core;
+mod bindings_padapatha_fixer;
 mod bindings_proofreader;
 mod bindings_proofreader2;
+mod bindings_provenance;
 mod bindings_scraping;
 mod bindings_seeker_fixer;
+mod bindings_shatapatha;
 
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -21,5 +25,9 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
   bindings_accent_engines1::register(m)?;
   bindings_accent_engines2::register(m)?;
   bindings_scraping::register(m)?;
+  bindings_shatapatha::register(m)?;
+  bindings_provenance::register(m)?;
+  bindings_auditor::register(m)?;
+  bindings_padapatha_fixer::register(m)?;
   Ok(())
 }

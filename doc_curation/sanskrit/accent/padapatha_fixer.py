@@ -1,33 +1,18 @@
-"""Reusable bulk padapāṭha repair helpers for ``पद-पाठः (यान्त्रिकः...)`` Markdown corpora.
+"""Reusable bulk padapatha repair helpers for ``पद-पाठः (यान्त्रिकः...)`` Markdown corpora.
 
-Complements :mod:`doc_curation.sanskrit.accent.auditor` and :mod:`doc_curation.sanskrit.accent.reconciler`
-with conservative, idempotent, ``js_include``-safe mechanical repairs:
+Shell over Rust ``doc_curation._core`` for the mechanical repair core (asya/anvadesha
+misapplication, sandhi-leak restoration, amredita licensing, abhinihita-te svarita,
+find_mula_accent_on_word, and body-level transforms). Python-primary glue retained for:
+- vidyut.kosha simplex-Tinanta callable seam (_is_unambiguous_vidyut_tinanta / use_vidyut)
+- validator/auditor gate orchestration in unlicensed/vocative chunk repair (calls Python
+  validator/auditor shells, matching validator-shell seam convention)
+- VedicCorpusCounter / lexicon / provenance recovery and broken-split+dropped-accent
+  orchestration (recover_padapatha_provenance, repair_broken_splits_and_dropped_accents)
+  which require Python counter/lexicon objects and heavy corpus logic
+- file-tree traversal, surgical_prefill_transitive refresh, and CLI printing
+- strip_scribal_colophons / repair_spurious_trailing_visarga chunk context (corpus/mula aware)
 
-- :func:`repair_asya_tinanta_misapplied`: repairs anvādeśa pronouns (``अस्य``, ``अस्यै``, ``अस्याः``,
-  ``अस्मै``, ``अस्मात्``, ``अस्मिन्``, ``एषाम्``, etc.) erroneously tagged ``पा॰ ८.१.२८`` → ``पा॰ २.४.३२``
-  while preserving verbal ``अस्य`` after upasargas (``वि``/``नि``/``अप`` + ``अस्य`` from ``√अस्``).
-- :func:`repair_unlicensed_anudatta_bullets`: tags unambiguous unaccented ``unlicensed_anudatta``
-  bullets with ``पा॰ ८.१.२८`` (finite verbs verified by ``vidyut.kosha`` pure-Tiṅanta check or the
-  curated Vedic finite-verb set), ``पा॰ ८.१.१८`` (strict enclitics), ``पा॰ २.४.३२`` (anvādeśa pronouns),
-  or ``पा॰ ८.१.१९`` (caller-supplied vocatives).
-- :func:`repair_non_initial_accented_vocatives`: de-accents ``non_initial_accented_vocative`` bullets
-  flagged by :mod:`auditor`, preserving pāda-initial / ``पा॰ ६.१.१९८`` / commentator-cited entries.
-- :func:`repair_padapatha_markdown`: runs the full idempotent pass (dual-accent compound hyphenation,
-  anvādeśa pronoun repair, unlicensed-anudātta tagging, optional vocative de-accenting, and
-  ``पद-पाठः``/``विश्वास-प्रस्तुतिः`` header count synchronization) strictly outside ``js_include`` spans.
-- :func:`repair_amredita_bullets`: licenses adjacent identical-bare unlicensed unaccented bullets
-  (``prev_tok`` accented + ``cur_tok`` unaccented) with ``पा॰ ८.१.३``.
-- :func:`repair_spurious_trailing_visarga`: removes spurious trailing ``ः`` on unattested rubber-stamped
-  bullets when ``मूलम्`` has no visarga and the stripped form is strongly attested in ``VedicCorpusCounter``.
-- :func:`recover_padapatha_provenance`: systematic, strict-priority, validator-gated provenance and
-  accent recovery for ``मूल-पाठः`` and ``अनाम्नातम् (अनुमानम्)`` bullets via corpus counts,
-  ``UnifiedVedicLexicon``, orthographic normalization, and unambiguous Pāṇinian derivations.
-- :func:`find_mula_accent_on_word` and :func:`repair_broken_splits_and_dropped_accents`:
-  mūla-verified broken-split/OCR repairs, internal-sandhi compound rejoins, virāma-trailing GRETIL
-  accent restoration, and strong-consensus dropped-accent recovery.
-- :class:`PadapathaRepairStats`, :func:`repair_padapatha_document`, and
-  :func:`repair_padapatha_directories` (plus ``python -m doc_curation.sanskrit.accent.padapatha_fixer``):
-  unified, validator-gated batch runner and CLI mirroring :mod:`doc_curation.sanskrit.accent.backfill`.
+APIs/signatures unchanged.
 """
 
 from __future__ import annotations
@@ -52,6 +37,22 @@ from doc_curation.sanskrit.accent.reconciler import (
   US_UDATTA,
   transform_padapatha_bodies,
 )
+
+try:
+    from doc_curation._core import (
+        padapatha_fixer_repair_asya_tinanta_misapplied as _rust_repair_asya_tinanta_misapplied,
+        padapatha_fixer_repair_sandhi_leaks as _rust_repair_sandhi_leaks,
+        padapatha_fixer_repair_amredita_bullets as _rust_repair_amredita_bullets,
+        padapatha_fixer_repair_abhinihita_te_svarita as _rust_repair_abhinihita_te_svarita,
+        padapatha_fixer_find_mula_accent_on_word as _rust_find_mula_accent_on_word,
+        padapatha_fixer_strip_us as _rust_strip_us,
+        padapatha_fixer_repair_asya_body as _rust_repair_asya_body,
+        padapatha_fixer_repair_sandhi_leaks_body as _rust_repair_sandhi_leaks_body,
+        padapatha_fixer_repair_amredita_body as _rust_repair_amredita_body,
+    )
+    _RUST_OK = True
+except Exception:
+    _RUST_OK = False
 
 SAFE_ENCLITIC_8118: frozenset[str] = frozenset({
   "च", "वा", "ह", "उ", "ऊ", "स्म", "इव", "चित्", "चन",
@@ -232,6 +233,8 @@ def _is_unambiguous_vidyut_tinanta(bare: str) -> bool:
 
 
 def _strip_us(s: str) -> str:
+  if _RUST_OK:
+    return _rust_strip_us(s)
   return s.replace(US_UDATTA, "").replace(US_SVARITA, "")
 
 
@@ -271,6 +274,9 @@ def repair_asya_tinanta_misapplied(
   """Replace ``तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८`` with ``अन्वादेशे अनुदात्तम्, पा॰ २.४.३२`` on anvādeśa pronouns."""
   if "८.१.२८" not in markdown_text:
     return markdown_text, 0
+  if _RUST_OK:
+    out, n = _rust_repair_asya_tinanta_misapplied(markdown_text, skip_js_includes)
+    return out, int(n)
   return transform_padapatha_bodies(
     markdown_text,
     _repair_asya_body,
@@ -469,6 +475,9 @@ def repair_sandhi_leaks(
   """Restore unambiguous external sandhi leaks (``णः``, ``ट्वा``, ``टे``, ``षु᳓``, ``अस्मिं᳓ल्``, etc.) outside ``js_include``."""
   if "पद-पाठः (यान्त्रिकः" not in markdown_text:
     return markdown_text, 0
+  if _RUST_OK:
+    out, n = _rust_repair_sandhi_leaks(markdown_text, skip_js_includes)
+    return out, int(n)
   return transform_padapatha_bodies(
     markdown_text,
     _repair_sandhi_leaks_body,
@@ -683,6 +692,10 @@ def repair_abhinihita_te_svarita(
   """
   if f"अ{US_SVARITA}" not in markdown_text:
     return markdown_text, 0
+  if _RUST_OK and not use_vidyut:
+    out, n = _rust_repair_abhinihita_te_svarita(markdown_text, skip_js_includes, False)
+    return out, int(n)
+  # Python path keeps vidyut callable seam (use_vidyut) and full parity.
   return transform_padapatha_bodies(
     markdown_text,
     lambda body: _repair_abhinihita_te_body(body, use_vidyut=use_vidyut),
@@ -818,6 +831,9 @@ def repair_amredita_bullets(
   """License adjacent identical-bare unlicensed unaccented bullets (āmreḍita) with ``पा॰ ८.१.३``."""
   if "पद-पाठः (यान्त्रिकः" not in markdown_text:
     return markdown_text, 0
+  if _RUST_OK:
+    out, n = _rust_repair_amredita_bullets(markdown_text, skip_js_includes)
+    return out, int(n)
   return transform_padapatha_bodies(
     markdown_text,
     _repair_amredita_body,
