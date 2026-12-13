@@ -66,6 +66,16 @@ Sanskrit prose often joins multiple independent finite-verb or nominal sentences
 - Keep metrical Ṛks intact across internal `;`/`.` unless separate viniyogas require splitting (`text_to_blocks` Exception), and keep tight `yad`/`tad` correlatives or short quotative frames with their quotes unless compound/long.
 - Never split mid-akṣara across sandhi-fused Devanagari characters; when prose clauses meet without sandhi (or across clean word boundaries), split both layers directly, and if saṁhitā sandhi fuses the boundary, resolve the boundary cleanly per local `मूलम्` rules below while separating cleanly in `विश्वास-प्रस्तुतिः`.
 
+## Pūrvapakṣa and quotation decomposition (mandatory)
+
+This applies to a pūrvapakṣa whether it stands under `## पूर्वः पक्षः` or is introduced by `ननु`, `यदि`, `किं`, `कुतः`, `इति चेत्`, etc. It overrides Test 4 (same quotation) and the "doubtful cases" rule for such passages.
+
+- **Multi-sentence pūrvapakṣa:** Split one block per sentence/argument, not one block for the whole objection. A bare question with its immediate short answer (`किं युक्तम्?` + `प्रधानम् इति।`) is one sense unit and may stay together; a question followed by several reasons or verses is split reason-by-reason.
+- **Quotations in a pūrvapakṣa:** A quotation containing more than one verse is split one block per verse, even when a single `इति` closes the whole quotation. A prose quotation containing several sentences is split sentence-by-sentence. The quotative frame (`> ...`, `तत्राह –`, `उदाहरन्ति`, etc.) stays with the first unit; later units remain blockquotes (add `>` if only the first line carried it) without inventing a new frame. A connector that introduces a later unit (`तथा —`, `And`, `To the same effect is the passage`) moves with that unit and must not be left dangling at the end of the previous block.
+- **Uttarapakṣa after `इति चेत्`:** End the pūrvapakṣa block at `इति चेत्`. If the reply follows in the same block, split immediately after the pūrvapakṣa frame so that `तन्न`, `नेति`, `अत्रोत्तरम्`, etc. begins a new block. For the fused `चेन्न`, do not split inside the sūtra word; a sūtra containing `चेन्न` remains one block and its explanation is separate.
+- **Quotations in the uttarapakṣa:** Apply the same per-verse/per-sentence decomposition. A reply clause that introduces a quotation stays with the first verse; subsequent verses form their own blocks.
+- **Layer alignment:** Re-cut all paired layers at the same boundaries. Keep a commentary paragraph with the unit it explains; if a translation sentence spans the boundary, split it at the nearest clause boundary rather than leaving the new block starting mid-sentence.
+
 ## Commentary fully quoting core text
 When the source quotes the core text fully, not just pratIka-s (source-driven re-segmentation)
 

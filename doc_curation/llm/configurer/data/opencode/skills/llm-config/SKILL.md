@@ -95,6 +95,16 @@ JetBrains Air exports agent sessions as `.airsession` archives (zip files contai
   )
   ```
 
+## Free-model notifier automation
+
+A daily OpenCode automation, **"Daily OpenCode free-model notifier"** (`aut_26daefacf0017hT7Z0g9tIv5Hi`, cron `0 8 * * *` in `Asia/Kolkata`, prompt action targeted at a fresh `general` subagent per run), watches for newly announced OpenCode free models:
+
+- **Catalog scope:** zero-cost models (every cost tier $0 input/output) from providers `opencode` and `opencode-go` only, via the Code Mode `opencode.models` tool (`all: true`, paged). Names need not contain "free" (e.g. `big-pickle`, `beam-contributor` count); OpenRouter/Kilo/etc. free models are out of scope.
+- **Target file:** `~/gitland/vishvAsa/notes/content/math/probability/statistics/label_prediction/neural-network/large-language-model/Models.md` — insert one grouped bullet per new base model (all its zero-cost provider ids) or minimally add a missing exact id to a same-base row, preserving existing notes; never invent parameters/context/benchmarks; never delete rows or commit (edits are left uncommitted for review).
+- **Seen-state:** `~/.local/state/opencode/free-model-notifier-seen.json` (ids already notified/seeded). A model is "newly announced" iff its id is absent from this file — the email fires on new ids **even if a Models.md row already exists**. Row id-sync edits happen regardless of email. Seeded at setup (2026-12-13) with only the then-current ids already documented in Models.md, so the first run inserts/emails the then-undocumented current ids (at setup: `subq-savant-1.4-free` in both providers, `flint-v1.1-free`, `iceman-free`, `big-pickle`). New ids are recorded only after a successful email (atomic tmp+rename); a failed email retries next day. Deleting the seen file resets detection (next run treats the whole catalog as new).
+- **Email:** only on newly announced ids, to self only (Gmail profile address via `curation_utils.google.gmail`, standing approval — no per-run dry-run), with per-model ids/release/status/variants, the exact final bullet, and the row action taken. Unread: requests `labelIds: ["UNREAD"]` on `messages.send` and verifies via `messages.get`; on rejection it falls back to the plain gmail CLI send (self-sent Gmail normally lands unread in the inbox). Current OAuth scopes are read+send only, so `messages.modify` must not be relied on. Attribution uses the run's actual LLM model name via `prepend_agent_attribution`.
+- **Operate/inspect:** `tools.automation.list` (status/next run/lastOutput), `pause`/`resume`/`delete` by the id above; check the seen file and `git diff` on Models.md after a run. Changing schedule/scope/email rules means recreating the automation (prompt action, cron trigger) and updating this section to match.
+
 ## Gotchas
 
 - Renaming a command file renames the generated TOML too; the stale one is pruned. After a rename, run `sync` rather than editing the generated file.

@@ -150,6 +150,18 @@ from indic_transliteration.font_converter.velthuis_dvng import (
   decode_velthuis_dvng_glyph_names,
   finalize_velthuis_dvng_text,
 )
+try:  # indic_transliteration>=2.3.116; older installs keep prior mojibake behavior
+  from indic_transliteration.font_converter.anu_telugu import (
+    ANU_TELUGU_FONT_FAMILIES,
+    AnuTeluguConverter,
+    decode_anu_telugu,
+  )
+except ImportError:  # pragma: no cover - pre-2.3.116 installs without anu_telugu
+  ANU_TELUGU_FONT_FAMILIES = ()
+  AnuTeluguConverter = None
+
+  def decode_anu_telugu(text, *args, **kwargs):
+    return text
 from indic_transliteration.font_converter.walkman_chanakya import (
   WALKMAN_CHANAKYA_FONT_FAMILIES,
   WalkmanChanakyaConverter,
@@ -565,6 +577,7 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
     + KRUTIDEV_FONT_FAMILIES
     + APS_DV_FONT_FAMILIES
     + WALKMAN_CHANAKYA_FONT_FAMILIES
+    + ANU_TELUGU_FONT_FAMILIES
     + CHANAKYA_FONT_FAMILIES
     + BALARAM_FONT_FAMILIES
     + TAM_FONT_FAMILIES
@@ -1705,6 +1718,10 @@ class PdfFontExtractor:
     return matches_font_family(font_name, APS_DV_FONT_FAMILIES)
 
   @staticmethod
+  def _is_anu_telugu_font(font_name: str) -> bool:
+    return matches_font_family(font_name, ANU_TELUGU_FONT_FAMILIES)
+
+  @staticmethod
   def _is_walkman_chanakya_font(font_name: str) -> bool:
     return matches_font_family(font_name, WALKMAN_CHANAKYA_FONT_FAMILIES)
 
@@ -1857,6 +1874,8 @@ class PdfFontExtractor:
       return decode_aps_dv(text)
     if self._is_walkman_chanakya_font(font_name):
       return decode_walkman_chanakya(text)
+    if self._is_anu_telugu_font(font_name):
+      return decode_anu_telugu(text)
     if self._is_chanakya_font(font_name):
       return decode_chanakya(text)
     if self._is_balaram_font(font_name):

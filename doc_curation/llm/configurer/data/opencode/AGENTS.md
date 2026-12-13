@@ -43,8 +43,8 @@
 
 Use and maintain existing code where possible — it is installed in the venv at `~/gitland/python_venv`, so invoke `~/gitland/python_venv/bin/python` (**not** the default `python3`).
 
-### doc_curation
-Before writing text-processing code, check these in `~/gitland/sanskrit-coders/doc_curation`:
+### doc_curation / md_curation
+Before writing text-processing code, check these in `~/gitland/sanskrit-coders/doc_curation` and `~/gitland/sanskrit-coders/md_curation`:
 
 - `md_curation.library` has `apply_function` which is especially useful for bulk processing Markdown files within a path. Use it in combination with other functions as needed.
 - `doc_curation.sanskrit` includes `accent` `sandhi_check` (forward-sandhi verification), `reconciler` for `[[OLD|NEW]]` suggestions, `validator` (for block integrity), `fixer`.
@@ -78,4 +78,4 @@ See the git skill for single-repo rules plus bulk `github_helper.py` workflows (
 
 ## Final report
 - Guess what the user may want to do next and next steps.
-- **Suggest retaining useful tooling:** When work produces a reusable utility, validator, parser, or workflow (even if prototyped as a scratch script), suggest promoting it into the appropriate shared repository (such as `doc_curation`) with tests rather than leaving it ephemeral.
+- **Suggest retaining useful tooling:** When work produces a reusable utility, validator, parser, or workflow (even if prototyped as a scratch script), suggest promoting it into the appropriate shared repository (such as `md_curation` or `doc_curation`) with tests rather than leaving it ephemeral.

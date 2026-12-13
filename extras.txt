@@ -1,5 +1,6 @@
 editdistance # Installation failed on WIndows in 2022 with an error requiring visual basic.
 selenium # Also installed for github action test runs (see pythonpackage.yml).
+playwright # Scraping/misc_sites/archive.py (loaned BookReader pages); browser binaries via `playwright install chromium`.
 google-cloud-vision
 google-api-python-client
 

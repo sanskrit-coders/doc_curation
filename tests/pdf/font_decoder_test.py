@@ -484,6 +484,31 @@ def test_chanakya_and_natraj_span_decoder():
   assert ext.decode_span_text(1, "ZLDUMZ+Walkman-Chanakya905Normal", "iwQyksa osQ fy,") == "फूलों के लिए"
 
 
+def test_anu_telugu_span_decoder():
+  pytest.importorskip(
+    "indic_transliteration.font_converter.anu_telugu",
+    reason="requires indic_transliteration>=2.3.116",
+  )
+  ext = PdfFontExtractor("dummy.pdf")
+  assert ext._is_anu_telugu_font("CBNEOD+Priyaanka")
+  assert ext._is_anu_telugu_font("NHONQK+PriyaankaBold")
+  assert ext._is_anu_telugu_font("JYOXPF+AnupamaMedium")
+  assert ext._is_anu_telugu_font("DBNWFK+Pudukottai")
+  assert ext._is_anu_telugu_font("AGPEJK+GowthamiThin")
+  assert ext._is_anu_telugu_font("MRROXD+AnupamaExtraBold")
+  assert not ext._is_anu_telugu_font("CBNEOD+Helvetica")
+  # Running head, sri-ligature + visarga, preposed ra-vattu conjunct.
+  assert ext.decode_span_text(1, "CBNEOD+Priyaanka", "y˚<ës¡údü+Á>∑Vü≤eTT") == "వేదార్థసంగ్రహము"
+  assert ext.decode_span_text(1, "NHONQK+PriyaankaBold", "l'") == "శ్రీః"
+  assert ext.decode_span_text(1, "JYOXPF+AnupamaMedium", "Á>∑") == "గ్ర"
+  # Post-vattu ai-stroke, triple-ra prefix, Pudukottai sorts glyphs.
+  assert ext.decode_span_text(1, "CBNEOD+Priyaanka", "<Ó«Ì‘·") == "ద్వైత"
+  assert ext.decode_span_text(1, "CBNEOD+Priyaanka", "Å<ëí") == "ద్ణ్రా"
+  assert ext.decode_span_text(1, "DBNWFK+Pudukottai", "c") == "ఽ"
+  assert ext.decode_span_text(1, "DBNWFK+Pudukottai", "w") == "ఴ"
+  assert ext.decode_span_text(1, "AGPEJK+GowthamiThin", "düàè") == "స్మృ"
+
+
 @pytest.mark.skipif(
   not (os.path.exists(NYASAVIDYA_PDF) and os.path.exists(BNK_TEN_PDF)),
   reason="Local Chanakya/Natraj sample PDFs unavailable",

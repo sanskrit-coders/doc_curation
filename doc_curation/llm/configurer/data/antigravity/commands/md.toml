@@ -1,5 +1,5 @@
 name = "md"
-description = """Runs a doc_curation md/ transform (bulk edits, details, footnotes, includes, sections, splitting) over the given path."""
+description = """Runs a md_curation transform (bulk edits, details, footnotes, includes, sections, splitting) over the given path."""
 prompt = """
 Load the md-processing skill and process the given Markdown:
 

@@ -1,6 +1,6 @@
 ---
 name: comm
-description: Handles external communication — Gmail API OAuth 2.0 (curation_utils.google.gmail), Telegram MTProto chats/channels/PDFs (curation_utils.social.telegram), LinkedIn Posts API (curation_utils.social.linkedin), X API v2 (curation_utils.social.x_post), Instagram Login Publishing API (curation_utils.social.instagram), and drafts/statuses for WhatsApp and Telegram Stories. Use when looking up a mailing-list thread, reading Telegram messages or downloading channel PDFs (e.g. Granthamala), authenticating social/email OAuth/MTProto, or drafting/posting announcements.
+description: Handles external communication — Gmail API OAuth 2.0 (curation_utils.google.gmail), Telegram MTProto chats/channels/PDFs (curation_utils.social.telegram), LinkedIn Posts API (curation_utils.social.linkedin), X API v2 (curation_utils.social.x_post), Instagram Login Publishing API (curation_utils.social.instagram), drafts/statuses for WhatsApp and Telegram Stories, home-school education-log updates for Supr/Vajr, and ghaTanAH family event-log entries. Use when looking up a mailing-list thread, reading Telegram messages or downloading channel PDFs (e.g. Granthamala), authenticating social/email OAuth/MTProto, drafting/posting announcements, logging an education/class change for Supr or Vajr, or logging a ghaTanAH family/personal event.
 ---
 
 Inspect and publish external communications cleanly in `~/gitland/python_venv`.
@@ -79,6 +79,45 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 1. Use a Business/Creator Instagram account with a Meta app (**Instagram API with Instagram Login**, scopes `instagram_business_basic,instagram_business_content_publish`) and set `[instagram].app_id` + `[instagram].app_secret` in `tokens.toml`.
 2. Authorize: `python -m curation_utils.social.instagram auth` (or `exchange --code <CODE>` if Meta uses an HTTPS callback).
 3. Preview & post (requires public `https://` image URL): `python -m curation_utils.social.instagram post --image-url https://... --body-file caption.txt --dry-run`
+
+## Education log
+
+Home-school education logs (local notes — not external communications; edit locally, do not send/post):
+
+- **Supr:** `/home/vvasuki/gitland/vishvAsa/notes/content/skills/education/home_school/india/case-snapshots/Supr.md`
+- **Vajr:** `/home/vvasuki/gitland/vishvAsa/notes/content/skills/education/home_school/india/case-snapshots/Vajr.md`
+
+When the user reports an education/class change for Supr or Vajr (starting/stopping/switching a class or teacher, frequency changes, self-study, sibling taking over a slot, etc.), log it in the relevant file(s) in the format already used there:
+
+1. Add/extend a `## YYYY-MM` section (current month) at the top of the dated log — newest first, directly after `## Routine` — with concise `-` bullets in the existing fragment style.
+2. Mirror the change in `## Current classes`: add new classes (including `(self)`), remove stopped ones.
+3. Mirror stopped classes in `## Past`, preserving the subject/teacher formatting used in `## Current classes`.
+4. Cross-reference siblings where applicable (e.g. “Started violin classes in Supr's place” in Vajr's file when he takes over Supr's slot).
+
+## Ghaṭanāḥ event log
+
+Family event log (घटनाः; local notes — not external communications; edit locally, do not send/post):
+
+- **Root:** `/home/vvasuki/gitland/vishvAsa/rahaShTippanyaH/content/ghaTanAH` (Hugo section `_index.md`, title `+घटनाः`, `order: reverseDate`; `saMskArAH.md` at the root is the summary saṃskāra checklist per person).
+
+When the user reports a significant family/personal event to log (rather than a Supr/Vajr class change, which goes in the Education log above), create one file per event in the closest existing topical/person subdirectory (e.g. `supratyayaH/`, `vajrayudhmaH/`, `bAlyam/`, `bhRtyatA/`, `vidyA-gRham/`, `svAsthyam/`, `lokAntaram/`, `pitR-parivAraH/`; a new subdirectory needs an `_index.md` with `+++ title = "+<name>" +++` frontmatter):
+
+1. **Filename:** `YYYY-MM-DD_<transliterated-slug>.md` (event date; slug as in neighbouring files, e.g. `2024-03-03_pUjA-naTanam.md`).
+2. **Frontmatter** (copy the shape of neighbouring files in that subdirectory):
+   ```yaml
+   ---
+   lastmod: 'YYYY-MM-DD'
+   cast:
+   - <Devanagari name>
+   date: 'YYYY-MM-DD'
+   rasyataa: 5
+   title: <Devanagari title>
+   topics:
+   - <Devanagari topic>
+   ---
+   ```
+3. **Body:** Sanskrit narrative prose (often `##` subheadings, hard line-breaks) recording only the facts the user reported — do not invent dialogue, dates, or details; mark approximate dates as such, mirroring existing files.
+4. For saṃskāra-type events (birth, upanayana, marriage, etc.), also add the nested date/details bullet under the person's `##` heading in `saMskArAH.md`.
 
 ## Safety & Attribution Rules
 

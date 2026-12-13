@@ -17,7 +17,7 @@ Review the current changes. List findings in severity order with file and line r
 - **Optional extras isolation**:
   - Heavy or optional packages listed in `extras.txt` (e.g. `pypdf`, `scipy`, `google-api-python-client`, `google_auth_oauthlib`, `google-genai`, `pymupdf`, `cv2`, `kraken`) must **never** be imported at module top-level.
   - Import them lazily inside the specific functions/methods that use them, ensuring that importing any module under a clean base environment does not fail with `ModuleNotFoundError`.
-  - Run `tests/optional_deps_test.py` (which sweeps all `doc_curation` modules, `pytest --collect-only`, `__init__.py` structure, syntax, and `package_data`), and run `scripts/verify_clean_ci.py` when packaging/dependencies change.
+  - Run `tests/optional_deps_test.py` (which sweeps all modules in the repo (`doc_curation` or `md_curation`), `pytest --collect-only`, `__init__.py` structure, syntax, and `package_data`), and run `scripts/verify_clean_ci.py` when packaging/dependencies change.
 - **Test environment isolation**:
   - Tests must never assume local-only resources (e.g. `~/gitland/...` checkouts, `vidyut.kosha` FST data, local LLM/ONNX weights).
   - Any test that depends on local data or optional packages must be guarded with `@pytest.mark.skipif(...)` (e.g. `needs_local_data`, `@needs_vidyut_kosha`) or `pytest.importorskip(...)`.
