@@ -446,21 +446,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(f"  COLLISION: {d} <-> {f}")
   for d in report.missing_index:
     print(f"  MISSING _index.md: {d}")
-  for f, msg in report.bad_frontmatter[:20]:
+  for f, msg in report.bad_frontmatter:
     print(f"  FRONTMATTER: {f}: {msg}")
-  for f, o, c in report.unbalanced_details[:20]:
+  for f, o, c in report.unbalanced_details:
     print(f"  UNBALANCED <details>: {f} ({o} open vs {c} close)")
-  for node, paths in list(report.duplicate_pramana.items())[:20]:
+  for node, paths in list(report.duplicate_pramana.items()):
     print(f"  DUP PRAMANA {node}: {[str(p) for p in paths]}")
-  for r in report.catalog_new[:20]:
+  for r in report.catalog_new:
     print(f"  CATALOG NEW {r['source_path']} -> {r['site_path']}")
-  for sp, (old_u, new_u) in list(report.catalog_moved.items())[:20]:
+  for sp, (old_u, new_u) in list(report.catalog_moved.items()):
     print(f"  CATALOG MOVED {sp}: {old_u} -> {new_u}")
-  for sp, url in report.catalog_multi_url[:20]:
+  for sp, url in report.catalog_multi_url:
     print(f"  CATALOG MULTI-URL {sp}: {url}")
-  for sp, url in report.catalog_dead_urls[:20]:
+  for sp, url in report.catalog_dead_urls:
     print(f"  CATALOG DEAD URL {sp}: {url}")
-  for url, sps in list(report.catalog_collisions.items())[:20]:
+  for url, sps in list(report.catalog_collisions.items()):
     print(f"  CATALOG COLLISION [{len(sps)}] {url}: {sps[:4]}")
   return 0 if report.ok else 1
 

@@ -1,3 +1,4 @@
+import doc_curation.hugo_site.audit as audit
 from doc_curation.hugo_site.audit import (
   audit_catalog_site_paths,
   audit_catalog_sync,
@@ -102,6 +103,23 @@ def test_audit_catalog_site_paths(tmp_path):
   assert [sp for sp, _ in dead] == ["vv-pdfs:dead.pdf"]
   assert list(collisions.keys()) == ["https://vishvasa.github.io/vedAH/good/"]
   assert len(collisions["https://vishvasa.github.io/vedAH/good/"]) == 4
+
+
+def test_audit_main_reports_all_moved_rows(tmp_path, monkeypatch, capsys):
+  # Regression: main() used to cap each report section at 20 lines, silently
+  # hiding drift rows beyond the first 20 in automation output.
+  moved = {
+    f"indike:in.test.{i}": (f"https://vishvasa.github.io/old/{i}/", f"https://vishvasa.github.io/new/{i}/")
+    for i in range(25)
+  }
+  monkeypatch.setattr(audit, "audit_catalog_sync", lambda *a, **k: ([], moved))
+  monkeypatch.setattr(audit, "audit_duplicate_pramana_urls", lambda *a, **k: {})
+
+  assert audit.main(["--pramana-dups", "--check-catalog", "--vishvasa-dir", str(tmp_path)]) == 1
+  out = capsys.readouterr().out
+  assert "catalog_moved=25" in out
+  assert out.count("CATALOG MOVED") == 25
+  assert "indike:in.test.24" in out
 
 
 def test_find_vishvasa_duplicates_cross_repo_and_variants(tmp_path):
