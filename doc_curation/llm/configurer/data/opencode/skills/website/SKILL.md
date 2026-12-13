@@ -102,6 +102,10 @@ Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere:
   - If the person's gotra is unknown, place under `v1/persons/sage-bloodlines/ajJNAta-gotrAH/articles/` (or `v1/persons/abrAhmaNAH/` for non-Brāhmaṇa persons).
 - **Vaikhānasa Sūtra vs. Āgama**: Place Vaikhānasa Sūtra texts/studies (Gṛhya, Śrauta, Dharma, Mantra-saṃhitā) under `vedAH_yajuH/content/taittirIyam/sUtram/vaikhAnasaH/{gRhyam,shrautam,dharma-sUtram}/` (not under `AgamaH_vaiShNavaH/content/vaikhAnasaH/`, which holds Vaikhānasa Āgama texts/studies).
 
+- **Private / not-yet-publicized works (`private/` subfolders)**: Put works that are saved to a site repo but *not to be publicized yet* in a `private/` subfolder inside the relevant branch/section folder (precedents: `tattvam/venkaTa-nAtha-shAkhA/private/<author>/`, `kriyA/lokAchArya-shAkhA/private/`, `tattvam/lokAchArya-shAkhA/private/`, `kAvyam/drAviDam/private/`), with the usual `author_work`-style filenames directly inside (add an author subfolder only when grouping several works by one author, cf. `private/kumAra-varadaH/`). Do **not** add an `_index.md` to `private/` itself.
+  - Mechanism (theme): `private` anywhere in the path *delists* the page — the section/taxonomy `list.html` templates skip pages whose `File.Dir` contains "private" (so no browse-listing/sidebar presence), and the `index.json` template excludes `/private/` paths from site search (verified on rAmAnujIyam 2026-12-13).
+  - **Caveat**: Hugo still builds and deploys the page — its direct URL returns 200 and it *does* appear in `sitemap.xml`. So `private/` means "unlisted", not secret or access-controlled; don't rely on it for genuinely confidential material (keep that out of the content repo entirely). Promote a work simply by moving it out of `private/` into its public folder when ready.
+
 ## Sidebars
 
 - Sibling list lives in `data/sidebars/*_sidebar.yml` under `सङ्ग्रहान्तरम्`
