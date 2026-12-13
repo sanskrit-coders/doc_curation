@@ -37,6 +37,10 @@ jobs:
     - name: Lint critical syntax and undefined names
       run: |
         ruff check --select E9,F63,F7,F82 doc_curation tests
+    - name: Remove dangling symlinks (private skills vault absent in CI)
+      run: |
+        find doc_curation -type l ! -exec test -e {} \; -delete
+        find doc_curation -type l | head
     - name: Build package
       run: |
         maturin build --release --interpreter ${{ matrix.python-version }} --out dist
