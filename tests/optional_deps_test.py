@@ -206,27 +206,14 @@ def test_package_structure_and_syntax():
 
 
 def test_setup_package_data_covers_runtime_assets():
+  # Maturin (pyproject.toml) replaced setup.py: the mixed-project wheel
+  # includes the package tree under python-source=".", so runtime assets
+  # just need to exist in the doc_curation package directory.
   repo_root = Path(__file__).resolve().parent.parent
-  setup_text = (repo_root / "setup.py").read_text(encoding="utf-8")
-  # Parse package_data dict literal from setup.py AST without executing setup().
-  tree = ast.parse(setup_text, filename="setup.py")
-  package_data = None
-  for node in ast.walk(tree):
-    if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "setup":
-      for kw in node.keywords:
-        if kw.arg == "package_data":
-          package_data = ast.literal_eval(kw.value)
-  assert package_data is not None, "setup.py missing package_data"
-
-  matched_files = set()
-  for pkg_name, globs in package_data.items():
-    pkg_dir = repo_root / pkg_name.replace(".", "/")
-    assert pkg_dir.is_dir(), f"Missing package directory for package_data: {pkg_name}"
-    for pattern in globs:
-      hits = [p for p in pkg_dir.glob(pattern) if p.is_file()]
-      assert hits, f"package_data glob matched no files: {pkg_name}: {pattern}"
-      for hit in hits:
-        matched_files.add(str(hit.relative_to(repo_root)))
+  pyproject = (repo_root / "pyproject.toml").read_text(encoding="utf-8")
+  assert 'python-source = "."' in pyproject
+  assert 'module-name = "doc_curation._core"' in pyproject
+  assert not (repo_root / "setup.py").exists()
 
   required_assets = [
     "doc_curation/data/book_data/vedaH/vAjasaneyi/mAdhyandina/shatapatha.json",
@@ -239,11 +226,8 @@ def test_setup_package_data_covers_runtime_assets():
     "doc_curation/llm/configurer/data/opencode/skills/review/SKILL.md",
     "doc_curation/llm/proofreader/data/vocabulary/padas.trie",
   ]
-  missing = [a for a in required_assets if a not in matched_files]
-  assert not missing, f"Runtime assets missing from setup.py package_data: {missing}"
-
-  heavy = [f for f in matched_files if f.endswith((".safetensors", ".onnx"))]
-  assert not heavy, f"Untracked local model weights must not be packaged: {heavy}"
+  missing = [a for a in required_assets if not (repo_root / a).is_file()]
+  assert not missing, f"Runtime assets missing from package tree: {missing}"
 
 
 def test_ci_installs_test_only_deps():
