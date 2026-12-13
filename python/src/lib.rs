@@ -4,6 +4,7 @@ mod bindings_accent_engines1;
 mod bindings_accent_engines2;
 mod bindings_accent_pure;
 mod bindings_auditor;
+mod bindings_ebook_image;
 mod bindings_hyphenator;
 mod bindings_misc_core;
 mod bindings_padapatha_fixer;
@@ -33,5 +34,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
   bindings_padapatha_fixer::register(m)?;
   bindings_vyutpatti::register(m)?;
   bindings_shatapatha_batch::register(m)?;
+  bindings_ebook_image::register(m)?;
   Ok(())
 }

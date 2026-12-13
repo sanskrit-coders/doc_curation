@@ -23,135 +23,15 @@ ET.register_namespace("dc", "http://purl.org/dc/elements/1.1/")
 def merge_chapter_files(epub_path, keep_first_n=1, max_files_per_chapter=6):
   """Join linear spine XHTML chapters into fewer, larger flows.
 
-  Calibre's PDF engine emits a full blank page at the end of every chapter
-  file when the stylesheet uses multi-column layout (column-count: 2), while
-  single-column output flows continuously. Joining removes those blank pages
-  at chapter ends.
-
-  The first ``keep_first_n`` linear files (typically the title page) are kept
-  as-is; the rest are spliced in consecutive runs of at most
-  ``max_files_per_chapter`` files, each run into its first file. Runs are
-  capped because a single gigantic chapter (e.g. 26 files / ~11 MB merged)
-  hangs calibre's QtWebEngine renderer in 2-column mode while smaller merged
-  files convert fine. Nav/non-linear spine items are untouched; links to
-  merged files are rewritten to their run's surviving file; OPF
-  manifest/spine/guide entries for removed files are pruned.
-
-  :return: (num_joined, num_removed)
+  Pure zip/XML/text logic is delegated to the Rust extension (`doc_curation._core`).
   """
-  with zipfile.ZipFile(epub_path, "r") as zin:
-    names = zin.namelist()
-    mimetype = zin.read("mimetype") if "mimetype" in names else None
-    blobs = {n: zin.read(n) for n in names}
-  container = ET.fromstring(blobs["META-INF/container.xml"])
-  opf_path = container.find(".//{urn:oasis:names:tc:opendocument:xmlns:container}rootfile").get("full-path")
-  opf_dir = os.path.dirname(opf_path)
-  opf = ET.fromstring(blobs[opf_path])
-
-  def href_to_name(href):
-    return os.path.normpath(os.path.join(opf_dir, href)).replace("\\", "/")
-
-  manifest = {}
-  for item in opf.find("opf:manifest", _EPUB_NS):
-    manifest[item.get("id")] = (item.get("href"), item.get("media-type"), item)
-  files = []
-  for itemref in opf.find("opf:spine", _EPUB_NS):
-    idref = itemref.get("idref")
-    if itemref.get("linear", "yes") == "no":
-      continue
-    href, media_type, _el = manifest[idref]
-    if "nav" in (_el.get("properties") or "").split():
-      continue
-    if media_type in ("application/xhtml+xml", "text/html"):
-      files.append((idref, href_to_name(href)))
-  targets = files[keep_first_n:]
-  if len(targets) < 2:
+  from doc_curation._core import ebook_epub_merge_chapter_files as _merge
+  num_joined, num_removed = _merge(str(epub_path), int(keep_first_n), int(max_files_per_chapter))
+  if num_joined < 2:
     logging.info(f"No chapters to join in {epub_path}.")
-    return (len(targets), 0)
-
-  def body_inner(blob):
-    text = blob.decode("utf-8")
-    match = re.search(r"<body[^>]*>(.*)</body>", text, flags=re.DOTALL | re.IGNORECASE)
-    if not match:
-      raise ValueError(f"No <body> in {epub_path}")
-    return match.group(1)
-
-  _first_id, first_name = targets[0]
-  # Split into consecutive runs so no merged file grows gigantic.
-  runs = [targets[i:i + max_files_per_chapter] for i in range(0, len(targets), max_files_per_chapter)]
-
-  removed_names = set()
-  removed_ids = set()
-  redirect = {}  # removed basename -> surviving basename of its run
-  for run in runs:
-    _rid, run_first = run[0]
-    run_base = os.path.basename(run_first)
-    combined = ""
-    for _id, name in run[1:]:
-      combined += "\n" + body_inner(blobs[name])
-      removed_names.add(name)
-      removed_ids.add(_id)
-      redirect[os.path.basename(name)] = run_base
-    if combined:
-      run_text = blobs[run_first].decode("utf-8")
-      # Replacement function: chapter HTML contains backslashes (e.g. \m),
-      # which re.sub would otherwise parse as escapes in the replacement.
-      run_text = re.sub(r"</body>", lambda _m: combined + "\n</body>", run_text, count=1, flags=re.IGNORECASE)
-      blobs[run_first] = run_text.encode("utf-8")
-
-  for name, blob in list(blobs.items()):
-    if not name.endswith((".xhtml", ".html", ".ncx")):
-      continue
-    try:
-      text = blob.decode("utf-8")
-    except UnicodeDecodeError:
-      continue
-    original = text
-    for removed_base, survivor_base in redirect.items():
-      text = text.replace(f"{removed_base}#", f"{survivor_base}#").replace(f'"{removed_base}"', f'"{survivor_base}"').replace(f"'{removed_base}'", f"'{survivor_base}'")
-    if text != original:
-      blobs[name] = text.encode("utf-8")
-
-  manifest_el = opf.find("opf:manifest", _EPUB_NS)
-  for item in list(manifest_el):
-    if item.get("id") in removed_ids:
-      manifest_el.remove(item)
-  spine_el = opf.find("opf:spine", _EPUB_NS)
-  for itemref in list(spine_el):
-    if itemref.get("idref") in removed_ids:
-      spine_el.remove(itemref)
-  guide_el = opf.find("opf:guide", _EPUB_NS)
-  if guide_el is not None:
-    removed_bases = {os.path.basename(n) for n in removed_names}
-    for ref in list(guide_el):
-      if os.path.basename(ref.get("href", "").split("#")[0]) in removed_bases:
-        guide_el.remove(ref)
-  blobs[opf_path] = b'<?xml version="1.0" encoding="utf-8"?>\n' + ET.tostring(opf, encoding="utf-8")
-
-  for name in [n for n in blobs if n in removed_names]:
-    del blobs[name]
-
-  fd, temp_epub = tempfile.mkstemp(suffix=".epub")
-  os.close(fd)
-  try:
-    with zipfile.ZipFile(temp_epub, "w") as zout:
-      if mimetype is not None:
-        zinfo = zipfile.ZipInfo("mimetype")
-        zinfo.compress_type = zipfile.ZIP_STORED
-        zout.writestr(zinfo, mimetype)
-      for name, blob in blobs.items():
-        if name == "mimetype":
-          continue
-        zout.writestr(name, blob)
-    shutil.move(temp_epub, epub_path)
-  finally:
-    try:
-      if os.path.exists(temp_epub):
-        os.remove(temp_epub)
-    except Exception:
-      pass
-  logging.info(f"Joined {len(targets)} chapters into {len(runs)} files (from {first_name}), removed {len(removed_names)} files in {epub_path}.")
-  return (len(targets), len(removed_names))
+  else:
+    logging.info(f"Joined {num_joined} chapters, removed {num_removed} files in {epub_path}.")
+  return (num_joined, num_removed)
 
 
 def epub_from_md_file(md_path, epub_path, css_path=None, metadata={}, file_split_level=4, toc_depth=6, appendix=None, scripts=[sanscript.ISO], overwrite=".*", chapter_page_breaks=True):
@@ -276,72 +156,29 @@ def _fix_details_in_epub(epub_path: str):
   """
   Post-process an EPUB to convert <details ... open> into <details ... open="open">.
   Ensures 'mimetype' stays first and uncompressed as per EPUB spec.
-  """
-  import re
-  import zipfile
-  import tempfile
-  import shutil
 
+  Pure zip/text logic is delegated to the Rust extension (`doc_curation._core`).
+  """
   if not os.path.isfile(epub_path):
     logging.warning(f"EPUB not found for post-process: {epub_path}")
     return
+  from doc_curation._core import ebook_epub_fix_details_in_epub as _fix
+  changed = _fix(str(epub_path))
+  if changed:
+    logging.info(f"Normalized <details open> in EPUB: {epub_path}")
 
-  # Read original EPUB
-  with zipfile.ZipFile(epub_path, "r") as zin:
-    # Extract 'mimetype' to preserve as-is (must be first and uncompressed)
-    mimetype_data = None
-    try:
-      mimetype_data = zin.read("mimetype")
-    except KeyError:
-      pass  # Not strictly required to exist, but typical; we'll just proceed.
 
-    # Create temp output EPUB
-    fd, temp_epub = tempfile.mkstemp(suffix=".epub")
-    os.close(fd)
-    try:
-      with zipfile.ZipFile(temp_epub, "w") as zout:
-        # Write mimetype first, uncompressed if present
-        if mimetype_data is not None:
-          zinfo = zipfile.ZipInfo("mimetype")
-          zinfo.compress_type = zipfile.ZIP_STORED
-          zout.writestr(zinfo, mimetype_data)
+def epub_for_kobo(epub_path: str):
 
-        # Process all other files
-        for item in zin.infolist():
-          if item.filename == "mimetype":
-            continue
-          data = zin.read(item.filename)
+  logging.info("\nStep 2: Converting EPUB to KEPUB with kepubify...")
+  kepubify_command = ['/home/vvasuki/go/bin/kepubify', epub_path, "-o", os.path.dirname(epub_path)]
 
-          # Modify only XHTML/HTML files
-          if item.filename.lower().endswith((".xhtml", ".html", ".htm")):
-            try:
-              text = data.decode("utf-8")
-            except UnicodeDecodeError:
-              # Try common fallback; if it fails, leave as-is
-              try:
-                text = data.decode("utf-16")
-              except UnicodeDecodeError:
-                zout.writestr(item, data)
-                continue
+  import subprocess
+  result = subprocess.run(kepubify_command, capture_output=True, text=True)
 
-            # Replace bare boolean open with explicit value, without touching open=
-            pattern = re.compile(r'(<details\b[^>]*?)\sopen(?!\s*=)(?=(\s|/?>))', flags=re.IGNORECASE)
-            fixed = pattern.sub(r'\1 open="open"', text)
-
-            # Also handle stray cases like "<details open>" exactly
-            fixed = re.sub(r'<details\s+open\s*>', '<details open="open">', fixed, flags=re.IGNORECASE)
-
-            data = fixed.encode("utf-8")
-
-          # Preserve compression for the rest (deflated)
-          zout.writestr(item, data)
-
-      # Replace original EPUB
-      shutil.move(temp_epub, epub_path)
-      logging.info(f"Normalized <details open> in EPUB: {epub_path}")
-    finally:
-      try:
-        if os.path.exists(temp_epub):
-          os.remove(temp_epub)
-      except Exception:
-        pass
+  kepub_path = epub_path.replace(".epub", ".kepub.epub")
+  if result.returncode == 0:
+    logging.info(f"Successfully created '{kepub_path}'!")
+  else:
+    logging.error("Error during kepubify conversion:")
+    logging.error(result.stderr)

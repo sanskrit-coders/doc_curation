@@ -1,3 +1,8 @@
+"""Pandoc helpers.
+
+Pure text post-processing is implemented in the Rust extension (`doc_curation._core`);
+`pypandoc`/subprocess calls remain Python glue.
+"""
 import logging
 import os
 import shutil
@@ -7,6 +12,10 @@ import regex
 import yaml
 
 from md_curation.file import MdFile
+from doc_curation._core import (  # noqa: F401
+  ebook_pandoc_clean_pandoc_md as _clean_pandoc_md,
+  ebook_pandoc_inline_comments_to_span as _inline_comments_to_span,
+)
 
 
 os.environ.setdefault('PYPANDOC_PANDOC', '/usr/bin/pandoc')
@@ -15,11 +24,11 @@ os.environ.setdefault('PYPANDOC_PANDOC', '/usr/bin/pandoc')
 
 def get_md_with_pandoc(content_in, source_format="html-native_divs-native_spans", pandoc_extra_args=['--markdown-headings=atx']):
   """
-  
-  :param content_in: 
-  :param source_format: html-native_divs-native_spans ensures that there are no divs and span tags in the output. 
-  :param pandoc_extra_args: 
-  :return: 
+
+  :param content_in:
+  :param source_format: html-native_divs-native_spans ensures that there are no divs and span tags in the output.
+  :param pandoc_extra_args:
+  :return:
   """
   import pypandoc
   logger = logging.getLogger('pypandoc')
@@ -30,10 +39,7 @@ def get_md_with_pandoc(content_in, source_format="html-native_divs-native_spans"
                                   extra_args=pandoc_extra_args,
                                   filters=filters)
   # content = regex.sub(r"</?div[^>]*?>", "", content)
-  content = regex.sub(r"\n\n+", "\n\n", content)
-  # Careful to exclude |-ending-lines in tables.
-  content = regex.sub(r"([^\s|])\n([^\-\s|>])", r"\1 \2", content)
-  return content
+  return _clean_pandoc_md(content)
 
 
 def pandoc_dump_md(md_file, content, source_format, dry_run=False, metadata={},
@@ -77,10 +83,10 @@ def pandoc_from_md_file(md_path, dest_path, dest_format="epub", metadata=None, p
   content_in = "\n".join([f"---\n{yaml.dump(metadata_in)}\n---\n# ॐ\n", content_in])
 
   if dest_format == "epub":
-    content_in = regex.sub(r"\+\+\+(\(.+?\))\+\+\+", r'<span class="inline_comment">\1</span>', content_in)
+    content_in = _inline_comments_to_span(content_in)
 
   os.makedirs(os.path.dirname(dest_path), exist_ok=True)
-  
+
   if dest_format == "pdf":
     pandoc_extra_args.extend(["--pdf-engine=xelatex", "-V", "mainfont=Noto Sans", "-V", "devanagarifont=Noto Sans Devanagari"])
 
@@ -201,5 +207,3 @@ def to_pdf(epub_path, paper_size="a4"):
 
 if __name__ == '__main__':
   pandoc_from_md_file(md_path=MdFile(file_path="/md_curation/library/test_local.md"), dest_path="/md_curation/library/test_local.md.epub", dest_format="epub", metadata={"title": "mUlam-1.1", "author": "mUlam"})
-
-

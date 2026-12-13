@@ -1,86 +1,47 @@
-import regex
-import subprocess, tempfile, os
+"""Markdown-to-LaTeX helpers.
+
+Pure text transforms are implemented in the Rust extension (`doc_curation._core`);
+`to_pdf` (xelatex subprocess + tempdir) remains Python glue.
+"""
+import os
+import regex  # noqa: F401 (kept for import compatibility)
+import subprocess, tempfile
 from curation_utils import file_helper
-from md_curation.content_processor import quote_helper, details as details_helper
-from md_curation.content_processor.footnote import helper as footnote_helper
+from md_curation.content_processor import quote_helper, details as details_helper  # noqa: F401
+from md_curation.content_processor.footnote import helper as footnote_helper  # noqa: F401
+
+from doc_curation._core import (  # noqa: F401
+  ebook_latex_escape_latex as _escape_latex,
+  ebook_latex_from_md as _from_md,
+  ebook_latex_headings_to_sections as _headings_to_sections,
+  ebook_latex_md_links_to_latex as _md_links_to_latex,
+)
 
 
 def md_links_to_latex(content: str) -> str:
-    """
-    Convert Markdown links [text](url) into LaTeX \href{url}{text}.
-    """
-    pattern = regex.compile(r"\[([^\]]+)\]\(([^)]+)\)")
-    
-    def repl(match):
-        text = match.group(1)
-        url = match.group(2)
-        # Escape LaTeX special characters in text minimally
-        text = text.replace("&", "\\&").replace("%", "\\%")
-        return f"\\href{{{url}}}{{{text}}}"
-    
-    return pattern.sub(repl, content)
+  r"""Convert Markdown links [text](url) into LaTeX \href{url}{text}."""
+  return _md_links_to_latex(content)
 
 
 def escape_latex(text: str) -> str:
-  """
-  Escape LaTeX special characters in text.
-  """
-  replacements = {
-    '\\': r'\textbackslash{}',
-    '{': r'\{',
-    '}': r'\}',
-    # '#': r'\#', messes with heading replacement
-    '$': r'\$',
-    '%': r'\%',
-    '&': r'\&',
-    '_': r'\_',
-    '^': r'\^{}',
-    '~': r'\textasciitilde{}',
-  }
-  for char, repl in replacements.items():
-    text = text.replace(char, repl)
-  return text
-
-
+  """Escape LaTeX special characters in text."""
+  return _escape_latex(text)
 
 
 def from_md(content, appendix=None) -> str:
-  """
-  Convert custom Markdown with <details><summary>...</summary>...</details>
+  """Convert custom Markdown with <details><summary>...</summary>...</details>
   into LaTeX with tcolorbox environments and proper heading mapping.
   """
-
-  content = escape_latex(content)
-  content = regex.sub(r"\+\+\+(\(.+?\))\+\+\+", r'\\inlinecomment{\1}', content, flags=regex.DOTALL)
-
-  # Should be called before # is escaped.
-  content = headings_to_sections(content)
-  content = quote_helper.convert_markdown_to_latex_leftbar(content=content)
-  content = details_helper.details_to_latex(content)
-  content = footnote_helper.to_latex_footnotes(content=content)
-  content = md_links_to_latex(content)
-  return content
+  return _from_md(content, appendix)
 
 
 def headings_to_sections(content: str) -> str:
-  # Headings mapping
-  content = regex.sub(r"^# (.*)$", r"\\part{\1}\n", content, flags=regex.MULTILINE)
-  content = regex.sub(r"^## (.*)$", r"\\part{\1}", content, flags=regex.MULTILINE)
-  content = regex.sub(r"^### (.*)$", r"\\chapter{\1}", content, flags=regex.MULTILINE)
-  content = regex.sub(r"^#### (.*)$", r"\\section{\1}", content, flags=regex.MULTILINE)
-  content = regex.sub(r"^##### (.*)$", r"\\subsection{\1}", content, flags=regex.MULTILINE)
-  content = regex.sub(r"^###### (.*)$", r"\\subsubsection{\1}", content, flags=regex.MULTILINE)
-
-  content = regex.sub(r"^###### (.*)$", r"\\subsubsection{\1}", content, flags=regex.MULTILINE)
-  content = regex.sub("#", "\\#", content)
-  return content
+  return _headings_to_sections(content)
 
 
 def to_pdf(latex_body, dest_path, metadata, paper_size="a5", **kwargs):
-  """
-  Wrap LaTeX body into a full book-style document and compile to PDF.
-  """
-  
+  """Wrap LaTeX body into a full book-style document and compile to PDF."""
+
   template_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data/template.tex')
 
   paper_geometry = f"\\usepackage[{paper_size}paper,left=16mm,right=16mm,top=16mm,bottom=10mm]{{geometry}}"

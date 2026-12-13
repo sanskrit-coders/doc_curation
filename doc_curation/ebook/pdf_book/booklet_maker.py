@@ -58,37 +58,19 @@ def get_page_separator_overlay(w, h, mid_width=True, mid_height=True, stitch_poi
 
 def get_page_transform(page, target_w, target_h, offset_x=0, is_right_page=False, gutter=10):
   """
-  Computes a transform matrix to scale and center the page to the MAXIMUM 
+  Computes a transform matrix to scale and center the page to the MAXIMUM
   possible size without clipping any content or overshooting boundaries.
   """
+  # Pure math is delegated to the Rust extension; page-box extraction stays in Python.
+  from doc_curation._core import ebook_booklet_get_page_transform_values as _get_page_transform_values
   # Use mediabox or cropbox for actual page dimensions
   box = page.cropbox or page.mediabox
   ll_x = float(box.lower_left[0])
   ll_y = float(box.lower_left[1])
   ur_x = float(box.upper_right[0])
   ur_y = float(box.upper_right[1])
-
-  w = ur_x - ll_x
-  h = ur_y - ll_y
-
-  # Available width slot taking gutter into account
-  slot_w = target_w - gutter
-  slot_h = target_h
-
-  # X starting position of the safe slot area
-  slot_x = offset_x + gutter if is_right_page else offset_x
-
-  # Compute maximum scale while preserving aspect ratio (0% content loss)
-  scale = min(slot_w / w, slot_h / h)
-
-  # Calculate offsets to center the scaled page perfectly in the safe slot
-  scaled_w = w * scale
-  scaled_h = h * scale
-
-  tx = slot_x + (slot_w - scaled_w) / 2.0 - (ll_x * scale)
-  ty = (slot_h - scaled_h) / 2.0 - (ll_y * scale)
-
-  return [scale, 0, 0, scale, tx, ty]
+  m = _get_page_transform_values(ll_x, ll_y, ur_x, ur_y, float(target_w), float(target_h), float(offset_x), bool(is_right_page), float(gutter))
+  return list(m)
 
 
 def _set_viewer_preferences(writer, duplex=None):

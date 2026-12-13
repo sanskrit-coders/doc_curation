@@ -7,6 +7,9 @@
 # depends on:
 # - pdflatex: comes with your tex dist
 # - pdf2svg: brew install pdf2svg
+#
+# Pure template/text logic is implemented in the Rust extension (`doc_curation._core`);
+# subprocess execution/filesystem memoization remain Python glue.
 
 import os
 import sys
@@ -14,22 +17,19 @@ import hashlib
 import functools
 from subprocess import Popen, PIPE
 
+from doc_curation._core import (  # noqa: F401
+  image_tikz_latex_doc_template as _latex_doc_template,
+  image_tikz_tikz2tex as _tikz2tex,
+)
+
 
 class cmds(object):
   pdflatex = 'pdflatex --shell-escape -file-line-error -interaction=nonstopmode --'
   pdf2svg = 'pdf2svg texput.pdf out.svg'
 
 
-latex_doc =r'''
-\documentclass[border=2bp]{standalone}
-\usepackage{tikz}
-\\begin{document}
-\\begingroup
-\\tikzset{every picture/.style={scale=1}}
-%(content)s
-\endgroup
-\end{document}
-'''
+latex_doc = _latex_doc_template()
+
 
 # util to run command in a subprocess, and communicate with it.
 def run(cmd, stdin=None, exit_on_error=True):
@@ -54,6 +54,7 @@ def run(cmd, stdin=None, exit_on_error=True):
 
   return p.stdout.read()
 
+
 # memoize with a file cache.
 def memoize_in_file(fn):
   @functools.wraps(fn)
@@ -73,15 +74,18 @@ def memoize_in_file(fn):
 
 # conversion functions
 def tikz2tex(tikz):
-  return latex_doc % {'content': tikz}
+  return _tikz2tex(tikz)
+
 
 def tex2pdf(tex):
   return run(cmds.pdflatex.split(' '), stdin=tex)
+
 
 def pdf2svg(pdf):
   run(cmds.pdf2svg)
   with open('out.svg') as f:
     return f.read()
+
 
 @memoize_in_file
 def tikz2svg(tikz):
@@ -90,12 +94,14 @@ def tikz2svg(tikz):
   svg = pdf2svg(pdf)
   return svg
 
+
 # move to tmp because latex litters :(
 def chdir(inp):
   h = hashlib.sha1(inp).hexdigest()
   d = '/tmp/%s' % h
   run('mkdir -p %s' % d, exit_on_error=False)
   os.chdir(d)
+
 
 if __name__ == '__main__':
   if '-h' in sys.argv or '--help' in sys.argv:

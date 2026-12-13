@@ -28,6 +28,7 @@ serde_yaml = "0.9"
 unicode-normalization = "0.1"
 indexmap = "2"
 thiserror = "2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [profile.release]
 lto = true

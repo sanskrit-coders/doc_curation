@@ -1,35 +1,17 @@
-import math
+"""Pure 2D geometry helpers.
+
+Core logic is implemented in the Rust extension (`doc_curation._core`); this
+module is a thin Python shell preserving the public API.
+"""
+from doc_curation._core import (  # noqa: F401
+  image_coordinate_geometry_equispaced_points_on_circumference as _equispaced_points_on_circumference,
+  image_coordinate_geometry_point_further_than as _point_further_than,
+)
 
 
 def equispaced_points_on_circumference(num_points, radius=1, start_angle=0, center=(0, 0)):
-  angle_diff = 2 * math.pi / num_points
-  points = []
-
-  for i in range(num_points):
-    angle = start_angle + i * angle_diff
-    x = center[0] + radius * math.cos(angle)
-    y = center[1] + radius * math.sin(angle)
-    points.append((x, y))
-
-  return points
+  return _equispaced_points_on_circumference(int(num_points), float(radius), float(start_angle), (float(center[0]), float(center[1])))
 
 
 def point_further_than(p1, p2, t):
-  """
-  Calculate a point that is farther from P1 than P2 by a factor of t.
-
-  Parameters:
-      p1 (tuple): First point (x1, y1)
-      p2 (tuple): Second point (x2, y2)
-      t (float): Factor
-
-  Returns:
-      tuple: Point farther from P1 than P2 by a factor of t (x, y)
-  """
-  x1, y1 = p1
-  x2, y2 = p2
-
-  x = x1 + t * (x2 - x1)
-  y = y1 + t * (y2 - y1)
-
-  return (x, y)
+  return _point_further_than((float(p1[0]), float(p1[1])), (float(p2[0]), float(p2[1])), float(t))
