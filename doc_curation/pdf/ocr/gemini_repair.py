@@ -60,39 +60,47 @@ def resolve_pdf_page(
   page_map: Mapping[str, int] | None = None,
 ) -> int | None:
   """Map a ``P...`` marker ID (e.g. ``'P142'`` or ``'Pxxiv'``) to a 1-based PDF page."""
-  if page_map and page_id in page_map:
-    return int(page_map[page_id])
-  core = page_id[1:] if page_id.startswith("P") else page_id
-  if core.isdigit():
-    return int(core) + arabic_offset
-  rnum = _roman_to_int(core)
-  if rnum is not None:
-    return rnum + roman_offset
-  return None
+  try:
+    from doc_curation._core import pdf_ocr_gemini_resolve_pdf_page
+    return pdf_ocr_gemini_resolve_pdf_page(page_id, int(arabic_offset), int(roman_offset), dict(page_map) if page_map else None)
+  except Exception:
+    if page_map and page_id in page_map:
+      return int(page_map[page_id])
+    core = page_id[1:] if page_id.startswith("P") else page_id
+    if core.isdigit():
+      return int(core) + arabic_offset
+    rnum = _roman_to_int(core)
+    if rnum is not None:
+      return rnum + roman_offset
+    return None
 
 
 def is_garbled_devanagari_paragraph(para: str) -> bool:
   """Heuristic detector for OCR-corrupted paragraphs in Devanāgarī / Maṇipravāḷa Markdown."""
-  if regex.match(r"^\[\^[^\]\n]+\]:", para.strip()):
-    return False
-  lines = [regex.sub(r"^\s*(?:\d+[.)]\s*)?>\s*", "", ln.lstrip("#")) for ln in para.splitlines()]
-  s = "\n".join(lines)
-  s = regex.sub(r"\[\[[^\]]+\]\]|\[\^[^\]]+\]|\+\+\+\([^)]*\)\+\+\+", "", s)
-  if not regex.search(r"\p{Devanagari}", s):
-    return False
-  s2 = regex.sub(r"\b\d+(?:[-.]\d+)*(?:म्|ल्|क्कुम्|क्कु|वदु)?\b", "", s)
-  s2 = regex.sub(r"(?:^|[\s(])(?:i{1,3}|iv|v|vi{0,3})[.)]", " ", s2)
-  s2 = regex.sub(r"\bACE\b", "", s2)
-  s2 = s2.replace("\\-", "-").replace("\\[", "[").replace("\\]", "]")
-  return bool(
-    regex.search(r"[A-Za-z$@#~`_]", s2)
-    or regex.search(r"\p{Devanagari}\d|\d\p{Devanagari}", s2)
-    or regex.search(
-      r"[^\s\p{Devanagari}\p{Kannada}\p{Latin}\d।॥,.;:!?\"'’‘“”\-–—()\[\]{}/*+&%=]",
-      s2,
+  try:
+    from doc_curation._core import pdf_ocr_gemini_is_garbled_devanagari_paragraph
+    return bool(pdf_ocr_gemini_is_garbled_devanagari_paragraph(para))
+  except Exception:
+    if regex.match(r"^\[\^[^\]\n]+\]:", para.strip()):
+      return False
+    lines = [regex.sub(r"^\s*(?:\d+[.)]\s*)?>\s*", "", ln.lstrip("#")) for ln in para.splitlines()]
+    s = "\n".join(lines)
+    s = regex.sub(r"\[\[[^\]]+\]\]|\[\^[^\]]+\]|\+\+\+\([^)]*\)\+\+\+", "", s)
+    if not regex.search(r"\p{Devanagari}", s):
+      return False
+    s2 = regex.sub(r"\b\d+(?:[-.]\d+)*(?:म्|ल्|क्कुम्|क्कु|वदु)?\b", "", s)
+    s2 = regex.sub(r"(?:^|[\s(])(?:i{1,3}|iv|v|vi{0,3})[.)]", " ", s2)
+    s2 = regex.sub(r"\bACE\b", "", s2)
+    s2 = s2.replace("\\-", "-").replace("\\[", "[").replace("\\]", "]")
+    return bool(
+      regex.search(r"[A-Za-z$@#~`_]", s2)
+      or regex.search(r"\p{Devanagari}\d|\d\p{Devanagari}", s2)
+      or regex.search(
+        r"[^\s\p{Devanagari}\p{Kannada}\p{Latin}\d।॥,.;:!?\"'’‘“”\-–—()\[\]{}/*+&%=]",
+        s2,
+      )
+      or regex.search(r"(?:^|[\s,])[:](?!-)|\[:", s2)
     )
-    or regex.search(r"(?:^|[\s,])[:](?!-)|\[:", s2)
-  )
 
 
 def extract_page_slices(
@@ -107,15 +115,19 @@ def extract_page_slices(
   - ``"start"``: ``[[P142]]`` sits at the top of printed page 142, so page 142's
     text follows ``[[P142]]``.
   """
-  if page_marker_position not in ("end", "start"):
-    raise ValueError(f"page_marker_position must be 'end' or 'start', got {page_marker_position!r}")
-  parts = _PAGE_MARKER_RE.split(md_text)
-  slices: list[tuple[str, str]] = []
-  for i in range(1, len(parts), 2):
-    pid = parts[i][2:-2]
-    slice_txt = parts[i - 1] if page_marker_position == "end" else parts[i + 1]
-    slices.append((pid, slice_txt))
-  return slices
+  try:
+    from doc_curation._core import pdf_ocr_gemini_extract_page_slices
+    return [tuple(x) for x in pdf_ocr_gemini_extract_page_slices(md_text, page_marker_position)]
+  except Exception:
+    if page_marker_position not in ("end", "start"):
+      raise ValueError(f"page_marker_position must be 'end' or 'start', got {page_marker_position!r}")
+    parts = _PAGE_MARKER_RE.split(md_text)
+    slices: list[tuple[str, str]] = []
+    for i in range(1, len(parts), 2):
+      pid = parts[i][2:-2]
+      slice_txt = parts[i - 1] if page_marker_position == "end" else parts[i + 1]
+      slices.append((pid, slice_txt))
+    return slices
 
 
 def find_garbled_page_targets(
@@ -129,6 +141,24 @@ def find_garbled_page_targets(
   predicate: Callable[[str], bool] = is_garbled_devanagari_paragraph,
 ) -> list[RepairPageTarget]:
   """Collect page targets whose slices contain paragraphs matching ``predicate``."""
+  # Use Rust fast path only for the default predicate.
+  if predicate is is_garbled_devanagari_paragraph:
+    try:
+      from doc_curation._core import pdf_ocr_gemini_find_garbled_page_targets
+      rows = pdf_ocr_gemini_find_garbled_page_targets(
+        md_text,
+        int(arabic_offset),
+        int(roman_offset),
+        dict(page_map) if page_map else None,
+        list(skip_page_ids),
+        page_marker_position,
+      )
+      return [
+        RepairPageTarget(page_id=pid, pdf_page=pdf_no, paragraphs=tuple(paras), garbled_indices=tuple(bad_idxs))
+        for (pid, pdf_no, paras, bad_idxs) in rows
+      ]
+    except Exception:
+      pass
   skip = set(skip_page_ids)
   targets: list[RepairPageTarget] = []
   for pid, slice_txt in extract_page_slices(md_text, page_marker_position=page_marker_position):
@@ -396,6 +426,17 @@ def apply_gemini_repairs_to_markdown(
   normalize_devanagari_colon_visarga: bool = True,
 ) -> tuple[str, int]:
   """Merge indexed paragraph repairs back into ``md_text``, returning ``(new_text, merged_pages)``."""
+  if not transliterate_remaining_tamil:
+    try:
+      from doc_curation._core import pdf_ocr_gemini_apply_repairs_to_markdown
+      norm: dict[str, dict[str, str]] = {}
+      for pid, rec in repairs_by_pid.items():
+        repairs = rec.get("repairs", rec) if isinstance(rec, Mapping) else {}
+        if isinstance(repairs, Mapping) and repairs:
+          norm[str(pid)] = {str(k): str(v) for k, v in repairs.items()}
+      return pdf_ocr_gemini_apply_repairs_to_markdown(md_text, norm, page_marker_position, bool(normalize_devanagari_colon_visarga))
+    except Exception:
+      pass
   if page_marker_position not in ("end", "start"):
     raise ValueError(f"page_marker_position must be 'end' or 'start', got {page_marker_position!r}")
   parts = _PAGE_MARKER_RE.split(md_text)

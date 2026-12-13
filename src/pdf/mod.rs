@@ -1,2 +1,9 @@
 //! Port of `doc_curation.pdf`.
-//! Drive OCR / Kaggle / Kraken / Vision edges stay in the Python shell (subprocess/network).
+//! Subprocess/network/binary-tool edges stay in the Python shell.
+
+pub mod book_extractor;
+pub mod compressor;
+pub mod drive_ocr;
+pub mod drive_viewonly;
+pub mod font_decoder;
+pub mod ocr;

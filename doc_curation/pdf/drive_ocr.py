@@ -218,17 +218,26 @@ def clean_drive_ocr_markdown(
   """
   if not text:
     return ""
-  text = _DATA_IMAGE_DEF_RE.sub("", text)
-  text = _DATA_IMAGE_REF_RE.sub("", text)
-  text = _DATA_IMAGE_INLINE_RE.sub("", text)
-  if strip_bold_italic:
-    text = text.replace("**", "").replace("__", "")
-  text = _DRIVE_MD_ESCAPE_RE.sub(r"\1", text)
-  text = _STRAY_HTML_TAG_RE.sub("", text)
-  for wm in watermark_substrings:
-    if wm:
-      text = re.sub(re.escape(wm), "", text, flags=re.I)
-  text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x0c", "\n\n")
+  # Pure cleanup delegated to Rust core (transliteration remains Python glue).
+  try:
+    from doc_curation._core import pdf_drive_ocr_clean_drive_ocr_markdown_pure
+    text = pdf_drive_ocr_clean_drive_ocr_markdown_pure(text, list(watermark_substrings), strip_bold_italic)
+  except Exception:
+    text = _DATA_IMAGE_DEF_RE.sub("", text)
+    text = _DATA_IMAGE_REF_RE.sub("", text)
+    text = _DATA_IMAGE_INLINE_RE.sub("", text)
+    if strip_bold_italic:
+      text = text.replace("**", "").replace("__", "")
+    text = _DRIVE_MD_ESCAPE_RE.sub(r"\1", text)
+    text = _STRAY_HTML_TAG_RE.sub("", text)
+    for wm in watermark_substrings:
+      if wm:
+        text = re.sub(re.escape(wm), "", text, flags=re.I)
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x0c", "\n\n")
+    lines = [ln.rstrip() for ln in text.splitlines()]
+    text = "\n".join(lines)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    text = text.strip()
 
   if transliterate_tamil and any("\u0b80" <= c <= "\u0bff" for c in text):
     from aksharamukha import transliterate as aksh_trans

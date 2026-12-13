@@ -7,7 +7,9 @@ mod bindings_auditor;
 mod bindings_ebook_image;
 mod bindings_hyphenator;
 mod bindings_misc_core;
+mod bindings_misc_sites;
 mod bindings_padapatha_fixer;
+mod bindings_pdf;
 mod bindings_proofreader;
 mod bindings_proofreader2;
 mod bindings_provenance;
@@ -35,5 +37,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
   bindings_vyutpatti::register(m)?;
   bindings_shatapatha_batch::register(m)?;
   bindings_ebook_image::register(m)?;
+  bindings_misc_sites::register(m)?;
+  bindings_pdf::register(m)?;
   Ok(())
 }

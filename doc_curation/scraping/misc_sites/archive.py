@@ -39,6 +39,20 @@ from pathlib import Path
 
 log = logging.getLogger(__name__)
 
+# Pure helpers ported to Rust (`doc_curation._core`); Python keeps glue/fallback.
+try:
+  from doc_curation._core import (
+    archive_identifier_from_url as _identifier_from_url,
+    archive_leaf_count as _leaf_count,
+    archive_normalize_expires as _normalize_expires_rs,
+    archive_leaf_path as _leaf_path,
+    archive_is_jpeg_file as _is_jpeg_file,
+    archive_cookies_from_netscape_file as _cookies_from_netscape_file,
+  )
+except Exception:
+  _identifier_from_url = _leaf_count = _normalize_expires_rs = _leaf_path = _is_jpeg_file = _cookies_from_netscape_file = None
+
+
 _USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
                "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 
@@ -49,6 +63,8 @@ _CHROME_EPOCH_OFFSET_S = 11_644_473_600
 
 def identifier_from_url(url_or_id):
   """``https://archive.org/details/<id>/page/12/mode/2up`` -> ``<id>``; bare ids pass through."""
+  if _identifier_from_url is not None:
+    return _identifier_from_url(url_or_id)
   s = (url_or_id or "").strip()
   if "archive.org/details/" in s:
     s = s.split("archive.org/details/", 1)[1]
@@ -66,6 +82,8 @@ def fetch_metadata(item_id):
 
 def leaf_count(metadata):
   """Number of scanned leaves (``imagecount``), or None if unknown."""
+  if _leaf_count is not None:
+    return _leaf_count(metadata)
   try:
     return int(metadata.get("metadata", {}).get("imagecount"))
   except (TypeError, ValueError):
@@ -74,6 +92,8 @@ def leaf_count(metadata):
 
 def _normalize_expires(expires):
   """Cookie expiry -> unix seconds for Playwright, or None (session cookie)."""
+  if _normalize_expires_rs is not None:
+    return _normalize_expires_rs(expires)
   try:
     e = int(expires)
   except (TypeError, ValueError):
@@ -99,6 +119,8 @@ def _playwright_cookie(name, value, domain, path="/", expires=None, secure=False
 
 def cookies_from_netscape_file(path):
   """Parse a Netscape cookies.txt into Playwright cookie dicts."""
+  if _cookies_from_netscape_file is not None:
+    return _cookies_from_netscape_file(str(path))
   cookies = []
   for line in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
     http_only = line.startswith("#HttpOnly_")
@@ -154,10 +176,14 @@ def get_cookies(cookies_file=None, chrome_profile="Default"):
 
 
 def leaf_path(image_dir, leaf):
+  if _leaf_path is not None:
+    return Path(_leaf_path(str(image_dir), int(leaf)))
   return Path(image_dir) / f"{leaf:04d}.jpg"
 
 
 def is_jpeg_file(path):
+  if _is_jpeg_file is not None:
+    return _is_jpeg_file(str(path))
   try:
     with open(path, "rb") as fh:
       return fh.read(2) == b"\xff\xd8"

@@ -21,6 +21,17 @@ from md_curation.library import arrangement
 # Base settings
 BASE_URL = "https://divyaprabandham.koyil.org/"
 
+# Pure helpers ported to Rust (`doc_curation._core`); Python keeps glue/fallback.
+try:
+  from doc_curation._core import (
+    koil_unwrap_koyil_links_and_fake_newlines as _unwrap_koyil_links_and_fake_newlines,
+    koil_clean_koyil_markdown as _clean_koyil_markdown,
+    koil_strip_nav_bullets_from_centum_or_decad as _strip_nav_bullets_from_centum_or_decad,
+  )
+except Exception:
+  _unwrap_koyil_links_and_fake_newlines = _clean_koyil_markdown = _strip_nav_bullets_from_centum_or_decad = None
+
+
 _ORD_MAP = {
   "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
   "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10,
@@ -122,12 +133,14 @@ _KOYIL_FOOTER_START_RE = re.compile(
 
 def unwrap_koyil_links_and_fake_newlines(text: str) -> str:
   """Remove ``.koyil.org`` links, decorative images, transliterated footers, and Pandoc soft-wrap (fake) newlines."""
+  if _unwrap_koyil_links_and_fake_newlines is not None:
+    return _unwrap_koyil_links_and_fake_newlines(text)
   # 1. Drop image-wrapped or bare koyil/blogspot banner images (including inline ones glued to captions)
   text = re.sub(r"\[!\[[^\]]*\]\([^)\n]+\)\]\([^)\n]+\)\s*", "", text)
   text = re.sub(r"!\[[^\]]*\]\([^)\n]+\)\s*", "", text)
 
   # 2. Unwrap [text](https?://...koyil.org...) links (including scheme-less & multi-line wraps)
-  koyil_link_pat = re.compile(r"\[([^\[\]]+)\]\((?:https?:+/+)?[^()\s]*koyil\.org[^()]*\)")
+  koyil_link_pat = re.compile(r"\[([^\[\]]+)\]\((?:https?:/+)?[^()\s]*koyil\.org[^()]*\)")
   while koyil_link_pat.search(text):
     text = koyil_link_pat.sub(lambda m: re.sub(r"\s*\n\s*", " ", m.group(1)), text)
 
@@ -144,7 +157,7 @@ def unwrap_koyil_links_and_fake_newlines(text: str) -> str:
       continue
     trimmed.append(ln)
 
-  text = re.sub(r"\s*<?(?:https?:+/+)?[^\s>()\[\]]*koyil\.org[^\s>()\[\]]*>?", "", "\n".join(trimmed))
+  text = re.sub(r"\s*<?(?:https?:/+)?[^\s>()\[\]]*koyil\.org[^\s>()\[\]]*>?", "", "\n".join(trimmed))
 
   # Clean split bold spans like "**Highlights from ****piLLAn****‘s**" or stray "**  **"
   text = re.sub(r"\*\*(\s*)\*\*", r"\1", text)
@@ -179,6 +192,8 @@ def unwrap_koyil_links_and_fake_newlines(text: str) -> str:
 
 def clean_koyil_markdown(md: str, convert_headings_to_bold: bool = True) -> str:
   """Strip koyil.org WordPress boilerplate (invocation, breadcrumbs, Listen, footer) and optionally bold headings."""
+  if _clean_koyil_markdown is not None:
+    return _clean_koyil_markdown(md, convert_headings_to_bold)
   lines = md.splitlines()
   out: List[str] = []
   for idx, ln in enumerate(lines):
@@ -329,6 +344,8 @@ def split_simple_decade_page(html: str, lang: str) -> Tuple[str, Dict[int, str]]
 
 def strip_nav_bullets_from_centum_or_decad(md: str) -> str:
   """Strip trailing centum/decad/pasuram bullet navigation links and audio/ebook lines."""
+  if _strip_nav_bullets_from_centum_or_decad is not None:
+    return _strip_nav_bullets_from_centum_or_decad(md)
   lines = md.splitlines()
   out: List[str] = []
   for i, ln in enumerate(lines):

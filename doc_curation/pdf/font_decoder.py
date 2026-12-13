@@ -1064,50 +1064,69 @@ class ExtractedLine:
     return bool(non_empty) and all(s.is_bold for s in non_empty)
 
 
+
+def _span_from_dict(d):
+  return ExtractedSpan(font=d["font"], size=float(d["size"]), flags=int(d["flags"]), text=d["text"], bbox=tuple(d["bbox"]))
+
+def _line_from_dict(d):
+  return ExtractedLine(text=d["text"], bbox=tuple(d["bbox"]), spans=[_span_from_dict(s) for s in d.get("spans", [])])
+
+def _line_to_dict(ln):
+  return {
+    "text": ln.text,
+    "bbox": tuple(ln.bbox),
+    "spans": [{"font": s.font, "size": s.size, "flags": s.flags, "text": s.text, "bbox": tuple(s.bbox)} for s in getattr(ln, "spans", [])],
+  }
+
+
 def merge_same_y_lines(
   lines: Sequence[ExtractedLine],
   y_tolerance: float = 3.0,
 ) -> List[ExtractedLine]:
   """Merge :class:`ExtractedLine` items that lie on the same visual text row."""
-  if not lines:
-    return []
-  rows: List[List[ExtractedLine]] = []
-  for ln in lines:
-    if not ln.text.strip():
-      continue
-    y_mid = 0.5 * (ln.bbox[1] + ln.bbox[3])
-    placed = False
+  try:
+    from doc_curation._core import pdf_font_decoder_merge_same_y_lines_data
+    out = pdf_font_decoder_merge_same_y_lines_data([_line_to_dict(ln) for ln in lines], y_tolerance)
+    return [_line_from_dict(d) for d in out]
+  except Exception:
+    if not lines:
+      return []
+    rows: List[List[ExtractedLine]] = []
+    for ln in lines:
+      if not ln.text.strip():
+        continue
+      y_mid = 0.5 * (ln.bbox[1] + ln.bbox[3])
+      placed = False
+      for row in rows:
+        ref_y = 0.5 * (row[0].bbox[1] + row[0].bbox[3])
+        if abs(y_mid - ref_y) <= y_tolerance:
+          row.append(ln)
+          placed = True
+          break
+      if not placed:
+        rows.append([ln])
+    rows.sort(key=lambda r: min(x.bbox[1] for x in r))
+    merged: List[ExtractedLine] = []
     for row in rows:
-      ref_y = 0.5 * (row[0].bbox[1] + row[0].bbox[3])
-      if abs(y_mid - ref_y) <= y_tolerance:
-        row.append(ln)
-        placed = True
-        break
-    if not placed:
-      rows.append([ln])
-
-  rows.sort(key=lambda r: min(x.bbox[1] for x in r))
-  merged: List[ExtractedLine] = []
-  for row in rows:
-    row.sort(key=lambda x: x.bbox[0])
-    spans: List[ExtractedSpan] = []
-    parts: List[str] = []
-    for idx, ln in enumerate(row):
-      if idx > 0:
-        prev = row[idx - 1]
-        gap = ln.bbox[0] - prev.bbox[2]
-        if gap > 1.0 and not parts[-1].endswith(" ") and not ln.text.startswith(" "):
-          parts.append(" ")
-      parts.append(ln.text)
-      spans.extend(ln.spans)
-    bbox = (
-      min(x.bbox[0] for x in row),
-      min(x.bbox[1] for x in row),
-      max(x.bbox[2] for x in row),
-      max(x.bbox[3] for x in row),
-    )
-    merged.append(ExtractedLine(text="".join(parts), bbox=bbox, spans=spans))
-  return merged
+      row.sort(key=lambda x: x.bbox[0])
+      spans: List[ExtractedSpan] = []
+      parts: List[str] = []
+      for idx, ln in enumerate(row):
+        if idx > 0:
+          prev = row[idx - 1]
+          gap = ln.bbox[0] - prev.bbox[2]
+          if gap > 1.0 and not parts[-1].endswith(" ") and not ln.text.startswith(" "):
+            parts.append(" ")
+        parts.append(ln.text)
+        spans.extend(ln.spans)
+      bbox = (
+        min(x.bbox[0] for x in row),
+        min(x.bbox[1] for x in row),
+        max(x.bbox[2] for x in row),
+        max(x.bbox[3] for x in row),
+      )
+      merged.append(ExtractedLine(text="".join(parts), bbox=bbox, spans=spans))
+    return merged
 
 
 def dedupe_overlapping_spans(
@@ -1116,34 +1135,39 @@ def dedupe_overlapping_spans(
   coord_bucket: float = 4.0,
 ) -> List[ExtractedLine]:
   """Remove drop-shadow / double-printed identical spans common on title pages."""
-  seen = set()
-  out: List[ExtractedLine] = []
-  for ln in lines:
-    kept: List[ExtractedSpan] = []
-    for sp in ln.spans:
-      stripped = sp.text.strip()
-      if stripped:
-        key = (round(sp.bbox[0] / coord_bucket), round(sp.bbox[1] / coord_bucket), stripped)
-        if key in seen:
-          continue
-        seen.add(key)
-      kept.append(sp)
-    if kept:
-      parts: List[str] = []
-      for idx, sp in enumerate(kept):
-        if idx > 0:
-          gap = sp.bbox[0] - kept[idx - 1].bbox[2]
-          if gap > 2.5 and parts and not parts[-1].endswith(" ") and not sp.text.startswith(" "):
-            parts.append(" ")
-        parts.append(sp.text)
-      bbox = (
-        min(s.bbox[0] for s in kept),
-        min(s.bbox[1] for s in kept),
-        max(s.bbox[2] for s in kept),
-        max(s.bbox[3] for s in kept),
-      )
-      out.append(ExtractedLine(text="".join(parts), bbox=bbox, spans=kept))
-  return out
+  try:
+    from doc_curation._core import pdf_font_decoder_dedupe_overlapping_spans_data
+    out = pdf_font_decoder_dedupe_overlapping_spans_data([_line_to_dict(ln) for ln in lines], coord_bucket)
+    return [_line_from_dict(d) for d in out]
+  except Exception:
+    seen = set()
+    out: List[ExtractedLine] = []
+    for ln in lines:
+      kept: List[ExtractedSpan] = []
+      for sp in ln.spans:
+        stripped = sp.text.strip()
+        if stripped:
+          key = (round(sp.bbox[0] / coord_bucket), round(sp.bbox[1] / coord_bucket), stripped)
+          if key in seen:
+            continue
+          seen.add(key)
+        kept.append(sp)
+      if kept:
+        parts: List[str] = []
+        for idx, sp in enumerate(kept):
+          if idx > 0:
+            gap = sp.bbox[0] - kept[idx - 1].bbox[2]
+            if gap > 2.5 and parts and not parts[-1].endswith(" ") and not sp.text.startswith(" "):
+              parts.append(" ")
+          parts.append(sp.text)
+        bbox = (
+          min(s.bbox[0] for s in kept),
+          min(s.bbox[1] for s in kept),
+          max(s.bbox[2] for s in kept),
+          max(s.bbox[3] for s in kept),
+        )
+        out.append(ExtractedLine(text="".join(parts), bbox=bbox, spans=kept))
+    return out
 
 
 def merge_orphan_superscript_lines(
@@ -1154,42 +1178,89 @@ def merge_orphan_superscript_lines(
   max_y_gap: float = 9.0,
 ) -> List[ExtractedLine]:
   """Merge standalone superscript footnote-number lines into the following body line at ``x0``."""
-  out: List[ExtractedLine] = []
-  i = 0
-  n = len(lines)
-  while i < n:
-    ln = lines[i]
-    txt = ln.text.strip()
-    if (
-      i + 1 < n
-      and len(ln.spans) == 1
-      and ln.spans[0].size <= max_sup_size
-      and re.fullmatch(r"\d{1,2}", txt)
-      and 0.0 <= (lines[i + 1].bbox[1] - ln.bbox[1]) <= max_y_gap
-      and lines[i + 1].max_size >= min_body_size
-    ):
-      nxt = lines[i + 1]
-      merged_spans = sorted(list(nxt.spans) + [ln.spans[0]], key=lambda s: s.bbox[0])
-      parts: List[str] = []
-      for idx, sp in enumerate(merged_spans):
-        if idx > 0:
-          gap = sp.bbox[0] - merged_spans[idx - 1].bbox[2]
-          if gap > 2.5 and parts and not parts[-1].endswith(" ") and not sp.text.startswith(" "):
-            parts.append(" ")
-        parts.append(sp.text)
-      bbox = (
-        min(s.bbox[0] for s in merged_spans),
-        min(s.bbox[1] for s in merged_spans),
-        max(s.bbox[2] for s in merged_spans),
-        max(s.bbox[3] for s in merged_spans),
-      )
-      out.append(ExtractedLine(text="".join(parts), bbox=bbox, spans=merged_spans))
-      i += 2
-      continue
-    out.append(ln)
-    i += 1
-  return out
+  try:
+    from doc_curation._core import pdf_font_decoder_merge_orphan_superscript_lines_data
+    out = pdf_font_decoder_merge_orphan_superscript_lines_data([_line_to_dict(ln) for ln in lines], max_sup_size, min_body_size, max_y_gap)
+    return [_line_from_dict(d) for d in out]
+  except Exception:
+    out: List[ExtractedLine] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+      ln = lines[i]
+      txt = ln.text.strip()
+      if (
+        i + 1 < n
+        and len(ln.spans) == 1
+        and ln.spans[0].size <= max_sup_size
+        and re.fullmatch(r"\d{1,2}", txt)
+        and 0.0 <= (lines[i + 1].bbox[1] - ln.bbox[1]) <= max_y_gap
+        and lines[i + 1].max_size >= min_body_size
+      ):
+        nxt = lines[i + 1]
+        merged_spans = sorted(list(nxt.spans) + [ln.spans[0]], key=lambda s: s.bbox[0])
+        parts: List[str] = []
+        for idx, sp in enumerate(merged_spans):
+          if idx > 0:
+            gap = sp.bbox[0] - merged_spans[idx - 1].bbox[2]
+            if gap > 2.5 and parts and not parts[-1].endswith(" ") and not sp.text.startswith(" "):
+              parts.append(" ")
+          parts.append(sp.text)
+        bbox = (
+          min(s.bbox[0] for s in merged_spans),
+          min(s.bbox[1] for s in merged_spans),
+          max(s.bbox[2] for s in merged_spans),
+          max(s.bbox[3] for s in merged_spans),
+        )
+        out.append(ExtractedLine(text="".join(parts), bbox=bbox, spans=merged_spans))
+        i += 2
+        continue
+      out.append(ln)
+      i += 1
+    return out
 
+
+def unwrap_two_up_lines(
+  lines: Sequence[ExtractedLine],
+  split_x: float,
+  *,
+  y_tolerance: Optional[float] = None,
+) -> Tuple[List[ExtractedLine], List[ExtractedLine]]:
+  """Split lines from a wide 2-up spread at ``split_x`` into left and right pages."""
+  try:
+    from doc_curation._core import pdf_font_decoder_unwrap_two_up_lines_data
+    left, right = pdf_font_decoder_unwrap_two_up_lines_data([_line_to_dict(ln) for ln in lines], float(split_x))
+    left_lines = [_line_from_dict(d) for d in left]
+    right_lines = [_line_from_dict(d) for d in right]
+  except Exception:
+    left_lines = []
+    right_lines = []
+    for ln in lines:
+      if not ln.spans:
+        mid_x = 0.5 * (ln.bbox[0] + ln.bbox[2])
+        if mid_x < split_x:
+          left_lines.append(ln)
+        else:
+          b = ln.bbox
+          right_lines.append(ExtractedLine(text=ln.text, bbox=(b[0] - split_x, b[1], b[2] - split_x, b[3]), spans=[]))
+        continue
+      lsp=[]; rsp=[]
+      for sp in ln.spans:
+        mid_x = 0.5 * (sp.bbox[0] + sp.bbox[2])
+        if mid_x < split_x:
+          lsp.append(sp)
+        else:
+          rsp.append(ExtractedSpan(font=sp.font,size=sp.size,flags=sp.flags,text=sp.text,bbox=(sp.bbox[0]-split_x,sp.bbox[1],sp.bbox[2]-split_x,sp.bbox[3])))
+      if lsp:
+        bbox=(min(s.bbox[0] for s in lsp),min(s.bbox[1] for s in lsp),max(s.bbox[2] for s in lsp),max(s.bbox[3] for s in lsp))
+        left_lines.append(ExtractedLine(text="".join(s.text for s in lsp), bbox=bbox, spans=lsp))
+      if rsp:
+        bbox=(min(s.bbox[0] for s in rsp),min(s.bbox[1] for s in rsp),max(s.bbox[2] for s in rsp),max(s.bbox[3] for s in rsp))
+        right_lines.append(ExtractedLine(text="".join(s.text for s in rsp), bbox=bbox, spans=rsp))
+  if y_tolerance is not None:
+    left_lines = merge_same_y_lines(left_lines, y_tolerance=y_tolerance)
+    right_lines = merge_same_y_lines(right_lines, y_tolerance=y_tolerance)
+  return left_lines, right_lines
 
 def dedupe_fake_bold_lines(
   lines: Sequence[ExtractedLine],

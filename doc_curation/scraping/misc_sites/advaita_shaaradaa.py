@@ -20,6 +20,19 @@ logging.basicConfig(
 
 browser = None
 
+# Pure helpers ported to Rust (`doc_curation._core`); Python keeps glue/fallback.
+try:
+  from doc_curation._core import (
+    advaita_shaaradaa_html_to_text as _html_to_text_rs,
+    advaita_shaaradaa_first_sentence as _first_sentence_rs,
+    advaita_shaaradaa_clean_split_html as _clean_split_html_rs,
+    advaita_shaaradaa_format_vyakhya_items as _format_vyakhya_items_rs,
+    advaita_shaaradaa_render_multitika_cluster as _render_multitika_cluster_rs,
+  )
+except Exception:
+  _html_to_text_rs = _first_sentence_rs = _clean_split_html_rs = _format_vyakhya_items_rs = _render_multitika_cluster_rs = None
+
+
 
 def get_browser():
   global browser
@@ -195,6 +208,8 @@ ADVAITA_SHAARADAA_BASE_URL = "https://advaitasharada.sringeri.net"
 
 
 def _html_to_text(html, line_separator="\n"):
+  if _html_to_text_rs is not None:
+    return _html_to_text_rs(html, line_separator)
   html = regex.sub(r"<br\s*/?>", line_separator, html)
   text = BeautifulSoup(html, "html.parser").get_text()
   text = text.replace("\u00ad", "").replace("\u00a0", " ")
@@ -204,6 +219,8 @@ def _html_to_text(html, line_separator="\n"):
 
 
 def _first_sentence(text, max_length=100):
+  if _first_sentence_rs is not None:
+    return _first_sentence_rs(text, max_length)
   text = text.split("\n")[0].strip()
   match = regex.match(r"^.*?[।॥]", text)
   if match:
@@ -367,6 +384,8 @@ def dump_split_series(work, tika, dest_path, overwrite=False, start_chunk="1", t
 
 def clean_split_html(html, line_sep="  \n"):
   """Convert an Advaita Sharada HTML unit to clean Devanagari Markdown, bolding pratīka spans."""
+  if _clean_split_html_rs is not None:
+    return _clean_split_html_rs(html, line_sep)
   soup = BeautifulSoup(html, "html.parser")
   for sp in soup.select("span.pratika-head, span.pratika"):
     txt = sp.get_text(" ", strip=True).replace("\u00ad", "").replace("\u00a0", " ")
@@ -382,6 +401,8 @@ def clean_split_html(html, line_sep="  \n"):
 
 def format_vyakhya_items(items):
   """Format a list of Advaita Sharada vyākhyā JSON items into bold-lemma Markdown paragraphs."""
+  if _format_vyakhya_items_rs is not None:
+    return _format_vyakhya_items_rs(items)
   parts = []
   for it in items:
     lemma = (it.get("lemma") or "").replace("\u00ad", "").strip()
@@ -403,6 +424,8 @@ def format_vyakhya_items(items):
 
 def render_multitika_cluster(mula_text, tika_blocks):
   """Render a single base unit with open विश्वास-प्रस्तुतिः + collapsed सर्वाष् टीकाः (मूलम् + ṭīkās)."""
+  if _render_multitika_cluster_rs is not None:
+    return _render_multitika_cluster_rs(mula_text, tika_blocks)
   vp = f"<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n{mula_text}\n</details>"
   inner = [f"<details><summary>मूलम्</summary>\n\n{mula_text}\n</details>"]
   for title, body in tika_blocks:
