@@ -20,17 +20,14 @@ logging.basicConfig(
 
 browser = None
 
-# Pure helpers ported to Rust (`doc_curation._core`); Python keeps glue/fallback.
-try:
-  from doc_curation._core import (
-    advaita_shaaradaa_html_to_text as _html_to_text_rs,
-    advaita_shaaradaa_first_sentence as _first_sentence_rs,
-    advaita_shaaradaa_clean_split_html as _clean_split_html_rs,
-    advaita_shaaradaa_format_vyakhya_items as _format_vyakhya_items_rs,
-    advaita_shaaradaa_render_multitika_cluster as _render_multitika_cluster_rs,
-  )
-except Exception:
-  _html_to_text_rs = _first_sentence_rs = _clean_split_html_rs = _format_vyakhya_items_rs = _render_multitika_cluster_rs = None
+# Pure helpers ported to Rust (`doc_curation._core`).
+from doc_curation._core import (
+  advaita_shaaradaa_html_to_text as _html_to_text_rs,
+  advaita_shaaradaa_first_sentence as _first_sentence_rs,
+  advaita_shaaradaa_clean_split_html as _clean_split_html_rs,
+  advaita_shaaradaa_format_vyakhya_items as _format_vyakhya_items_rs,
+  advaita_shaaradaa_render_multitika_cluster as _render_multitika_cluster_rs,
+)
 
 
 
@@ -208,26 +205,11 @@ ADVAITA_SHAARADAA_BASE_URL = "https://advaitasharada.sringeri.net"
 
 
 def _html_to_text(html, line_separator="\n"):
-  if _html_to_text_rs is not None:
-    return _html_to_text_rs(html, line_separator)
-  html = regex.sub(r"<br\s*/?>", line_separator, html)
-  text = BeautifulSoup(html, "html.parser").get_text()
-  text = text.replace("\u00ad", "").replace("\u00a0", " ")
-  text = regex.sub(r"[ \t]+\n", "\n", text)
-  text = regex.sub(r"\n{3,}", "\n\n", text)
-  return text.strip()
+  return _html_to_text_rs(html, line_separator)
 
 
 def _first_sentence(text, max_length=100):
-  if _first_sentence_rs is not None:
-    return _first_sentence_rs(text, max_length)
-  text = text.split("\n")[0].strip()
-  match = regex.match(r"^.*?[।॥]", text)
-  if match:
-    text = match.group(0).strip()
-  if len(text) > max_length:
-    text = text[:max_length].rstrip() + "..."
-  return text
+  return _first_sentence_rs(text, max_length)
 
 
 def _tika_summary_and_body(html, lemma=None):

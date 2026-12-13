@@ -21,15 +21,12 @@ from md_curation.library import arrangement
 # Base settings
 BASE_URL = "https://divyaprabandham.koyil.org/"
 
-# Pure helpers ported to Rust (`doc_curation._core`); Python keeps glue/fallback.
-try:
-  from doc_curation._core import (
-    koil_unwrap_koyil_links_and_fake_newlines as _unwrap_koyil_links_and_fake_newlines,
-    koil_clean_koyil_markdown as _clean_koyil_markdown,
-    koil_strip_nav_bullets_from_centum_or_decad as _strip_nav_bullets_from_centum_or_decad,
-  )
-except Exception:
-  _unwrap_koyil_links_and_fake_newlines = _clean_koyil_markdown = _strip_nav_bullets_from_centum_or_decad = None
+# Pure helpers ported to Rust (`doc_curation._core`).
+from doc_curation._core import (
+  koil_unwrap_koyil_links_and_fake_newlines as _unwrap_koyil_links_and_fake_newlines,
+  koil_clean_koyil_markdown as _clean_koyil_markdown,
+  koil_strip_nav_bullets_from_centum_or_decad as _strip_nav_bullets_from_centum_or_decad,
+)
 
 
 _ORD_MAP = {
@@ -133,117 +130,14 @@ _KOYIL_FOOTER_START_RE = re.compile(
 
 def unwrap_koyil_links_and_fake_newlines(text: str) -> str:
   """Remove ``.koyil.org`` links, decorative images, transliterated footers, and Pandoc soft-wrap (fake) newlines."""
-  if _unwrap_koyil_links_and_fake_newlines is not None:
-    return _unwrap_koyil_links_and_fake_newlines(text)
-  # 1. Drop image-wrapped or bare koyil/blogspot banner images (including inline ones glued to captions)
-  text = re.sub(r"\[!\[[^\]]*\]\([^)\n]+\)\]\([^)\n]+\)\s*", "", text)
-  text = re.sub(r"!\[[^\]]*\]\([^)\n]+\)\s*", "", text)
+  return _unwrap_koyil_links_and_fake_newlines(text)
 
-  # 2. Unwrap [text](https?://...koyil.org...) links (including scheme-less & multi-line wraps)
-  koyil_link_pat = re.compile(r"\[([^\[\]]+)\]\((?:https?:/+)?[^()\s]*koyil\.org[^()]*\)")
-  while koyil_link_pat.search(text):
-    text = koyil_link_pat.sub(lambda m: re.sub(r"\s*\n\s*", " ", m.group(1)), text)
-
-  # Drop bare angle-bracketed or standalone koyil.org URLs (e.g. "<https://acharyas.koyil.org/...>")
-  # Note: run footer check BEFORE stripping bare URLs so "मूल- <https://...koyil.org>" matches _KOYIL_FOOTER_START_RE!
-  raw_lines = text.splitlines()
-  trimmed: List[str] = []
-  for idx_ln, ln in enumerate(raw_lines):
-    if _KOYIL_FOOTER_START_RE.match(ln.strip()):
-      # Only break if this signature/footer is at the end (not a mid-page signature before *****)
-      tail_w = "\n".join(raw_lines[idx_ln + 1:idx_ln + 8])
-      if not tail_w.strip() or re.search(r"koyil\.org|archived in|pramEyam|वलैत्तळम्|प्रमेय|வலைத்தளம்|ப்ரமேயம்|ಪ್ರಮೇಯ|ప్రమేయ", tail_w, re.I) or re.match(r"^(?:In the next article|We shall )", ln.strip(), re.I):
-        break
-      continue
-    trimmed.append(ln)
-
-  text = re.sub(r"\s*<?(?:https?:/+)?[^\s>()\[\]]*koyil\.org[^\s>()\[\]]*>?", "", "\n".join(trimmed))
-
-  # Clean split bold spans like "**Highlights from ****piLLAn****‘s**" or stray "**  **"
-  text = re.sub(r"\*\*(\s*)\*\*", r"\1", text)
-
-  # 3. Clean trailing spaces inside bold headings like "**Highlights ...  **"
-  text = re.sub(r"(?m)^(\*\*[^*\n]+?)\s+(\*\*)\s*$", r"\1\2", text)
-
-  # 4. Unwrap fake newlines inside paragraphs and indented bullet continuations
-  out: List[str] = []
-  block_start_re = re.compile(r"^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|</?details\b|---+$|\*\*\*+$)")
-  bold_line_re = re.compile(r"^\*\*[^\n]+\*\*\s*$")
-
-  for ln in text.splitlines():
-    if not out:
-      out.append(ln)
-      continue
-    prev = out[-1]
-    if not ln.strip() or not prev.strip():
-      out.append(ln)
-      continue
-    if prev.endswith("  "):
-      out.append(ln)
-      continue
-    if block_start_re.match(ln) or bold_line_re.match(ln.strip()) or bold_line_re.match(prev.strip()):
-      out.append(ln)
-      continue
-    out[-1] = prev.rstrip() + " " + ln.lstrip()
-
-  res = "\n".join(out).strip()
-  return re.sub(r"\n{3,}", "\n\n", res)
 
 
 def clean_koyil_markdown(md: str, convert_headings_to_bold: bool = True) -> str:
   """Strip koyil.org WordPress boilerplate (invocation, breadcrumbs, Listen, footer) and optionally bold headings."""
-  if _clean_koyil_markdown is not None:
-    return _clean_koyil_markdown(md, convert_headings_to_bold)
-  lines = md.splitlines()
-  out: List[str] = []
-  for idx, ln in enumerate(lines):
-    s = ln.strip()
-    if re.match(r"^(?:SrI:|srI:|श्री:|ஸ்ரீ:|ಶ್ರೀ:|శ్రీ:)\s*(?:SrImathE|srImathE|श्रीमते|ஸ்ரீமதே|ಶ್ರೀಮತೇ|శ్రీమతే|$)", s, re.I):
-      continue
-    if re.match(r"^(?:srImathE|SrImathE|srImadh|SrImadh)\s+", s, re.I) and "nama:" in s.lower():
-      continue
-    if s in {"Previous", "Next", "Full Series", "iraNdAm Ayiram", "mudhalAyiram", "periyAzhwAr thirumozhi"}:
-      continue
-    if s.startswith((
-      "[Full series]", "[kOyil thiruvA", "[कोयिल तिरुवाय्",
-      "[கோயில் திருவாய்", "[ಕೋಯಿಲ್", "[కోయిల్",
-      "[\\<\\<", "[<<", "[Previous Article]", "[Next Article]", "[Audio]", "[Previous]", "[Next]",
-    )):
-      continue
-    if re.match(r"^#{1,4}\s+\[Listen\]", s) or re.match(r"^\[Listen\]\(http", s):
-      continue
-    if re.match(r"^#*\s*\[?\s*(?:<<|\<\<|\\<\\<)\s*[\d.]+\s*[–-]", s):
-      continue
-    if re.match(r"^(?:In the next article|We shall (?:next consider|move on to))\b", s, re.I):
-      break
-    if re.match(r"^(?:adiy[eE]n\s+(?:sarathy|krishNa|rAmAnuja|ramanuja)|अडियेन्|அடியேன்|ಅಡಿಯೇನ್|అడియేన్)\b", s, re.I):
-      tail_window = "\n".join(lines[idx + 1:idx + 8])
-      if not tail_window.strip() or re.search(r"koyil\.org|archived in|pramEyam|वलैत्तळम्|प्रमेय|வலைத்தளம்|ப்ரமேயம்|ಪ್ರಮೇಯ|ప్రమేయ", tail_window, re.I):
-        break
-      continue
-    if s.startswith(("archived in ", "pramEyam (goal)", "Source: ", "periyAzhwAr thirumozhi", "[periyAzhwAr thirumozhi]", "[periya thirumozhi]")):
-      if s.startswith("[periyAzhwAr thirumozhi]") or s.startswith("[periya thirumozhi]"):
-        continue
-      if s == "periyAzhwAr thirumozhi":
-        continue
-      break
-    if re.match(r"^(?:https://divyaprabandham\.koyil\.org/|<https://divyaprabandham\.koyil\.org/|Source\s*[-–:])", s):
-      continue
-    if re.match(r"^\[?!\[[^\]]*\]\(https?://[^)]+\)(?:\]\([^)]+\))?$", s):
-      continue
-    if convert_headings_to_bold:
-      m_h = re.match(r"^#{1,6}(?:\s+(.*))?$", s)
-      if m_h:
-        htxt = (m_h.group(1) or "").strip()
-        if not htxt or htxt == "Listen":
-          continue
-        if not (htxt.startswith("**") and htxt.endswith("**")):
-          htxt = f"**{htxt.strip('*')}**"
-        out.append(htxt)
-        continue
-    out.append(ln)
-  res = "\n".join(out).strip()
-  return unwrap_koyil_links_and_fake_newlines(res)
+  return _clean_koyil_markdown(md, convert_headings_to_bold)
+
 
 
 def html_to_clean_koyil_md(html: str, convert_headings_to_bold: bool = True) -> str:
@@ -343,22 +237,8 @@ def split_simple_decade_page(html: str, lang: str) -> Tuple[str, Dict[int, str]]
 
 
 def strip_nav_bullets_from_centum_or_decad(md: str) -> str:
-  """Strip trailing centum/decad/pasuram bullet navigation links and audio/ebook lines."""
-  if _strip_nav_bullets_from_centum_or_decad is not None:
-    return _strip_nav_bullets_from_centum_or_decad(md)
-  lines = md.splitlines()
-  out: List[str] = []
-  for i, ln in enumerate(lines):
-    s = ln.strip()
-    if s.startswith("- ") and ("divyaprabandham.koyil.org" in s or "e-book" in s.lower()):
-      rest = [r.strip() for r in lines[i:] if r.strip()]
-      if all(r.startswith(("- ", "(e-book", "[")) or "http" in r or r.endswith(")") for r in rest):
-        break
-    if re.match(r"^(?:Listen to|Audio:|e-book\s*[-–:])", s, re.I):
-      continue
-    out.append(ln)
-  return "\n".join(out).strip()
-
+  """Strip nav bullets from centum/decad markdown."""
+  return _strip_nav_bullets_from_centum_or_decad(md)
 
 def discover_koyil_prabandham_tree(
   index_url: str,

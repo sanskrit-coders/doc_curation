@@ -20,97 +20,28 @@ API_BASE_URL = "https://api.svarupa.org"
 SITE_ORIGIN = "https://svarupa.org"
 _RETRYABLE_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504})
 
-# Pure helpers ported to Rust (`doc_curation._core`); Python keeps glue/fallback.
-try:
-  from doc_curation._core import (
-    svarupa_to_madhyandina_svara as _to_madhyandina_svara,
-    svarupa_clean_overview_html as _clean_overview_html,
-    svarupa_extract_mantra_view_summary as _extract_mantra_view_summary,
-    svarupa_extract_commentary_blocks as _extract_commentary_blocks,
-  )
-except Exception:
-  _to_madhyandina_svara = _clean_overview_html = _extract_mantra_view_summary = _extract_commentary_blocks = None
-
+# Pure helpers ported to Rust (`doc_curation._core`).
+from doc_curation._core import (
+  svarupa_to_madhyandina_svara as _to_madhyandina_svara,
+  svarupa_clean_overview_html as _clean_overview_html,
+  svarupa_extract_mantra_view_summary as _extract_mantra_view_summary,
+  svarupa_extract_commentary_blocks as _extract_commentary_blocks,
+)
 
 
 def to_madhyandina_svara(text: str) -> str:
   """Convert svarupa.org's U+0952 (``॒``) pitch-drop marks to Mādhyandina U+1CD8 (``᳘``)."""
-  if _to_madhyandina_svara is not None:
-    return _to_madhyandina_svara(text)
-  return text.strip().replace("\u0952", "\u1cd8")
+  return _to_madhyandina_svara(text)
 
 
 def clean_overview_html(html_text: str | None) -> str:
   """Normalize simple HTML blocks (``<p>``, ``<br>``, entities, tags) from svarupa overview strings."""
-  if _clean_overview_html is not None:
-    return _clean_overview_html(html_text)
-  if not html_text:
-    return ""
-  s = re.sub(r"</p>\s*<p\b[^>]*>", "\n\n", html_text, flags=re.I)
-  s = re.sub(r"<br\s*/?>", "\n", s, flags=re.I)
-  s = re.sub(r"</?p\b[^>]*>", "", s, flags=re.I)
-  s = re.sub(r"<[^>]+>", "", s)
-  s = html.unescape(s)
-  return s.strip()
+  return _clean_overview_html(html_text)
 
 
 def extract_mantra_view_summary(view_json: dict[str, Any] | None) -> dict[str, Any] | None:
   """Extract compact scholarly metadata and commentary entries from a ``/scripture/tree/view/mantra/`` payload."""
-  if _extract_mantra_view_summary is not None:
-    return _extract_mantra_view_summary(view_json)
-  if not isinstance(view_json, dict):
-    return None
-  out: dict[str, Any] = {
-    "mantraIndex": view_json.get("mantraIndex"),
-    "displayIndex": view_json.get("displayIndex"),
-    "languages": {},
-  }
-  for lang in view_json.get("language") or []:
-    if not isinstance(lang, dict):
-      continue
-    lang_name = lang.get("languageName")
-    if not lang_name:
-      continue
-    entry: dict[str, Any] = {}
-    for field in ("chanda", "devata", "rishi", "overview", "padapatha"):
-      if lang.get(field):
-        entry[field] = lang[field]
-    comms = _extract_group_commentaries(lang.get("groups") or [])
-    if comms:
-      entry["commentary"] = comms
-    if entry:
-      out["languages"][lang_name] = entry
-  return out
-
-
-def _extract_group_commentaries(groups: list[Any]) -> list[dict[str, Any]]:
-  comms: list[dict[str, Any]] = []
-  for grp in groups:
-    if not isinstance(grp, dict):
-      continue
-    for item in grp.get("groupContent") or []:
-      if not isinstance(item, dict) or item.get("name") != "commentary":
-        continue
-      raw_values = item.get("value")
-      if not isinstance(raw_values, list):
-        continue
-      for mahatma_entry in raw_values:
-        if not isinstance(mahatma_entry, dict):
-          continue
-        vals = [
-          {"key": d.get("key"), "source": d.get("source"), "value": d.get("value")}
-          for d in (mahatma_entry.get("data") or [])
-          if isinstance(d, dict) and d.get("value")
-        ]
-        if vals:
-          comms.append(
-            {
-              "mahatmaId": mahatma_entry.get("mahatmaId"),
-              "mahatmaName": mahatma_entry.get("mahatmaName"),
-              "data": vals,
-            }
-          )
-  return comms
+  return _extract_mantra_view_summary(view_json)
 
 
 def extract_commentary_blocks(
@@ -120,28 +51,7 @@ def extract_commentary_blocks(
   preferred_mahatma: str | None = None,
 ) -> list[tuple[str, str]]:
   """Return ``[(mahatma_name, text), ...]`` commentary blocks from a compact view summary."""
-  if _extract_commentary_blocks is not None:
-    return [tuple(x) for x in _extract_commentary_blocks(view_summary, language=language, preferred_mahatma=preferred_mahatma)]
-  if not isinstance(view_summary, dict):
-    return []
-  lang_entry = (view_summary.get("languages") or {}).get(language) or {}
-  blocks: list[tuple[str, str]] = []
-  preferred_norm = preferred_mahatma.strip() if preferred_mahatma else None
-  for comm in lang_entry.get("commentary") or []:
-    if not isinstance(comm, dict):
-      continue
-    name = (comm.get("mahatmaName") or "").strip() or "Commentary"
-    if preferred_norm and name != preferred_norm:
-      continue
-    parts = [
-      clean_overview_html(str(d["value"]))
-      for d in (comm.get("data") or [])
-      if isinstance(d, dict) and d.get("value")
-    ]
-    joined = "\n\n".join(p for p in parts if p)
-    if joined:
-      blocks.append((name, joined))
-  return blocks
+  return [tuple(x) for x in _extract_commentary_blocks(view_summary, language=language, preferred_mahatma=preferred_mahatma)]
 
 
 _EXTRACT_TOKENS_JS = """

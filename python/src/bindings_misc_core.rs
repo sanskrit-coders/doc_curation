@@ -180,10 +180,165 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(book_data_get_subunit_list, m)?)?;
   m.add_function(wrap_pyfunction!(book_data_get_subunit_path_list, m)?)?;
   m.add_function(wrap_pyfunction!(book_data_dump_structure, m)?)?;
+  m.add_function(wrap_pyfunction!(audit_norm_sanskrit_skeleton, m)?)?;
+  m.add_function(wrap_pyfunction!(audit_tokenize_dup_query, m)?)?;
+  m.add_function(wrap_pyfunction!(audit_hugo_collisions, m)?)?;
+  m.add_function(wrap_pyfunction!(audit_markdown_tree, m)?)?;
+  m.add_function(wrap_pyfunction!(audit_duplicate_pramana_urls, m)?)?;
+  m.add_function(wrap_pyfunction!(audit_find_vishvasa_duplicates_batch, m)?)?;
+  m.add_function(wrap_pyfunction!(audit_find_vishvasa_duplicates, m)?)?;
+  m.add_function(wrap_pyfunction!(audit_catalog_sync, m)?)?;
+  m.add_function(wrap_pyfunction!(audit_catalog_site_paths, m)?)?;
+  m.add_function(wrap_pyfunction!(md_to_site_path, m)?)?;
   Ok(())
 }
 
 use doc_curation::book_data;
+
+use doc_curation::hugo_site::audit as hs_audit;
+
+#[pyfunction]
+#[pyo3(signature = (md_path, site_base="https://vishvasa.github.io/"))]
+fn md_to_site_path(md_path: &str, site_base: &str) -> String {
+  doc_curation::hugo_site::md_to_site_path(md_path, site_base)
+}
+
+
+#[pyfunction]
+fn audit_norm_sanskrit_skeleton(text: &str) -> String { hs_audit::norm_sanskrit_skeleton(text) }
+
+#[pyfunction]
+#[pyo3(signature = (query_parts, min_token_len=4))]
+fn audit_tokenize_dup_query(query_parts: Vec<String>, min_token_len: usize) -> Vec<String> {
+  hs_audit::tokenize_dup_query(&query_parts, min_token_len)
+}
+
+#[pyfunction]
+fn audit_hugo_collisions(roots: Vec<String>) -> Vec<(String, String)> { hs_audit::audit_hugo_collisions(&roots) }
+
+#[pyfunction]
+#[pyo3(signature = (roots, check_missing_index=true, check_frontmatter=true, check_details_balance=true))]
+fn audit_markdown_tree(py: Python<'_>, roots: Vec<String>, check_missing_index: bool, check_frontmatter: bool, check_details_balance: bool) -> PyResult<PyObject> {
+  let r = hs_audit::audit_markdown_tree(&roots, check_missing_index, check_frontmatter, check_details_balance);
+  let d = PyDict::new_bound(py);
+  // collisions
+  let coll = PyList::empty_bound(py);
+  for (a,b) in &r.collisions { coll.append((a.clone(), b.clone()))?; }
+  d.set_item("collisions", coll)?;
+  let mi = PyList::empty_bound(py);
+  for x in &r.missing_index { mi.append(x.clone())?; }
+  d.set_item("missing_index", mi)?;
+  let bf = PyList::empty_bound(py);
+  for (p,msg) in &r.bad_frontmatter { bf.append((p.clone(), msg.clone()))?; }
+  d.set_item("bad_frontmatter", bf)?;
+  let ud = PyList::empty_bound(py);
+  for (p,o,c) in &r.unbalanced_details { ud.append((p.clone(), *o, *c))?; }
+  d.set_item("unbalanced_details", ud)?;
+  let dp = PyDict::new_bound(py);
+  for (k,v) in &r.duplicate_pramana {
+    let lst = PyList::empty_bound(py);
+    for item in v { lst.append(item.clone())?; }
+    dp.set_item(k, lst)?;
+  }
+  d.set_item("duplicate_pramana", dp)?;
+  let cn = PyList::empty_bound(py);
+  for row in &r.catalog_new {
+    let rd = PyDict::new_bound(py);
+    for (k,v) in row { rd.set_item(k, v.clone())?; }
+    cn.append(rd)?;
+  }
+  d.set_item("catalog_new", cn)?;
+  let cm = PyDict::new_bound(py);
+  for (k,(old,newu)) in &r.catalog_moved { cm.set_item(k, (old.clone(), newu.clone()))?; }
+  d.set_item("catalog_moved", cm)?;
+  let mu = PyList::empty_bound(py);
+  for (a,b) in &r.catalog_multi_url { mu.append((a.clone(), b.clone()))?; }
+  d.set_item("catalog_multi_url", mu)?;
+  let du = PyList::empty_bound(py);
+  for (a,b) in &r.catalog_dead_urls { du.append((a.clone(), b.clone()))?; }
+  d.set_item("catalog_dead_urls", du)?;
+  let cc = PyDict::new_bound(py);
+  for (k,v) in &r.catalog_collisions {
+    let lst = PyList::empty_bound(py);
+    for item in v { lst.append(item.clone())?; }
+    cc.set_item(k, lst)?;
+  }
+  d.set_item("catalog_collisions", cc)?;
+  d.set_item("ok", r.ok())?;
+  Ok(d.into())
+}
+
+#[pyfunction]
+#[pyo3(signature = (vishvasa_dir, repos=None))]
+fn audit_duplicate_pramana_urls(py: Python<'_>, vishvasa_dir: &str, repos: Option<Vec<String>>) -> PyResult<PyObject> {
+  let r = hs_audit::audit_duplicate_pramana_urls(vishvasa_dir, repos.as_deref());
+  let d = PyDict::new_bound(py);
+  let mut keys: Vec<String> = r.keys().cloned().collect();
+  keys.sort();
+  for k in keys {
+    let lst = PyList::empty_bound(py);
+    for item in r.get(&k).unwrap() { lst.append(item.clone())?; }
+    d.set_item(k, lst)?;
+  }
+  Ok(d.into())
+}
+
+#[pyfunction]
+#[pyo3(signature = (queries, vishvasa_dir="~/gitland/vishvAsa", min_token_len=4, limit=30))]
+fn audit_find_vishvasa_duplicates_batch(py: Python<'_>, queries: Vec<Vec<String>>, vishvasa_dir: &str, min_token_len: usize, limit: usize) -> PyResult<PyObject> {
+  let res = hs_audit::find_vishvasa_duplicates_batch(&queries, vishvasa_dir, min_token_len, limit);
+  let out = PyList::empty_bound(py);
+  for group in res {
+    let lst = PyList::empty_bound(py);
+    for (rel, title, url) in group { lst.append((rel, title, url))?; }
+    out.append(lst)?;
+  }
+  Ok(out.into())
+}
+
+#[pyfunction]
+#[pyo3(signature = (query_parts, vishvasa_dir="~/gitland/vishvAsa", min_token_len=4, limit=30))]
+fn audit_find_vishvasa_duplicates(py: Python<'_>, query_parts: Vec<String>, vishvasa_dir: &str, min_token_len: usize, limit: usize) -> PyResult<PyObject> {
+  let res = hs_audit::find_vishvasa_duplicates(&query_parts, vishvasa_dir, min_token_len, limit);
+  let out = PyList::empty_bound(py);
+  for (rel, title, url) in res { out.append((rel, title, url))?; }
+  Ok(out.into())
+}
+
+#[pyfunction]
+#[pyo3(signature = (vishvasa_dir, tsv_path=None))]
+fn audit_catalog_sync(py: Python<'_>, vishvasa_dir: &str, tsv_path: Option<String>) -> PyResult<PyObject> {
+  let (new_rows, moved) = hs_audit::audit_catalog_sync(vishvasa_dir, tsv_path.as_deref());
+  let nr = PyList::empty_bound(py);
+  for row in new_rows {
+    let d = PyDict::new_bound(py);
+    for (k,v) in row { d.set_item(k,v)?; }
+    nr.append(d)?;
+  }
+  let mv = PyDict::new_bound(py);
+  for (k,(old,newu)) in moved { mv.set_item(k, (old,newu))?; }
+  Ok(pyo3::types::PyTuple::new_bound(py, [nr.into_any(), mv.into_any()]).into_any().unbind())
+}
+
+#[pyfunction]
+#[pyo3(signature = (vishvasa_dir, tsv_path=None, source_prefix=None, collision_threshold=4))]
+fn audit_catalog_site_paths(py: Python<'_>, vishvasa_dir: &str, tsv_path: Option<String>, source_prefix: Option<String>, collision_threshold: usize) -> PyResult<PyObject> {
+  let (multi, dead, collisions) = hs_audit::audit_catalog_site_paths(vishvasa_dir, tsv_path.as_deref(), source_prefix.as_deref(), collision_threshold);
+  let mu = PyList::empty_bound(py);
+  for (a,b) in multi { mu.append((a,b))?; }
+  let du = PyList::empty_bound(py);
+  for (a,b) in dead { du.append((a,b))?; }
+  let cc = PyDict::new_bound(py);
+  let mut keys: Vec<String> = collisions.keys().cloned().collect();
+  keys.sort();
+  for k in keys {
+    let lst = PyList::empty_bound(py);
+    for item in collisions.get(&k).unwrap() { lst.append(item.clone())?; }
+    cc.set_item(k, lst)?;
+  }
+  Ok(pyo3::types::PyTuple::new_bound(py, [mu.into_any(), du.into_any(), cc.into_any()]).into_any().unbind())
+}
+
 
 #[pyfunction]
 #[pyo3(signature = (file_path, unit_path_list))]
