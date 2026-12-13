@@ -29,6 +29,19 @@ from md_curation.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent import shatapatha_solver as ss
 from doc_curation.sanskrit.accent.reconciler import US_SVARITA, US_UDATTA
 
+try:
+  from doc_curation import _core as _rust_core
+except Exception:  # pragma: no cover
+  _rust_core = None
+
+# Pure primitives (accent stripping, mark mapping, number/token helpers) are
+# ported to Rust (src/sanskrit/accent/vyutpatti.rs, bindings_vyutpatti.rs).
+# This module delegates those primitives to Rust when available.
+# The derivation engine/orchestrator (vidyut.kosha lookups, grammar-table
+# loading from local ASHTADHYAYI data, lexicon-driven compound/kṛdanta/taddhita
+# resolution, Vedaweb morph parsing, and mantra/block orchestration) remains
+# Python-primary glue over local data and vidyut FST/lexicon objects.
+
 ASHTADHYAYI_DATA_DIR = (
   "/home/vvasuki/gitland/sanskrit/raw_etexts/vyAkaraNam/aShTAdhyAyI-com-data"
 )
@@ -292,6 +305,8 @@ _ASCII_TO_DEVA_DIGITS = str.maketrans("0123456789", "०१२३४५६७८
 
 
 def _to_deva_num(s: str) -> str:
+  if _rust_core is not None and hasattr(_rust_core, "vyutpatti_to_deva_num"):
+    return _rust_core.vyutpatti_to_deva_num(s)
   return s.translate(_ASCII_TO_DEVA_DIGITS)
 
 
@@ -554,6 +569,8 @@ _VIRAMA_TRAIL_ACC_RE = regex.compile(r"((?:[क-ह]्)+)([\u0951\u0952]+)(?=$|
 
 
 def _strip_all_accents(s: str) -> str:
+  if _rust_core is not None and hasattr(_rust_core, "vyutpatti_strip_all_accents"):
+    return _rust_core.vyutpatti_strip_all_accents(s)
   return _ALL_ACCENTS_RE.sub("", s)
 
 

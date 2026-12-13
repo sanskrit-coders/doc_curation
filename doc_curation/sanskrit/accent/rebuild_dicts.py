@@ -33,6 +33,16 @@ import subprocess
 import sys
 from typing import Iterable, Sequence
 
+try:
+  from doc_curation import _core as _rust_core
+except Exception:  # pragma: no cover
+  _rust_core = None
+
+# Pure path-mapping/command-planning primitives are ported to Rust
+# (src/sanskrit/accent/rebuild_dicts.rs, bindings_vyutpatti.rs). This shell
+# delegates to Rust when available and keeps Python fallbacks.
+# Subprocess/git/cache rebuild orchestration remains Python glue.
+
 DEFAULT_DICT_CURATION_DIR = "/home/vvasuki/gitland/indic-dict/dict-curation"
 DEFAULT_KAVYA_DICT_ROOT = "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya"
 DEFAULT_HUGO_BASE_DIR = "/home/vvasuki/gitland/vishvAsa"
@@ -250,6 +260,8 @@ class RebuildResult:
 
 def normalize_corpus_key(key: str) -> str:
   """Normalize a corpus key or alias into a canonical :data:`CORPUS_SPECS` key."""
+  if _rust_core is not None and hasattr(_rust_core, "rebuild_normalize_corpus_key"):
+    return _rust_core.rebuild_normalize_corpus_key(key)
   norm = CORPUS_KEY_ALIASES.get(key.strip().lower(), key.strip().lower())
   if norm not in CORPUS_SPECS:
     valid = ", ".join(_CANONICAL_ORDER)
@@ -264,6 +276,19 @@ def detect_corpora_for_path(
 ) -> set[str]:
   """Infer affected attested svara-dict corpus keys for a single file path."""
   norm_path = str(path).replace("\\", "/")
+  if _rust_core is not None and hasattr(_rust_core, "rebuild_detect_corpora_for_path"):
+    file_text = None
+    if inspect_embedded_padapatha and norm_path.endswith(".md"):
+      p = Path(path)
+      if p.is_file():
+        try:
+          file_text = p.read_text(encoding="utf-8")
+        except OSError:
+          file_text = ""
+    elif not inspect_embedded_padapatha:
+      file_text = None
+    return set(_rust_core.rebuild_detect_corpora_for_path(norm_path, file_text))
+
   found: set[str] = set()
   for pat, corpus_key in _PATH_RULES:
     if pat.search(norm_path):
@@ -300,6 +325,9 @@ def detect_corpora_for_paths(
     inspect_embedded_padapatha: bool = True,
 ) -> list[str]:
   """Return canonically ordered corpus keys affected by ``paths``."""
+  if _rust_core is not None and hasattr(_rust_core, "rebuild_detect_corpora_for_paths") and inspect_embedded_padapatha:
+    # Rust path reads files itself; pass plain path strings.
+    return _rust_core.rebuild_detect_corpora_for_paths([str(p) for p in paths])
   detected: set[str] = set()
   for p in paths:
     detected.update(
@@ -348,6 +376,10 @@ def build_rebuild_commands(
 ) -> list[list[str]]:
   """Build ordered subprocess commands (padasvara builders first, then batched prakrti_svara)."""
   py = python_exe or sys.executable
+  if _rust_core is not None and hasattr(_rust_core, "rebuild_build_rebuild_commands"):
+    # normalize first for consistent error behavior
+    normed = [normalize_corpus_key(c) for c in corpora]
+    return _rust_core.rebuild_build_rebuild_commands(normed, py)
   ordered = [k for k in _CANONICAL_ORDER if k in {normalize_corpus_key(c) for c in corpora}]
   if not ordered:
     return []
