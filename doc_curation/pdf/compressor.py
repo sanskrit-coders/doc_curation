@@ -286,10 +286,30 @@ def downsize_directory(
   limit: int = 0,
   state_jsonl: str | os.PathLike[str] | None = None,
   dry_run: bool = False,
+  exclude_dirs: Sequence[str | os.PathLike[str]] = (),
 ) -> dict[str, Any]:
-  """Batch-downsize large PDFs under ``dir_path`` (largest first, resumable via ``state_jsonl``)."""
+  """Batch-downsize large PDFs under ``dir_path`` (largest first, resumable via ``state_jsonl``).
+
+  ``exclude_dirs`` entries are directory names (matched at any depth, e.g.
+  ``"misc-science"``) or paths relative to ``dir_path`` / absolute; matching
+  subtrees are not descended into.
+  """
   root = Path(os.path.expanduser(str(dir_path)))
   min_bytes = int(min_size_mb * 1024 * 1024)
+
+  exclude_names: set[str] = set()
+  exclude_paths: set[Path] = set()
+  for entry in exclude_dirs:
+    entry_str = os.path.expanduser(str(entry)).rstrip("/")
+    if not entry_str:
+      continue
+    entry_path = Path(entry_str)
+    if entry_path.is_absolute():
+      exclude_paths.add(entry_path.absolute())
+    elif "/" in entry_str:
+      exclude_paths.add((root / entry_path).absolute())
+    else:
+      exclude_names.add(entry_str)
 
   done_keys: set[tuple[str, int]] = set()
   state_path = Path(os.path.expanduser(str(state_jsonl))) if state_jsonl else None
@@ -305,7 +325,13 @@ def downsize_directory(
         pass
 
   candidates: list[tuple[int, Path]] = []
-  for dp, _, fns in os.walk(root):
+  for dp, dirnames, fns in os.walk(root):
+    dp_path = Path(dp)
+    dirnames[:] = [
+      d
+      for d in dirnames
+      if d not in exclude_names and (dp_path / d).absolute() not in exclude_paths
+    ]
     for fn in fns:
       if not fn.lower().endswith(".pdf") or ".downsize." in fn:
         continue
@@ -366,6 +392,7 @@ def downsize_directory(
     "errors": error_count,
     "orig_bytes": total_orig,
     "saved_bytes": total_saved,
+    "excluded_dirs": [str(e) for e in exclude_dirs],
     "results": results,
   }
 
@@ -546,6 +573,12 @@ def _build_parser() -> argparse.ArgumentParser:
   ds_p.add_argument("--limit", type=int, default=0)
   ds_p.add_argument("--state-jsonl", default=None)
   ds_p.add_argument("--dry-run", action="store_true")
+  ds_p.add_argument(
+    "--exclude-dir",
+    action="append",
+    default=[],
+    help="Directory name (any depth) or path under target to skip; repeatable",
+  )
 
   cd_p = sub.add_parser("clean-doubles", help="Remove verified obsolete *-double.pdf backups")
   cd_p.add_argument("root", help="granthasangrahaH root directory")
@@ -584,6 +617,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         limit=args.limit,
         state_jsonl=args.state_jsonl,
         dry_run=args.dry_run,
+        exclude_dirs=args.exclude_dir,
       )
     print(json.dumps({k: v for k, v in res.items() if k != "results"}, indent=2))
     return 0

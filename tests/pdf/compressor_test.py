@@ -120,3 +120,51 @@ def test_clean_obsolete_double_pdfs_and_find_dups(tmp_path):
   dups = compressor.find_exact_duplicate_pdfs(gs_root, min_size_bytes=1)
   assert len(dups) == 1
   assert set(dups[0]["paths"]) == {str(sgl), str(dup_copy)}
+
+
+def test_downsize_directory_exclude_dirs(tmp_path):
+  pymupdf = pytest.importorskip("pymupdf")
+
+  def _make_pdf(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    d = pymupdf.open()
+    d.new_page().insert_text((72, 72), "hello")
+    d.save(str(path))
+    d.close()
+
+  keep = tmp_path / "kAvyam" / "keep.pdf"
+  skip_top = tmp_path / "misc-science" / "skip.pdf"
+  skip_nested = tmp_path / "kAvyam" / "misc-science" / "nested.pdf"
+  chem = tmp_path / "misc-science" / "chemistry" / "chem.pdf"
+  for p in (keep, skip_top, skip_nested, chem):
+    _make_pdf(p)
+
+  # Directory-name exclusion applies at any depth
+  res = compressor.downsize_directory(
+    tmp_path, min_size_mb=0, workers=1, dry_run=True, exclude_dirs=["misc-science"]
+  )
+  paths = {r["path"] for r in res["results"]}
+  assert paths == {str(keep)}
+  assert res["excluded_dirs"] == ["misc-science"]
+
+  # Path exclusion (relative to root) skips only that subtree
+  res = compressor.downsize_directory(
+    tmp_path,
+    min_size_mb=0,
+    workers=1,
+    dry_run=True,
+    exclude_dirs=["misc-science/chemistry"],
+  )
+  paths = {r["path"] for r in res["results"]}
+  assert paths == {str(keep), str(skip_top), str(skip_nested)}
+
+  # Absolute-path exclusion skips only that exact subtree
+  res = compressor.downsize_directory(
+    tmp_path,
+    min_size_mb=0,
+    workers=1,
+    dry_run=True,
+    exclude_dirs=[str(tmp_path / "misc-science")],
+  )
+  paths = {r["path"] for r in res["results"]}
+  assert paths == {str(keep), str(skip_nested)}
