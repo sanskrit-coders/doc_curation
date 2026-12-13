@@ -158,7 +158,7 @@ def split_into_small_pdfs(pdf_path, output_directory=None, start_page=1, end_pag
   with Pdf.open(pdf_path) as pdf:
     if end_page == None:
       end_page = len(pdf.pages)
-    pages = range(start_page, end_page + 1)
+    pages = list(range(start_page, end_page + 1))
     page_sets = list_helper.divide_chunks(list_in=pages, n=small_pdf_pages)
     dest_pdfs = []
     for page_set in page_sets:
