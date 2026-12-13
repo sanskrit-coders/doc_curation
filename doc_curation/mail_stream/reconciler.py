@@ -1,8 +1,8 @@
 """Reconcile archived Markdown mail-stream threads against Gmail and build reply manifests.
 
-Designed for archived Google Groups trees such as `hindu-comm/mail_stream/shabda-shAstram`,
-where threads live under `YYYY/MM/DD/<slug>/000_author.md` and live replies are sent via
-`curation_utils.google.gmail`.
+Pure parsing/reconciliation cores are ported to Rust (`doc_curation._core`); this
+module is a thin Python shell preserving the public API. Gmail message building/
+sending remains Python glue via `curation_utils.google.gmail`.
 """
 
 from __future__ import annotations
@@ -20,6 +20,23 @@ try:
 except ImportError:
     gmail = None
 
+try:
+    from doc_curation._core import (
+        reconciler_strip_archive_boilerplate as _strip_archive_boilerplate,
+        reconciler_scan_archive_threads as _scan_archive_threads,
+        reconciler_match_gmail_thread as _match_gmail_thread,
+        reconciler_make_draft_slug as _make_draft_slug,
+        reconciler_save_manifest as _save_manifest,
+        reconciler_render_drafts_markdown as _render_drafts_markdown,
+    )
+except Exception:
+    _strip_archive_boilerplate = None
+    _scan_archive_threads = None
+    _match_gmail_thread = None
+    _make_draft_slug = None
+    _save_manifest = None
+    _render_drafts_markdown = None
+
 _FRONTMATTER_RE = re.compile(r"^\+\+\+\s*\n.*?\n\+\+\+\s*\n", re.DOTALL)
 _SOURCE_LINE_RE = re.compile(r"^\[\[.*?\[Source\]\(https?://.*?\)\]\]\s*$", re.MULTILINE)
 _DATE_DIR_RE = re.compile(r"^(\d{4})/(\d{2})/(\d{2})/")
@@ -28,6 +45,8 @@ _IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]+\)|image\.png|<img\b", re.IGNORECASE)
 
 def strip_archive_boilerplate(md_text: str) -> str:
     """Remove Hugo TOML frontmatter and `[[... [Source](...)]]` banners before text matching."""
+    if _strip_archive_boilerplate is not None:
+        return _strip_archive_boilerplate(md_text or "")
     cleaned = _FRONTMATTER_RE.sub("", md_text or "", count=1)
     cleaned = _SOURCE_LINE_RE.sub("", cleaned)
     return cleaned.strip()
@@ -39,6 +58,8 @@ def scan_archive_threads(
     author_substring: str | None = None,
 ) -> list[dict]:
     """Scan a `YYYY/MM/DD/<slug>` mail-stream archive directory into structured thread metadata."""
+    if _scan_archive_threads is not None:
+        return _scan_archive_threads(str(archive_root), author_substring)
     root = Path(archive_root)
     threads: list[dict] = []
     for dirpath, _dirnames, filenames in os.walk(root):
@@ -97,6 +118,8 @@ def match_gmail_thread(
     max_date_diff_days: int = 14,
 ) -> dict | None:
     """Match one archived thread against Gmail thread summaries using snippet overlap & date."""
+    if _match_gmail_thread is not None:
+        return _match_gmail_thread(dict(local_thread), list(gmail_threads), max_date_diff_days)
     local_msgs = local_thread.get("messages") or ()
     if not local_msgs:
         return None
@@ -144,10 +167,13 @@ def match_gmail_thread(
 
 
 def make_draft_slug(rel: str) -> str:
+    if _make_draft_slug is not None:
+        return _make_draft_slug(rel)
     parts = rel.split("/")
     date_part = "".join(parts[:3]) if len(parts) >= 3 else "00000000"
     tail = parts[-1] if parts else "thread"
     tail = re.sub(r"[^A-Za-z0-9_-]+", "_", tail)[:48].strip("_")
+    return f"{date_part}_{tail}"
     return f"{date_part}_{tail}"
 
 

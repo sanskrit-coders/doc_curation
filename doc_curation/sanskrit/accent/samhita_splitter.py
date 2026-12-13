@@ -2395,3 +2395,45 @@ def normalize_mAdhyandina_markdown(
 
     out_parts.append(heading + _rewrite_details_body(body, top_repls) if top_repls else sec)
   return "".join(out_parts)
+
+
+# --- Rust-backed overrides (ported core) ---
+try:
+  from doc_curation import _core as _accent_core
+  if hasattr(_accent_core, 'samhita_strip_vedic_accents'):
+    def strip_vedic_accents(text: str) -> str:
+      return _accent_core.samhita_strip_vedic_accents(text)
+  if hasattr(_accent_core, 'samhita_normalize_pada_geminates'):
+    def normalize_pada_geminates(word: str) -> str:
+      return _accent_core.samhita_normalize_pada_geminates(word)
+  if hasattr(_accent_core, 'samhita_strip_danda_number'):
+    def strip_danda_number(text: str) -> str:
+      return _accent_core.samhita_strip_danda_number(text)
+  if hasattr(_accent_core, 'samhita_split_aksharas'):
+    def split_aksharas(text: str) -> list[str]:
+      return list(_accent_core.samhita_split_aksharas(text))
+  if hasattr(_accent_core, 'samhita_normalize_devanagari_for_alignment'):
+    def normalize_devanagari_for_alignment(text: str) -> str:
+      return _accent_core.samhita_normalize_devanagari_for_alignment(text)
+  if hasattr(_accent_core, 'samhita_dependent_to_us_preserving'):
+    def dependent_to_us_preserving(text: str, pauses: str = r"[।॥,;]+", skip_pattern: str = r"\+\+\+\((.+?)\)\+\+\+") -> str:
+      return _accent_core.samhita_dependent_to_us_preserving(text, pauses, skip_pattern)
+  if hasattr(_accent_core, 'samhita_resolve_pausa_word_end'):
+    def resolve_pausa_word_end(word_vp: str, word_pada_base: str) -> str:
+      return _accent_core.samhita_resolve_pausa_word_end(word_vp, word_pada_base)
+  if hasattr(_accent_core, 'samhita_is_pada_gloss_quote'):
+    def is_pada_gloss_quote(unit: str) -> bool:
+      return bool(_accent_core.samhita_is_pada_gloss_quote(unit))
+  if hasattr(_accent_core, 'samhita_extract_padapatha_words'):
+    def extract_padapatha_words(pada_inner: str, *, keep_avagraha: bool = False) -> list[str]:
+      return list(_accent_core.samhita_extract_padapatha_words(pada_inner, keep_avagraha))
+  if hasattr(_accent_core, 'samhita_parse_pada_groups'):
+    def parse_pada_groups(pada_inner: str) -> list[str]:
+      return list(_accent_core.samhita_parse_pada_groups(pada_inner))
+  if hasattr(_accent_core, 'samhita_count_inline_sandhi'):
+    def count_inline_sandhi(vps):
+      ma, ta, hi = _accent_core.samhita_count_inline_sandhi(list(vps))
+      return {"ma_hal": ma, "ta_hal": ta, "hiatus": hi}
+except Exception:
+  # Fall back to Python definitions above if Rust core unavailable.
+  pass

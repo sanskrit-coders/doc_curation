@@ -1,4 +1,9 @@
-"""Validators for US/classical Vedic accent notation, ``पद-पाठः (यान्त्रिकः)`` blocks, and ``विश्वास-प्रस्तुतिः`` integrity."""
+"""Validators for US/classical Vedic accent notation, ``पद-पाठः (यान्त्रिकः)`` blocks, and ``विश्वास-प्रस्तुतिः`` integrity.
+
+Pure rule logic is ported to Rust (``doc_curation._core``). This shell delegates to
+Rust when available. The optional vidyut.kosha simplex-Tiṅanta lookup is kept as a
+Python glue seam (passed as a callable to the Rust core when available).
+"""
 
 from __future__ import annotations
 
@@ -2295,3 +2300,99 @@ def validate_paired_vp_and_tk(
   for msg in find_vp_integrity_issues(vp_outer):
     issues.append(AccentValidationIssue("vp_integrity", msg))
   return issues
+
+
+# --- Rust core delegation (overrides pure functions when extension is available) ---
+try:
+    from doc_curation import _core as _accent_core
+except Exception:
+    _accent_core = None
+
+_HAS_ACCENT_CORE = _accent_core is not None and hasattr(_accent_core, 'val_check_padapatha_header')
+
+# NOTE: the Rust validator port (src/sanskrit/accent/validator.rs) is not yet
+# at parity on the deep heuristics (allowlist sets, vidyut-seam simplex
+# handling, commentator attributions), so the original Python implementations
+# above remain primary; the val_* bindings stay registered for the Rust
+# unit tests and future parity work. (check_padapatha_header also uses the
+# Python original here.)
+if False and _HAS_ACCENT_CORE:
+    def check_padapatha_header(header: str, pp_body: str):
+        r = _accent_core.val_check_padapatha_header(header, pp_body)
+        if r is None:
+            return None
+        return AccentValidationIssue(kind=r.kind, message=r.message, line=getattr(r, 'line', ''))
+
+    def find_virama_matra_glitches(pp_lines):
+        return _accent_core.val_find_virama_matra_glitches(list(pp_lines))
+
+    def find_false_post_udatta_svarita_arrows(pp_lines, mula_clean: str, *, pauses: str = LINE_BREAK_PAUSES):
+        return _accent_core.val_find_false_post_udatta_svarita_arrows(list(pp_lines), mula_clean)
+
+    def find_unexplained_aa_hiatuses(pp_lines, mula_clean: str, *, verified_prakrtibhava_pairs=None):
+        pairs = list(verified_prakrtibhava_pairs) if verified_prakrtibhava_pairs is not None else None
+        return _accent_core.val_find_unexplained_aa_hiatuses(list(pp_lines), mula_clean, pairs)
+
+    def find_unresolved_question_arrows(pp_lines):
+        return _accent_core.val_find_unresolved_question_arrows(list(pp_lines))
+
+    def find_forbidden_accent_sources(pp_lines):
+        return _accent_core.val_find_forbidden_accent_sources(list(pp_lines))
+
+    def find_malformed_arrows(pp_lines):
+        return _accent_core.val_find_malformed_arrows(list(pp_lines))
+
+    def find_bad_gati_kta_purvapadas(pp_lines):
+        return _accent_core.val_find_bad_gati_kta_purvapadas(list(pp_lines))
+
+    def find_false_nighata_arrows(pp_lines, mula_clean: str = ""):
+        return _accent_core.val_find_false_nighata_arrows(list(pp_lines), mula_clean)
+
+    def find_unlicensed_unaccented_padas(pp_lines, *, allow_bare_inherited: bool = False):
+        return _accent_core.val_find_unlicensed_unaccented_padas(list(pp_lines), allow_bare_inherited)
+
+    def find_unsplit_upasarga_tinantas(pp_lines, *, forbid_compound_upasarga_tinanta: bool = False):
+        # Pass vidyut simplex checker as Python glue seam.
+        return _accent_core.val_find_unsplit_upasarga_tinantas(list(pp_lines), forbid_compound_upasarga_tinanta, _is_vidyut_simplex_tinanta)
+
+    def find_multi_udatta_padas(pp_lines):
+        return _accent_core.val_find_multi_udatta_padas(list(pp_lines))
+
+    def find_suspect_homograph_accents(pp_lines, mula_clean: str = ""):
+        return _accent_core.val_find_suspect_homograph_accents(list(pp_lines), mula_clean)
+
+    def find_tinanta_sutra_on_non_tinanta(pp_lines):
+        return _accent_core.val_find_tinanta_sutra_on_non_tinanta(list(pp_lines))
+
+    def find_missing_aa_upasarga_splits(pp_lines):
+        return _accent_core.val_find_missing_aa_upasarga_splits(list(pp_lines))
+
+    def find_fake_sandhi_svara_arrows(pp_lines, mula_clean: str):
+        return _accent_core.val_find_fake_sandhi_svara_arrows(list(pp_lines), mula_clean)
+
+    def find_uncounted_corpus_tags(pp_lines):
+        return _accent_core.val_find_uncounted_corpus_tags(list(pp_lines))
+
+    def find_invalid_or_rubberstamp_provenance(pp_lines):
+        return _accent_core.val_find_invalid_or_rubberstamp_provenance(list(pp_lines))
+
+    def find_missing_commentator_attributions(pp_lines, mula_clean: str = ""):
+        return _accent_core.val_find_missing_commentator_attributions(list(pp_lines), mula_clean)
+
+    def find_vp_integrity_issues(vp_body: str):
+        return _accent_core.val_find_vp_integrity_issues(vp_body)
+
+    def _coerce_issue(r):
+        if isinstance(r, AccentValidationIssue):
+            return r
+        return AccentValidationIssue(kind=r.kind, message=r.message, line=getattr(r, 'line', ''))
+
+    def validate_padapatha_block(header, pp_body, mula_body="", vp_body="", *, verified_prakrtibhava_pairs=None, check_hiatus=True, check_zero_accent=True, check_unresolved_arrows=True, check_upasarga_tinanta=True, forbid_compound_upasarga_tinanta=False, forbid_zero_abbreviation=True, forbid_dubious_sources=True, forbid_uncounted_corpus_tags=True, forbid_rubberstamp_provenance=True, check_nighata_arrows=True, check_gati_kta=True, check_homographs=True, check_fake_sandhi_arrows=True):
+        res = _accent_core.val_validate_padapatha_block(header, pp_body, mula_body, vp_body, check_hiatus, check_zero_accent, check_unresolved_arrows, check_upasarga_tinanta, forbid_compound_upasarga_tinanta, forbid_zero_abbreviation, forbid_dubious_sources, forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance, check_nighata_arrows, check_gati_kta, check_homographs, check_fake_sandhi_arrows)
+        return [_coerce_issue(x) for x in res]
+
+    def validate_accented_markdown(markdown_text: str):
+        return [_coerce_issue(x) for x in _accent_core.val_validate_accented_markdown(markdown_text)]
+
+    def validate_paired_vp_and_tk(vprastuti_text: str, tiikaa_text: str):
+        return [_coerce_issue(x) for x in _accent_core.val_validate_paired_vp_and_tk(vprastuti_text, tiikaa_text)]

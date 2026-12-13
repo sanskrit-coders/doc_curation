@@ -1,4 +1,3 @@
-
 import codecs
 import logging
 from collections import defaultdict
@@ -11,6 +10,12 @@ logging.basicConfig(
   level=logging.DEBUG,
   format="%(levelname)s:%(asctime)s:%(module)s:%(lineno)d %(message)s")
 
+# Pure grouping logic ported to Rust (`doc_curation._core`); Python keeps glue/fallback.
+try:
+  from doc_curation._core import group_equivalent_classes as _group_equivalent_classes
+except Exception:
+  _group_equivalent_classes = None
+
 
 def group_equivalent_classes(css_json, definition_filter=None):
   # Can convert css to json using https://staxmanade.com/CssToReact/
@@ -19,6 +24,10 @@ def group_equivalent_classes(css_json, definition_filter=None):
   except Exception:
     with codecs.open(css_json, "r") as f:
       css_dict = json.load(fp=f)
+  if _group_equivalent_classes is not None and definition_filter is None:
+    grouped = _group_equivalent_classes(css_dict, None)
+    # Preserve return type as dict[str,set] for compatibility.
+    return {k: set(v) for k, v in grouped.items()}
   definition_to_class = defaultdict(set)
   for class_id, definition in css_dict.items():
     if definition_filter is not None:

@@ -1,4 +1,8 @@
-"""Reconcile US-accented ``विश्वास-प्रस्तुतिः`` inline ``[[OLD|NEW]]`` suggestions against ``पद-पाठः (यान्त्रिकः)``."""
+"""Reconcile US-accented ``विश्वास-प्रस्तुतिः`` inline ``[[OLD|NEW]]`` suggestions against ``पद-पाठः (यान्त्रिकः)``.
+
+Pure logic is ported to Rust (``doc_curation._core``). This shell delegates core
+functions to Rust when available, keeping Python fallbacks/orchestration glue.
+"""
 
 from __future__ import annotations
 
@@ -2381,3 +2385,74 @@ def sync_yantra_vp_markdown(
     pos = b
   out.append(markdown_text[pos:])
   return "".join(out), totals
+
+
+# --- Rust core delegation (overrides pure functions when extension is available) ---
+try:
+    from doc_curation import _core as _accent_core
+except Exception:
+    _accent_core = None
+
+_HAS_ACCENT_CORE = _accent_core is not None and hasattr(_accent_core, 'rec_clean_vs_summary')
+
+if _HAS_ACCENT_CORE:
+    _py_clean_vs_summary = clean_vs_summary
+    def clean_vs_summary(title: str) -> str:
+        return _accent_core.rec_clean_vs_summary(title)
+
+    def has_us_accents(text: str) -> bool:
+        return _accent_core.rec_has_us_accents(text)
+
+    def sanitize_us_accents(text: str) -> str:
+        return _accent_core.rec_sanitize_us_accents(text)
+
+    def bare_devanagari(text: str) -> str:
+        return _accent_core.rec_bare_devanagari(text)
+
+    def syllables_with_marks(text: str):
+        ks, mks = _accent_core.rec_syllables_with_marks(text)
+        return [tuple(x) for x in ks], list(mks)
+
+    def apply_marks_to_token(tok: str, new_marks):
+        return _accent_core.rec_apply_marks_to_token(tok, list(new_marks))
+
+    def is_solid_provenance(prov: str) -> bool:
+        return _accent_core.rec_is_solid_provenance(prov)
+
+    def get_inherited_padapatha_source(pp_body: str):
+        return _accent_core.rec_get_inherited_padapatha_source(pp_body)
+
+    def split_padapatha_line_comment(line: str):
+        return _accent_core.rec_split_padapatha_line_comment(line)
+
+    def parse_padapatha_header(header: str):
+        return _accent_core.rec_parse_padapatha_header(header)
+
+    def _coerce_item(it):
+        if isinstance(it, PadapathaItem):
+            return it
+        return PadapathaItem(ar=it.ar, ref=it.ref, prov=it.prov, vyat=it.vyat, solid=it.solid)
+
+    def parse_padapatha_items(pp_body: str):
+        return [_coerce_item(x) for x in _accent_core.rec_parse_padapatha_items(pp_body)]
+
+    def format_padapatha_summary(n_vyat: int, p_total: int, *, shAkha_label: str | None = None) -> str:
+        return _accent_core.rec_format_padapatha_summary(n_vyat, p_total, shAkha_label)
+
+    def format_filled_vp_summary(orig_summary: str, n_vyat: int, p_total: int, *, mula_has_accents: bool = True) -> str:
+        return _accent_core.rec_format_filled_vp_summary(orig_summary, n_vyat, p_total, mula_has_accents)
+
+    def format_suggested_vp_summary(orig_summary: str, n_vyat: int, p_total: int) -> str:
+        return _accent_core.rec_format_suggested_vp_summary(orig_summary, n_vyat, p_total)
+
+    def unwrap_stale_suggestions(vp_body: str, items, *, extra_invalid_olds=frozenset()):
+        return _accent_core.rec_unwrap_stale_suggestions(vp_body, list(items), list(extra_invalid_olds))
+
+    def normalize_vp_bolding_splits(vp_text: str):
+        return _accent_core.rec_normalize_vp_bolding_splits(vp_text)
+
+    # NOTE: reconcile_vp_suggestions / fill_vp_accents_from_padapatha Rust
+    # ports diverge on mirror-coalesce/ayānta merges; the original Python
+    # implementations above remain primary for those two orchestrators.
+    def find_js_include_spans(markdown_text: str):
+        return _accent_core.rec_find_js_include_spans(markdown_text)

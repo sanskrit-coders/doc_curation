@@ -1,2 +1,4 @@
-//! Port of `doc_curation.scraping` (html_scraper + misc_sites parsers).
-//! HTTP fetching/selenium/playwright stay in the Python shell; HTML parsing ports here.
+//! Port of `doc_curation.scraping` (html_scraper parsers).
+//! HTTP fetching/selenium/playwright stay in the Python shell.
+
+pub mod html_scraper;

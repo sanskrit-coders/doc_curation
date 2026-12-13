@@ -4,3 +4,8 @@
 pub mod sandhi_check;
 pub mod samasa;
 pub mod us_converter;
+pub mod reconciler;
+pub mod validator;
+pub mod samhita_splitter;
+pub mod taittiriya_padapatha;
+pub mod svarita_repair;
