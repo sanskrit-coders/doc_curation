@@ -61,6 +61,16 @@ from doc_curation.sanskrit.accent.shatapatha_solver import (
 )
 from doc_curation.sanskrit.accent.validator import validate_accented_markdown
 
+# Rust-backed pure helpers (partial port). Seams staying Python:
+# UnifiedVedicLexicon/solver calls, vidyut.kosha, file apply/orchestration,
+# md_curation section/details parsing, validator/reconciler/audit/build pipelines,
+# and CLI.
+try:
+  from doc_curation import _core as _core_mod
+except Exception:
+  _core_mod = None
+
+
 _SKIP_FILENAMES = frozenset({"_index.md", "file_list.md"})
 _SB_MARKS_RE = re.compile(r"[\u1cd8\u1cdf\u0957]")
 _PRATIKA_PAREN_RE = re.compile(r"\(\s*[\u0900-\u097f\u1cd0-\u1cff\u0951-\u0957\sऽ]{1,14}\)")
@@ -92,6 +102,8 @@ def _solve_one_file_worker(args: tuple[str, str, str]) -> tuple[str, list[Kandik
 
 
 def _normalize_kanda_token(val: str | int) -> str:
+  if _core_mod is not None and hasattr(_core_mod, "sb_batch_normalize_kanda_token"):
+    return _core_mod.sb_batch_normalize_kanda_token(str(val))
   s = str(val).strip()
   m = re.match(r"^(\d+)(?:_.*)?$", s)
   if m:
@@ -106,6 +118,8 @@ def _normalize_kandas_filter(kandas: Sequence[str | int] | None) -> set[str] | N
 
 
 def _kanda_tag_for_rel(rel_posix: str) -> str:
+  if _core_mod is not None and hasattr(_core_mod, "sb_batch_kanda_tag_for_rel"):
+    return _core_mod.sb_batch_kanda_tag_for_rel(rel_posix)
   parts = rel_posix.split("/")
   if len(parts) >= 2:
     return _normalize_kanda_token(parts[0])
@@ -118,6 +132,9 @@ def discover_sb_content_files(
   kandas: Sequence[str | int] | None = None,
 ) -> list[Path]:
   """Return deterministically sorted ŚB content ``.md`` files, skipping ``_index.md`` and ``file_list.md``."""
+  if _core_mod is not None and hasattr(_core_mod, "sb_batch_discover_sb_content_files"):
+    k_list = None if kandas is None else [str(k) for k in kandas]
+    return [Path(p) for p in _core_mod.sb_batch_discover_sb_content_files(str(sb_root), k_list)]
   root = Path(sb_root)
   k_filter = _normalize_kandas_filter(kandas)
   out: list[Path] = []
@@ -134,6 +151,8 @@ def discover_sb_content_files(
 
 def _first_us_mark(vp_text: str) -> str | None:
   """Return the US mark (``'U'``/``'S'``/``''``) of the first Devanagari syllable in ``vp_text``."""
+  if _core_mod is not None and hasattr(_core_mod, "sb_batch_first_us_mark"):
+    return _core_mod.sb_batch_first_us_mark(vp_text)
   cleaned = _INLINE_NOTE_RE.sub(" ", vp_text)
   cleaned = _PRATIKA_PAREN_RE.sub(" ", cleaned)
   cleaned = _SUG_SPAN_RE.sub(r"\2", cleaned)
@@ -143,6 +162,8 @@ def _first_us_mark(vp_text: str) -> str | None:
 
 def _vp_body_to_clean_for_audit(vp_body: str) -> str:
   """Produce an unaccented, annotation-free Devanagari VP string preserving ``ऽ`` and ``-`` for audit/sandhi."""
+  if _core_mod is not None and hasattr(_core_mod, "sb_batch_vp_body_to_clean_for_audit"):
+    return _core_mod.sb_batch_vp_body_to_clean_for_audit(vp_body)
   s = _INLINE_NOTE_RE.sub(" ", vp_body)
   s = _PRATIKA_PAREN_RE.sub(" ", s)
   s = _SUG_SPAN_RE.sub(r"\1", s)
@@ -167,6 +188,8 @@ def _vp_body_to_clean_for_audit(vp_body: str) -> str:
 
 
 def _reason_bucket(reason: str) -> str:
+  if _core_mod is not None and hasattr(_core_mod, "sb_batch_reason_bucket"):
+    return _core_mod.sb_batch_reason_bucket(reason)
   return reason.split(":", 1)[0].strip()
 
 
@@ -198,7 +221,7 @@ def enrich_provenance_with_corpus_counts(
     The clause is inserted after the leading sūtra/rule segments (or first, if none) of the first ``;`` clause.
   - Inline form citations (``*TS* सँस्थि॑ते``) keep their form but gain the exact count (no duplicate tag).
   - Verse references (``*VS* १.५``), mixed forms (``*RV*/*TS* …``), dictionaries (``*MW*``, ``*Macdonell*``…),
-    and editorial notes stay verbatim; ``पा\\u0966`` is normalized to ``पा॰``.
+    and editorial notes stay verbatim; ``पा\u0966`` is normalized to ``पा॰``.
   - Idempotent. Never emits ``-0``, ``*TA*``, or ``*EK*``. When a cited allowed corpus cannot be verified for the exact
     form, it is dropped if solid provenance remains and reported in the second return value (``"<TAG>"``).
 
@@ -207,6 +230,10 @@ def enrich_provenance_with_corpus_counts(
   just = just.replace("पा\u0966", "पा॰")
   allowed_set = frozenset(corpus_tags)
   counts = {c: n for c, n in lookup_corpus_counts(lex, pada_us).items() if c in allowed_set}
+  if _core_mod is not None and hasattr(_core_mod, "sb_batch_enrich_provenance_with_counts"):
+    new_just, unverified = _core_mod.sb_batch_enrich_provenance_with_counts(just, {str(k): int(v) for k, v in counts.items()}, [str(t) for t in corpus_tags])
+    return new_just, list(unverified)
+  # Python fallback (original logic)
   unverified: list[str] = []
   used: set[str] = set()
   dropped_bare: list[str] = []

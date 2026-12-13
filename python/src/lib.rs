@@ -13,6 +13,7 @@ mod bindings_provenance;
 mod bindings_scraping;
 mod bindings_seeker_fixer;
 mod bindings_shatapatha;
+mod bindings_shatapatha_batch;
 mod bindings_vyutpatti;
 
 #[pymodule]
@@ -31,5 +32,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
   bindings_auditor::register(m)?;
   bindings_padapatha_fixer::register(m)?;
   bindings_vyutpatti::register(m)?;
+  bindings_shatapatha_batch::register(m)?;
   Ok(())
 }

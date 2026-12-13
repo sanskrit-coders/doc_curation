@@ -17,3 +17,4 @@ pub mod auditor;
 pub mod padapatha_fixer;
 pub mod vyutpatti;
 pub mod rebuild_dicts;
+pub mod shatapatha_batch;
