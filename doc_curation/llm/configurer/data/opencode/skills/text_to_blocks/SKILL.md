@@ -14,6 +14,8 @@ from md_curation.content_processor.details import maker
 from md_curation.file import MdFile
 ```
 
+These Python APIs are thin shells over the Rust cores (`md_curation/src/`, `doc_curation/src/llm/proofreader/block_splitter.rs` for the sense-unit splitter primitives); `text_to_vipra_mula_blocks` orchestration (hyphenator/LLM seams) remains Python.
+
 ## Common non-details text
 In most cases, choose between plain sentence wrapping and local sense-unit + hyphenated block generation:
 

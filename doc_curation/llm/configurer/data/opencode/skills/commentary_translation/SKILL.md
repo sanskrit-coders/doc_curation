@@ -12,6 +12,8 @@ In doing this, heed what has been said in the `md-processing` skill.
 from md_curation.content_processor.commentary import helper, interleaver
 ```
 
+(`helper` is Rust-backed via `md_curation/src/content_processor/commentary/helper.rs`; `interleaver` is still Python.)
+
 ## Preparation
 - **Generate or split `मूलम्` blocks if missing or coarse.** If the files have no `<details><summary>मूलम्</summary>` blocks (or have coarse blocks that should be split to sense units), use the `text_to_blocks` skill first (`text_to_vipra_mula_blocks(..., use_local_hyphenator=True)` / local `hyphene` for fast clean-text hyphenation; `Qwen3-14B` `proofread_text` when OCR cleanup & discourse clause breaks are also needed).
 - **Ready translation & commentary source — Pramāṇa (`https://indike.org/pramana/`):** Check Pramāṇa first whenever a work needs an English translation (`~en-mt` CC0 `Gemini 3.8 Flash`, or public-domain scholarly translations such as `~en-jolly` / `~en-buhler`) or commentary (`!...`) across `in.veda`, `in.purana`, `in.niti`, `in.darsana`, `in.lit`, etc. Reuse `doc_curation.scraping.misc_sites.indike` (caches JSON under `~/.cache/doc_curation/indike_pramana/json/`; bulk sync via `doc_curation_projects/sites/pramana_sync.py`):
@@ -214,7 +216,7 @@ That allows another file to selectively embed individual verses via `<div class=
 Keep trailing verse summaries in `<details><summary>विनियोगसङ्ग्रहः</summary>`.
 
 #### Footnotes & endnotes inside `<details>` blocks
-**`footnote_helper.define_footnotes_near_use` is preferred** (`from md_curation.content_processor.footnote import helper as footnote_helper`):
+**`footnote_helper.define_footnotes_near_use` is preferred** (`from md_curation.content_processor.footnote import helper as footnote_helper`; Rust core `md_curation/src/content_processor/footnote/helper.rs`):
 
 - Keep standard Markdown footnote syntax (`[^id]` references and `[^id]: ...` definitions) inside the owning `<details><summary>...</summary>...</details>` block (or section/anuvāka intro `<details>` block) and run `define_footnotes_near_use(..., preserve_ids=True)` so each `[^id]: ...` definition sits immediately below the paragraph referencing it.
 - Do **not** strip `^` from `[^id]` to `[id]`, and **never undo existing `define_footnotes_near_use` placement** when transforming, splitting, or extracting `*- अवतारिका` blocks (do not move unrelated `[^id]: ...` definitions to the bottom of the block or duplicate numeric variants).

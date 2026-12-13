@@ -43,6 +43,8 @@
 
 Use and maintain existing code where possible — it is installed in the venv at `~/gitland/python_venv`, so invoke `~/gitland/python_venv/bin/python` (**not** the default `python3`).
 
+The curation repos (`curation_utils`, `md_curation`, `doc_curation`, `indic-transliteration/sanscript.rust`) are Rust-backed: logic lives in each repo's `src/` Rust crate, PyO3 bindings in `python/src/`, and the Python packages are thin shells over the `_core` extension with unchanged Python APIs. When changing ported logic, edit the Rust sources + bindings, rebuild the extension (`cargo build --release -p <pkg>-python` and copy `target/release/lib_core.so` to `<pkg>/_core.abi3.so`, or `maturin develop --release` in the venv), and run both `cargo test` and `pytest`. Still-Python areas (network/LLM clients, OCR/subprocess glue, scraping fetchers) remain Python — check the target module's docstring for which side owns the logic.
+
 ### doc_curation / md_curation
 Before writing text-processing code, check these in `~/gitland/sanskrit-coders/doc_curation` and `~/gitland/sanskrit-coders/md_curation`:
 
@@ -61,13 +63,13 @@ For meters, there is `chandas`. For archive.org work and "source to site-page" c
 The local `~/gitland/python_venv` contains editable checkouts of sister repos (`curation_utils`, `chandas`), optional extras, and local corpora. **Tests passing locally in `python_venv` does not guarantee CI passes on GitHub Actions!** Follow these rules:
 
 1. **Sister-repo dependencies (`curation_utils`, `chandas`)**: If your changes rely on new or modified code in a sister repo, you must:
-   - Bump `version` in the sister repo's `setup.py`.
+   - Bump `version` in the sister repo's `pyproject.toml` (and the Rust crate's `Cargo.toml` version when the change is in Rust code).
    - Ensure the sister repo's CI passes and publishes the new release to PyPI.
    - Bump `requirements.txt` in the consuming repo (e.g. `curation_utils>=0.2.12`).
    - Never push a consuming repo while pointing to an older PyPI release for newly added APIs.
 2. **Optional extras must be imported lazily**: Never import packages listed in `extras.txt` (like `pypdf`, `scipy`, `googleapiclient`, `google-genai`, `pymupdf`, `cv2`) at module top level. Use function-local imports so module imports and test collection succeed on a bare `pip install .`.
 3. **Guard local-only data in tests**: Tests requiring local checkouts (`~/gitland/...`), local corpora, or `vidyut.kosha` FST data must be guarded with `@pytest.mark.skipif(...)` or `pytest.importorskip(...)`.
-4. **Verify packaging & clean-CI parity before pushing**: Run `~/gitland/python_venv/bin/pytest tests/optional_deps_test.py` after any import/dependency/test change, and run `~/gitland/python_venv/bin/python scripts/verify_clean_ci.py` for packaging or dependency edits to test the built wheel in an isolated venv without editable sister repos or `extras.txt`.
+4. **Verify packaging & clean-CI parity before pushing**: Run `~/gitland/python_venv/bin/pytest tests/optional_deps_test.py` after any import/dependency/test change, and run `~/gitland/python_venv/bin/python scripts/verify_clean_ci.py` for packaging or dependency edits to test the built wheel in an isolated venv without editable sister repos or `extras.txt`. For Rust changes also run `cargo test --release` in the crate.
 
 ## Git
 

@@ -1,12 +1,12 @@
 ---
 name: transliteration
-description: Transliterates Sanskrit across scripts with indic_transliteration (aksharamukha_helper for Tamil, sanscript otherwise); covers Keyman/m17n input methods and sanscript.js. Use when text must be converted between scripts or typed with an Indic IME. For Vedic accent marks, use the accenting skill.
+description: Transliterates Sanskrit across scripts with the sanscript Rust crate (Python: indic_transliteration; aksharamukha_helper for Tamil); covers Keyman/m17n input methods and sanscript.js. Use when text must be converted between scripts or typed with an Indic IME. For Vedic accent marks, use the accenting skill.
 ---
 
-Transliterate Sanskrit with `indic_transliteration` (venv: `~/gitland/python_venv`).
+Transliterate Sanskrit with the `sanscript` Rust crate (`~/gitland/indic-transliteration/sanscript.rust`, published as crate `sanscript`) or its Python wrapper `indic_transliteration` (venv: `~/gitland/python_venv`). Python APIs below are unchanged; schemes the Rust crate does not cover yet (e.g. Tamil via aksharamukha, SLP1/ITRANS-family fallbacks via vidyut-lipi) still go through Python `indic_transliteration`.
 
-- Tamil: `aksharamukha_helper.transliterate_tamil`
-- Everything else: `sanscript.transliterate`
+- Tamil: `aksharamukha_helper.transliterate_tamil` (Python)
+- Everything else: `sanscript.transliterate` (Rust crate `sanscript` / Python `indic_transliteration.sanscript`)
 
 ```python
 from indic_transliteration import sanscript

@@ -12,7 +12,7 @@ Review the current changes. List findings in severity order with file and line r
 - **Module size**: Modules should not be too big — severity increases every 10 functions. Convert into a package with multiple modules.
 - **Data externalization**: Any significantly large data should be externalized into TOML files and such.
 - **Cross-package dependencies & sister-repo release discipline**:
-  - When changes depend on newly added or modified code in a sister repository (`curation_utils`, `chandas`), verify that the sister repo's `version` in `setup.py` has been bumped, its CI has passed, and the new package version has been published to PyPI (`curl -s https://pypi.org/pypi/<package>/json | jq .info.version`).
+  - When changes depend on newly added or modified code in a sister repository (`curation_utils`, `chandas`), verify that the sister repo's `version` in `pyproject.toml` (and `Cargo.toml` for Rust crates) has been bumped, its CI has passed, and the new package version has been published to PyPI (`curl -s https://pypi.org/pypi/<package>/json | jq .info.version`).
   - Bump the minimum required version in `requirements.txt` (e.g. `curation_utils>=0.2.12`). Never commit/push consumer changes that rely on unreleased sister-package APIs while pinning an older release.
 - **Optional extras isolation**:
   - Heavy or optional packages listed in `extras.txt` (e.g. `pypdf`, `scipy`, `google-api-python-client`, `google_auth_oauthlib`, `google-genai`, `pymupdf`, `cv2`, `kraken`) must **never** be imported at module top-level.
