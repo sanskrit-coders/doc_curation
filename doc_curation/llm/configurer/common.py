@@ -16,6 +16,28 @@ CANONICAL_AGENTS_DIR = DATA_DIR / "opencode" / "agents"
 CANONICAL_SKILLS = DATA_DIR / "opencode" / "skills"
 CANONICAL_COMMANDS = DATA_DIR / "opencode" / "commands"
 
+# Private skills live outside this (public) repo -- e.g. in a private
+# Hugo vault -- and are linked from CANONICAL_SKILLS by a relative symlink
+# of the same name, so every harness picks them up exactly like canonical
+# skills. Override the root with DOC_CURATION_PRIVATE_SKILLS_ROOT.
+PRIVATE_SKILLS_ROOT = Path(
+  os.environ.get(
+    "DOC_CURATION_PRIVATE_SKILLS_ROOT",
+    "~/gitland/vishvAsa/rahaShTippanyaH/content/opencode/skills",
+  )
+).expanduser()
+
+
+def private_skill_dirs(root: Path = PRIVATE_SKILLS_ROOT) -> dict[str, Path]:
+  """Map private-skill name -> its directory, for dirs holding a SKILL.md."""
+  if not root.is_dir():
+    return {}
+  return {
+    entry.name: entry
+    for entry in sorted(root.iterdir())
+    if entry.is_dir() and (entry / "SKILL.md").is_file()
+  }
+
 _FRONTMATTER = re.compile(r"^---\r?\n(.*?)\r?\n---\r?\n?(.*)$", re.DOTALL)
 _AGENT_NAME = re.compile(r"[a-z]+(?:-[a-z]+)*")
 _COMMAND_NAME = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*")

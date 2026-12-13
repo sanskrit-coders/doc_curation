@@ -8,11 +8,17 @@ them all in step.
 Muse Code's agent definitions are the exception: Muse rejects a symlinked Agent
 Definition source root, so ``sync`` copies real files into ``~/.config/muse/agents/``
 and that path is not managed here. Muse's rules and skills are symlinked normally.
+
+Private skills (kept outside this public repo, e.g. in a private Hugo vault under
+``PRIVATE_SKILLS_ROOT``) are managed the same way: a relative symlink of the skill's
+name inside ``CANONICAL_SKILLS`` points at the private directory, so all harness
+skill-dir links pick it up with no further configuration.
 """
 
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 
 from doc_curation.llm.configurer.common import (
@@ -21,6 +27,10 @@ from doc_curation.llm.configurer.common import (
   CANONICAL_SKILLS,
   CANONICAL_COMMANDS,
   DATA_DIR,
+  PRIVATE_SKILLS_ROOT,
+  frontmatter_value,
+  private_skill_dirs,
+  split_frontmatter,
 )
 
 Manager = tuple[str, Path]
@@ -75,6 +85,50 @@ def _points_into_data(path: Path) -> bool:
   return resolved == DATA_DIR or DATA_DIR in resolved.parents
 
 
+def _private_links(
+  root: Path = PRIVATE_SKILLS_ROOT, canonical: Path = CANONICAL_SKILLS
+) -> list[tuple[Path, Path]]:
+  """Canonical-place -> private-dir pairs for every private skill found."""
+  return [(canonical / name, target) for name, target in private_skill_dirs(root).items()]
+
+
+def _update_private(link: Path, target: Path, dry_run: bool) -> str:
+  """Create/repair a canonical -> private symlink (stored relative, so the
+  tracked link stays portable across checkout locations). Resolved-path
+  comparison means an existing absolute link to the same target counts as
+  unchanged and is not churned on every run."""
+  if link.is_symlink():
+    if link.resolve() == target.resolve():
+      return "unchanged"
+    if not dry_run:
+      link.unlink()
+      link.symlink_to(os.path.relpath(target, link.parent))
+    return "updated"
+
+  if link.exists():
+    print(f"  conflict: {link} exists and is not a symlink; leaving it alone")
+    return "conflict"
+
+  if not dry_run:
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(os.path.relpath(target, link.parent))
+  return "created"
+
+
+def _check_private_names(root: Path = PRIVATE_SKILLS_ROOT) -> None:
+  """Warn when a private SKILL.md frontmatter name != its directory name."""
+  for name, directory in private_skill_dirs(root).items():
+    skill_md = directory / "SKILL.md"
+    try:
+      frontmatter, _ = split_frontmatter(skill_md.read_text(encoding="utf-8"), skill_md)
+    except Exception as e:
+      print(f"  warning: {skill_md}: {e}")
+      continue
+    fm_name = frontmatter_value(frontmatter, "name")
+    if fm_name != name:
+      print(f"  warning: {skill_md}: frontmatter name {fm_name!r} != directory {name!r}")
+
+
 def _update(link: Path, target: Path, dry_run: bool) -> str:
   """Create or repair one symlink. Returns created/updated/unchanged/conflict."""
   if not target.exists():
@@ -118,7 +172,28 @@ def main(argv: list[str] | None = None) -> int:
       prefix = "would " if args.dry_run else ""
       print(f"  {prefix}{status}: {link} -> {target}")
 
+  # Private skills: canonical-place symlinks into PRIVATE_SKILLS_ROOT.
+  _check_private_names()
+  for link, target in _private_links():
+    status = _update_private(link, target, args.dry_run)
+    counts[status] += 1
+    if status != "unchanged":
+      prefix = "would " if args.dry_run else ""
+      print(f"  {prefix}{status} (private): {link} -> {target}")
+
   if args.prune:
+    # Dangling canonical private-skill links (private dir removed/renamed).
+    root_resolved = PRIVATE_SKILLS_ROOT.resolve()
+    for entry in sorted(CANONICAL_SKILLS.iterdir()) if CANONICAL_SKILLS.is_dir() else []:
+      if not entry.is_symlink() or entry.exists():
+        continue
+      if root_resolved not in entry.resolve().parents:
+        continue
+      counts["pruned"] += 1
+      prefix = "would prune" if args.dry_run else "pruned"
+      print(f"  {prefix} (private, dangling): {entry} -> {entry.readlink()}")
+      if not args.dry_run:
+        entry.unlink()
     managed = _managed_paths()
     for watched in WATCHED_DIRS:
       if not watched.is_dir():
