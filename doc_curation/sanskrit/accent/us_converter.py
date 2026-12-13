@@ -1,149 +1,34 @@
-"""Frontmatter- and ``js_include``-aware Vedic accent conversion to US (``᳓`` / ``᳙``) notation."""
+"""Frontmatter- and ``js_include``-aware Vedic accent conversion to US (``᳓`` / ``᳙``) notation.
+
+Pure text conversion is ported to Rust (``doc_curation._core``). File/tree
+traversal orchestration remains Python glue (uses ``md_curation.library.apply_function``
+and ``md_curation.content_processor.include.transformer.surgical_prefill_transitive``).
+"""
 
 from __future__ import annotations
 
 import logging
-import re
 from pathlib import Path
 from typing import Callable, Sequence
 
-from indic_transliteration.sanscript.schemes.brahmic import accent
+from doc_curation import _core
 
-from doc_curation.sanskrit.accent.reconciler import find_js_include_spans
-from doc_curation.sanskrit.accent.samhita_splitter import (
-  CLASSICAL_VEDIC_ACCENTS,
-  dependent_to_us_preserving,
-)
-
-DEFAULT_US_PAUSES = r"[।॥\n,;]+"
-DEFAULT_SKIP_PATTERN = r"\+\+\+\((.+?)\)\+\+\+"
-
-_FRONTMATTER_RE = re.compile(
-  r"\A\ufeff?(?:\+\+\+[ \t]*\r?\n(?:.*?\r?\n)?\+\+\+|---[ \t]*\r?\n(?:.*?\r?\n)?---)[ \t]*(?:\r?\n|$)",
-  flags=re.DOTALL,
-)
-
-# Protected inline/block chunks outside top-level js_include divs: fenced code,
-# raw script/style blocks, inline code, HTML tags, blank-line boundaries, and Markdown headings.
-_PROTECTED_OR_BREAK_RE = re.compile(
-  r"(?s:^[ \t]*(?:```|~~~)[^\n]*\r?\n.*?^[ \t]*(?:```|~~~)[ \t]*$)"
-  r"|(?is:<script\b[^>]*>.*?</script>)"
-  r"|(?is:<style\b[^>]*>.*?</style>)"
-  r"|`[^`\r\n]+`"
-  r"|<[^>]+>"
-  r"|\r?\n(?:[ \t]*\r?\n)+"
-  r"|^[ \t]*#{1,6}[ \t]+[^\r\n]*",
-  flags=re.MULTILINE,
-)
-
-_WHITESPACE_WRAP_RE = re.compile(r"^(\s*)(.*?)(\s*)$", flags=re.DOTALL)
-_HEADING_PREFIX_RE = re.compile(r"^([ \t]*#{1,6}[ \t]+)(.*)$")
+DEFAULT_US_PAUSES = _core.DEFAULT_US_PAUSES
+DEFAULT_SKIP_PATTERN = _core.DEFAULT_SKIP_PATTERN
 
 
 def split_frontmatter_verbatim(markdown_text: str) -> tuple[str, str]:
   """Split leading Hugo TOML (``+++``) or YAML (``---``) frontmatter without altering its bytes."""
-  match = _FRONTMATTER_RE.match(markdown_text)
-  if not match:
-    return "", markdown_text
-  return match.group(1 if match.lastindex else 0), markdown_text[match.end():]
+  return _core.split_frontmatter_verbatim(markdown_text)
 
 
-def _has_classical_accents(text: str) -> bool:
-  return any(mark in text for mark in CLASSICAL_VEDIC_ACCENTS)
-
-
-def _convert_core_text(
+def dependent_to_us_preserving(
   text: str,
-  *,
-  pauses: str,
-  skip_pattern: str,
-  preserve_existing_us: bool,
+  pauses: str = DEFAULT_US_PAUSES,
+  skip_pattern: str = DEFAULT_SKIP_PATTERN,
 ) -> str:
-  if not _has_classical_accents(text):
-    return text
-  match = _WHITESPACE_WRAP_RE.match(text)
-  assert match is not None
-  lead, core, trail = match.groups()
-  if not core or not _has_classical_accents(core):
-    return text
-  if preserve_existing_us:
-    converted = dependent_to_us_preserving(core, pauses=pauses, skip_pattern=skip_pattern)
-  else:
-    converted = accent.to_US_accents(core, pauses=pauses, skip_pattern=skip_pattern)
-  return f"{lead}{converted}{trail}"
-
-
-def _convert_plain_chunk(
-  chunk: str,
-  *,
-  pauses: str,
-  skip_pattern: str,
-  preserve_existing_us: bool,
-  newlines_are_pauses: bool,
-) -> str:
-  if not _has_classical_accents(chunk):
-    return chunk
-  if not newlines_are_pauses:
-    return _convert_core_text(
-      chunk,
-      pauses=pauses,
-      skip_pattern=skip_pattern,
-      preserve_existing_us=preserve_existing_us,
-    )
-
-  out_lines: list[str] = []
-  for line in chunk.splitlines(keepends=True):
-    line_body = line.rstrip("\r\n")
-    line_end = line[len(line_body):]
-    converted = _convert_core_text(
-      line_body,
-      pauses=pauses,
-      skip_pattern=skip_pattern,
-      preserve_existing_us=preserve_existing_us,
-    )
-    out_lines.append(f"{converted}{line_end}")
-  return "".join(out_lines)
-
-
-def _convert_non_include_segment(
-  segment: str,
-  *,
-  pauses: str,
-  skip_pattern: str,
-  preserve_existing_us: bool,
-  newlines_are_pauses: bool,
-) -> str:
-  if not _has_classical_accents(segment):
-    return segment
-
-  parts = _PROTECTED_OR_BREAK_RE.split(segment)
-  tokens = _PROTECTED_OR_BREAK_RE.findall(segment)
-  out: list[str] = []
-  for idx, plain in enumerate(parts):
-    if plain:
-      out.append(
-        _convert_plain_chunk(
-          plain,
-          pauses=pauses,
-          skip_pattern=skip_pattern,
-          preserve_existing_us=preserve_existing_us,
-          newlines_are_pauses=newlines_are_pauses,
-        )
-      )
-    if idx < len(tokens):
-      tok = tokens[idx]
-      heading_match = _HEADING_PREFIX_RE.match(tok)
-      if heading_match:
-        prefix, rest = heading_match.groups()
-        converted = _convert_core_text(
-          rest,
-          pauses=pauses,
-          skip_pattern=skip_pattern,
-          preserve_existing_us=preserve_existing_us,
-        )
-        tok = f"{prefix}{converted}"
-      out.append(tok)
-  return "".join(out)
+  """Convert dependent Vedic accents to US notation while keeping existing ``᳓``/``᳙``."""
+  return _core.dependent_to_us_preserving(text, pauses, skip_pattern)
 
 
 def to_us_accents_markdown(
@@ -154,48 +39,7 @@ def to_us_accents_markdown(
   skip_pattern: str = DEFAULT_SKIP_PATTERN,
 ) -> str:
   """Convert dependent Vedic accents in Markdown to US notation while preserving frontmatter and ``js_include`` divs."""
-  frontmatter, body = split_frontmatter_verbatim(markdown_text)
-  if not _has_classical_accents(body):
-    return markdown_text
-
-  newlines_are_pauses = bool(re.compile(pauses).search("\n"))
-  include_spans = find_js_include_spans(body)
-  if not include_spans:
-    converted_body = _convert_non_include_segment(
-      body,
-      pauses=pauses,
-      skip_pattern=skip_pattern,
-      preserve_existing_us=preserve_existing_us,
-      newlines_are_pauses=newlines_are_pauses,
-    )
-    return f"{frontmatter}{converted_body}"
-
-  out: list[str] = [frontmatter]
-  cursor = 0
-  for start, end in include_spans:
-    if start > cursor:
-      out.append(
-        _convert_non_include_segment(
-          body[cursor:start],
-          pauses=pauses,
-          skip_pattern=skip_pattern,
-          preserve_existing_us=preserve_existing_us,
-          newlines_are_pauses=newlines_are_pauses,
-        )
-      )
-    out.append(body[start:end])
-    cursor = end
-  if cursor < len(body):
-    out.append(
-      _convert_non_include_segment(
-        body[cursor:],
-        pauses=pauses,
-        skip_pattern=skip_pattern,
-        preserve_existing_us=preserve_existing_us,
-        newlines_are_pauses=newlines_are_pauses,
-      )
-    )
-  return "".join(out)
+  return _core.to_us_accents_markdown(markdown_text, pauses, preserve_existing_us, skip_pattern)
 
 
 def convert_file_to_us_accents(
@@ -207,19 +51,7 @@ def convert_file_to_us_accents(
   dry_run: bool = False,
 ) -> bool:
   """Convert a single Markdown file in place to US accent notation; return whether its content changed."""
-  path = Path(file_path)
-  original = path.read_text(encoding="utf-8")
-  converted = to_us_accents_markdown(
-    original,
-    pauses=pauses,
-    preserve_existing_us=preserve_existing_us,
-    skip_pattern=skip_pattern,
-  )
-  if converted == original:
-    return False
-  if not dry_run:
-    path.write_text(converted, encoding="utf-8")
-  return True
+  return _core.convert_file_to_us_accents(str(file_path), pauses, preserve_existing_us, skip_pattern, dry_run)
 
 
 def convert_tree_to_us_accents(
@@ -237,8 +69,8 @@ def convert_tree_to_us_accents(
 ) -> dict[str, list[str]]:
   """Bulk-convert Markdown files under ``dir_path`` to US notation and optionally refresh transitive ``js_include`` hosts.
 
-  When ``dry_run=True``, ``changed_files`` is populated without writing files; host refreshes
-  only execute when ``dry_run=False`` so updated source contents are present on disk.
+  Glue seam: traversal uses Python ``md_curation.library.apply_function`` and host refresh uses
+  ``md_curation.content_processor.include.transformer.surgical_prefill_transitive``.
   """
   from md_curation.library import apply_function
 

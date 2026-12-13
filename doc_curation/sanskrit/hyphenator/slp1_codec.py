@@ -6,6 +6,11 @@ import random
 import regex
 from indic_transliteration import sanscript
 
+try:
+  from doc_curation import _core as _rust_core
+except Exception:
+  _rust_core = None
+
 from doc_curation.llm.proofreader.guards import (
   canonical_sandhi_skeleton,
   mask_protected_blocks,
@@ -1112,3 +1117,36 @@ def apply_slp1_predictions_to_text(text: str, predict_fn, *, clause_newlines: bo
     for idx, p in enumerate(parts)
   ]
   return restore_protected_blocks("".join(out_parts), masks)
+
+
+# --- Rust core delegation (pure helpers) ---
+if _rust_core is not None:
+  _py_to_codec_slp1 = to_codec_slp1
+  def to_codec_slp1(text: str, from_scheme: str) -> str:
+    try:
+      return _rust_core.to_codec_slp1(text, from_scheme)
+    except Exception:
+      return _py_to_codec_slp1(text, from_scheme)
+
+  _py_from_codec_slp1 = from_codec_slp1
+  def from_codec_slp1(slp: str, to_scheme: str) -> str:
+    try:
+      return _rust_core.from_codec_slp1(slp, to_scheme)
+    except Exception:
+      return _py_from_codec_slp1(slp, to_scheme)
+
+  _py_text_to_ids_and_cats = text_to_ids_and_cats
+  def text_to_ids_and_cats(slp_str: str):
+    try:
+      ids, cats = _rust_core.text_to_ids_and_cats(slp_str)
+      return list(ids), list(cats)
+    except Exception:
+      return _py_text_to_ids_and_cats(slp_str)
+
+  _py_strip_accents_tracking = strip_accents_tracking
+  def strip_accents_tracking(slp_with_accents: str):
+    try:
+      clean, accents = _rust_core.strip_accents_tracking(slp_with_accents)
+      return clean, dict(accents)
+    except Exception:
+      return _py_strip_accents_tracking(slp_with_accents)

@@ -275,3 +275,22 @@ def is_merger_veto_slp1(slp_tok: str, pos: int) -> bool:
         continue
       return True
   return False
+
+
+class LexiconAdapter:
+    """Adapter object for Rust bindings (supplies marisa-trie lookups)."""
+    def word_count_slp1(self, slp_w): return word_count_slp1(slp_w)
+    def is_valid_member_slp1(self, slp_w, is_right=False): return is_valid_member_slp1(slp_w, is_right=is_right)
+    def restore_left_member_slp1(self, slp_left): return restore_left_member_slp1(slp_left)
+    def split_vowel_merger_slp1(self, slp_w): return split_vowel_merger_slp1(slp_w)
+    def stem_base_slp1(self, slp_w): return stem_base_slp1(slp_w)
+    def is_merger_veto_slp1(self, slp_tok, pos): return is_merger_veto_slp1(slp_tok, pos)
+    def load_closed_sets(self): return load_closed_sets()
+
+_DEFAULT_ADAPTER = None
+
+def get_adapter():
+    global _DEFAULT_ADAPTER
+    if _DEFAULT_ADAPTER is None:
+        _DEFAULT_ADAPTER = LexiconAdapter()
+    return _DEFAULT_ADAPTER

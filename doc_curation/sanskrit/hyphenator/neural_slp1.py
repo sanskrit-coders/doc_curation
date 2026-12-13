@@ -1,5 +1,7 @@
 """Local ONNX Runtime inference engine for the distilled SLP1 Sanskrit hyphenator.
 
+ONNX wrapper stays 100% Python (no Rust port): model loading/inference uses onnxruntime.
+
 Loads ``doc_curation/data/models/sanskrit-hyphenator-slp1/hyphenator_slp1.onnx``
 (or ``hyphenator_slp1_int8.onnx``) lazily on first call with ``intra_op_num_threads=2``
 so local CPU usage stays negligible (~3–15 ms per sentence, <40 MB RAM).

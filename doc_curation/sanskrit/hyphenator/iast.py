@@ -16,6 +16,11 @@ from doc_curation.llm.proofreader.guards import (
   forward_fuse_candidates,
   rejoin_merger_violations,
 )
+try:
+  from doc_curation import _core as _rust_core
+except Exception:
+  _rust_core = None
+
 from md_curation.content_processor.details.common import replace_detail_blocks
 
 _PROTECTED_RE = regex.compile(
@@ -364,3 +369,20 @@ def find_iast_merger_violations(
     if rejoined is not None:
       violations.append((token, rejoined))
   return violations
+
+
+# --- Rust core delegation ---
+if _rust_core is not None:
+  _py_iast_to_devanagari = iast_to_devanagari
+  def iast_to_devanagari(text: str) -> str:
+    try:
+      return _rust_core.iast_to_devanagari(text)
+    except Exception:
+      return _py_iast_to_devanagari(text)
+
+  _py_split_edge_punctuation = _split_edge_punctuation
+  def _split_edge_punctuation(token: str):
+    try:
+      return _rust_core.split_edge_punctuation(token)
+    except Exception:
+      return _py_split_edge_punctuation(token)

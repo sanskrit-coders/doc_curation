@@ -9,6 +9,11 @@ from pathlib import Path
 import regex
 from indic_transliteration import sanscript
 
+try:
+  from doc_curation import _core as _rust_core
+except Exception:
+  _rust_core = None
+
 from doc_curation.llm.proofreader.guards import (
   canonical_sandhi_skeleton,
   rejoin_merger_violations,
@@ -630,3 +635,51 @@ def _main(argv: list[str] | None = None) -> None:
 
 if __name__ == "__main__":
   _main()
+
+
+# --- Rust core delegation (shell prefers _core when available) ---
+if _rust_core is not None:
+  _py_collect_long_unsplit_devanagari_tokens = collect_long_unsplit_devanagari_tokens
+  def collect_long_unsplit_devanagari_tokens(text: str, *, min_slp1_chars: int = 20) -> list[str]:
+    return _rust_core.collect_long_unsplit_devanagari_tokens(text, min_slp1_chars=min_slp1_chars)
+
+  _py_has_suspicious_consonant_bridge_split = has_suspicious_consonant_bridge_split
+  def has_suspicious_consonant_bridge_split(split_token: str) -> bool:
+    try:
+      from doc_curation.sanskrit.hyphenator.lexicon import get_adapter
+      return _rust_core.has_suspicious_consonant_bridge_split(split_token, lexicon=get_adapter())
+    except Exception:
+      return _py_has_suspicious_consonant_bridge_split(split_token)
+
+  _py_validate_devanagari_hyphen_edit = validate_devanagari_hyphen_edit
+  def validate_devanagari_hyphen_edit(raw_token: str, candidate: str, *, reject_consonant_bridge: bool = False):
+    try:
+      from doc_curation.sanskrit.hyphenator.lexicon import get_adapter
+      lex = get_adapter() if reject_consonant_bridge else None
+      cleaned, reason = _rust_core.validate_devanagari_hyphen_edit(raw_token, candidate, reject_consonant_bridge=reject_consonant_bridge, lexicon=lex)
+      return cleaned, reason
+    except Exception:
+      return _py_validate_devanagari_hyphen_edit(raw_token, candidate, reject_consonant_bridge=reject_consonant_bridge)
+
+  def is_valid_devanagari_hyphen_edit(raw_token: str, candidate: str, *, reject_consonant_bridge: bool = False) -> bool:
+    _, reason = validate_devanagari_hyphen_edit(raw_token, candidate, reject_consonant_bridge=reject_consonant_bridge)
+    return reason is None
+
+  _py_build_validated_hyphenation_map = build_validated_hyphenation_map
+  def build_validated_hyphenation_map(raw_map, *, excluded_tokens=(), keep_unchanged=False, reject_consonant_bridge=False):
+    try:
+      from doc_curation.sanskrit.hyphenator.lexicon import get_adapter
+      lex = get_adapter() if reject_consonant_bridge else None
+      accepted, rejected = _rust_core.build_validated_hyphenation_map(dict(raw_map), excluded_tokens=list(excluded_tokens), keep_unchanged=keep_unchanged, reject_consonant_bridge=reject_consonant_bridge, lexicon=lex)
+      return accepted, rejected
+    except Exception:
+      return _py_build_validated_hyphenation_map(raw_map, excluded_tokens=excluded_tokens, keep_unchanged=keep_unchanged, reject_consonant_bridge=reject_consonant_bridge)
+
+  _py_apply_hyphenation_map = apply_hyphenation_map
+  def apply_hyphenation_map(text: str, token_map, *, _compiled=None):
+    if _compiled is not None:
+      return _py_apply_hyphenation_map(text, token_map, _compiled=_compiled)
+    try:
+      return _rust_core.apply_hyphenation_map(text, dict(token_map))
+    except Exception:
+      return _py_apply_hyphenation_map(text, token_map)

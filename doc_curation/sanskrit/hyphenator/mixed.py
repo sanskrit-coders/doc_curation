@@ -19,6 +19,11 @@ from doc_curation.llm.proofreader.guards import (
   rejoin_merger_violations,
   restore_protected_blocks,
 )
+try:
+  from doc_curation import _core as _rust_core
+except Exception:
+  _rust_core = None
+
 from md_curation.content_processor.details.common import replace_detail_blocks
 
 DEFAULT_NON_SANSKRIT_WORDS: frozenset[str] = frozenset({
@@ -288,3 +293,15 @@ def hyphenate_mixed_markdown(
   if text.endswith("\n") and not joined.endswith("\n"):
     joined += "\n"
   return restore_protected_blocks(joined, masks)
+
+
+# --- Rust core delegation ---
+if _rust_core is not None:
+  _py_is_sanskrit_span = is_sanskrit_span
+  def is_sanskrit_span(span: str, *, non_sanskrit_words=DEFAULT_NON_SANSKRIT_WORDS, unsplit_words=DEFAULT_UNSPLIT_WORDS) -> bool:
+    try:
+      ns = list(non_sanskrit_words) if not isinstance(non_sanskrit_words, (list, tuple)) else list(non_sanskrit_words)
+      us = list(unsplit_words) if not isinstance(unsplit_words, (list, tuple)) else list(unsplit_words)
+      return _rust_core.is_sanskrit_span(span, non_sanskrit_words=ns, unsplit_words=us)
+    except Exception:
+      return _py_is_sanskrit_span(span, non_sanskrit_words=non_sanskrit_words, unsplit_words=unsplit_words)

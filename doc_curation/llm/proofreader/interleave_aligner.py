@@ -427,6 +427,7 @@ def _viterbi_best_path(
   return path
 
 
+
 def align_commentary_segments(
   cores: list[str],
   segments: list[str],
@@ -434,88 +435,9 @@ def align_commentary_segments(
   upcoming_cores: list[str] | None = None,
   is_sarvash_tikah: bool = False,
 ) -> dict:
-  """Align segments monotonically to ``cores`` (+ ``upcoming_cores``) via Viterbi DP."""
-  num_cores = len(cores)
-  num_segs = len(segments)
-  if num_cores == 0 or num_segs == 0:
-    return {"assignments": [], "unmatched_from": 0, "hints": []}
-
-  all_cores = list(cores) + list(upcoming_cores or [])
-  total_c = len(all_cores)
-  core_norms = [normalize_for_alignment(c) for c in all_cores]
-  seg_norms = [normalize_for_alignment(_SUTRA_QUOTE_RE.sub(" ", s)) for s in segments]
-  seg_cues = [extract_segment_cues(s) for s in segments]
-
-  df: dict[str, int] = {}
-  for cn in core_norms:
-    for st in set(cn["stems"]):
-      df[st] = df.get(st, 0) + 1
-  stem_idf = {st: math.log((total_c + 1.0) / (cnt + 0.5)) + 0.5 for st, cnt in df.items()}
-
-  score_mat, wit_mat, prelim_roles = [], [], []
-  prev_r: str | None = None
-  seen_tika = False
-  for s_idx, seg in enumerate(segments):
-    sc, wit = score_segment_against_cores(seg_cues[s_idx], seg_norms[s_idx], core_norms, stem_idf)
-    score_mat.append(sc)
-    wit_mat.append(wit)
-    best_s = max(sc) if sc else 0.0
-    role = classify_segment_role(seg, cues=seg_cues[s_idx], prev_role=prev_r, seen_tika_on_core=(seen_tika and best_s < 6.0))
-    prelim_roles.append(role)
-    seen_tika = True if role == "tika" else (False if role in ("viniyoga", "avatarika", "heading") else seen_tika)
-    prev_r = role
-
-  path = _viterbi_best_path(score_mat, seg_cues, prelim_roles, num_cores, total_c)
-
-  # Finalize unmatched_from (first segment assigned to upcoming core >= num_cores)
-  unmatched_from = next((i for i, c in enumerate(path) if c >= num_cores), num_segs)
-  assignments = []
-  prev_role_on_core: dict[int, str] = {}
-  seen_tika_core: set[int] = set()
-  for i in range(unmatched_from):
-    c = path[i]
-    role = classify_segment_role(
-      segments[i],
-      cues=seg_cues[i],
-      prev_role=prev_role_on_core.get(c),
-      seen_tika_on_core=(c in seen_tika_core),
-    )
-    if role == "tika":
-      seen_tika_core.add(c)
-    prev_role_on_core[c] = role
-    assignments.append({"seg": i, "core": c, "role": role})
-
-  # Intra-core ordering invariant: segments on core c preceding its last viniyoga
-  # (without bold word-by-word glosses) belong to that core's leading viniyoga block.
-  last_vin_by_core: dict[int, int] = {}
-  for a in assignments:
-    if a["role"] == "viniyoga":
-      last_vin_by_core[a["core"]] = a["seg"]
-  for a in assignments:
-    last_v = last_vin_by_core.get(a["core"], -1)
-    if a["seg"] < last_v and a["role"] == "tika" and seg_cues[a["seg"]]["bold_count"] == 0:
-      a["role"] = "viniyoga"
-
-  hints = []
-  for i in range(num_segs):
-    sc = score_mat[i]
-    best_c = max(range(total_c), key=lambda c: sc[c])
-    second_s = max([sc[c] for c in range(total_c) if c != best_c], default=0.0)
-    lbl = f"CORE {best_c}" if best_c < num_cores else f"UPCOMING {best_c - num_cores}"
-    hit = wit_mat[i].get(best_c, "")
-    conf = "strong" if (sc[best_c] >= 9.0 and sc[best_c] - second_s >= 4.0) else ("weak" if sc[best_c] >= 3.0 else "cont")
-    hints.append({
-      "seg": i,
-      "best_target": lbl,
-      "best_idx": best_c,
-      "score": round(sc[best_c], 2),
-      "margin": round(sc[best_c] - second_s, 2),
-      "confidence": conf,
-      "witness": hit,
-      "role_hint": prelim_roles[i],
-    })
-  return {"assignments": assignments, "unmatched_from": unmatched_from, "hints": hints}
-
+  """Align segments monotonically to ``cores`` (+ ``upcoming_cores``) via Viterbi DP (Rust core)."""
+  from doc_curation import _core
+  return _core.align_commentary_segments(cores, segments, upcoming_cores, is_sarvash_tikah)
 
 def refine_interleave_plan(
   plan: dict,
@@ -525,36 +447,6 @@ def refine_interleave_plan(
   upcoming_cores: list[str] | None = None,
   is_sarvash_tikah: bool = False,
 ) -> dict:
-  """Post-guard an LLM JSON plan with strong unique-pratīka anchors & monotonicity."""
-  dp_plan = align_commentary_segments(
-    cores, segments, upcoming_cores=upcoming_cores, is_sarvash_tikah=is_sarvash_tikah
-  )
-  hints = dp_plan["hints"]
-  num_cores = len(cores)
-  unmatched = int(plan.get("unmatched_from", dp_plan["unmatched_from"]))
-  # If a segment has a strong unique match to an upcoming core, cap unmatched_from
-  for h in hints:
-    if h["confidence"] == "strong" and h["best_idx"] >= num_cores:
-      unmatched = min(unmatched, h["seg"])
-      break
-
-  by_seg = {int(a["seg"]): dict(a) for a in plan.get("assignments", []) if int(a["seg"]) < unmatched}
-  dp_by_seg = {a["seg"]: a for a in dp_plan["assignments"]}
-  repaired: list[dict] = []
-  floor_core = 0
-  for i in range(unmatched):
-    item = by_seg.get(i) or dict(dp_by_seg.get(i, {"seg": i, "core": floor_core, "role": hints[i]["role_hint"]}))
-    h = hints[i]
-    c = int(item["core"])
-    if h["confidence"] == "strong" and h["best_idx"] < num_cores and h["best_idx"] >= floor_core:
-      c = h["best_idx"]
-    c = min(num_cores - 1, max(floor_core, c))
-    floor_core = c
-    # Override multi-rk vs single-rk chandas & bold-gloss role mistakes deterministically
-    role = item["role"]
-    if any(k in segments[i] for k in _MULTI_RK_AVA):
-      role = "avatarika"
-    elif extract_segment_cues(segments[i])["bold_count"] >= 1 and role in ("avatarika", "viniyoga"):
-      role = "tika"
-    repaired.append({"seg": i, "core": c, "role": role})
-  return {"assignments": repaired, "unmatched_from": unmatched}
+  """Post-guard an LLM JSON plan (Rust core)."""
+  from doc_curation import _core
+  return _core.refine_interleave_plan(plan, cores, segments, upcoming_cores, is_sarvash_tikah)
