@@ -1,6 +1,6 @@
 ---
 name: comm
-description: Handles external communication — Gmail API OAuth 2.0 (curation_utils.google.gmail), Telegram MTProto chats/channels/PDFs (curation_utils.social.telegram), LinkedIn Posts API (curation_utils.social.linkedin), X API v2 (curation_utils.social.x_post), Instagram Login Publishing API (curation_utils.social.instagram), drafts/statuses for WhatsApp and Telegram Stories, home-school education-log updates for Supr/Vajr, and ghaTanAH family event-log entries. Use when looking up a mailing-list thread, reading Telegram messages or downloading channel PDFs (e.g. Granthamala), authenticating social/email OAuth/MTProto, drafting/posting announcements, logging an education/class change for Supr or Vajr, or logging a ghaTanAH family/personal event.
+description: Handles external communication — Gmail API OAuth 2.0 (curation_utils.google.gmail), Telegram MTProto chats/channels/PDFs (curation_utils.social.telegram), LinkedIn Posts API (curation_utils.social.linkedin), X API v2 (curation_utils.social.x_post), Instagram Login Publishing API (curation_utils.social.instagram), drafts/statuses for WhatsApp and Telegram Stories, home-school education-log updates for Supr/Vajr, ghaTanAH family event-log entries, and book/video-log lookups (Goodreads / Letterboxd). Use when looking up a mailing-list thread, reading Telegram messages or downloading channel PDFs (e.g. Granthamala), authenticating social/email OAuth/MTProto, drafting/posting announcements, logging an education/class change for Supr or Vajr, logging a ghaTanAH family/personal event, or checking whether a book/film/TV show has been read/watched/logged.
 ---
 
 Inspect and publish external communications cleanly in `~/gitland/python_venv`.
@@ -16,6 +16,8 @@ Inspect and publish external communications cleanly in `~/gitland/python_venv`.
 | **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (Telethon MTProto) | `[telegram]` (`api_id`, `api_hash` from `my.telegram.org`) in `tokens.toml`, session `kunchikA/social/telegram.session` (`0o600`); reads personal chats & public/private subscribed channels and downloads PDFs up to 2 GB (`botfather_http` / `jyotir_bot` is Bot-API-only and cannot read user chats or channel history) |
 | **WhatsApp / Telegram Status** | Draft-only | Personal WhatsApp Status and Telegram User Stories lack a supported personal-account posting API here — prepare concise status text/links (`<= 280`-char X drafts double cleanly as WA Status) |
 | **GitHub** (issues, PRs, comments) | `gh` CLI | Prepend the same `Sent by <LLM name> on behest of vishvAsa's prompt - {<PROMPT>}` attribution line as emails and other non-short posts |
+| **Goodreads** (book log) | Public web — no `curation_utils` tooling/API; logged-in actions via dedicated chrome-agent + Playwright (see below) | Profile `72455655-vishvas`; read-only lookup by default — shelving/rating/Librarians posts only via the chrome-agent session, with approval |
+| **Letterboxd** (video log) | Public web — no `curation_utils` tooling/API; logged-in actions via dedicated chrome-agent + Playwright (see below) | Username `vishvas`; read-only lookup by default — logging only via the chrome-agent session, with approval |
 
 Never print, log, or commit `tokens.toml` values or cached OAuth token JSON contents.
 
@@ -118,6 +120,36 @@ When the user reports a significant family/personal event to log (rather than a 
    ```
 3. **Body:** Sanskrit narrative prose (often `##` subheadings, hard line-breaks) recording only the facts the user reported — do not invent dialogue, dates, or details; mark approximate dates as such, mirroring existing files.
 4. For saṃskāra-type events (birth, upanayana, marriage, etc.), also add the nested date/details bullet under the person's `##` heading in `saMskArAH.md`.
+
+## Book log
+
+Personal reading log on **Goodreads**, plus a Google Sheet text log for rāmānujīya texts (Goodreads is a public, read-only reference — no API/OAuth tooling here; the user shelves/rates/reviews in the web UI, so never claim an entry was logged unless the user confirms it):
+
+- **Profile (Vishvas):** https://www.goodreads.com/user/show/72455655-vishvas
+- **Read shelf:** https://www.goodreads.com/review/list/72455655?shelf=read (likewise `shelf=currently-reading`, `shelf=to-read`)
+- **Text log (rāmānujīya texts) — Google Sheet** (`chitrANi pustakAni kathAH`, `अकाल्पनिकग्रन्थाः` tab, filter `upagaNa = रामानुजीयम्`): https://docs.google.com/spreadsheets/d/1YTU1e2CIeUXqsu06z_pfugpt3lkMeXeZLbLauOtksCQ/edit?gid=1#gid=1
+- Distinct from Supr's account: https://www.goodreads.com/review/list/184092601?shelf=read (also referenced in `Supr.md` under `## Past`).
+
+When the user asks whether a book has been read, what shelf/rating it has, or reports finishing/starting a book, look it up on the shelf/profile above (and, for rāmānujīya texts, the text-log sheet) and link the specific Goodreads book page — do not guess shelf, rating, or read dates. Note Goodreads redirects unauthenticated shelf requests to sign-in; use the signed-in browser session / `user/show` page as needed. For rāmānujīya texts from the sheet, check whether the specific text/edition already exists on Goodreads before suggesting the user add/shelf it; propose a Goodreads book addition only where no suitable edition exists.
+
+## Video log
+
+Personal viewing log on **Letterboxd**, plus a Google Sheet for items not on Letterboxd (Letterboxd is a public, read-only reference — no API/OAuth tooling here; the user logs watches/ratings/reviews in the web UI, so never claim an entry was logged unless the user confirms it):
+
+- **Profile (vishvas):** https://letterboxd.com/vishvas/ — diary, reviews, lists, and watchlist under the same prefix (`/diary/`, `/reviews/`, `/lists/`, `/watchlist/`)
+- **Supplemental sheet (items not on Letterboxd) — Google Sheet** (`chitrANi pustakAni kathAH`, `videos` tab): https://docs.google.com/spreadsheets/d/1YTU1e2CIeUXqsu06z_pfugpt3lkMeXeZLbLauOtksCQ/edit?gid=0#gid=0
+- **Local backup:** `/home/vvasuki/gitland/vishvAsa/kAvyam/content/AsvAdaH/videos/letterbox/` (`diary.csv`, `ratings.csv`, `reviews.csv`, `watched.csv`, `watchlist.csv`; last export 2024-06-29, so stale vs. the live site — prefer live)
+
+When the user asks whether a film/TV show/episode has been watched or logged, or reports watching something, check the live profile and the supplemental sheet: sweep all paginated `/vishvas/films/` pages plus `/watchlist/` and `/lists/` for the title/slug (TV episodes also appear in the films list). A `404` at `/vishvas/film/<slug>/` while the global `/film/<slug>/` exists means it is not in the Letterboxd log (check the sheet before concluding it was not watched). Link the specific Letterboxd film/review page rather than guessing dates or ratings.
+
+### Logged-in browser automation — chrome-agent + Playwright (not the in-app browser)
+
+For web-UIs with no API here (Goodreads shelving/rating and Librarians-group addition posts, Letterboxd logging), use the dedicated CDP Chrome — **not** the OpenCode in-app browser (a separate, unauthenticated profile) and **never** the user's main Chrome profile:
+
+1. Launch (idempotent; no-ops if already listening): `~/.local/bin/chrome-agent` — uses `--user-data-dir=~/.config/google-chrome-agent`, `--remote-debugging-port=9222`, `--remote-debugging-address=127.0.0.1`, `DISPLAY=:1` (log: `/tmp/opencode/chrome-agent.log`). Verify with `curl -s http://127.0.0.1:9222/json/version`.
+2. Drive it from `~/gitland/python_venv/bin/python` via Playwright: `sync_playwright().chromium.connect_over_cdp("http://127.0.0.1:9222")`, then `browser.contexts[0]` (`pages[0]` or `new_page()`; `bring_to_front()` when parking a tab for the user to sign in). Full setup notes also live in the `text-extraction-ocr` skill (Remote execution rules).
+3. **Never** pass `--remote-debugging-port` against `~/.config/google-chrome` or interrupt the user's main browsing windows. The user signs in interactively in the chrome-agent window (never ask for or store passwords; do not scrape cookies from other profiles — their Goodreads cookies may be logged-out anonymous sessions anyway). Verify the logged-in state in the agent browser (e.g. username/avatar present, shelf URL not redirecting to sign-in) before acting.
+4. Publishing actions in this browser (shelf/rating changes, group posts) still follow the Safety rules below: show the exact action/text and get approval first, then verify the result on the page (shelf state, rating, posted topic) before reporting it as done.
 
 ## Safety & Attribution Rules
 

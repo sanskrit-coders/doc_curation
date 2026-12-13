@@ -36,7 +36,7 @@ A skill that must not live in the public `doc_curation` repo (personal/family da
 - The canonical dir holds only a symlink `data/opencode/skills/<name> -> <relative path to the private dir>` (stored relative so the tracked link stays portable; `symlinks` compares resolved paths, so an absolute link to the same target is left unchanged).
 - `symlinks` scans `PRIVATE_SKILLS_ROOT` for dirs containing `SKILL.md`, creates/repairs those canonical links, and warns when a private `SKILL.md` frontmatter `name` ≠ directory name. A real (non-symlink) dir at the canonical place is a reported conflict, never deleted. `--prune` additionally removes dangling canonical private links whose private dir has vanished.
 - To privatize an existing skill: `mv` its canonical dir into the private root, then run `symlinks` — it creates the link. To un-privatize, reverse it.
-- Private skills so far: `investment` (personal finance; scripts included) and `docs` (locating personal/family ID documents in the Dropbox vault + the sAMsthAnika-vivaraNAni sheet). Tests: `tests/configurer_symlinks_test.py`.
+- Private skills so far: `money` (personal finance; scripts included — renamed from `investment` 2026-12-13) and `docs` (locating personal/family ID documents in the Dropbox vault + the sAMsthAnika-vivaraNAni sheet). Tests: `tests/configurer_symlinks_test.py`.
 
 ## Updating derived AI prompts
 
