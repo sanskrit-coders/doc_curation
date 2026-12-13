@@ -44,8 +44,50 @@ tsv_store.append_rows(rows)  # flock-protected, sorted, 1-line-per-row atomic wr
 
 ## archive.org
 
-Interact with archive.org through the `ia` command line (already configured) or
-`curation_utils.archive_utility` programmatically.
+Interact with archive.org through the `ia` command line (already configured at
+`~/.config/internetarchive/ia.ini`) or `curation_utils.archive_utility`
+programmatically.
+
+### Lookup: "do we have X?" / find the archive PDF for a work
+
+For queries like "do we have <work> in our sites or granthasaṅgraha?" and
+"link the archive PDF for <work>", search in this order (generate spelling
+variants first: HK/IAST/Devanagari, joined vs. spaced title words, author
+epithets, editor/printer/year from the title page or a bibliography such as
+the `varada-rAjaH_vyavahAra-nirNayaH/intro.md` works list):
+
+1. **Local copies:** filename/content search over `~/gitland/vishvAsa` sites
+   and the granthasaṅgrahaH PDF library
+   (`/media/vvasuki/vData/text/granthasangrahaH/...`, sidecar `.pdf.txt` OCR
+   usually sits beside the PDF). No hit under the exact title often means the
+   work survives only embedded (e.g. a mūla inside its own commentary file) —
+   search content, not just filenames.
+2. **Canonical catalog:** `map.tsv` (above) via
+   `python -m doc_curation.hugo_site.catalog.check_sheet --q '<regex>'`
+   (rows are `vv-pdfs:<rel-path>` / `indike:<node>` → archive URL → site path).
+3. **Books Sheet (personal log + legacy map):**
+   <https://docs.google.com/spreadsheets/d/1YTU1e2CIeUXqsu06z_pfugpt3lkMeXeZLbLauOtksCQ/edit?gid=1755855185#gid=1755855185>
+   ("चित्राणि पुस्तकानि कथाः"). Tabs: `जाल-ग्रन्थाः` (gid `1755855185`, online
+   books — archive.org/details URLs in the `सङ्केतः` column),
+   `map` (legacy ~15k-row source→archive→site mapping, predecessor of
+   `map.tsv`), `अकाल्पनिकग्रन्थाः` / `काल्पनिकग्रन्थाः` (reading logs).
+   Read via Sheets API v4 with
+   `Credentials.from_authorized_user_file("~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/tokens.json")`;
+   search **all** tabs with roman + Devanagari needles. Verify any hit before
+   trusting it — `map.tsv`, not this Sheet, is canonical for site mappings.
+4. **archive.org itself:** `ia search` with plain words works best
+   (`ia search "sudhivilocana"`, `ia search "pitrmedha"`; field syntax like
+   `title:...` often returns empty — fall back to the advancedsearch API:
+   `https://archive.org/advancedsearch.php?q=...&fl[]=identifier&fl[]=title&output=json`).
+   Probe guessed identifiers with `ia metadata <id>` (`{}` = does not exist).
+   Also grep sibling `_index.md` files for existing
+   `Source: [..](https://archive.org/details/..)` lines before inventing a URL.
+5. **If a local granthasaṅgrahaH PDF exists but no archive.org item:** upload
+   it (seed the new item first with a single file + clean ASCII metadata to
+   avoid the spam filter, then `archive_utility.update_item()`), link it as
+   `Source: [..](https://archive.org/details/<id>)` at the top of the md /
+   `_index.md`, and append the `map.tsv` row (one row per source book, site
+   root page, `map_source = LLM-<actual-model>`).
 
 ## Markdown deduplication
 
