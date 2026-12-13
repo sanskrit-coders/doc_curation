@@ -1,5 +1,5 @@
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PyTuple};
+use pyo3::types::{PyDict, PyList, PySet, PyTuple};
 use std::collections::HashMap;
 
 use doc_curation::llm::proofreader::{guards, prompts, interleave_aligner, translation_aligner, cluster_splitter};
@@ -148,6 +148,32 @@ fn align_cores_to_translation_dp(py: Python<'_>, cores: Vec<String>, en_words: V
 }
 
 #[pyfunction]
+#[pyo3(signature = (core_text, en_words, iast_stems=None))]
+fn find_core_anchor_hits(
+    py: Python<'_>,
+    core_text: &str,
+    en_words: Vec<String>,
+    iast_stems: Option<Vec<(usize, String)>>,
+) -> PyResult<PyObject> {
+    let info = translation_aligner::find_core_anchor_hits(core_text, &en_words, iast_stems.as_deref());
+    let dict = PyDict::new(py);
+    dict.set_item("opening_hits", &info.opening_hits)?;
+    dict.set_item("opening_set", PySet::new(py, info.opening_set.iter())?)?;
+    dict.set_item("hard_num_set", PySet::new(py, info.hard_num_set.iter())?)?;
+    dict.set_item("word_hits", &info.word_hits)?;
+    dict.set_item("has_quote", info.has_quote)?;
+    dict.set_item("is_sruti_citation", info.is_sruti_citation)?;
+    dict.set_item("skt_chars", info.skt_chars)?;
+    dict.set_item("skippable", info.skippable)?;
+    Ok(dict.into_any().unbind())
+}
+
+#[pyfunction]
+fn iast_slp1_tokens(en_words: Vec<String>) -> Vec<(usize, String)> {
+    translation_aligner::iast_slp1_tokens(&en_words)
+}
+
+#[pyfunction]
 fn local_translation_generate_fn(prompt_text: &str) -> String { translation_aligner::local_translation_generate_fn(prompt_text) }
 
 #[pyfunction]
@@ -205,6 +231,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(is_skippable_core, m)?)?;
     m.add_function(wrap_pyfunction!(align_cores_to_formatted_translation, m)?)?;
     m.add_function(wrap_pyfunction!(align_cores_to_translation_dp, m)?)?;
+    m.add_function(wrap_pyfunction!(find_core_anchor_hits, m)?)?;
+    m.add_function(wrap_pyfunction!(iast_slp1_tokens, m)?)?;
     m.add_function(wrap_pyfunction!(local_translation_generate_fn, m)?)?;
     m.add_function(wrap_pyfunction!(refine_translation_mapping, m)?)?;
     m.add_function(wrap_pyfunction!(parse_translation_matcher_prompt, m)?)?;

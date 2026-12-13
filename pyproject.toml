@@ -18,7 +18,7 @@ classifiers = [
 ]
 dependencies = [
   "curation_utils>=0.3.1",
-  "md-curation>=0.2.0",
+  "md-curation>=0.2.2",
   "indic_transliteration>=2.3.108",
   "wordcloud",
   "urllib3",
@@ -67,7 +67,7 @@ extras = [
 ]
 all = [
   "curation_utils>=0.3.1",
-  "md-curation>=0.2.0",
+  "md-curation>=0.2.2",
   "indic_transliteration>=2.3.108",
   "wordcloud",
   "urllib3",

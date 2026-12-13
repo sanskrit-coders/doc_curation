@@ -36,6 +36,17 @@ def candidate_word_starts(en_words: list[str]) -> dict[int, float]:
   return cands
 
 
+def _iast_slp1_tokens(en_words):
+  return _core.iast_slp1_tokens(list(en_words))
+
+
+def find_core_anchor_hits(core_text, en_words, iast_stems=None):
+  """Identify opening pivot positions and lexical/IAST word hits for ``core_text``."""
+  return _core.find_core_anchor_hits(
+    core_text, list(en_words),
+    [tuple(x) for x in iast_stems] if iast_stems is not None else None)
+
+
 def parse_translation_matcher_prompt(prompt_text: str):
   """Parse ``(c_start, cores, en_words, upcoming_cores)`` from a matcher prompt."""
   return _core.parse_translation_matcher_prompt(prompt_text)

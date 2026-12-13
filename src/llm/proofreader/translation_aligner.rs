@@ -99,7 +99,7 @@ pub fn candidate_word_starts(en_words: &[String]) -> HashMap<usize, f64> {
     cands
 }
 
-fn iast_slp1_tokens(en_words: &[String]) -> Vec<(usize,String)> {
+pub fn iast_slp1_tokens(en_words: &[String]) -> Vec<(usize,String)> {
     let mut out = Vec::new();
     for (idx, w) in en_words.iter().enumerate() {
         let clean = w.trim_matches(|c: char| ".,;:!?()[]'\"“”‘’—–-".contains(c)).to_string();
