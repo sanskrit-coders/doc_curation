@@ -10,7 +10,7 @@ license = "MIT"
 readme = "README.md"
 keywords = ["markdown", "hugo", "sanskrit", "accent", "curation"]
 categories = ["text-processing"]
-include = ["/src/**/*", "/Cargo.toml", "/README.md", "/LICENSE*"]
+include = ["/src/**/*", "/Cargo.toml", "/README.md", "/LICENSE*", "/doc_curation/llm/proofreader/data/*.toml"]
 
 [workspace]
 members = ["python"]
