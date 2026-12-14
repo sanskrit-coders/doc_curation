@@ -17,6 +17,12 @@
 
 - Do NOT run CPU-heavy or RAM-heavy tasks (including local LLM inference/weights like `vLLM`, `Ollama`, or `Qwen3-14B`) on the local machine; offload them to Kaggle or Google Colab instead. Avoid grinding the local CPU or pushing the machine into swap.
 - **Be nice:** Run CPU/IO-heavy shell commands (`rg`, `find`, `grep`, `git` scans over large trees, builds, compression, PDF/image processing, etc.) under `nice -n 19 ionice -c3` (or at minimum `nice -n 19`) so interactive work stays responsive.
+- **No orphaned background jobs:** When a shell, PTY daemon, subagent, or `*-tui` parent exits, its surviving children are reparented to PID 1 and keep burning CPU invisibly (recurring `python -`, `grep -rn`, and `find` orphans). Prevent escapes:
+  - Write non-trivial or long-running scripts to files (e.g. `/tmp/opencode/<name>.py`) instead of anonymous `python - <<EOF` heredocs, so the process is identifiable from its cmdline and killable by name.
+  - Wrap scans, conversions, and builds in `timeout` (e.g. `timeout 10m nice -n 19 ionice -c3 ...`) and prefer the harness's managed background mechanism (with its own timeout/log) over `(cmd &)` / bare `nohup cmd &` inside a shell call.
+  - If a job must genuinely outlive the shell call, detach it explicitly (`setsid` + `nohup`, stdin from `/dev/null`, stdout/stderr to a log file), record and report its PID and log path, and poll it to completion or an explicit hand-off — never fire-and-forget silently.
+  - Before ending a turn, interrupting a subagent/background task, or closing a session: list your children (`pgrep -P $$`), wait for or kill any long-runners you started, and verify none remain. Quick orphan sweep: `ps -eo pid,ppid,etime,%cpu,comm | awk '$2==1 && $4+0>50'`.
+  - If you find PPID=1 CPU hogs left by earlier sessions, kill them (`TERM`, then `KILL`) and report the PIDs.
 - **Vision & PDF image budget (soft cap 1 page per 5):**
   - Never perform bulk OCR locally via multimodal `read()` on page PNGs, never pre-render full books to `png/` directories alongside `drive_ocr` (render on demand only for isolated checks or Kaggle staging), and never pass bulk `png/` directories to proofreading subagents.
   - Keep local/in-session paid vision inspection (`read()` on PDF/scan images) within a **soft limit of 1 page per 5 pages** (`max(1, ceil(N / 5))`; on long books also prefer cropped paragraph strips over full pages).

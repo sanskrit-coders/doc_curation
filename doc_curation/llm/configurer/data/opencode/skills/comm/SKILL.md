@@ -1,6 +1,6 @@
 ---
 name: comm
-description: Handles external communication — Gmail API OAuth 2.0 (curation_utils.google.gmail), Telegram MTProto chats/channels/PDFs (curation_utils.social.telegram), LinkedIn Posts API (curation_utils.social.linkedin), X API v2 (curation_utils.social.x_post), Instagram Login Publishing API (curation_utils.social.instagram), drafts/statuses for WhatsApp and Telegram Stories, home-school education-log updates for Supr/Vajr, ghaTanAH family event-log entries, and book/video-log lookups (Goodreads / Letterboxd). Use when looking up a mailing-list thread, reading Telegram messages or downloading channel PDFs (e.g. Granthamala), authenticating social/email OAuth/MTProto, drafting/posting announcements, logging an education/class change for Supr or Vajr, logging a ghaTanAH family/personal event, or checking whether a book/film/TV show has been read/watched/logged.
+description: Handles external communication — Gmail API OAuth 2.0 (curation_utils.google.gmail), Telegram MTProto chats/channels/PDFs (curation_utils.social.telegram), LinkedIn Posts API (curation_utils.social.linkedin), X API v2 (curation_utils.social.x_post), Instagram Login Publishing API (curation_utils.social.instagram), YouTube Studio comment moderation/replies & saved YT conversations, drafts/statuses for WhatsApp and Telegram Stories, home-school education-log updates for Supr/Vajr, ghaTanAH family event-log entries, and book/video-log lookups (Goodreads / Letterboxd). Use when looking up a mailing-list thread, reading Telegram messages or downloading channel PDFs (e.g. Granthamala), checking/moderating YouTube comments awaiting approval or saving YT conversations, authenticating social/email OAuth/MTProto, drafting/posting announcements, logging an education/class change for Supr or Vajr, logging a ghaTanAH family/personal event, or checking whether a book/film/TV show has been read/watched/logged.
 ---
 
 Inspect and publish external communications cleanly in `~/gitland/python_venv`.
@@ -14,6 +14,7 @@ Inspect and publish external communications cleanly in `~/gitland/python_venv`.
 | **X (`x.com`)** | Draft-only by default (`curation_utils.social.x_post`) | **X API posting requires payment** — draft to fit X's 280-char limit (doubles as WhatsApp Status). Only use `[x]` OAuth (`http://localhost:18766/callback`, `kunchikA/social/x_tokens.json`) if paid API credits are confirmed |
 | **Instagram** | `curation_utils.social.instagram` | `[instagram]` (`app_id`, `app_secret`, `redirect_uri`) in `tokens.toml`, token `kunchikA/social/instagram_tokens.json`; Business/Creator account + public `https://` media URL required |
 | **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (Telethon MTProto) | `[telegram]` (`api_id`, `api_hash` from `my.telegram.org`) in `tokens.toml`, session `kunchikA/social/telegram.session` (`0o600`); reads personal chats & public/private subscribed channels and downloads PDFs up to 2 GB (`botfather_http` / `jyotir_bot` is Bot-API-only and cannot read user chats or channel history) |
+| **YouTube** (comments, moderation, mentions) | Rust `video_curation` CLI (`~/gitland/sanskrit-coders/video_curation`, `google-youtube3`); `chrome-agent` + Playwright for Viewer posts & Mentions | Channel `@vishvasv` (`UCaW_zLS-hoBprSNfSnbkJ1w`); OAuth client `proofing/ocr_app_oauth.json`, token `proofing/youtube_tokens.json` (`youtube.force-ssl` scope; legacy `kashcit/yt_access_token.json` has a deleted OAuth client). Read-only checks freely; get approval before moderating/replying; save YT conversations under `vishvAsa.github.io/content/conversations/YT/` |
 | **WhatsApp / Telegram Status** | Draft-only | Personal WhatsApp Status and Telegram User Stories lack a supported personal-account posting API here — prepare concise status text/links (`<= 280`-char X drafts double cleanly as WA Status) |
 | **GitHub** (issues, PRs, comments) | `gh` CLI | Prepend the same `Sent by <LLM name> on behest of vishvAsa's prompt - {<PROMPT>}` attribution line as emails and other non-short posts |
 | **Goodreads** (book log) | Public web — no `curation_utils` tooling/API; logged-in actions via dedicated chrome-agent + Playwright (see below) | Profile `72455655-vishvas`; read-only lookup by default — shelving/rating/Librarians posts only via the chrome-agent session, with approval |
@@ -82,6 +83,27 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 2. Authorize: `python -m curation_utils.social.instagram auth` (or `exchange --code <CODE>` if Meta uses an HTTPS callback).
 3. Preview & post (requires public `https://` image URL): `python -m curation_utils.social.instagram post --image-url https://... --body-file caption.txt --dry-run`
 
+### YouTube (Rust `video_curation` CLI + `chrome-agent` for Viewer posts/Mentions)
+
+- **Primary channel:** `Vishvas Vasuki (विश्वासः)` (`@vishvasv`, channel ID `UCaW_zLS-hoBprSNfSnbkJ1w`). (Secondary channels on the same Google account include `@sampige-shrinivasa7104` and `@samskritabharatisf`; avoid switching channels permanently or switch back to `UCaW_zLS-hoBprSNfSnbkJ1w`.)
+- **Saved YT conversations archive:** `/home/vvasuki/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/_index.md` and topic subdirectories (`AchAraH/`, `gauDIyAH/`, `jyotiSham/`, `kaulam/`, `mAdhvam/`, `ramAnujIyam/`, `shAnkaras/`, `ten-vaDa-kalais/`, `misc/`).
+  - Files follow the site convention: `<div class="videoEmbed" caption="Video" src="https://youtu.be/<id>"></div>` / `Source: [TW](https://youtu.be/<id>)`, optional timestamped `<details><summary>विस्तारः (द्रष्टुं नोद्यम्)</summary>` outline, and Q&A sections quoting viewer comments (`> ... - @handle`) followed by Vishvas's response.
+  - Check for an existing topic/video file (e.g. `rg <VIDEO_ID> ~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT`) before creating a new file or replying.
+- **YouTube Data API v3 (pure Rust `video_curation` binary at `~/gitland/sanskrit-coders/video_curation/target/release/video_curation`):**
+  - Default OAuth client `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/ocr_app_oauth.json`, token cache `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/youtube_tokens.json` (scope `youtube.force-ssl`; legacy `kashcit/yt_access_token.json` has a deleted client).
+  1. Authorize (one-time browser consent): `video_curation auth` (and verify with `video_curation whoami`).
+  2. List held comments awaiting approval: `video_curation comments list --moderation-status heldForReview --limit 50` (also supports `published` / `likelySpam`, `--video-id ...`, `--json`, `--markdown`).
+  3. Preview moderation / reply (`--dry-run` first, wait for user approval):
+     - Moderate: `video_curation comments moderate --id <COMMENT_ID> --status published|rejected|heldForReview [--ban-author] --dry-run`
+     - Reply: `video_curation comments reply --parent-id <COMMENT_ID> --body-file reply.md --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
+  - **Daily held-comments notifier (`aut_275184da9001TRQjjPyXlZl2Gp`):** Cron `15 8 * * *` (`Asia/Kolkata`) runs `video_curation comments list --moderation-status heldForReview --limit 50 --markdown` and emails self (`curation_utils.google.gmail send --to self --mark-unread`) only when non-empty.
+- **YouTube Studio (`chrome-agent` + Playwright, for Viewer posts & Mentions not in Data API v3, or fallback if OAuth isn't authorized yet):**
+  1. **Held comments:** `https://studio.youtube.com/channel/UCaW_zLS-hoBprSNfSnbkJ1w/comments/moderate` (expand visible `#more` inside `ytcp-comment-thread`, read `#content-text`, extract `<VIDEO_ID>` from `i.ytimg.com/vi*/<VIDEO_ID>/default.webp`).
+  2. **Unresponded published comments:** `https://studio.youtube.com/channel/UCaW_zLS-hoBprSNfSnbkJ1w/comments/inbox`
+  3. **Viewer posts (published & held):** `https://studio.youtube.com/channel/UCaW_zLS-hoBprSNfSnbkJ1w/activity/viewer-posts/published` -> click `ytcp-chip#chip-0` -> `Held` -> `Apply` (`.../activity/viewer-posts/moderate?...`).
+  4. **Mentions:** `https://studio.youtube.com/channel/UCaW_zLS-hoBprSNfSnbkJ1w/activity/mentions`
+- **Moderation & replies:** Follow the **Safety & Attribution Rules** below before moderating (`Approve` / `Remove` / `Report` / `Hide user`) or posting any reply.
+
 ## Education log
 
 Home-school education logs (local notes — not external communications; edit locally, do not send/post):
@@ -131,6 +153,14 @@ Personal reading log on **Goodreads**, plus a Google Sheet text log for rāmānu
 - Distinct from Supr's account: https://www.goodreads.com/review/list/184092601?shelf=read (also referenced in `Supr.md` under `## Past`).
 
 When the user asks whether a book has been read, what shelf/rating it has, or reports finishing/starting a book, look it up on the shelf/profile above (and, for rāmānujīya texts, the text-log sheet) and link the specific Goodreads book page — do not guess shelf, rating, or read dates. Note Goodreads redirects unauthenticated shelf requests to sign-in; use the signed-in browser session / `user/show` page as needed. For rāmānujīya texts from the sheet, check whether the specific text/edition already exists on Goodreads before suggesting the user add/shelf it; propose a Goodreads book addition only where no suitable edition exists.
+
+#### Goodreads Librarians addition requests — and attending to replies
+
+When a read text has no suitable Goodreads edition, request it in the **Goodreads Librarians Group** (group 220), folder **Adding New Books & Editions** (folder_id `120471` — new-topic form `https://www.goodreads.com/topic/new?context_id=220-goodreads-librarians-group&context_type=Group`, fields `topic[title]`, `topic[folder_id]`, `comment[body_usertext]`; completed requests are later moved to `[Closed] Added Books/Editions`). Use the template from Vishvas's own successful Aug 2025 post (topic 23205571, which got श्रीमद्-रहस्य-त्रय-सार-संस्कृतानुवादः added as book 245800664): `Title` / `* Author(s) name(s)` / `* ISBN (or ASIN)` (or "Doesn't exist.") / `* Publisher` / `* Publication Date Year/Month/Day` / `* Page count` / `* Format` / `* Description` / `* Language` / `* Link`. Show the exact drafts to the user and get approval before posting.
+
+- **The Link is mandatory and must be a non-bookseller source** verifying *all* details incl. the cover (publisher/author/archive.org scan page; Amazon is the only bookseller exception). Librarians (e.g. Brad) will bounce requests without it — an ISBN alone is not enough. Exact-edition archive.org scans and OpenLibrary edition pages have worked; if no public source exists (print-only small-press edition), reply saying so with full title-page transcription and ask what source is acceptable.
+- **Rate limit (learned Dec 2026):** only ~2–3 new topics per burst succeed; further posts are rejected with “prohibited this topic… Please try again later” for roughly an hour. Post in bursts of ≤3 with exponential backoff (60s doubling, cap ~900s) between retries, driving the chrome-agent session below.
+- **Attend to replies:** periodically re-open each topic and check for librarian messages (a “message 2:” by a librarian). Reply promptly with the missing link/source or corrected metadata, politely and briefly (no attribution line — group etiquette, matching the user's own posts). When a librarian posts the added book link (`/book/show/<id>`), record it, shelf the book as **Read** and rate it (the user's standing preference for these traditional texts is **5 stars**) in the same session, and reply thanks. Then mirror the outcome in the text-log bookkeeping (e.g. the session inventory), rather than relying on chat memory.
 
 ## Video log
 
