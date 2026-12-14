@@ -16,6 +16,7 @@ from doc_curation._core import (
 logger = logging.getLogger(__name__)
 
 RENDER_DPI = 150
+MAX_RENDER_DIM_PX = 2200
 MIN_ASPECT_RATIO = 1.05
 MIN_HALF_CONTENT = 0.05
 GUTTER_RANGE = (0.45, 0.55)
@@ -45,11 +46,16 @@ def _gray_buffer(image):
   return gray.tobytes(), int(height), int(width)
 
 
-def render_page_gray(page, dpi=RENDER_DPI):
+def render_page_gray(page, dpi=RENDER_DPI, max_dim_px=MAX_RENDER_DIM_PX):
   import numpy as np
   import pymupdf
 
-  pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csGRAY)
+  rect = page.rect
+  max_pt = max(rect.width, rect.height)
+  scale = dpi / 72.0
+  if max_dim_px and max_pt > 0 and max_pt * scale > max_dim_px:
+    scale = max_dim_px / max_pt
+  pix = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csGRAY)
   return np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.width)
 
 

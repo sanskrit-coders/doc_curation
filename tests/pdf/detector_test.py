@@ -154,3 +154,13 @@ def test_split_double_page_pdf_offset_mediabox_and_rotated(tmp_path):
   assert splitter.split_double_page_pdf(str(pdf_rot)) is not None
   with pymupdf.open(str(pdf_rot)) as out:
     assert len(out) == 4
+
+
+def test_render_page_gray_caps_giant_page_dimensions(tmp_path):
+  """Giant-MediaBox scans (e.g. 15000pt ~ 200in) must cap pixel size."""
+  pymupdf = pytest.importorskip("pymupdf")
+  doc = pymupdf.open()
+  doc.new_page(width=15436, height=14515)
+  gray = detector.render_page_gray(doc[0])
+  doc.close()
+  assert max(gray.shape) <= detector.MAX_RENDER_DIM_PX + 80
