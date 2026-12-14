@@ -3,6 +3,7 @@
 
 pub mod book_extractor;
 pub mod compressor;
+pub mod detector;
 pub mod drive_ocr;
 pub mod drive_viewonly;
 pub mod font_decoder;

@@ -1,8 +1,17 @@
-"""
-Detect PDFs whose pages contain two photographed book pages (two-up scans).
+"""Detect PDFs whose pages contain two photographed book pages (two-up scans).
+
+Core layout logic (gutter search + ink content scores) lives in Rust
+(`doc_curation._core`, `src/pdf/detector.rs`); this module is the Python
+shell: pymupdf rendering/sampling plus the public API.
 """
 import logging
 from dataclasses import dataclass
+
+from doc_curation._core import (
+  pdf_detector_detect_double_page_layout as _detect_double_page_layout_rs,
+  pdf_detector_find_page_gutter as _find_page_gutter_rs,
+  pdf_detector_is_double_page_image as _is_double_page_image_rs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +33,18 @@ def _as_gray(image):
   return image
 
 
+def _gray_buffer(image):
+  """Return (bytes, height, width) for a uint8 grayscale image array."""
+  import numpy as np
+
+  gray = _as_gray(image)
+  if gray.dtype != np.uint8:
+    gray = np.clip(gray, 0, 255).astype(np.uint8)
+  gray = np.ascontiguousarray(gray)
+  height, width = gray.shape
+  return gray.tobytes(), int(height), int(width)
+
+
 def render_page_gray(page, dpi=RENDER_DPI):
   import numpy as np
   import pymupdf
@@ -37,64 +58,8 @@ def find_page_gutter(image):
   Return the horizontal position of the gutter as a fraction of the page width.
   Falls back to the centre when no dark central seam is found.
   """
-  import numpy as np
-
-  image = _as_gray(image)
-  height, width = image.shape
-  if width < height * MIN_ASPECT_RATIO:
-    return 0.5
-
-  columns = image.astype(np.float32).mean(axis=0)
-  smooth_size = max(3, width // 100)
-  columns = np.convolve(columns, np.ones(smooth_size) / smooth_size, mode="same")
-
-  low, high = int(width * GUTTER_RANGE[0]), int(width * GUTTER_RANGE[1])
-  candidate = low + int(np.argmin(columns[low:high]))
-
-  reference_columns = np.concatenate((
-    columns[int(width * 0.35):int(width * 0.44)],
-    columns[int(width * 0.56):int(width * 0.65)],
-  ))
-  reference = np.median(reference_columns)
-  if reference > 0 and columns[candidate] < reference * GUTTER_DARKNESS_RATIO:
-    return candidate / width
-  return 0.5
-
-
-def _content_ink(image):
-  import cv2
-  import numpy as np
-
-  image = _as_gray(image).astype(np.float32)
-  high_pass = np.abs(image - cv2.GaussianBlur(image, (0, 0), 3))
-  scale = np.percentile(high_pass, 99)
-  if scale <= 0:
-    return None
-  return high_pass / scale > CONTENT_PIXEL_RATIO
-
-
-def _half_content_scores(image, gutter=0.5):
-  ink = _content_ink(image)
-  if ink is None:
-    return 0.0, 0.0
-
-  _, width = ink.shape
-  margin = max(1, int(width * 0.02))
-  split = int(width * gutter)
-  left = ink[:, :max(1, split - margin)].mean()
-  right = ink[:, split + margin:].mean()
-  return float(left), float(right)
-
-
-def _gutter_content_score(image, gutter=0.5):
-  ink = _content_ink(image)
-  if ink is None:
-    return 0.0
-
-  _, width = ink.shape
-  margin = max(1, int(width * GUTTER_BAND))
-  split = int(width * gutter)
-  return float(ink[:, max(0, split - margin):split + margin].mean())
+  data, height, width = _gray_buffer(image)
+  return float(_find_page_gutter_rs(data, height, width))
 
 
 @dataclass(frozen=True)
@@ -104,18 +69,6 @@ class PageLayout:
   gutter: float = 0.5
 
 
-def _rotate_gray(image, rotation):
-  if rotation in (90, 180, 270):
-    import cv2
-  if rotation == 90:
-    return cv2.rotate(image, cv2.ROTATE_90_CLOCKWISE)
-  if rotation == 180:
-    return cv2.rotate(image, cv2.ROTATE_180)
-  if rotation == 270:
-    return cv2.rotate(image, cv2.ROTATE_90_COUNTERCLOCKWISE)
-  return image
-
-
 def detect_double_page_layout(image, min_half_content=MIN_HALF_CONTENT,
                               min_aspect_ratio=MIN_ASPECT_RATIO):
   """
@@ -123,22 +76,11 @@ def detect_double_page_layout(image, min_half_content=MIN_HALF_CONTENT,
   orientations. The returned rotation is the clockwise rotation needed to make
   the spread upright before splitting.
   """
-  image = _as_gray(image)
-  for rotation in (0, 90, 270):
-    rotated = _rotate_gray(image, rotation)
-    height, width = rotated.shape
-    if width < height * min_aspect_ratio:
-      continue
-
-    gutter = find_page_gutter(rotated)
-    left, right = _half_content_scores(rotated, gutter)
-    is_two_up = min(left, right) >= min_half_content
-    if is_two_up and rotation != 0:
-      gutter_content = _gutter_content_score(rotated, gutter)
-      is_two_up = gutter_content <= GUTTER_CONTENT_RATIO * min(left, right)
-    if is_two_up:
-      return PageLayout(True, rotation, gutter)
-  return PageLayout(False)
+  data, height, width = _gray_buffer(image)
+  is_two_up, rotation, gutter = _detect_double_page_layout_rs(
+    data, height, width, float(min_half_content), float(min_aspect_ratio)
+  )
+  return PageLayout(bool(is_two_up), int(rotation), float(gutter))
 
 
 def is_double_page_image(image, min_half_content=MIN_HALF_CONTENT,
@@ -146,11 +88,12 @@ def is_double_page_image(image, min_half_content=MIN_HALF_CONTENT,
   """
   Return True if `image` looks like two book pages photographed side by side.
   """
-  return detect_double_page_layout(
-    image,
-    min_half_content=min_half_content,
-    min_aspect_ratio=min_aspect_ratio,
-  ).is_double_page
+  data, height, width = _gray_buffer(image)
+  return bool(
+    _is_double_page_image_rs(
+      data, height, width, float(min_half_content), float(min_aspect_ratio)
+    )
+  )
 
 
 def _sample_page_indices(total_pages, sample_size):

@@ -32,6 +32,62 @@ fn pdf_compressor_is_likely_monochrome_from_stats(
   pdf::compressor::is_likely_monochrome_from_stats(max_channel_diff_std, spread_p95, max_channel_diff_std_limit, max_spread_p95_limit)
 }
 
+fn detector_check_len(pixels: &[u8], height: usize, width: usize) -> PyResult<()> {
+  if pixels.len() < height * width {
+    return Err(PyValueError::new_err("pixel buffer smaller than height*width"));
+  }
+  Ok(())
+}
+
+#[pyfunction]
+#[pyo3(signature = (pixels, height, width, min_half_content=0.05, min_aspect_ratio=1.05))]
+fn pdf_detector_detect_double_page_layout(
+  pixels: Vec<u8>,
+  height: usize,
+  width: usize,
+  min_half_content: f64,
+  min_aspect_ratio: f64,
+) -> PyResult<(bool, i32, f64)> {
+  detector_check_len(&pixels, height, width)?;
+  let layout = pdf::detector::detect_double_page_layout(
+    &pixels,
+    height,
+    width,
+    min_half_content,
+    min_aspect_ratio,
+  );
+  Ok((layout.is_double_page, layout.rotation, layout.gutter))
+}
+
+#[pyfunction]
+fn pdf_detector_find_page_gutter(
+  pixels: Vec<u8>,
+  height: usize,
+  width: usize,
+) -> PyResult<f64> {
+  detector_check_len(&pixels, height, width)?;
+  Ok(pdf::detector::find_page_gutter(&pixels, height, width))
+}
+
+#[pyfunction]
+#[pyo3(signature = (pixels, height, width, min_half_content=0.05, min_aspect_ratio=1.05))]
+fn pdf_detector_is_double_page_image(
+  pixels: Vec<u8>,
+  height: usize,
+  width: usize,
+  min_half_content: f64,
+  min_aspect_ratio: f64,
+) -> PyResult<bool> {
+  detector_check_len(&pixels, height, width)?;
+  Ok(pdf::detector::is_double_page_image(
+    &pixels,
+    height,
+    width,
+    min_half_content,
+    min_aspect_ratio,
+  ))
+}
+
 #[pyfunction]
 fn pdf_book_extractor_fix_missing_visarga_space(line: &str) -> String {
   pdf::book_extractor::fix_missing_visarga_space(line)
@@ -168,6 +224,9 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(pdf_drive_ocr_clean_drive_ocr_markdown_pure, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_drive_viewonly_extract_file_id, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_compressor_is_likely_monochrome_from_stats, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_detector_detect_double_page_layout, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_detector_find_page_gutter, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_detector_is_double_page_image, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_book_extractor_fix_missing_visarga_space, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_book_extractor_escape_markdown_asterisks, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_book_extractor_is_speaker_line, m)?)?;
