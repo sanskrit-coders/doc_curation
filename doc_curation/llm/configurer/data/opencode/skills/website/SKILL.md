@@ -15,8 +15,13 @@ interactive pages, deploys).
   `data/`, `themes/` + `content/` submodules, `.github/workflows/build.yml`,
   `.gitignore`, `<repo>.iml`.
 - `content` branch (the GitHub **default** branch): site content at root plus
-  `.github/workflows/{build.yml,index_pages.yml}`. No `.gitignore` (only
+  `.github/workflows/build.yml` (and `check_pr.yml` where enabled; `index_pages.yml`
+  is obsolete — Pagefind runs inline inside the build job). No `.gitignore` (only
   `sanskrit` has one, repo-specific — do not copy it).
+- **Centralized CI workflows** (thin ~18-line callers, `concurrency: { group: gh-pages, cancel-in-progress: false }`, `permissions: { contents: write }`):
+  - **Main-identity sites** (`vishvAsa/*`, `sanskrit-coders/*`, `sanskrit/*`, `subhashita/*`, `xetram/*`, `jyotisham/*`): call `sanskrit-coders/sanskrit-documentation-theme-hugo/.github/workflows/reusable-hugo-site.yml@master` (`check_changed_files: true` on split-branch `master`; `checkout_ref: master` on `content`; optional `hugo_args: '--minify'`, `publish_branch`, `pagefind: false`). Inline Pagefind uses `zramctl --find --size 16G --algorithm zstd` (`pri=100`, `zswap`/disk fallback) + `RAYON_NUM_THREADS=2` + `_RJEM_MALLOC_CONF` so large corpora never thrash disk swap.
+  - **`kashcidv`-owned sites** (`hindutva/hindutva.github.io`, `become-hindu/become-hindu.github.io`): centralized **separately** in `hindutva/hindutva.github.io/.github/workflows/reusable-hugo-site.yml@master` (never cross-link to `vishvAsa`/`sanskrit-coders`).
+  - Exception: `vishvAsa/rahaShTippanyaH` deploys to Bitbucket via its own `.github/workflows/build_bb.yml`.
 - `content/` submodule on master tracks the same repo's `content` branch;
   `themes/sanskrit-documentation-theme-hugo` tracks sanskrit-coders.
 - `gh-pages` branch is the deployed build; enable Pages from it via
