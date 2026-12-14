@@ -43,6 +43,8 @@
 
 Use and maintain existing code where possible — it is installed in the venv at `~/gitland/python_venv`, so invoke `~/gitland/python_venv/bin/python` (**not** the default `python3`).
 
+**Prefer Rust over Python wherever possible — especially for code likely to be retained** (reusable utilities, validators, parsers, and text-processing logic destined for a shared repo). Put retained logic in the repo's Rust crate with a thin Python/PyO3 shell keeping the existing Python API; reserve Python for still-Python areas (network/LLM clients, OCR/subprocess glue, scraping fetchers) and genuinely ephemeral one-off scratch scripts. When promoting a scratch utility into a retained repo, port it to Rust rather than promoting the Python prototype as-is.
+
 The curation repos (`curation_utils`, `md_curation`, `doc_curation`, `indic-transliteration/sanscript.rust`) are Rust-backed: logic lives in each repo's `src/` Rust crate, PyO3 bindings in `python/src/`, and the Python packages are thin shells over the `_core` extension with unchanged Python APIs. When changing ported logic, edit the Rust sources + bindings, rebuild the extension (`cargo build --release -p <pkg>-python` and copy `target/release/lib_core.so` to `<pkg>/_core.abi3.so`, or `maturin develop --release` in the venv), and run both `cargo test` and `pytest`. Still-Python areas (network/LLM clients, OCR/subprocess glue, scraping fetchers) remain Python — check the target module's docstring for which side owns the logic.
 
 ### doc_curation / md_curation
