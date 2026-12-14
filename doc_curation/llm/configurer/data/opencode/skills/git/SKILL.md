@@ -19,7 +19,7 @@ Use scoped manual `git` only for single-repo edits.
 
 ## Bulk helper (`github_helper`)
 
-Script: `/home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py`
+Script: `github_helper` in `/home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/`
 (run with `~/gitland/python_venv/bin/python`, **not** the default `python3`).
 Handles website repos (`website_repos` + `~/gitland/vishvAsa/*` scan) and regular/code repos (`reg_repos`, incl. `doc_curation`, `curation_utils`) plus their initialized `static/` and `content/` submodules in safe dependency order (`static` → `content` → parent).
 
