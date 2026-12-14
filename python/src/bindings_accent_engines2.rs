@@ -52,6 +52,45 @@ fn samhita_count_inline_sandhi(vps: Vec<String>) -> (usize, usize, usize) {
     samhita_splitter::count_inline_sandhi(&vps)
 }
 
+#[pyfunction]
+fn samhita_extract_iast_words(iast_text: &str) -> Vec<(String,String)> {
+    samhita_splitter::extract_iast_words(iast_text)
+}
+
+#[pyfunction]
+fn samhita_iast_word_udattas(word: &str) -> Vec<bool> {
+    samhita_splitter::iast_word_udattas(word)
+}
+
+#[pyfunction]
+fn samhita_cut_text_to_slices(full_text: &str, target_clauses: Vec<String>) -> (Vec<String>, Vec<usize>, Vec<String>) {
+    samhita_splitter::cut_text_to_slices(full_text, &target_clauses)
+}
+
+#[pyfunction]
+#[pyo3(signature = (slices, full_text, cut_positions, pada_inner, iast_text=""))]
+fn samhita_resolve_seam_boundaries(slices: Vec<String>, full_text: &str, cut_positions: Vec<usize>, pada_inner: &str, iast_text: &str) -> (Vec<String>, Vec<(String,String,String)>) {
+    // cut_positions from python are char indices in full_text; Rust expects same
+    samhita_splitter::resolve_seam_boundaries(&slices, full_text, &cut_positions, pada_inner, iast_text)
+}
+
+#[pyfunction]
+fn samhita_slice_mula_verbatim(hmul: &str, raw_slices: Vec<String>) -> PyResult<(Vec<String>, Vec<String>)> {
+    samhita_splitter::slice_mula_verbatim(hmul, &raw_slices).map_err(|e| pyo3::exceptions::PyValueError::new_err(e))
+}
+
+#[pyfunction]
+#[pyo3(signature = (hmul, raw_slices, resolved_vps, pada_inner, iast_text=""))]
+fn samhita_resolve_mula_seams(hmul: &str, raw_slices: Vec<String>, resolved_vps: Vec<String>, pada_inner: &str, iast_text: &str) -> PyResult<Vec<String>> {
+    samhita_splitter::resolve_mula_seams(hmul, &raw_slices, &resolved_vps, pada_inner, iast_text).map_err(|e| pyo3::exceptions::PyValueError::new_err(e))
+}
+
+#[pyfunction]
+fn samhita_partition_padapatha_dp(pada_inner: &str, clauses: Vec<String>) -> (Option<Vec<String>>, Vec<String>) {
+    samhita_splitter::partition_padapatha_dp(pada_inner, &clauses)
+}
+
+
 // ---- svarita_repair pure helpers ----
 
 #[pyfunction]
@@ -92,6 +131,13 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(samhita_count_inline_sandhi, m)?)?;
     m.add_function(wrap_pyfunction!(samhita_banded_monotonic_align, m)?)?;
     m.add_function(wrap_pyfunction!(samhita_trace_align_chars, m)?)?;
+    m.add_function(wrap_pyfunction!(samhita_extract_iast_words, m)?)?;
+    m.add_function(wrap_pyfunction!(samhita_iast_word_udattas, m)?)?;
+    m.add_function(wrap_pyfunction!(samhita_cut_text_to_slices, m)?)?;
+    m.add_function(wrap_pyfunction!(samhita_resolve_seam_boundaries, m)?)?;
+    m.add_function(wrap_pyfunction!(samhita_slice_mula_verbatim, m)?)?;
+    m.add_function(wrap_pyfunction!(samhita_resolve_mula_seams, m)?)?;
+    m.add_function(wrap_pyfunction!(samhita_partition_padapatha_dp, m)?)?;
     m.add_function(wrap_pyfunction!(svarita_bare_no_marks, m)?)?;
     m.add_function(wrap_pyfunction!(svarita_norm_match_key, m)?)?;
     m.add_function(wrap_pyfunction!(svarita_strip_syl1_svarita, m)?)?;

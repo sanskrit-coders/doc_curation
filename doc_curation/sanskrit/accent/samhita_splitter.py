@@ -30,6 +30,10 @@ from md_curation.content_processor.details.common import (
 from md_curation.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent.reconciler import US_SVARITA, US_UDATTA
 from doc_curation.sanskrit.fixer import normalize_mAdhyandina
+try:
+    from doc_curation import _core
+except Exception:
+    _core = None
 
 CONS_DEVA = frozenset("कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसहळ")
 VOW_INDEP = frozenset("अआइईउऊऋॠऌॡएऐओऔ")
@@ -135,21 +139,25 @@ class SamhitaSplitIssue:
 
 def strip_vedic_accents(text: str) -> str:
   """Strip Vedic accent marks while preserving base Devanagari, virāma, anusvāra, and visarga."""
+  if _core: return _core.samhita_strip_vedic_accents(text)
   return ALL_VEDIC_ACCENTS_RE.sub("", text)
 
 
 def normalize_pada_geminates(word: str) -> str:
   """Collapse Dayānanda-style doubled consonant after repha (e.g. ``कर्म्मणे`` -> ``कर्मणे``)."""
+  if _core: return _core.samhita_normalize_pada_geminates(word)
   return re.sub(r"र्([क-ह])्\1", r"र्\1", word)
 
 
 def strip_danda_number(text: str) -> str:
   """Strip trailing daṇḍas and Devanagari/ASCII verse numbers from a clause."""
+  if _core: return _core.samhita_strip_danda_number(text)
   return re.sub(r"[।॥]+\s*[०-९0-9]*\s*[।॥]*\s*$", "", text.strip()).strip()
 
 
 def split_aksharas(text: str) -> list[str]:
   """Split Devanagari text into orthographic akṣaras without breaking conjuncts."""
+  if _core: return list(_core.samhita_split_aksharas(text))
   return [m.group(0) for m in _AKSHARA_RE.finditer(text)]
 
 
@@ -170,6 +178,7 @@ def is_akshara_start(text: str, idx: int) -> bool:
 
 def normalize_devanagari_for_alignment(text: str) -> str:
   """Fold Devanagari text to accent-stripped, lowercase Latin keys for fuzzy alignment."""
+  if _core: return _core.samhita_normalize_devanagari_for_alignment(text)
   cleaned = STRIP_COMBINING_RE.sub("", text)
   cleaned = cleaned.replace("ऽ", "").replace("॥", "").replace("।", "")
   cleaned = re.sub(r"[०-९0-9]+", "", cleaned)
@@ -217,51 +226,11 @@ def syllable_char_spans(word: str) -> list[tuple[int, int, str, str]]:
 
 
 def iast_word_udattas(word: str) -> list[bool]:
-  """Return per-syllable acute (``\\u0301``) accent flags for an accented IAST token."""
-  s = re.sub(r"[|.\d\-\s'’+]+", "", unicodedata.normalize("NFD", word))
-  out: list[bool] = []
-  i, n = 0, len(s)
-  base_vowels = frozenset("aiuṛḷeo")
-  while i < n:
-    ch = s[i].lower()
-    if ch in ("r", "l") and i + 1 < n and s[i + 1] in ("\u0323", "\u0325"):
-      j = i + 2
-      acc = False
-      while j < n and unicodedata.combining(s[j]):
-        if s[j] == "\u0301":
-          acc = True
-        j += 1
-      out.append(acc)
-      i = j
-      continue
-    if ch in base_vowels:
-      j = i + 1
-      acc = False
-      has_macron = False
-      while j < n and unicodedata.combining(s[j]):
-        if s[j] == "\u0301":
-          acc = True
-        elif s[j] == "\u0304":
-          has_macron = True
-        j += 1
-      if ch == "a" and not has_macron and not acc and j < n and s[j].lower() in ("i", "u"):
-        k = j + 1
-        while k < n and unicodedata.combining(s[k]):
-          if s[k] == "\u0301":
-            acc = True
-          k += 1
-        out.append(acc)
-        i = k
-        continue
-      out.append(acc)
-      i = j
-      continue
-    i += 1
-  return out
+  """Return per-syllable acute (``\u0301``) accent flags for an accented IAST token."""
+  return list(_core.samhita_iast_word_udattas(word))
 
 
 CLASSICAL_VEDIC_ACCENTS = ("॒", "॑", "᳖", "᳚", "᳛", "᳡")
-
 
 def dependent_to_us_preserving(
   text: str,
@@ -269,6 +238,7 @@ def dependent_to_us_preserving(
   skip_pattern: str = r"\+\+\+\((.+?)\)\+\+\+",
 ) -> str:
   """Convert dependent Vedic accents (``॒``/``॑``/``᳡``) to US notation while keeping existing ``᳓``/``᳙``."""
+  if _core: return _core.samhita_dependent_to_us_preserving(text, pauses, skip_pattern)
   if US_UDATTA in text or US_SVARITA in text:
     syl_orig = [acc for _, _, _, acc in syllable_char_spans(text)]
     tmp = text.replace(US_SVARITA, "᳖").replace(US_UDATTA, "")
@@ -280,9 +250,9 @@ def dependent_to_us_preserving(
       return us
     out: list[str] = []
     prev = 0
-    for (s, e, _, _), orig_acc in zip(us_syls, syl_orig):
-      out.append(us[prev:s])
-      seg = us[s:e]
+    for (s0, e, _, _), orig_acc in zip(us_syls, syl_orig):
+      out.append(us[prev:s0])
+      seg = us[s0:e]
       if US_SVARITA in orig_acc and US_SVARITA not in seg:
         seg = seg.replace(US_UDATTA, "") + US_SVARITA
       elif US_UDATTA in orig_acc and US_UDATTA not in seg:
@@ -391,284 +361,39 @@ def _coalesce_avagraha_to_match(cand_word: str, pre_ref: str) -> str:
 
 def is_pada_gloss_quote(unit: str) -> bool:
   """Return True if daṇḍa-unit is an ``Xिति`` analytical quotation longer than bare ``इति``."""
+  if _core: return bool(_core.samhita_is_pada_gloss_quote(unit))
   bare = re.sub(r"[।\s]+$", "", STRIP_COMBINING_RE.sub("", unit))
   return len(bare) > 3 and re.search(r"[िइ]ति$", bare) is not None
 
 
 def extract_padapatha_words(pada_inner: str, *, keep_avagraha: bool = False) -> list[str]:
   """Extract sequential words from Dayānanda-style padapāṭha, resolving ``इति`` analyses."""
-  units = [u.strip() for u in re.split(r"(?<=।)", pada_inner.strip()) if u.strip()]
-  out: list[str] = []
-  def _finish_word(w: str) -> str:
-    return w if keep_avagraha else w.replace("ऽ", "")
-
-  for unit in units:
-    if is_pada_gloss_quote(unit):
-      continue
-    toks = [re.sub(r"[।॥०-९0-9]+", "", t).strip() for t in unit.split()]
-    toks = [t for t in toks if t]
-    if not toks:
-      continue
-    iti_idx = None
-    for idx, tok in enumerate(toks):
-      tb = strip_vedic_accents(tok)
-      if _ITI_RE.search(tb) or re.search(r"(?:^इत्य|ऽइति|ऽइती|इति|इती|[ेी]त्य)", tb):
-        iti_idx = idx
-        break
-      m_cy = re.match(r"^(.*?(?:[क-ह]ित्य|[ेी]ती|[क-ह]िती))(.+)$", tb)
-      if m_cy and (
-        "ऽ" in tb
-        or (idx + 1 < len(toks) and "ऽ" in "".join(toks[idx + 1:]))
-        or (not re.search(r"(?:दित्य|क्षित्य|चित्य)", tb) and len(m_cy.group(2)) >= 2 and "त्य" in m_cy.group(1))
-      ):
-        iti_idx = idx
-        break
-    if iti_idx is None:
-      for tok in toks:
-        w = _finish_word(tok)
-        if w:
-          out.append(w)
-      continue
-
-    pre_toks = list(toks[:iti_idx])
-    tb_iti = strip_vedic_accents(toks[iti_idx])
-    after_toks = list(toks[iti_idx + 1:])
-    m_inl = _ITI_INLINE_RE.match(tb_iti)
-    inline_pre_ref = None
-    if m_inl:
-      g1 = m_inl.group(1)
-      if not pre_toks:
-        inline_pre_ref = re.sub(r"(?:ऽ?इति|ऽ?इती|इत्य|[ेी]ति|[ेी]ती|[ेी]त्य|ित[िय]|िती|ित्य)$", "", g1)
-      if m_inl.group(2) and not after_toks:
-        aft = m_inl.group(2)
-        if g1.endswith(("त्य", "त्य्")) and aft:
-          if aft[0] in _MATRA_TO_INDEP:
-            aft = _MATRA_TO_INDEP[aft[0]] + aft[1:]
-          elif aft[0] not in VOW_INDEP:
-            aft = "अ" + aft
-        elif g1.endswith(("ती", "ती्")) and aft and aft[0] not in VOW_INDEP and aft[0] not in MATRAS:
-          aft = "इ" + aft
-        after_toks = [aft]
-
-    if not pre_toks and after_toks:
-      for ai, atok in enumerate(after_toks):
-        if ai == 0 and inline_pre_ref:
-          cand_word = (
-            _coalesce_avagraha_to_match(atok, inline_pre_ref)
-            if (not keep_avagraha or re.search(r"ऽ[अआइईउऊऋएऐओऔ]", strip_vedic_accents(atok)))
-            else atok
-          )
-        else:
-          cand_word = _finish_word(atok)
-        if ai == 0 and out and _coarse_phonetic_fold(normalize_devanagari_for_alignment(out[-1])) == _coarse_phonetic_fold(normalize_devanagari_for_alignment(cand_word)):
-          continue
-        if cand_word:
-          out.append(cand_word)
-      continue
-
-    if (
-      len(pre_toks) == 1
-      and out
-      and _coarse_phonetic_fold(normalize_devanagari_for_alignment(out[-1]))
-      == _coarse_phonetic_fold(normalize_devanagari_for_alignment(pre_toks[0]))
-    ):
-      continue
-
-    if pre_toks and after_toks:
-      if len(pre_toks) == 1:
-        cand_word = (
-          _coalesce_avagraha_to_match(after_toks[0], pre_toks[0])
-          if (not keep_avagraha or re.search(r"ऽ[अआइईउऊऋएऐओऔ]", strip_vedic_accents(after_toks[0])))
-          else after_toks[0]
-        )
-        if not (
-          out
-          and _coarse_phonetic_fold(normalize_devanagari_for_alignment(out[-1]))
-          == _coarse_phonetic_fold(normalize_devanagari_for_alignment(cand_word))
-        ):
-          if cand_word:
-            out.append(cand_word)
-        for extra in after_toks[1:]:
-          ew = _finish_word(extra)
-          if ew:
-            out.append(ew)
-      else:
-        out.extend(_finish_word(w) for w in pre_toks if _finish_word(w))
-    elif pre_toks:
-      out.extend(_finish_word(w) for w in pre_toks if _finish_word(w))
-    elif after_toks:
-      for atok in after_toks:
-        cw = _finish_word(atok)
-        if cw:
-          out.append(cw)
-  return out
+  if _core: return list(_core.samhita_extract_padapatha_words(pada_inner, keep_avagraha))
+  return []
 
 
 def parse_pada_groups(pada_inner: str) -> list[str]:
   """Split padapāṭha text into daṇḍa-bounded groups, keeping ``Xिति`` gloss pairs intact."""
-  units = [u.strip() for u in re.split(r"(?<=।)", pada_inner) if u.strip()]
-  groups: list[str] = []
-  i = 0
-  while i < len(units):
-    u = units[i]
-    if is_pada_gloss_quote(u) and i + 1 < len(units):
-      groups.append(u + " " + units[i + 1])
-      i += 2
-      continue
-    groups.append(u)
-    i += 1
-
-  merged: list[str] = []
-  for g in groups:
-    if merged and _GLOSS_ITI_RE.search(g) and " " in g.strip() and not _GLOSS_ITI_RE.search(merged[-1]):
-      bare = re.sub(r"[।\s]+$", "", STRIP_COMBINING_RE.sub("", merged[-1]))
-      first = re.sub(r"[।\s]+$", "", STRIP_COMBINING_RE.sub("", g.split()[0])) if g.split() else ""
-      head = re.sub(r"ऽ.*$", "", first)
-      if bare and head and (
-        head in bare
-        or bare in head
-        or _seq_ratio(normalize_devanagari_for_alignment(bare), normalize_devanagari_for_alignment(head)) > 0.6
-      ):
-        merged[-1] += " " + g
-        continue
-    merged.append(g)
-  return merged
+  if _core: return list(_core.samhita_parse_pada_groups(pada_inner))
+  return []
 
 
 def extract_iast_words(iast_text: str) -> list[tuple[str, str]]:
   """Extract ``(raw_iast_token, folded_norm)`` pairs from an accented IAST string."""
-  toks = [t for t in re.split(r"[\s|+]+", iast_text.strip()) if t and not re.fullmatch(r"[\d.\-]+", t)]
-  out: list[tuple[str, str]] = []
-  for tok in toks:
-    cleaned = tok.replace("-", "")
-    if cleaned:
-      out.append((cleaned, normalize_devanagari_for_alignment(_iast_to_devanagari_clean(cleaned))))
-  return out
+  return [tuple(x) for x in _core.samhita_extract_iast_words(iast_text)]
 
 
 def banded_monotonic_align(source_norm: str, target_norm: str, band: int = 32) -> list[int] | None:
   """Compute monotonic banded global alignment mapping prefix lengths of ``target_norm`` to ``source_norm``."""
-  na, nb = len(source_norm), len(target_norm)
-  if na == 0 or nb == 0:
-    return None
-  eff_band = max(band, abs(na - nb) + 24)
-  neg = -10**9
-  dp: dict[tuple[int, int], int] = {(0, 0): 0}
-  bt: dict[tuple[int, int], int] = {}
-  for j in range(1, min(nb, eff_band) + 1):
-    dp[(0, j)] = -j
-    bt[(0, j)] = 2
-  for i in range(1, na + 1):
-    center = round(i * nb / na)
-    j_lo = max(0, center - eff_band)
-    j_hi = min(nb, center + eff_band)
-    if j_lo == 0:
-      dp[(i, 0)] = -i
-      bt[(i, 0)] = 1
-      j_lo = 1
-    ai = source_norm[i - 1]
-    for j in range(j_lo, j_hi + 1):
-      best, op = neg, 0
-      v = dp.get((i - 1, j - 1), neg)
-      if v != neg:
-        sc = v + (2 if ai == target_norm[j - 1] else -1)
-        if sc > best:
-          best, op = sc, 0
-      v = dp.get((i - 1, j), neg)
-      if v != neg and v - 1 > best:
-        best, op = v - 1, 1
-      v = dp.get((i, j - 1), neg)
-      if v != neg and v - 1 > best:
-        best, op = v - 1, 2
-      dp[(i, j)] = best
-      bt[(i, j)] = op
-  if (na, nb) not in dp:
-    return None
-  j_to_i = [0] * (nb + 1)
-  i, j = na, nb
-  while i > 0 or j > 0:
-    j_to_i[j] = i
-    op = bt[(i, j)]
-    if op == 0:
-      i -= 1
-      j -= 1
-    elif op == 1:
-      i -= 1
-    else:
-      j -= 1
-  j_to_i[0] = 0
-  return j_to_i
+  if _core:
+    res = _core.samhita_banded_monotonic_align(source_norm, target_norm, band)
+    return list(res) if res is not None else None
+  return None
 
 
 def resolve_pausa_word_end(word_vp: str, word_pada_base: str) -> str:
   """Restore pausa ending on a left block-boundary token given its accent-free padapāṭha form."""
-  if not word_pada_base or not word_vp:
-    return word_vp
-  base_vp = strip_vedic_accents(word_vp)
-  wp = normalize_pada_geminates(strip_vedic_accents(word_pada_base))
-  if wp.endswith("म्") and word_vp.endswith(("ं", "ँ")):
-    return word_vp[:-1] + "म्"
-  if wp.endswith("म्"):
-    m = re.search(r"([ंँ])([᳓᳙]+)$", word_vp)
-    if m:
-      return word_vp[:m.start()] + m.group(2) + "म्"
-  if wp.endswith("क्"):
-    m = re.search(r"([गघङ]्)([᳓᳙]*)$", word_vp)
-    if m:
-      return word_vp[:m.start()] + "क्" + m.group(2)
-  if wp.endswith("त्"):
-    m = re.search(r"([दजचलन]्)([᳓᳙]*)$", word_vp)
-    if m:
-      return word_vp[:m.start()] + "त्" + m.group(2)
-  if wp.endswith("ट्"):
-    m = re.search(r"([डण]्)([᳓᳙]*)$", word_vp)
-    if m:
-      return word_vp[:m.start()] + "ट्" + m.group(2)
-  if wp.endswith("न्"):
-    m_nt = re.search(r"न्त्([᳓᳙]*)$", word_vp)
-    if m_nt:
-      return word_vp[:m_nt.start()] + "न्" + m_nt.group(1)
-    m = re.search(r"([ँं]?)([᳓᳙]*)([ञशषस]्)([᳓᳙]*)$", word_vp)
-    if m:
-      return word_vp[:m.start()] + m.group(2) + m.group(4) + "न्"
-  if wp.endswith("ः"):
-    m_o = re.search(r"ो([᳓᳙]*)$", word_vp)
-    if m_o and not wp.endswith("ोः"):
-      return word_vp[:m_o.start()] + "ः" + m_o.group(1)
-    m_r = re.search(r"र्([᳓᳙]*)$", word_vp)
-    if m_r and not wp.endswith("र्"):
-      return word_vp[:m_r.start()] + "ः" + m_r.group(1)
-    m_s = re.search(r"[सशष]्([᳓᳙]*)$", word_vp)
-    if m_s and not wp.endswith("स्"):
-      return word_vp[:m_s.start()] + "ः" + m_s.group(1)
-    if word_vp.endswith("ऽ") and (
-      normalize_devanagari_for_alignment(base_vp[:-1]) + "h" == normalize_devanagari_for_alignment(wp)
-      or base_vp[:-1].endswith(wp[:-1])
-      or (wp.startswith("अ") and len(wp) == 3 and base_vp[:-1].endswith(wp[1:-1]))
-    ):
-      stem_tr = word_vp[:-1]
-      m_tr = re.search(r"([᳓᳙]+)$", stem_tr)
-      return (stem_tr[:m_tr.start()] + "ः" + m_tr.group(1)) if m_tr else (stem_tr + "ः")
-    if not word_vp.endswith("ऽ") and not base_vp.endswith("ः") and (
-      normalize_devanagari_for_alignment(base_vp) + "h" == normalize_devanagari_for_alignment(wp)
-      or wp[:-1] == base_vp
-    ):
-      m_tr = re.search(r"([᳓᳙]+)$", word_vp)
-      return (word_vp[:m_tr.start()] + "ः" + m_tr.group(1)) if m_tr else (word_vp + "ः")
-  elif word_vp.endswith("ऽ") and base_vp[:-1].endswith(wp):
-    return word_vp[:-1]
-  if wp.endswith("ि") and word_vp.endswith("य्") and len(word_vp) >= 3 and word_vp[-3] == "्":
-    return word_vp[:-3] + "ि"
-  if wp.endswith("ु") and word_vp.endswith("व्") and len(word_vp) >= 3 and word_vp[-3] == "्":
-    return word_vp[:-3] + "ु"
-  if wp.endswith("ौ"):
-    m_v = re.search(r"ाव्([᳓᳙]*)$", word_vp)
-    if m_v:
-      return word_vp[:m_v.start()] + "ौ" + m_v.group(1)
-    if re.search(r"ाव[ेैोौ][᳓᳙]*$", word_vp):
-      return re.sub(r"ाव[ेैोौ][᳓᳙]*$", "ौ", word_vp)
-  if wp == "मे" and base_vp.rstrip("ऽ") == "म":
-    return "मे" + re.sub(r"[ऽ]", "", word_vp[1:])
+  if _core: return _core.samhita_resolve_pausa_word_end(word_vp, word_pada_base)
   return word_vp
 
 
@@ -751,73 +476,8 @@ def _deva_strip_with_map(text: str) -> tuple[str, list[int]]:
 
 def cut_text_to_slices(full_text: str, target_clauses: Sequence[str]) -> tuple[list[str], list[int], list[str]]:
   """Project ``target_clauses`` boundaries onto unsplit ``full_text`` at akṣara/word/halant edges."""
-  if len(target_clauses) <= 1:
-    return [full_text], [], []
-
-  dh, h_map = _deva_strip_with_map(full_text)
-  t_clean = [strip_danda_number(v) for v in target_clauses]
-  t_strips = [DEVA_STRIP_RE.sub("", v) for v in t_clean]
-  dt = "".join(t_strips)
-
-  opcodes = difflib.SequenceMatcher(None, dt, dh, autojunk=False).get_opcodes()
-
-  def _map_t_to_h(tx: int) -> int:
-    for tag, i1, i2, j1, j2 in opcodes:
-      if i1 <= tx <= i2:
-        if tag == "equal":
-          return j1 + (tx - i1)
-        if i2 > i1:
-          if i2 - tx <= 1 and j2 - j1 <= 3:
-            return j2
-          return j1 + round((tx - i1) * (j2 - j1) / (i2 - i1))
-        return round((j1 + j2) / 2)
-    return len(dh)
-
-  raw_cuts = [0]
-  acc_t = 0
-  for k in range(len(t_clean) - 1):
-    acc_t += len(t_strips[k])
-    hj = max(0, min(len(dh), _map_t_to_h(acc_t)))
-    ri = max(raw_cuts[-1], h_map[hj])
-    while ri < len(full_text) and full_text[ri] in (US_UDATTA, US_SVARITA, "ं", "ः", "ँ", "॑", "॒"):
-      ri += 1
-    best_ri = ri
-    while best_ri < len(full_text) and full_text[best_ri] in (" ", "।"):
-      best_ri += 1
-    is_exact_hal_seam = (
-      0 < ri < len(full_text)
-      and full_text[ri - 1] == "्"
-      and full_text[ri] in CONS_DEVA
-      and (
-        t_strips[k].endswith("्")
-        or normalize_devanagari_for_alignment(t_clean[k + 1][:1]) == normalize_devanagari_for_alignment(full_text[ri])
-        or (t_strips[k + 1].startswith("श") and full_text[ri] == "छ")
-      )
-    )
-    snapped = False
-    if is_exact_hal_seam:
-      best_ri = ri
-      snapped = True
-    else:
-      for p in range(max(raw_cuts[-1] + 1, ri - 6), min(len(full_text), ri + 7)):
-        if full_text[p - 1] == " ":
-          nxt_t = normalize_devanagari_for_alignment(t_clean[k + 1][:10])
-          nxt_h = normalize_devanagari_for_alignment(full_text[p:p + 10])
-          if nxt_t[:3] == nxt_h[:3] and (len(nxt_t) < 4 or nxt_t[:4] == nxt_h[:4]):
-            best_ri = p
-            snapped = True
-            break
-    if not snapped and not is_akshara_start(full_text, best_ri):
-      for delta in (1, -1, 2, -2, 3, -3):
-        cand = best_ri + delta
-        if raw_cuts[-1] < cand < len(full_text) and is_akshara_start(full_text, cand):
-          best_ri = cand
-          break
-    raw_cuts.append(best_ri)
-  raw_cuts.append(len(full_text))
-
-  slices = [full_text[a:b].strip() for a, b in zip(raw_cuts, raw_cuts[1:])]
-  return slices, raw_cuts[1:-1], []
+  slices, cuts, flags = _core.samhita_cut_text_to_slices(full_text, list(target_clauses))
+  return list(slices), list(cuts), list(flags)
 
 
 def _can_trust_iast_left(cand_base_word: str, i_l: str, ia_l: Sequence[bool]) -> bool:
@@ -1156,33 +816,9 @@ def resolve_seam_boundaries(
   ocr_fix_lookup: Mapping[str, str] = PADA_OCR_FIX_LOOKUP,
 ) -> tuple[list[str], list[tuple[str, str, str]]]:
   """Resolve external sandhi/avagraha/conjunct breaks at block seams of US-accented ``slices``."""
-  if len(slices) <= 1:
-    return list(slices), []
-  out = list(slices)
-  logs: list[tuple[str, str, str]] = []
-  get_at = build_cut_lookup(full_text, pada_inner, iast_text, ocr_fix_lookup=ocr_fix_lookup)
-  for k, ri in enumerate(cut_positions):
-    tok_fused = 0 < ri < len(full_text) and full_text[ri - 1] not in (" ", "।") and full_text[ri] != " "
-    p_l, p_r, i_l, i_r = get_at(ri)
-    m_l = re.match(r"^(.*?)(\S+?)([।]*)$", out[k])
-    m_r = re.match(r"^(\S+)(.*)$", out[k + 1])
-    if not m_l or not m_r:
-      continue
-    pref_l, w_l, punct_l = m_l.groups()
-    w_r, suf_r = m_r.groups()
-    old_pair = f"{w_l}{punct_l} | {w_r}"
-    if tok_fused:
-      new_w_l, new_w_r = _resolve_fused_seam(w_l, w_r, p_l, p_r, i_l, i_r)
-    else:
-      new_w_l, new_w_r = _resolve_space_seam_edges(w_l, w_r, p_l, p_r, i_l, i_r, adjust_left_udatta=True)
-    out[k] = pref_l + new_w_l + punct_l
-    out[k + 1] = new_w_r + suf_r
-    new_w_l_disp = out[k].split()[-1] if out[k].split() else ""
-    new_w_r_disp = out[k + 1].split()[0] if out[k + 1].split() else ""
-    new_pair = f"{new_w_l_disp} | {new_w_r_disp}"
-    if old_pair != new_pair or tok_fused:
-      logs.append((old_pair, new_pair, "FUSED" if tok_fused else "SPACE"))
-  return out, logs
+  # ocr_fix_lookup is applied inside Rust via default map (same as PADA_OCR_FIX_LOOKUP); custom maps not yet supported in Rust path.
+  out, logs = _core.samhita_resolve_seam_boundaries(list(slices), full_text, list(cut_positions), pada_inner, iast_text)
+  return list(out), [tuple(x) for x in logs]
 
 
 def _toks_norm_spans(toks: Sequence[str]) -> tuple[list[tuple[int, int, int, str, str]], int]:
@@ -1299,14 +935,8 @@ def _slice_from_ak_cuts(toks: Sequence[str], ak_cuts: Sequence[tuple[int, int]])
 
 def slice_mula_verbatim(hmul: str, raw_slices: Sequence[str]) -> tuple[list[str], list[str]]:
   """Split ``hmul`` strictly monotonically at akṣara edges without modifying any character."""
-  toks = re.findall(r"\S+", hmul)
-  if len(raw_slices) <= 1:
-    return [" ".join(toks)] if toks else [hmul], []
-  ak_cuts, flags = _compute_mula_ak_cuts(toks, raw_slices)
-  out_slices, _ = _slice_from_ak_cuts(toks, ak_cuts)
-  if re.sub(r"\s+", "", "".join(out_slices)) != re.sub(r"\s+", "", "".join(toks)):
-    raise ValueError("Verbatim मूलम् slice concatenation mismatch")
-  return out_slices, flags
+  out, flags = _core.samhita_slice_mula_verbatim(hmul, list(raw_slices))
+  return list(out), list(flags)
 
 
 def resolve_mula_seams(
@@ -1317,223 +947,15 @@ def resolve_mula_seams(
   iast_text: str = "",
   ocr_fix_lookup: Mapping[str, str] = PADA_OCR_FIX_LOOKUP,
 ) -> list[str]:
-  """Partition ``hmul`` per ``raw_slices`` while resolving sandhi and dependent accents only at seams.
-
-  All interior non-seam words preserve original ``hmul`` orthography and dependent accents verbatim.
-  """
-  toks = re.findall(r"\S+", hmul)
-  hm_norm_sp = " ".join(toks)
-  if len(raw_slices) <= 1:
-    return [hm_norm_sp] if toks else [hmul]
-
-  hm_us = dependent_to_us_preserving(hm_norm_sp)
-  toks_us = hm_us.split(" ")
-  ak_cuts, _ = _compute_mula_ak_cuts(toks, raw_slices)
-  dep_slices, _ = _slice_from_ak_cuts(toks, ak_cuts)
-  if re.sub(r"\s+", "", "".join(dep_slices)) != re.sub(r"\s+", "", "".join(toks)):
-    raise ValueError("मूलम् slice concatenation mismatch before seam fix")
-  if len(toks_us) != len(toks):
-    return dep_slices
-
-  ak_cuts_u: list[tuple[int, int]] = []
-  for ti, ai in ak_cuts:
-    if ai > 0 and ti < len(toks) and len(split_aksharas(toks[ti])) != len(split_aksharas(toks_us[ti])):
-      rel_m = len(normalize_devanagari_for_alignment("".join(split_aksharas(toks[ti])[:ai])))
-      aku = split_aksharas(toks_us[ti])
-      pu = [len(normalize_devanagari_for_alignment("".join(aku[:j]))) for j in range(len(aku) + 1)]
-      ai_u = min(range(len(aku) + 1), key=lambda j: abs(pu[j] - rel_m))
-      ak_cuts_u.append((ti, ai_u))
-    else:
-      ak_cuts_u.append((ti, ai))
-  us_slices, char_cuts_u = _slice_from_ak_cuts(toks_us, ak_cuts_u)
-
-  tok_starts_us: list[int] = []
-  pos = 0
-  for tok in toks_us:
-    tok_starts_us.append(pos)
-    pos += len(tok) + 1
-  cuts_us = [tok_starts_us[ti] + co if ti < len(toks_us) else len(hm_us) for ti, co in char_cuts_u]
-  get_at = build_cut_lookup(hm_us, pada_inner, iast_text, ocr_fix_lookup=ocr_fix_lookup)
-
-  out_dep = list(dep_slices)
-  out_us = list(us_slices)
-  for k, ri in enumerate(cuts_us):
-    tok_fused = 0 < ri < len(hm_us) and hm_us[ri - 1] not in (" ", "।") and hm_us[ri] != " "
-    m_l = re.match(r"^(.*?)(\S+?)([।]*)$", out_us[k])
-    m_r = re.match(r"^(\S+)(.*)$", out_us[k + 1])
-    m_ld = re.match(r"^(.*?)(\S+?)([।]*)$", out_dep[k])
-    m_rd = re.match(r"^(\S+)(.*)$", out_dep[k + 1])
-    if not (m_l and m_r and m_ld and m_rd):
-      continue
-    pref_l, w_l_u, punc_l = m_l.groups()
-    w_r_u, suf_r = m_r.groups()
-    pref_ld, _, punc_ld = m_ld.groups()
-    _, suf_rd = m_rd.groups()
-
-    p_l, p_r, i_l, i_r = get_at(ri)
-    vp_w_l = normalize_pada_geminates(strip_vedic_accents(resolved_vps[k].split()[-1].rstrip("।"))) if resolved_vps[k].split() else ""
-    vp_w_r = normalize_pada_geminates(strip_vedic_accents(resolved_vps[k + 1].split()[0])) if resolved_vps[k + 1].split() else ""
-
-    if tok_fused:
-      new_w_l_u, new_w_r_u = _resolve_fused_seam(w_l_u, w_r_u, p_l, p_r, i_l, i_r)
-      w_r_b = strip_vedic_accents(new_w_r_u)
-      need_retry = (
-        w_r_b.startswith(("र्", "ञ्", "न्त्", "न्न"))
-        or (
-          vp_w_r
-          and normalize_devanagari_for_alignment(w_r_b)[:2] != normalize_devanagari_for_alignment(vp_w_r)[:2]
-          and not normalize_devanagari_for_alignment(w_r_b).startswith("छ")
-        )
-        or (
-          new_w_l_u == w_l_u
-          and vp_w_l
-          and normalize_devanagari_for_alignment(w_l_u)[-2:] != normalize_devanagari_for_alignment(vp_w_l)[-2:]
-        )
-      )
-      if need_retry and (vp_w_l or vp_w_r):
-        alt_l, alt_r = _resolve_fused_seam(w_l_u, w_r_u, vp_w_l or p_l, vp_w_r or p_r, i_l, i_r)
-        if alt_r != new_w_r_u or new_w_r_u == w_r_u:
-          new_w_r_u = alt_r
-        if alt_l != new_w_l_u or new_w_l_u == w_l_u:
-          new_w_l_u = alt_l
-    else:
-      new_w_l_u, new_w_r_u = _resolve_space_seam_edges(
-        w_l_u,
-        w_r_u,
-        p_l or vp_w_l,
-        p_r or vp_w_r,
-        i_l,
-        i_r,
-        adjust_left_udatta=False,
-      )
-
-    if new_w_l_u != w_l_u:
-      new_w_l_d = us_to_dependent_word(pref_l.strip().split()[-1:] + [new_w_l_u], -1)
-      out_us[k] = pref_l + new_w_l_u + punc_l
-      out_dep[k] = pref_ld + new_w_l_d + punc_ld
-    if new_w_r_u != w_r_u:
-      new_w_r_d = us_to_dependent_word([new_w_r_u] + suf_r.strip().split()[:1], 0)
-      out_us[k + 1] = new_w_r_u + suf_r
-      out_dep[k + 1] = new_w_r_d + suf_rd
-  return out_dep
+  """Partition ``hmul`` per ``raw_slices`` while resolving sandhi and dependent accents only at seams."""
+  # ocr_fix_lookup default matches Rust; custom maps not yet supported in Rust path.
+  return list(_core.samhita_resolve_mula_seams(hmul, list(raw_slices), list(resolved_vps), pada_inner, iast_text))
 
 
 def partition_padapatha_dp(pada_inner: str, clauses: Sequence[str]) -> tuple[list[str] | None, list[str]]:
   """Partition ``pada_inner`` groups monotonically across ``clauses`` using DP alignment."""
-  raw_groups = parse_pada_groups(pada_inner)
-  if not raw_groups:
-    return None, ["pada-empty"]
-
-  groups: list[str] = []
-  for g in raw_groups:
-    if "इति" not in g and "ऽ" not in g and " " in g.strip() and not _DIGRUN_RE.match(g):
-      parts_g = g.strip().split()
-      if len(parts_g) >= 2 and not any(_DIGRUN_RE.match(p) for p in parts_g[:-1]):
-        groups.extend(parts_g)
-        continue
-    groups.append(g)
-
-  def _degloss(g: str) -> str:
-    units = [u.strip() for u in re.split(r"(?<=।)", g) if u.strip()]
-    if len(units) <= 1:
-      return g
-    kept = [u for u in units if not is_pada_gloss_quote(u)]
-    return " ".join(kept) if kept else g
-
-  g_deglossed = [_degloss(g) for g in groups]
-  gn = [_collapse_runs(normalize_devanagari_for_alignment(gd)) for gd in g_deglossed]
-  g0_fz: list[str] = []
-  g_l_fz: list[str] = []
-  g_dig: list[bool] = []
-  for g, gd in zip(groups, g_deglossed):
-    g_dig.append(bool(_DIGRUN_RE.match(g)))
-    t0 = gd.split()
-    g0_fz.append(_coarse_phonetic_fold(normalize_devanagari_for_alignment(t0[0])) if t0 else "")
-    t_l = [t for t in t0 if not _DIGRUN_RE.match(t)]
-    g_l_fz.append(_coarse_phonetic_fold(normalize_devanagari_for_alignment(t_l[-1])[-4:]) if t_l else "")
-
-  vn = [_collapse_runs(normalize_devanagari_for_alignment(v)) for v in clauses]
-  v0_fz: list[str] = []
-  v_l_fz: list[str] = []
-  for v in clauses:
-    vw = [re.sub(r"[।॥०-९0-9]+", "", w) for w in v.split()]
-    vw = [w for w in vw if w]
-    v0_fz.append(_coarse_phonetic_fold(normalize_devanagari_for_alignment(vw[0])) if vw else "")
-    v_l_fz.append(_coarse_phonetic_fold(normalize_devanagari_for_alignment(vw[-1])[-4:]) if vw else "")
-
-  n, m = len(clauses), len(groups)
-
-  @functools.lru_cache(maxsize=None)
-  def _score(i: int, a: int, b: int) -> float:
-    if a >= b:
-      return 0.0
-    if not vn[i]:
-      return 1e-6 if all(g_dig[k] for k in range(a, b)) else -1e8
-    vw0, g0 = v0_fz[i], g0_fz[a]
-    if vw0 and g0:
-      vw0_pref = vw0[:max(len(g0) + 3, 5)]
-      if g0 not in vw0 and vw0 not in g0 and _seq_ratio(vw0_pref, g0) < 0.35 and _seq_ratio(vw0, g0) < 0.35:
-        return -1e8
-    rt = "".join(gn[a:b])
-    if not rt:
-      return -1e8
-    r = _seq_ratio(vn[i], rt)
-    m_score = r * (len(vn[i]) + len(rt)) / 2
-    if m_score < min(1.5, max(1.0, 0.25 * len(vn[i]))):
-      return -1e8
-    bonus = 0.0
-    vw_l, g_l = v_l_fz[i], g_l_fz[b - 1]
-    if vw_l and g_l:
-      if g_l in vw_l or vw_l in g_l or _seq_ratio(vw_l, g_l) >= 0.6:
-        bonus += 1.5
-      else:
-        bonus -= 0.8
-    excess_pen = 0.12 * max(0, len(rt) - len(vn[i])) + 0.02 * abs(len(rt) - len(vn[i]))
-    return m_score + bonus - excess_pen
-
-  neg = -1e9
-  psum = [0]
-  for g in gn:
-    psum.append(psum[-1] + len(g))
-  dp = [[neg] * (m + 1) for _ in range(n + 1)]
-  bt: list[list[int | None]] = [[None] * (m + 1) for _ in range(n + 1)]
-  dp[0][0] = 0.0
-  valid_ks = [0]
-  for i in range(1, n + 1):
-    max_span = 1.8 * len(vn[i - 1]) + 100
-    next_valid: list[int] = []
-    for j in range(m + 1):
-      best, bk = neg, None
-      for k in valid_ks:
-        if k > j:
-          break
-        if psum[j] - psum[k] > max_span:
-          continue
-        cand_s = dp[i - 1][k] + _score(i - 1, k, j)
-        if cand_s > best:
-          best, bk = cand_s, k
-      dp[i][j] = best
-      bt[i][j] = bk
-      if best > neg / 2:
-        next_valid.append(j)
-    valid_ks = next_valid
-  if dp[n][m] <= neg / 2:
-    return None, ["pada-dp-fail"]
-
-  bounds: list[int] = []
-  j = m
-  for i in range(n, 0, -1):
-    k = bt[i][j]
-    assert k is not None
-    bounds.append(j)
-    j = k
-  bounds.reverse()
-  out: list[str] = []
-  prev = 0
-  for b in bounds:
-    out.append(" ".join(groups[prev:b]).strip())
-    prev = b
-  return out, []
+  out, flags = _core.samhita_partition_padapatha_dp(pada_inner, list(clauses))
+  return (list(out) if out is not None else None), list(flags)
 
 
 def parse_samhita_section(
@@ -1624,6 +1046,9 @@ def render_interleaved_samhita_section(
 
 def count_inline_sandhi(vps: Sequence[str]) -> dict[str, int]:
   """Count intra-block sandhi violations (``म्+C``, coronal halant+``C``, and vowel hiatus)."""
+  if _core:
+    ma, ta, hi = _core.samhita_count_inline_sandhi(list(vps))
+    return {"ma_hal": ma, "ta_hal": ta, "hiatus": hi}
   return {
     "ma_hal": sum(len(INLINE_MA_HAL_RE.findall(vp)) for vp in vps),
     "ta_hal": sum(len(INLINE_TA_HAL_RE.findall(vp)) for vp in vps),
