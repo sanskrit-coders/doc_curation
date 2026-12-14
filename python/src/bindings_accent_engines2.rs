@@ -65,6 +65,19 @@ fn svarita_set_udatta_on_syllable(word: &str, target_idx: usize) -> String { sva
 #[pyfunction]
 fn svarita_classical_pada_syllables_udatta(pp_word: &str) -> Vec<usize> { svarita_repair::classical_pada_syllables_udatta(pp_word) }
 
+
+
+#[pyfunction]
+#[pyo3(signature = (source_norm, target_norm, band=32))]
+fn samhita_banded_monotonic_align(source_norm: &str, target_norm: &str, band: usize) -> Option<Vec<usize>> {
+    samhita_splitter::banded_monotonic_align(source_norm, target_norm, band)
+}
+
+#[pyfunction]
+fn samhita_trace_align_chars(text: &str) -> (String, Vec<usize>, Vec<usize>) {
+    samhita_splitter::trace_align_chars(text)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(samhita_strip_vedic_accents, m)?)?;
     m.add_function(wrap_pyfunction!(samhita_normalize_pada_geminates, m)?)?;
@@ -77,6 +90,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(samhita_extract_padapatha_words, m)?)?;
     m.add_function(wrap_pyfunction!(samhita_parse_pada_groups, m)?)?;
     m.add_function(wrap_pyfunction!(samhita_count_inline_sandhi, m)?)?;
+    m.add_function(wrap_pyfunction!(samhita_banded_monotonic_align, m)?)?;
+    m.add_function(wrap_pyfunction!(samhita_trace_align_chars, m)?)?;
     m.add_function(wrap_pyfunction!(svarita_bare_no_marks, m)?)?;
     m.add_function(wrap_pyfunction!(svarita_norm_match_key, m)?)?;
     m.add_function(wrap_pyfunction!(svarita_strip_syl1_svarita, m)?)?;

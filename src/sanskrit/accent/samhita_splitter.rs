@@ -675,3 +675,89 @@ pub fn us_to_dependent_word(words_us: &[String], take_idx: i32) -> String {
     }
     dep
 }
+pub fn banded_monotonic_align(source_norm: &str, target_norm: &str, band: usize) -> Option<Vec<usize>> {
+    let src: Vec<char> = source_norm.chars().collect();
+    let tgt: Vec<char> = target_norm.chars().collect();
+    let na = src.len();
+    let nb = tgt.len();
+    if na == 0 || nb == 0 { return None; }
+    let eff_band = std::cmp::max(band, (na as isize - nb as isize).unsigned_abs() + 24);
+    let neg: i32 = -10_000_000;
+    use std::collections::HashMap;
+    let mut dp: HashMap<(usize,usize), i32> = HashMap::new();
+    let mut bt: HashMap<(usize,usize), i32> = HashMap::new();
+    dp.insert((0,0), 0);
+    let jmax = std::cmp::min(nb, eff_band);
+    for j in 1..=jmax {
+        dp.insert((0,j), -(j as i32));
+        bt.insert((0,j), 2);
+    }
+    for i in 1..=na {
+        let center = (i * nb) as isize / (na as isize);
+        let j_lo_signed = std::cmp::max(0isize, center - eff_band as isize);
+        let j_hi = std::cmp::min(nb, (center + eff_band as isize) as usize);
+        let j_lo = j_lo_signed as usize;
+        if j_lo == 0 {
+            dp.insert((i,0), -(i as i32));
+            bt.insert((i,0), 1);
+        }
+        let ai = src[i-1];
+        let jl = if j_lo == 0 { 1 } else { j_lo };
+        for j in jl..=j_hi {
+            let mut best = neg;
+            let mut op: i32 = 0;
+            if let Some(&v) = dp.get(&(i-1,j-1)) {
+                let sc = v + if ai == tgt[j-1] { 2 } else { -1 };
+                if sc > best { best = sc; op = 0; }
+            }
+            if let Some(&v) = dp.get(&(i-1,j)) {
+                if v - 1 > best { best = v - 1; op = 1; }
+            }
+            if let Some(&v) = dp.get(&(i,j-1)) {
+                if v - 1 > best { best = v - 1; op = 2; }
+            }
+            dp.insert((i,j), best);
+            bt.insert((i,j), op);
+        }
+    }
+    if !dp.contains_key(&(na,nb)) { return None; }
+    let mut j_to_i = vec![0usize; nb+1];
+    let mut i = na as isize;
+    let mut j = nb as isize;
+    while i > 0 || j > 0 {
+        j_to_i[j as usize] = i as usize;
+        let op = bt.get(&(i as usize, j as usize)).copied().unwrap_or(2);
+        if op == 0 { i -= 1; j -= 1; }
+        else if op == 1 { i -= 1; }
+        else { j -= 1; }
+    }
+    j_to_i[0] = 0;
+    Some(j_to_i)
+}
+pub fn trace_align_chars(text: &str) -> (String, Vec<usize>, Vec<usize>) {
+    let mut chars_out: Vec<char> = Vec::new();
+    let mut starts: Vec<usize> = Vec::new();
+    let mut ends: Vec<usize> = Vec::new();
+    for (i, ch) in text.chars().enumerate() {
+        let ch_s = ch.to_string();
+        let folded = normalize_devanagari_for_alignment(&ch_s);
+        for nc in folded.chars() {
+            chars_out.push(nc);
+            starts.push(i);
+            ends.push(i + 1);
+        }
+    }
+    (chars_out.into_iter().collect(), starts, ends)
+}
+
+#[cfg(test)]
+mod tests_banded {
+    use super::*;
+    #[test]
+    fn test_banded_align_basic() {
+        let res = banded_monotonic_align("abc", "abc", 8);
+        assert!(res.is_some());
+        let v = res.unwrap();
+        assert_eq!(v.len(), 4); // nb+1
+    }
+}

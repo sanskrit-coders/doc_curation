@@ -2434,6 +2434,13 @@ try:
     def count_inline_sandhi(vps):
       ma, ta, hi = _accent_core.samhita_count_inline_sandhi(list(vps))
       return {"ma_hal": ma, "ta_hal": ta, "hiatus": hi}
+
+  if hasattr(_accent_core, 'samhita_banded_monotonic_align'):
+    def banded_monotonic_align(source_norm: str, target_norm: str, band: int = 32):
+      return _accent_core.samhita_banded_monotonic_align(source_norm, target_norm, band)
+  if hasattr(_accent_core, 'samhita_trace_align_chars'):
+    def _trace_align_chars(text: str):
+      return _accent_core.samhita_trace_align_chars(text)
 except Exception:
   # Fall back to Python definitions above if Rust core unavailable.
   pass
