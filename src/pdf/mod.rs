@@ -8,3 +8,4 @@ pub mod drive_ocr;
 pub mod drive_viewonly;
 pub mod font_decoder;
 pub mod ocr;
+pub mod splitter;

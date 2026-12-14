@@ -39,7 +39,12 @@ Extract text from the PDF or scan you are given. Always inspect the embedded tex
 
 Fall back to fresh OCR whenever text extraction yields garbage or scans must be read visually — no text layer, an old/unsatisfactory embedded OCR layer (`GlyphLessFont`, `HiddenHorzOCR`, `V6X_OCR`, or visible OCR errors over scanned pages), mojibake from an undecodable font, one word per line, wrong script, missing footnotes/accents, or dense `...[[??]]`. When a PDF already carries an unsatisfactory embedded OCR layer, strip it first (`detext=True` in `drive_ocr`, or render page images directly for VLM OCR) so stale embedded text does not corrupt fresh OCR.
 
-In case you have a 2-page scan, or multi-column pages, consider splitting before OCR (use and modify as needed `doc_curation.pdf.splitter` for splitting two-up scanned PDFs into single pages, or `md_curation.content_processor.ocr_helper.split_two_column_image` / `split_two_column_images` for cropping two-column page images around the whitespace gutter).
+In case you have a 2-page scan, or multi-column pages, consider splitting before OCR:
+- Single file or tree via `doc_curation.pdf.splitter` (Rust-backed inventory/prefilter/state in `src/pdf/splitter.rs` + Rust layout detection in `src/pdf/detector.rs`, saving with `garbage=4` so shared XObjects don't double file size):
+  - `python -m doc_curation.pdf.splitter inventory <dir> --state-jsonl <path> --exclude-dir <name>` (read-only resumable scan, geometry prefilter skips portrait-only books, isolates worker crashes per file).
+  - `python -m doc_curation.pdf.splitter split <dir|file> [--inventory-jsonl <path>] [--state-jsonl <path>]` (writes split 1-up PDF back to `<name>.pdf`, keeps `<name>-double.pdf` backup).
+  - Follow up with `python -m doc_curation.pdf.compressor clean-doubles <dir> --tsv-path .../map.tsv` once verified to remove obsolete `*-double.pdf` backups and migrate `map.tsv` entries.
+- Image-level column splits: `md_curation.content_processor.ocr_helper.split_two_column_image` / `split_two_column_images` for cropping two-column page images around the whitespace gutter.
 
 **Default: Google Drive OCR via `doc_curation`'s `pdf/drive_ocr`.** OCR yourself only if explicitly directed otherwise — never run custom OCR jobs on the local machine, never pre-render entire books to `png/` directories during Drive OCR, and respect the **1 page per 5 soft cap** on local `read()` vision checks (`assess_ocr_quality` flags when `> 1 in 5` pages need re-OCR; escalate to Kaggle VLM OCR, or ask the user for confirmation if paid vision genuinely helps).
 

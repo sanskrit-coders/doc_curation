@@ -164,3 +164,68 @@ def test_render_page_gray_caps_giant_page_dimensions(tmp_path):
   gray = detector.render_page_gray(doc[0])
   doc.close()
   assert max(gray.shape) <= detector.MAX_RENDER_DIM_PX + 80
+
+
+def test_inventory_and_batch_split_resumable_and_g4_dedup(tmp_path):
+  pymupdf = pytest.importorskip("pymupdf")
+  pytest.importorskip("numpy")
+  Image = pytest.importorskip("PIL.Image")
+  from doc_curation.pdf import splitter
+
+  spread = _two_up_image()
+  buf = io.BytesIO()
+  Image.fromarray(spread).save(buf, format="PNG")
+  single = _single_portrait_image()
+  sbuf = io.BytesIO()
+  Image.fromarray(single).save(sbuf, format="PNG")
+
+  lib = tmp_path / "lib"
+  (lib / "a").mkdir(parents=True)
+  (lib / "skip_me").mkdir(parents=True)
+
+  def _write(path, w, h, stream, pages=2):
+    d = pymupdf.open()
+    for _ in range(pages):
+      pg = d.new_page(width=w, height=h)
+      pg.insert_image(pg.rect, stream=stream)
+    d.save(str(path))
+    d.close()
+
+  dbl = lib / "a" / "two_up.pdf"
+  sgl = lib / "a" / "portrait.pdf"
+  ex = lib / "skip_me" / "excluded_two_up.pdf"
+  _write(dbl, 1200, 850, buf.getvalue(), pages=3)
+  _write(sgl, 850, 1200, sbuf.getvalue(), pages=2)
+  _write(ex, 1200, 850, buf.getvalue(), pages=2)
+  orig_dbl_size = dbl.stat().st_size
+
+  inv_jsonl = tmp_path / "inv.jsonl"
+  summary = splitter.inventory_double_page_pdfs(
+    lib, exclude_dirs=["skip_me"], workers=1, state_jsonl=inv_jsonl
+  )
+  assert summary["unique_paths"] == 2
+  assert summary["doubles_count"] == 1
+  assert summary["by_status"] == {"candidate": 1, "portrait_only": 1}
+
+  split_jsonl = tmp_path / "split.jsonl"
+  split_paths = splitter.split_all_double_page_pdfs(
+    lib,
+    inventory_jsonl=inv_jsonl,
+    state_jsonl=split_jsonl,
+    workers=1,
+  )
+  assert split_paths == [str(dbl)]
+  with pymupdf.open(str(dbl)) as out:
+    assert len(out) == 6
+  # garbage=4 must deduplicate shared page images rather than doubling file size
+  assert dbl.stat().st_size < orig_dbl_size * 1.25
+  assert not (lib / "skip_me" / "excluded_two_up-double.pdf").exists()
+
+  # Second call resumes cleanly with 0 work
+  split_paths_2 = splitter.split_all_double_page_pdfs(
+    lib,
+    inventory_jsonl=inv_jsonl,
+    state_jsonl=split_jsonl,
+    workers=1,
+  )
+  assert split_paths_2 == []

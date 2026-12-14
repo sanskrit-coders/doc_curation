@@ -89,6 +89,57 @@ fn pdf_detector_is_double_page_image(
 }
 
 #[pyfunction]
+#[pyo3(signature = (rects, min_aspect_ratio=1.05))]
+fn pdf_splitter_should_scan_rects(rects: Vec<(f64, f64)>, min_aspect_ratio: f64) -> bool {
+  pdf::splitter::should_scan_rects(&rects, min_aspect_ratio)
+}
+
+#[pyfunction]
+#[pyo3(signature = (root, recursive=true, backup_suffix="-double", exclude_dirs=vec![]))]
+fn pdf_splitter_collect_candidate_pdfs(
+  root: &str,
+  recursive: bool,
+  backup_suffix: &str,
+  exclude_dirs: Vec<String>,
+) -> PyResult<Vec<String>> {
+  pdf::splitter::collect_candidate_pdfs(std::path::Path::new(root), recursive, backup_suffix, &exclude_dirs)
+    .map_err(to_pyerr)
+}
+
+#[pyfunction]
+#[pyo3(signature = (candidates, state_jsonl=None, retry_errors=true))]
+fn pdf_splitter_pending_paths(
+  candidates: Vec<String>,
+  state_jsonl: Option<&str>,
+  retry_errors: bool,
+) -> PyResult<Vec<String>> {
+  pdf::splitter::pending_paths_from_state(
+    &candidates,
+    state_jsonl.map(std::path::Path::new),
+    retry_errors,
+  )
+  .map_err(to_pyerr)
+}
+
+#[pyfunction]
+fn pdf_splitter_double_paths_from_inventory(inventory_jsonl: &str) -> PyResult<Vec<String>> {
+  pdf::splitter::double_paths_from_inventory(std::path::Path::new(inventory_jsonl)).map_err(to_pyerr)
+}
+
+#[pyfunction]
+fn pdf_splitter_append_jsonl_line(path: &str, json_line: &str) -> PyResult<()> {
+  pdf::splitter::append_jsonl_line(std::path::Path::new(path), json_line).map_err(to_pyerr)
+}
+
+#[pyfunction]
+fn pdf_splitter_summarize_state_jsonl(py: Python<'_>, state_jsonl: &str) -> PyResult<PyObject> {
+  let summary = pdf::splitter::summarize_state_jsonl(std::path::Path::new(state_jsonl)).map_err(to_pyerr)?;
+  let json_str = serde_json::to_string(&summary).map_err(to_pyerr)?;
+  let json_mod = py.import("json")?;
+  Ok(json_mod.call_method1("loads", (json_str,))?.into())
+}
+
+#[pyfunction]
 fn pdf_book_extractor_fix_missing_visarga_space(line: &str) -> String {
   pdf::book_extractor::fix_missing_visarga_space(line)
 }
@@ -233,6 +284,12 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(pdf_detector_detect_double_page_layout, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_detector_find_page_gutter, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_detector_is_double_page_image, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_splitter_should_scan_rects, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_splitter_collect_candidate_pdfs, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_splitter_pending_paths, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_splitter_double_paths_from_inventory, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_splitter_append_jsonl_line, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_splitter_summarize_state_jsonl, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_book_extractor_fix_missing_visarga_space, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_book_extractor_escape_markdown_asterisks, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_book_extractor_is_speaker_line, m)?)?;
