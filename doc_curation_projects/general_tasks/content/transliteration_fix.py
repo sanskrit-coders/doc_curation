@@ -6,7 +6,7 @@ from md_curation.content_processor import ocr_helper
 from md_curation.file import MdFile
 from doc_curation import sanskrit as sanskrit_helper
 from indic_transliteration import sanscript, aksharamukha_helper, tamil_tools
-from indic_transliteration.font_converter import gaudiya
+from indic_transliteration import font_converter as gaudiya
 
 
 # 

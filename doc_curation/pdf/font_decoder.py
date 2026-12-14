@@ -3,8 +3,8 @@
 Pure font/script decoders live in :mod:`indic_transliteration.font_converter`:
 - :mod:`indic_transliteration.font_converter.opentype_devanagari` (OpenType GSUB PUA
   inversion & visual Devanagari reordering, e.g. ``Sanskrit2003``).
-- :mod:`indic_transliteration.font_converter.tamil` (TAM / ``SaiIndira`` and ``e-Grantamil``).
-- :mod:`indic_transliteration.font_converter.krutidev2unicode` (``Kruti Dev``).
+- :mod:`indic_transliteration.font_converter` (TAM / ``SaiIndira`` and ``e-Grantamil``).
+- :mod:`indic_transliteration.font_converter` (``Kruti Dev``).
 
 This module provides the PDF-specific layer:
 - Reading embedded ``e-Grantamil`` ``ToUnicode`` + ``FontFile2`` ``post`` glyph names.
@@ -25,18 +25,18 @@ import re
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
-from indic_transliteration.font_converter._common import matches_font_family
-from indic_transliteration.font_converter.aps_dv import (
+from indic_transliteration.font_converter import matches_font_family
+from indic_transliteration.font_converter import (
   APS_DV_FONT_FAMILIES,
   ApsDvConverter,
   decode_aps_dv,
 )
-from indic_transliteration.font_converter.chanakya import (
+from indic_transliteration.font_converter import (
   CHANAKYA_FONT_FAMILIES,
   ChanakyaConverter,
   decode_chanakya,
 )
-from indic_transliteration.font_converter.dv_tt import (
+from indic_transliteration.font_converter import (
   DEVA_SUPPLEMENTAL_CHAR_MAP,
   DV_TT_FONT_FAMILIES,
   DvTtConverter,
@@ -47,7 +47,7 @@ from indic_transliteration.font_converter.dv_tt import (
   decode_dv_tt,
   decode_sd_tt,
 )
-from indic_transliteration.font_converter.iast_legacy import (
+from indic_transliteration.font_converter import (
   BALARAM_CHAR_MAP,
   BALARAM_FONT_FAMILIES,
   BalaramConverter,
@@ -62,7 +62,7 @@ from indic_transliteration.font_converter.iast_legacy import (
   decode_indologist_glyph_name,
   decode_transindic_combining,
 )
-from indic_transliteration.font_converter.krutidev2unicode import KRUTIDEV_FONT_FAMILIES
+from indic_transliteration.font_converter import KRUTIDEV_FONT_FAMILIES
 from indic_transliteration.font_converter.opentype_devanagari import (
   ARIAL_UNICODE_DEVANAGARI_GLYPH_MAP,
   OpenTypeDevanagariConverter,
@@ -78,7 +78,7 @@ from indic_transliteration.font_converter.opentype_devanagari import (
   normalize_font_family,
   strip_subset_prefix,
 )
-from indic_transliteration.font_converter.sanskrit99 import (
+from indic_transliteration.font_converter import (
   SANSKRIT98_FONT_FAMILIES,
   SANSKRIT99_CHAR_MAP,
   SANSKRIT99_FONT_FAMILIES,
@@ -86,17 +86,17 @@ from indic_transliteration.font_converter.sanskrit99 import (
   Sanskrit99Converter,
   decode_sanskrit99,
 )
-from indic_transliteration.font_converter.shree_dev7 import (
+from indic_transliteration.font_converter import (
   SHREE_DEV7_FONT_FAMILIES,
   ShreeDev7Converter,
   decode_shree_dev7,
 )
-from indic_transliteration.font_converter.shusha import (
+from indic_transliteration.font_converter import (
   SHUSHA_FONT_FAMILIES,
   ShushaConverter,
   decode_shusha,
 )
-from indic_transliteration.font_converter.tamil import (
+from indic_transliteration.font_converter import (
   ADHAWIN_CHAR_MAP,
   ADHAWIN_FONT_FAMILIES,
   ARIAL_UNICODE_TAMIL_GLYPH_MAP,
@@ -143,7 +143,7 @@ from indic_transliteration.font_converter.tamil import (
   reorder_inai_tamil_sentinels,
   reorder_tamil_visual,
 )
-from indic_transliteration.font_converter.velthuis_dvng import (
+from indic_transliteration.font_converter import (
   VELTHUIS_DVNG_FONT_FAMILIES,
   VELTHUIS_DVNG_GLYPH_NAME_MAP,
   decode_velthuis_dvng_glyph_name,
@@ -151,7 +151,7 @@ from indic_transliteration.font_converter.velthuis_dvng import (
   finalize_velthuis_dvng_text,
 )
 try:  # indic_transliteration>=2.3.116; older installs keep prior mojibake behavior
-  from indic_transliteration.font_converter.anu_telugu import (
+  from indic_transliteration.font_converter import (
     ANU_TELUGU_FONT_FAMILIES,
     AnuTeluguConverter,
     decode_anu_telugu,
@@ -162,7 +162,7 @@ except ImportError:  # pragma: no cover - pre-2.3.116 installs without anu_telug
 
   def decode_anu_telugu(text, *args, **kwargs):
     return text
-from indic_transliteration.font_converter.walkman_chanakya import (
+from indic_transliteration.font_converter import (
   WALKMAN_CHANAKYA_FONT_FAMILIES,
   WalkmanChanakyaConverter,
   decode_walkman_chanakya,

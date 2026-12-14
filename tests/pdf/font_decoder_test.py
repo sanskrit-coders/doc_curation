@@ -485,10 +485,9 @@ def test_chanakya_and_natraj_span_decoder():
 
 
 def test_anu_telugu_span_decoder():
-  pytest.importorskip(
-    "indic_transliteration.font_converter.anu_telugu",
-    reason="requires indic_transliteration>=2.3.116",
-  )
+  fc = pytest.importorskip("indic_transliteration.font_converter")
+  if not hasattr(fc, "decode_anu_telugu"):
+    pytest.skip("requires indic_transliteration>=2.3.116")
   ext = PdfFontExtractor("dummy.pdf")
   assert ext._is_anu_telugu_font("CBNEOD+Priyaanka")
   assert ext._is_anu_telugu_font("NHONQK+PriyaankaBold")
