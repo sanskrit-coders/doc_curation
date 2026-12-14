@@ -10,11 +10,9 @@ logging.basicConfig(
   level=logging.DEBUG,
   format="%(levelname)s:%(asctime)s:%(module)s:%(lineno)d %(message)s")
 
-# Pure grouping logic ported to Rust (`doc_curation._core`); Python keeps glue/fallback.
-try:
-  from doc_curation._core import group_equivalent_classes as _group_equivalent_classes
-except Exception:
-  _group_equivalent_classes = None
+# Pure grouping logic ported to Rust (`doc_curation._core`); the Python loop
+# below remains only for the definition_filter callable seam.
+from doc_curation._core import group_equivalent_classes as _group_equivalent_classes
 
 
 def group_equivalent_classes(css_json, definition_filter=None):
@@ -24,7 +22,7 @@ def group_equivalent_classes(css_json, definition_filter=None):
   except Exception:
     with codecs.open(css_json, "r") as f:
       css_dict = json.load(fp=f)
-  if _group_equivalent_classes is not None and definition_filter is None:
+  if definition_filter is None:
     grouped = _group_equivalent_classes(css_dict, None)
     # Preserve return type as dict[str,set] for compatibility.
     return {k: set(v) for k, v in grouped.items()}

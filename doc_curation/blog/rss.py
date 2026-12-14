@@ -22,34 +22,18 @@ logging.getLogger("charsetgroupprober").propagate = False
 logging.getLogger('sbcharsetprober').setLevel(logging.WARNING)
 logging.getLogger("sbcharsetprober").propagate = False
 
-# Pure parsing/logic ported to Rust (`doc_curation._core`); Python keeps glue/fallback.
-try:
-  from doc_curation._core import rss_get_rss_url as _rss_get_rss_url, rss_normalize_url as _rss_normalize_url
-except Exception:
-  _rss_get_rss_url = None
-  _rss_normalize_url = None
+# Pure parsing/logic ported to Rust (`doc_curation._core`); Python keeps glue.
+from doc_curation._core import rss_get_rss_url as _rss_get_rss_url, rss_normalize_url as _rss_normalize_url
 
 
 def get_rss_url(profile_url: str) -> str:
   """Derive the RSS feed URL from a Medium profile or publication URL."""
-  if _rss_get_rss_url is not None:
-    return _rss_get_rss_url(profile_url)
-  base_url = profile_url.rstrip("/")
-  if "medium.com/@" in base_url:
-    parts = base_url.split("/")
-    username = next((p for p in parts if p.startswith("@")), None)
-    if username:
-      return f"https://medium.com/feed/{username}"
-  elif ".medium.com" in base_url:
-    return f"{base_url}/feed"
-  return f"{base_url}/feed"
+  return _rss_get_rss_url(profile_url)
 
 
 def normalize_url(url):
   """Strip query/fragment and trailing slash so feed links match archived upstream_urls."""
-  if _rss_normalize_url is not None:
-    return _rss_normalize_url(url)
-  return (url or "").split("#")[0].split("?")[0].rstrip("/")
+  return _rss_normalize_url(url)
 
 
 def get_archived_urls(dist_dir):

@@ -20,36 +20,18 @@ try:
 except ImportError:
     gmail = None
 
-try:
-    from doc_curation._core import (
-        reconciler_strip_archive_boilerplate as _strip_archive_boilerplate,
-        reconciler_scan_archive_threads as _scan_archive_threads,
-        reconciler_match_gmail_thread as _match_gmail_thread,
-        reconciler_make_draft_slug as _make_draft_slug,
-        reconciler_save_manifest as _save_manifest,
-        reconciler_render_drafts_markdown as _render_drafts_markdown,
-    )
-except Exception:
-    _strip_archive_boilerplate = None
-    _scan_archive_threads = None
-    _match_gmail_thread = None
-    _make_draft_slug = None
-    _save_manifest = None
-    _render_drafts_markdown = None
+from doc_curation._core import (
+    reconciler_strip_archive_boilerplate as _strip_archive_boilerplate,
+    reconciler_scan_archive_threads as _scan_archive_threads,
+    reconciler_match_gmail_thread as _match_gmail_thread,
+    reconciler_make_draft_slug as _make_draft_slug,
+)
 
-_FRONTMATTER_RE = re.compile(r"^\+\+\+\s*\n.*?\n\+\+\+\s*\n", re.DOTALL)
-_SOURCE_LINE_RE = re.compile(r"^\[\[.*?\[Source\]\(https?://.*?\)\]\]\s*$", re.MULTILINE)
-_DATE_DIR_RE = re.compile(r"^(\d{4})/(\d{2})/(\d{2})/")
-_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]+\)|image\.png|<img\b", re.IGNORECASE)
 
 
 def strip_archive_boilerplate(md_text: str) -> str:
     """Remove Hugo TOML frontmatter and `[[... [Source](...)]]` banners before text matching."""
-    if _strip_archive_boilerplate is not None:
-        return _strip_archive_boilerplate(md_text or "")
-    cleaned = _FRONTMATTER_RE.sub("", md_text or "", count=1)
-    cleaned = _SOURCE_LINE_RE.sub("", cleaned)
-    return cleaned.strip()
+    return _strip_archive_boilerplate(md_text or "")
 
 
 def scan_archive_threads(
@@ -58,57 +40,7 @@ def scan_archive_threads(
     author_substring: str | None = None,
 ) -> list[dict]:
     """Scan a `YYYY/MM/DD/<slug>` mail-stream archive directory into structured thread metadata."""
-    if _scan_archive_threads is not None:
-        return _scan_archive_threads(str(archive_root), author_substring)
-    root = Path(archive_root)
-    threads: list[dict] = []
-    for dirpath, _dirnames, filenames in os.walk(root):
-        md_files = sorted(
-            f for f in filenames if f.endswith(".md") and f != "_index.md"
-        )
-        if not md_files:
-            continue
-        rel = Path(dirpath).relative_to(root).as_posix()
-        date_match = _DATE_DIR_RE.match(rel)
-        if not date_match:
-            continue
-        date_str = f"{date_match.group(1)}-{date_match.group(2)}-{date_match.group(3)}"
-        messages = []
-        has_author = author_substring is None
-        has_image = False
-        for fname in md_files:
-            raw = (Path(dirpath) / fname).read_text(encoding="utf-8", errors="ignore")
-            cleaned = strip_archive_boilerplate(raw)
-            if author_substring and (
-                author_substring.lower() in fname.lower()
-                or author_substring.lower() in raw[:500].lower()
-            ):
-                has_author = True
-            if _IMAGE_RE.search(cleaned):
-                has_image = True
-            messages.append(
-                {
-                    "file": fname,
-                    "snippet": " ".join(cleaned.split())[:240],
-                }
-            )
-        if not has_author:
-            continue
-        threads.append(
-            {
-                "rel": rel,
-                "date": date_str,
-                "n_local_msgs": len(md_files),
-                "has_image": has_image,
-                "messages": messages,
-            }
-        )
-    threads.sort(key=lambda x: x["rel"])
-    return threads
-
-
-def _normalize_for_match(text: str) -> str:
-    return re.sub(r"[\s\W_]+", "", (text or "").lower())
+    return _scan_archive_threads(str(archive_root), author_substring)
 
 
 def match_gmail_thread(
@@ -118,63 +50,11 @@ def match_gmail_thread(
     max_date_diff_days: int = 14,
 ) -> dict | None:
     """Match one archived thread against Gmail thread summaries using snippet overlap & date."""
-    if _match_gmail_thread is not None:
-        return _match_gmail_thread(dict(local_thread), list(gmail_threads), max_date_diff_days)
-    local_msgs = local_thread.get("messages") or ()
-    if not local_msgs:
-        return None
-    local_snips = [_normalize_for_match(str(m.get("snippet", ""))) for m in local_msgs]
-    local_snips = [s for s in local_snips if len(s) >= 12]
-    if not local_snips:
-        return None
-
-    local_date = None
-    if local_thread.get("date"):
-        try:
-            local_date = dt.date.fromisoformat(str(local_thread["date"]))
-        except ValueError:
-            local_date = None
-
-    best_score = 0
-    best_thread: dict | None = None
-    for gthread in gmail_threads:
-        gsnip = _normalize_for_match(str(gthread.get("snippet", "")))
-        if len(gsnip) < 12:
-            continue
-        # Check prefix/substring overlap across local message snippets
-        score = 0
-        for ls in local_snips:
-            probe = gsnip[:40]
-            if probe in ls or ls[:40] in gsnip:
-                score = max(score, min(len(probe), len(ls)))
-        if score == 0:
-            continue
-        # Optional date proximity guard when Gmail thread includes message dates
-        gmsgs = gthread.get("messages") or ()
-        if local_date and gmsgs:
-            first_date_raw = str(gmsgs[0].get("date", ""))
-            if first_date_raw:
-                try:
-                    gdate = parsedate_to_datetime(first_date_raw).date()
-                    if abs((gdate - local_date).days) > max_date_diff_days:
-                        continue
-                except (TypeError, ValueError):
-                    pass
-        if score > best_score:
-            best_score = score
-            best_thread = dict(gthread)
-    return best_thread
+    return _match_gmail_thread(dict(local_thread), list(gmail_threads), max_date_diff_days)
 
 
 def make_draft_slug(rel: str) -> str:
-    if _make_draft_slug is not None:
-        return _make_draft_slug(rel)
-    parts = rel.split("/")
-    date_part = "".join(parts[:3]) if len(parts) >= 3 else "00000000"
-    tail = parts[-1] if parts else "thread"
-    tail = re.sub(r"[^A-Za-z0-9_-]+", "_", tail)[:48].strip("_")
-    return f"{date_part}_{tail}"
-    return f"{date_part}_{tail}"
+    return _make_draft_slug(rel)
 
 
 def build_reply_manifest(
