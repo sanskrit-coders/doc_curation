@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "doc_curation"
-version = "0.2.3"
+version = "0.2.4"
 description = "Sanskrit document curation: accent audit/fix, hyphenation, proofreader transforms, Hugo sites, scraping and OCR helpers (Rust core, Python shell)."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -18,7 +18,7 @@ classifiers = [
 ]
 dependencies = [
   "curation_utils>=0.3.2",
-  "md-curation>=0.2.5",
+  "md-curation>=0.2.6",
   "indic_transliteration>=2.7.0",
   "wordcloud",
   "urllib3",
@@ -65,7 +65,7 @@ extras = [
 ]
 all = [
   "curation_utils>=0.3.2",
-  "md-curation>=0.2.5",
+  "md-curation>=0.2.6",
   "indic_transliteration>=2.7.0",
   "wordcloud",
   "urllib3",
