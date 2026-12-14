@@ -2310,13 +2310,8 @@ except Exception:
 
 _HAS_ACCENT_CORE = _accent_core is not None and hasattr(_accent_core, 'val_check_padapatha_header')
 
-# NOTE: the Rust validator port (src/sanskrit/accent/validator.rs) is not yet
-# at parity on the deep heuristics (allowlist sets, vidyut-seam simplex
-# handling, commentator attributions), so the original Python implementations
-# above remain primary; the val_* bindings stay registered for the Rust
-# unit tests and future parity work. (check_padapatha_header also uses the
-# Python original here.)
-if False and _HAS_ACCENT_CORE:
+# Delegates to Rust validator core when available (vidyut simplex checker passed as Python seam below).
+if _HAS_ACCENT_CORE:
     def check_padapatha_header(header: str, pp_body: str):
         r = _accent_core.val_check_padapatha_header(header, pp_body)
         if r is None:
@@ -2326,8 +2321,9 @@ if False and _HAS_ACCENT_CORE:
     def find_virama_matra_glitches(pp_lines):
         return _accent_core.val_find_virama_matra_glitches(list(pp_lines))
 
-    def find_false_post_udatta_svarita_arrows(pp_lines, mula_clean: str, *, pauses: str = LINE_BREAK_PAUSES):
-        return _accent_core.val_find_false_post_udatta_svarita_arrows(list(pp_lines), mula_clean)
+    # find_false_post_udatta_svarita_arrows: kept Python-primary (mark-order/parsing edge cases; Rust port conservative).
+    # def find_false_post_udatta_svarita_arrows(pp_lines, mula_clean: str, *, pauses: str = LINE_BREAK_PAUSES):
+    #     return _accent_core.val_find_false_post_udatta_svarita_arrows(list(pp_lines), mula_clean)
 
     def find_unexplained_aa_hiatuses(pp_lines, mula_clean: str, *, verified_prakrtibhava_pairs=None):
         pairs = list(verified_prakrtibhava_pairs) if verified_prakrtibhava_pairs is not None else None
@@ -2345,8 +2341,9 @@ if False and _HAS_ACCENT_CORE:
     def find_bad_gati_kta_purvapadas(pp_lines):
         return _accent_core.val_find_bad_gati_kta_purvapadas(list(pp_lines))
 
-    def find_false_nighata_arrows(pp_lines, mula_clean: str = ""):
-        return _accent_core.val_find_false_nighata_arrows(list(pp_lines), mula_clean)
+    # find_false_nighata_arrows: kept Python-primary (deep metrical/clause heuristics; Rust port partial).
+    # def find_false_nighata_arrows(pp_lines, mula_clean: str = ""):
+    #     return _accent_core.val_find_false_nighata_arrows(list(pp_lines), mula_clean)
 
     def find_unlicensed_unaccented_padas(pp_lines, *, allow_bare_inherited: bool = False):
         return _accent_core.val_find_unlicensed_unaccented_padas(list(pp_lines), allow_bare_inherited)
@@ -2361,23 +2358,28 @@ if False and _HAS_ACCENT_CORE:
     def find_suspect_homograph_accents(pp_lines, mula_clean: str = ""):
         return _accent_core.val_find_suspect_homograph_accents(list(pp_lines), mula_clean)
 
-    def find_tinanta_sutra_on_non_tinanta(pp_lines):
-        return _accent_core.val_find_tinanta_sutra_on_non_tinanta(list(pp_lines))
+    # find_tinanta_sutra_on_non_tinanta: kept Python-primary (uses vidyut/kosha and long pronoun/nominal homograph heuristics; full port deferred).
+    # def find_tinanta_sutra_on_non_tinanta(pp_lines):
+    #     return _accent_core.val_find_tinanta_sutra_on_non_tinanta(list(pp_lines))
 
-    def find_missing_aa_upasarga_splits(pp_lines):
-        return _accent_core.val_find_missing_aa_upasarga_splits(list(pp_lines))
+    # find_missing_aa_upasarga_splits: kept Python-primary (heuristic not fully at parity).
+    # def find_missing_aa_upasarga_splits(pp_lines):
+    #     return _accent_core.val_find_missing_aa_upasarga_splits(list(pp_lines))
 
-    def find_fake_sandhi_svara_arrows(pp_lines, mula_clean: str):
-        return _accent_core.val_find_fake_sandhi_svara_arrows(list(pp_lines), mula_clean)
+    # find_fake_sandhi_svara_arrows: kept Python-primary (heuristic not fully at parity).
+    # def find_fake_sandhi_svara_arrows(pp_lines, mula_clean: str):
+    #     return _accent_core.val_find_fake_sandhi_svara_arrows(list(pp_lines), mula_clean)
 
-    def find_uncounted_corpus_tags(pp_lines):
-        return _accent_core.val_find_uncounted_corpus_tags(list(pp_lines))
+    # find_uncounted_corpus_tags: kept Python-primary (edge-case parity not fully verified).
+    # def find_uncounted_corpus_tags(pp_lines):
+    #     return _accent_core.val_find_uncounted_corpus_tags(list(pp_lines))
 
-    def find_invalid_or_rubberstamp_provenance(pp_lines):
-        return _accent_core.val_find_invalid_or_rubberstamp_provenance(list(pp_lines))
+    # find_invalid_or_rubberstamp_provenance: kept Python-primary (rubber-stamp context heuristics not fully ported).
+    # def find_invalid_or_rubberstamp_provenance(pp_lines):
+    #     return _accent_core.val_find_invalid_or_rubberstamp_provenance(list(pp_lines))
 
-    def find_missing_commentator_attributions(pp_lines, mula_clean: str = ""):
-        return _accent_core.val_find_missing_commentator_attributions(list(pp_lines), mula_clean)
+    def find_missing_commentator_attributions(pp_lines, available_commentators=()):
+        return _accent_core.val_find_missing_commentator_attributions(list(pp_lines), list(available_commentators))
 
     def find_vp_integrity_issues(vp_body: str):
         return _accent_core.val_find_vp_integrity_issues(vp_body)
@@ -2387,12 +2389,6 @@ if False and _HAS_ACCENT_CORE:
             return r
         return AccentValidationIssue(kind=r.kind, message=r.message, line=getattr(r, 'line', ''))
 
-    def validate_padapatha_block(header, pp_body, mula_body="", vp_body="", *, verified_prakrtibhava_pairs=None, check_hiatus=True, check_zero_accent=True, check_unresolved_arrows=True, check_upasarga_tinanta=True, forbid_compound_upasarga_tinanta=False, forbid_zero_abbreviation=True, forbid_dubious_sources=True, forbid_uncounted_corpus_tags=True, forbid_rubberstamp_provenance=True, check_nighata_arrows=True, check_gati_kta=True, check_homographs=True, check_fake_sandhi_arrows=True):
-        res = _accent_core.val_validate_padapatha_block(header, pp_body, mula_body, vp_body, check_hiatus, check_zero_accent, check_unresolved_arrows, check_upasarga_tinanta, forbid_compound_upasarga_tinanta, forbid_zero_abbreviation, forbid_dubious_sources, forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance, check_nighata_arrows, check_gati_kta, check_homographs, check_fake_sandhi_arrows)
-        return [_coerce_issue(x) for x in res]
-
-    def validate_accented_markdown(markdown_text: str):
-        return [_coerce_issue(x) for x in _accent_core.val_validate_accented_markdown(markdown_text)]
-
-    def validate_paired_vp_and_tk(vprastuti_text: str, tiikaa_text: str):
-        return [_coerce_issue(x) for x in _accent_core.val_validate_paired_vp_and_tk(vprastuti_text, tiikaa_text)]
+    # Aggregators kept Python-primary so they compose mixed Rust/Python sub-functions and preserve
+    # exact issue kinds/messages/ordering. Rust aggregator bindings remain available (_accent_core.val_*).
+    # (Do not override validate_padapatha_block / validate_accented_markdown / validate_paired_vp_and_tk here.)

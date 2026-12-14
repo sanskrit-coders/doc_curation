@@ -198,8 +198,11 @@ fn val_find_uncounted_corpus_tags(pp_lines: Vec<String>) -> Vec<String> { val::f
 #[pyfunction]
 fn val_find_invalid_or_rubberstamp_provenance(pp_lines: Vec<String>) -> Vec<String> { val::find_invalid_or_rubberstamp_provenance(&pp_lines) }
 #[pyfunction]
-#[pyo3(signature = (pp_lines, mula_clean=""))]
-fn val_find_missing_commentator_attributions(pp_lines: Vec<String>, mula_clean: &str) -> Vec<String> { val::find_missing_commentator_attributions(&pp_lines, mula_clean) }
+#[pyo3(signature = (pp_lines, available_commentators=None))]
+fn val_find_missing_commentator_attributions(pp_lines: Vec<String>, available_commentators: Option<Vec<String>>) -> Vec<String> {
+    let set: std::collections::HashSet<String> = available_commentators.unwrap_or_default().into_iter().collect();
+    val::find_missing_commentator_attributions(&pp_lines, &set)
+}
 #[pyfunction]
 fn val_find_vp_integrity_issues(vp_body: &str) -> Vec<String> { val::find_vp_integrity_issues(vp_body) }
 
