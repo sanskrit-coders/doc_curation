@@ -114,6 +114,30 @@ A daily OpenCode automation, **"Daily OpenCode free-model notifier"** (`aut_26da
 - **Email:** only on newly announced ids, to self only (Gmail profile address via `curation_utils.google.gmail`, standing approval — no per-run dry-run), with per-model ids/release/status/variants, the exact final bullet, and the row action taken. Unread: requests `labelIds: ["UNREAD"]` on `messages.send` and verifies via `messages.get`; on rejection it falls back to the plain gmail CLI send (self-sent Gmail normally lands unread in the inbox). Current OAuth scopes are read+send only, so `messages.modify` must not be relied on. Attribution uses the run's actual LLM model name via `prepend_agent_attribution`.
 - **Operate/inspect:** `tools.automation.list` (status/next run/lastOutput), `pause`/`resume`/`delete` by the id above; check the seen file and `git diff` on Models.md after a run. Changing schedule/scope/email rules means recreating the automation (prompt action, cron trigger) and updating this section to match.
 
+## opencode-san Desktop plugin
+
+The **`opencode-san`** plugin (`~/gitland/sanskrit-coders/opencode-san`, GitHub `sanskrit-coders/opencode-san`, enabled in `~/gitland/vvasuki-git/sysconf/homedir/.config/opencode/opencode.jsonc`) extends OpenCode Desktop without forking it:
+
+- **Rust FTS5 core (`rust/src/lib.rs`, `rust/src/main.rs` → `rust/target/release/opencode-san-core`):**
+  - Incrementally indexes `~/.local/share/opencode/opencode.db` (read-only: `session_v2`, `session_message` `type='user'`, `session_part`) into `~/.cache/opencode/opencode-san-sessions.db`.
+  - Excludes child subagent sessions (`parent_id IS NOT NULL`) and `/tmp`/`/var/tmp` probe sessions (like `/tmp/github-san-opencode-e2e-*/probe.md`) by default (`includeEphemeral`), and records `lastModel` (`providerID/modelID#variant`).
+  - Subcommands: `sync [--force]`, `search`, `prompts`, `candidates`.
+- **Server plugin (`src/index.ts`, `src/rpc.ts`):**
+  - Thin TypeScript wrapper over `opencode-san-core` registering RPC `opencode-san.session-search` (`search`, `prompts`, `refresh`, `findUnfinished`).
+  - `findUnfinished` uses `ctx.experimental.generate.text` (`google/antigravity-gemini-3.5-flash-lite`) over `candidates` to surface sessions missing a successful reply or stalled on `"continue"`.
+- **Desktop GUI (`src/gui.tsx` → `dist/gui-experimental.cjs`):**
+  - Auto-restores open session tabs on startup via `Store.global` (`sessionTabs`), persists Done/TBC flags (`doneSessions`, default TBC), and stores Chrome-style color-coded **Bookmarked tab groups** (`bookmarks`).
+  - Titlebar **All sessions** button, **`Ctrl+Shift+K`** (`/history`) for **Sessions (`YY/MM/DD` tree)** / **Open tabs** / **Bookmarked tab groups**, and **`Ctrl+Shift+B`** for tab groups.
+  - Supports `ArrowLeft`/`ArrowRight` expand/collapse on tree date headers, `PageUp`/`PageDown` → `ArrowUp`/`ArrowDown` edge selection, `Space`/`Ctrl+Space` checkbox toggle, `Alt+C` to close open tabs of a bookmark group, and `Ctrl/Shift+Click` + right-click directly on OpenCode's tab bar (`[data-titlebar-tab-slot][data-tab-key]`) or dialog rows to bookmark into groups.
+- **Build, test & reload after edits:**
+  ```bash
+  nice -n 19 ionice -c3 cargo test --release --manifest-path rust/Cargo.toml
+  nice -n 19 ionice -c3 cargo build --release --manifest-path rust/Cargo.toml
+  bun run typecheck && bun run build && bun test
+  ~/.config/ai.opencode.desktop/cli/$(ls ~/.config/ai.opencode.desktop/cli | tail -1)/opencode-cli reload
+  ```
+  *(In Desktop, click **Reload** under **Settings → Extensions → Plugins** if an already-open window needs the new `dist/gui-experimental.cjs`.)*
+
 ## Gotchas
 
 - Renaming a command file renames the generated TOML too; the stale one is pruned. After a rename, run `sync` rather than editing the generated file.
