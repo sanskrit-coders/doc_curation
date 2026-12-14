@@ -19,6 +19,7 @@ members = ["python"]
 md_curation = "0.1"
 curation_utils = "0.2"
 sanscript = "0.2"
+font_converter = "0.1"
 regex = "1"
 fancy-regex = "0.14"
 serde = { version = "1", features = ["derive"] }

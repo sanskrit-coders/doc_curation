@@ -352,3 +352,142 @@ pub fn unwrap_two_up_lines_data(lines: &[LineData], split_x: f64) -> (Vec<LineDa
   }
   (left_lines, right_lines)
 }
+
+/// Dispatch a span's text directly through `font_converter` (or
+/// `decode_south_asia_roman`) for known legacy font families that do not
+/// require per-PDF page state (`shree_dev7`, `neo_devanagari`,
+/// `egrantamil`, anonymous PS fonts, and PUA-map fallback remain in the
+/// caller).
+pub fn decode_known_font_span(font_name: &str, text: &str, flags: i32) -> Option<String> {
+  if text.is_empty() {
+    return Some(String::new());
+  }
+  use font_converter as fc;
+  let fam_low = font_name.to_lowercase();
+
+  if fc::matches_font_family(font_name, fc::KRUTIDEV_FONT_FAMILIES, &[]) {
+    return Some(fc::kru2uni(text));
+  }
+  if fc::matches_font_family(font_name, fc::DV_TT_FONT_FAMILIES, &["advtt"]) {
+    return Some(fc::decode_dv_tt(text, fam_low.contains("vedic")));
+  }
+  if fc::matches_font_family(font_name, fc::SD_TT_FONT_FAMILIES, &[]) {
+    let st = text.trim();
+    let st_len = st.chars().count();
+    let all_sd = st.chars().all(|ch| {
+      let cs = ch.to_string();
+      fc::SD_TT_CHAR_MAP.iter().any(|&(k, _)| k == cs)
+    });
+    let is_short_supplement = st_len <= 2 && (fam_low.contains("normal") || all_sd);
+    return Some(fc::decode_sd_tt(text, !is_short_supplement));
+  }
+  if fc::matches_font_family(font_name, fc::SANSKRIT98_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_sanskrit99(text, true, true));
+  }
+  if fc::matches_font_family(font_name, fc::SANSKRIT99_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_sanskrit99(text, false, true));
+  }
+  if fc::matches_font_family(font_name, fc::APS_DV_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_aps_dv(text, false));
+  }
+  if fc::matches_font_family(font_name, fc::WALKMAN_CHANAKYA_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_walkman_chanakya(text, false));
+  }
+  if fc::matches_font_family(font_name, fc::ANU_TELUGU_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_anu_telugu(text));
+  }
+  if fc::matches_font_family(
+    font_name,
+    fc::CHANAKYA_FONT_FAMILIES,
+    &["walkman", "bbtuni", "dv-", "dv1-", "neonatraj"],
+  ) {
+    return Some(fc::decode_chanakya(text, false));
+  }
+  if fc::matches_font_family(font_name, fc::BALARAM_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_balaram_iast(text));
+  }
+  if fc::matches_font_family(font_name, &["southasiaroman"], &[]) {
+    return Some(decode_south_asia_roman(text));
+  }
+  if fc::matches_font_family(font_name, fc::SHUSHA_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_shusha(text, false));
+  }
+  if fc::matches_font_family(font_name, fc::ADHAWIN_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_adhawin_tamil(text));
+  }
+  if fc::matches_font_family(font_name, fc::TM_TT_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_tm_tt_tamil(text));
+  }
+  if fc::matches_font_family(font_name, fc::BAMINI_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_bamini_tamil(text, fam_low.contains("divya")));
+  }
+  if fc::matches_font_family(font_name, fc::VANAVIL_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_vanavil_tamil(text));
+  }
+  if fc::matches_font_family(font_name, fc::SUNTOMMY_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_suntommy_tamil(text));
+  }
+  if fc::matches_font_family(font_name, fc::MYLAI_SRI_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_mylai_sri_tamil(text));
+  }
+  if fc::matches_font_family(font_name, fc::INAI_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_inai_tamil(text, (flags & 4) != 0, true));
+  }
+  if fc::matches_font_family(font_name, fc::TAM_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_tam_tamil(text));
+  }
+
+  let low_font = fc::strip_subset_prefix(font_name).to_lowercase().replace(' ', "");
+  if low_font.contains("arialunicode") {
+    let has_deva_gid = text.chars().any(|c| {
+      let cs = c.to_string();
+      fc::ARIAL_UNICODE_DEVANAGARI_GLYPH_MAP.iter().any(|&(k, _)| k == cs)
+    });
+    if has_deva_gid {
+      return Some(fc::decode_arial_unicode_devanagari(text));
+    }
+    let has_tamil = text.chars().any(|c| {
+      ('\u{0b80}'..='\u{0bff}').contains(&c) || {
+        let cs = c.to_string();
+        fc::ARIAL_UNICODE_TAMIL_GLYPH_MAP.iter().any(|&(k, _)| k == cs)
+      }
+    });
+    if has_tamil {
+      return Some(fc::decode_arial_unicode_tamil(text));
+    }
+  }
+  if low_font.contains("latha") {
+    let has_tamil = text.chars().any(|c| {
+      ('\u{0b80}'..='\u{0bff}').contains(&c) || {
+        let cs = c.to_string();
+        fc::LATHA_PDF_LIGATURE_MAP.iter().any(|&(k, _)| k == cs)
+      }
+    });
+    if has_tamil {
+      return Some(fc::decode_latha_pdf_tamil(text));
+    }
+  }
+  None
+}
+
+#[cfg(test)]
+mod tests {
+  use super::decode_known_font_span;
+
+  #[test]
+  fn decode_known_font_span_dispatches_to_font_converter() {
+    assert_eq!(
+      decode_known_font_span("ABCDEF+KrutiDev010", "Jherh", 0).as_deref(),
+      Some("श्रीमती")
+    );
+    assert_eq!(
+      decode_known_font_span("BCLJQS+SaiIndira,Bold", "ÓýÛ¨Ã", 0).as_deref(),
+      Some("முன்னுரை")
+    );
+    assert_eq!(
+      decode_known_font_span("Priyaanka", "l'", 0).as_deref(),
+      Some("శ్రీః")
+    );
+    assert_eq!(decode_known_font_span("TimesNewRoman", "hello", 0), None);
+  }
+}

@@ -1917,19 +1917,6 @@ class PdfFontExtractor:
       if override is not None:
         return override
 
-    if self._is_krutidev_font(font_name):
-      from indic_transliteration.font_converter.krutidev2unicode import kru2uni
-      res = kru2uni(text)
-      return res.decode("utf-8") if isinstance(res, bytes) else res
-    if self._is_dv_tt_font(font_name):
-      return decode_dv_tt(text, vedic=("vedic" in font_name.lower()))
-    if self._is_sd_tt_font(font_name):
-      st = text.strip()
-      is_short_supplement = (
-        len(st) <= 2
-        and ("normal" in font_name.lower() or all(ch in SD_TT_CHAR_MAP for ch in st))
-      )
-      return decode_sd_tt(text, full=not is_short_supplement)
     if self._is_shree_dev7_font(font_name):
       base_fn = strip_subset_prefix(font_name)
       if base_fn in self._get_macroman_shree_dev7_pages().get(page_num, ()):
@@ -1937,40 +1924,12 @@ class PdfFontExtractor:
       return decode_shree_dev7(text)
     if self._is_neo_devanagari_font(font_name):
       return decode_neo_devanagari(text)
-    if self._is_sanskrit98_font(font_name):
-      return decode_sanskrit99(text, is_sanskrit98=True)
-    if self._is_sanskrit99_font(font_name):
-      return decode_sanskrit99(text, is_sanskrit98=False)
-    if self._is_aps_dv_font(font_name):
-      return decode_aps_dv(text)
-    if self._is_walkman_chanakya_font(font_name):
-      return decode_walkman_chanakya(text)
-    if self._is_anu_telugu_font(font_name):
-      return decode_anu_telugu(text)
-    if self._is_chanakya_font(font_name):
-      return decode_chanakya(text)
-    if self._is_balaram_font(font_name):
-      return decode_balaram_iast(text)
-    if self._is_south_asia_roman_font(font_name):
-      return decode_south_asia_roman(text)
-    if self._is_shusha_font(font_name):
-      return decode_shusha(text)
-    if self._is_adhawin_tamil_font(font_name):
-      return decode_adhawin_tamil(text)
-    if self._is_tm_tt_tamil_font(font_name):
-      return decode_tm_tt_tamil(text)
-    if self._is_bamini_tamil_font(font_name):
-      return decode_bamini_tamil(text, divya_variant=("divya" in font_name.lower()))
-    if self._is_vanavil_tamil_font(font_name):
-      return decode_vanavil_tamil(text)
-    if self._is_suntommy_tamil_font(font_name):
-      return decode_suntommy_tamil(text)
-    if self._is_mylai_sri_font(font_name):
-      return decode_mylai_sri_tamil(text)
-    if self._is_inai_tamil_font(font_name):
-      return decode_inai_tamil(text, winansi_subset=bool(flags & 4))
-    if self._is_tam_font(font_name):
-      return decode_tam_tamil(text)
+
+    from doc_curation._core import pdf_font_decoder_decode_known_font_span
+    rust_decoded = pdf_font_decoder_decode_known_font_span(font_name, text, flags)
+    if rust_decoded is not None:
+      return rust_decoded
+
     if self._is_egrantamil_font(font_name):
       return decode_egrantamil(text, self._get_egrantamil_map())
 
@@ -1984,16 +1943,6 @@ class PdfFontExtractor:
         return decode_tscii_tamil(text)
       if anon_fam == "suntommy":
         return decode_suntommy_tamil(text)
-
-    low_font = strip_subset_prefix(font_name).lower().replace(" ", "")
-    if "arialunicode" in low_font:
-      if any(ch in ARIAL_UNICODE_DEVANAGARI_GLYPH_MAP for ch in text):
-        return decode_arial_unicode_devanagari(text)
-      if any((0x0B80 <= ord(ch) <= 0x0BFF) or (ch in ARIAL_UNICODE_TAMIL_GLYPH_MAP) for ch in text):
-        return decode_arial_unicode_tamil(text)
-    if "latha" in low_font:
-      if any((0x0B80 <= ord(ch) <= 0x0BFF) or (ch in LATHA_PDF_LIGATURE_MAP) for ch in text):
-        return decode_latha_pdf_tamil(text)
 
     has_pua = any(0xE000 <= ord(ch) <= 0xF8FF for ch in text)
     has_deva = any(0x0900 <= ord(ch) <= 0x097F for ch in text)

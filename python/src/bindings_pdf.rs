@@ -151,6 +151,12 @@ fn pdf_font_decoder_normalize_cup_oup_diacritics(text: &str) -> String {
 }
 
 #[pyfunction]
+#[pyo3(signature = (font_name, text, flags=0))]
+fn pdf_font_decoder_decode_known_font_span(font_name: &str, text: &str, flags: i32) -> Option<String> {
+  pdf::font_decoder::decode_known_font_span(font_name, text, flags)
+}
+
+#[pyfunction]
 fn pdf_font_decoder_decode_south_asia_roman(text: &str) -> String {
   pdf::font_decoder::decode_south_asia_roman(text)
 }
@@ -237,6 +243,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(pdf_font_decoder_fold_overprinted_latin_diacritics_chars, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_font_decoder_normalize_cup_oup_diacritics, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_font_decoder_decode_south_asia_roman, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_font_decoder_decode_known_font_span, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_ocr_gemini_roman_to_int, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_ocr_gemini_resolve_pdf_page, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_ocr_gemini_is_garbled_devanagari_paragraph, m)?)?;
