@@ -16,7 +16,7 @@ from md_curation.content_processor.commentary import helper, interleaver
 
 ## Preparation
 - **Generate or split `मूलम्` blocks if missing or coarse.** If the files have no `<details><summary>मूलम्</summary>` blocks (or have coarse blocks that should be split to sense units), use the `text_to_blocks` skill first (`text_to_vipra_mula_blocks(..., use_local_hyphenator=True)` / local `hyphene` for fast clean-text hyphenation; `Qwen3-14B` `proofread_text` when OCR cleanup & discourse clause breaks are also needed).
-- **Ready translation & commentary source — Pramāṇa (`https://indike.org/pramana/`):** Check Pramāṇa first whenever a work needs an English translation (`~en-mt` CC0 `Gemini 3.8 Flash`, or public-domain scholarly translations such as `~en-jolly` / `~en-buhler`) or commentary (`!...`) across `in.veda`, `in.purana`, `in.niti`, `in.darsana`, `in.lit`, etc. Reuse `doc_curation.scraping.misc_sites.indike` (caches JSON under `~/.cache/doc_curation/indike_pramana/json/`; bulk sync via `doc_curation_projects/sites/pramana_sync.py`):
+- **Ready translation & commentary source — Pramāṇa (`https://indike.org/pramana/`):** Check Pramāṇa first whenever a work needs an English translation (`~en-mt` CC0 `Gemini 3.8 Flash`, or public-domain scholarly translations such as `~en-jolly` / `~en-buhler`) or commentary (`!...`) across `in.veda`, `in.purana`, `in.niti`, `in.darsana`, `in.lit`, etc. Reuse `doc_curation.scraping.misc_sites.indike` (caches JSON under `~/.cache/doc_curation/indike_pramana/json/`; bulk sync via `doc_curation_projects/sites/pramana_sync`):
 
 ```python
 from doc_curation.scraping.misc_sites import indike
@@ -41,7 +41,7 @@ updated_md, stats = indike.interleave_indike_translation_into_markdown(
 # 4. Record collapsible attribution in the directory's _index.md:
 attr_block = indike.format_attribution_details(en_payload, summary_prefix=indike.GEMINI_SUMMARY_TITLE)
 ```
-  For Sacred-Texts / SBE scholarly translations with embedded footnotes (`~en-jolly` etc.), also see `indike.extract_jolly_passages` and `doc_curation_projects/smRti/jolly_indike.py`.
+  For Sacred-Texts / SBE scholarly translations with embedded footnotes (`~en-jolly` etc.), also see `indike.extract_jolly_passages` and `doc_curation_projects/smRti/jolly_indike`.
   For **human translations and Sanskrit commentaries** from Pramāṇa (`~en-<author>` and `!...`, without `~en-mt`), reuse the dedicated helpers in `doc_curation.scraping.misc_sites.indike`:
   - **Verse-numbered human translations:** `parse_subbarau_chapters`, `parse_vijnanananda_chapters`, `parse_taluqdar_chapters` + `align_numbered_translations_to_mula_blocks` + `insert_commentary_or_translation_blocks(..., position="above_mula", range_labels=labels)` (places human translation ahead of `Gemini 3.8 Flash` when present and annotates multi-verse spans as `(vv. a–b)`).
   - **Unnumbered English prose translations (with footnotes):** `parse_prose_chapters_with_notes` + `map_english_chapters_monotonic` (or cross-lingual `map_english_chapters_to_sanskrit_monotonic` supporting `1:1`, `m:1`, and `1:k` splits when no local English reference exists) + `align_prose_translation_to_verses(local_mulas, passages, local_ref_en=...)` (Monotonic Viterbi DP combining normalized Indic-English IDF overlap against existing per-verse English, direct Sanskrit anchors, speaker cues, and near-use footnote binding).
@@ -135,7 +135,7 @@ report = sarva_merger.verify_merged_markdown(
 )
 assert report.ok
 ```
-   See `doc_curation_projects/puraaNa/viShNu_puraaNam/sarva_prastuti.py` (unwrapped host) and `doc_curation_projects/puraaNa/bhaagavatam/sarva_prastuti.py` (already-wrapped host + verse-delimited multi-commentator source) for full drivers.
+   See `doc_curation_projects/puraaNa/viShNu_puraaNam/sarva_prastuti` (unwrapped host) and `doc_curation_projects/puraaNa/bhaagavatam/sarva_prastuti` (already-wrapped host + verse-delimited multi-commentator source) for full drivers.
 
 #### Plain translation streams - alignment engine
 When placing a plain English/vernacular translation stream above `<details><summary>मूलम्</summary>` (and below `विश्वास-प्रस्तुतिः`) with **zero retyping**, use `doc_curation.llm.translation_matcher.insert_translation_details`. With `generate_fn=None` (default when `backend=None`), it runs the fast local bilingual Monotonic DP aligner (`doc_curation.llm.proofreader.translation_aligner.local_translation_generate_fn` — discourse-pivot, sūtra-number, technical-lexicon, and IAST→SLP1 stem anchors at `~34 ms/batch` with `100%` partition validity):

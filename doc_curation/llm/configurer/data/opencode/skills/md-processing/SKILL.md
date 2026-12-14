@@ -17,7 +17,7 @@ For `js_include` parameters (`detailsPattern`, `newLevelForH1`, `includeTitle`, 
   - **Tag balance:** `include.has_balanced_divs`, `include.has_balanced_tags`, `include.check_tag_balance` (replaces every `<div` vs `</div>` string/regex count).
   - **Creating & serializing:** `include.Include(..., collapsed=..., unfilled=..., include_title=..., body=...).to_html_str()`, `include.vishvAsa_include_maker`, `include.static_include_path_maker`.
   - **Transforming & stripping:** `include.replace_js_includes`, `include.strip_js_includes`, `include.transform_include_lines`, `include.surgical_prefill_content`, `include.surgical_prefill_includes`, `include.surgical_prefill_transitive`, `include.deinclude_content`, `include.deinclude`, `include.fix_include_titles`, `include.audit_include_heading_levels`, `include.fix_include_heading_levels`, `details.common.transform_outside_spans`.
-  - If a needed `include` primitive is missing or mishandles an edge case, extend the Rust core (`md_curation/src/content_processor/include/`) and its PyO3 bindings (`md_curation/python/src/lib.rs`) with regression tests in `tests/include_test.py` (in `md_curation`) rather than writing a one-off regex or loop.
+  - If a needed `include` primitive is missing or mishandles an edge case, extend the Rust core (`md_curation/src/content_processor/include/`) and its PyO3 bindings (`md_curation/python/src/lib.rs`) with regression tests in `tests/include_test` (in `md_curation`) rather than writing a one-off regex or loop.
 - **Treat `js_include` divs as atomic boundaries when transforming host files:**
   - Never let a host-file `<details>` or heading scanner reach inside a `js_include` wrapper unless intentionally syncing an inline prose include (`includetitle="false"`), or inner `<details><summary>मूलम्</summary>` / `###` headings inside prefilled `सर्वाष् टीकाः` includes will be misparsed or split across `</div>` tags (`skip_js_includes=True` in `details.common` / `section_helper`).
   - **Nested `js_include` inside `<details>`:** A top-level `<details>` (e.g. `भट्टभास्कर-टीका`, `विश्वास-प्रस्तुतिः`, or a recension-variant section like `आन्ध्रपाठे ऽधिकाः`) may itself contain inline `<div class="js_include">` quotes. Use `details.common.get_js_include_spans(content)` and `details.common.get_top_level_detail_spans(content, skip_js_includes=True)` (or `details.common.transform_outside_spans`), keeping top-level spans strictly disjoint so emitting both never duplicates an include or unbalances `</details>`.
@@ -43,15 +43,15 @@ For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarv
 - **Nested-`<details>` hazard:** Whenever inner `<details>` blocks (e.g. commentaries, translations, `मूलम्`, `पद-पाठः`) live inside outer wrapper blocks (`सर्वाष् टीकाः`, `सर्वा अवतारिकाः` — see the `commentary_translation` skill), shallow regexes swallow the first inner child `</details>` into the outer block. Always parse and transform hierarchically using `details.common.parse_details`, `details.common.split_details_and_gaps`, `details.common.replace_detail_blocks`, `details.common.parse_top_level_details`, `details.common.transform_top_level_details`, or `details.transformer.transform_detail_tags_with_soup` (never custom `<details>` regexes).
 
 ### Footnotes
-`md_curation.content_processor.footnote` — has useful code. `footnote_helper.define_footnotes_near_use` is the usual entry point; other fixers (`fix_plain_footnotes`, `fix_sup_footnotes`, `add_page_id_to_ref_ids`, `comments_to_footnotes`) are shown in `doc_curation_projects/general_tasks/content/footnote_fix.py`.
+`md_curation.content_processor.footnote` — has useful code. `footnote_helper.define_footnotes_near_use` is the usual entry point; other fixers (`fix_plain_footnotes`, `fix_sup_footnotes`, `add_page_id_to_ref_ids`, `comments_to_footnotes`) are shown in `doc_curation_projects/general_tasks/content/footnote_fix`.
 
 ### Sections and headings
 `md_curation.content_processor.section_helper` reuse is mandatory to the maximum extent — **never** duplicate ad-hoc `re.split(r"(?m)(?=^## )", ...)`, `^#{1,6}\s+` heading matchers, manual heading-level shifts, or `#`-stripping regexes across files.
 
 - **Span-safe scanning & raw-preserving section splitting:** `section_helper.HeadingMatch`, `section_helper.RawSection`, `section_helper.find_headings(..., min_level=..., max_level=..., skip_details=..., skip_js_includes=..., skip_frontmatter=True, skip_fenced_code=True)`, `section_helper.split_raw_sections(...)`, `section_helper.split_preamble_and_raw_sections(...)`.
 - **Stripping & converting headings:** `section_helper.strip_headings(..., title_pattern=..., skip_details=..., skip_js_includes=..., remove_prefix_only=...)`, `section_helper.fix_headers(content, h1_level)`, `section_helper.headings_to_bold`, `section_helper.bold_to_headings`, `details.transformer.bold_detail_headings`, `section_helper.convert_heading_style`, `section_helper.reduce_section_depth`.
-- **Structured sections, numbering & outlines:** `section_helper.Section`, `section_helper.get_sections`, `section_helper.split_to_sections`, `section_helper.autonumber`, `section_helper.denumerify_section_titles`, `section_helper.drop_sections`, `section_helper.deromanize_section_numbers`, `section_helper.audit_headings`, `section_helper.apply_heading_outline`. See also `doc_curation_projects/general_tasks/content/section_fix.py`.
-- If a section/heading capability is missing (such as a new protected-span filter or raw-preserving operation), extend the Rust `section_helper` (`md_curation/src/content_processor/section_helper.rs`) with unit tests in `tests/section_test.py` (in `md_curation`) rather than hand-rolling heading regexes at callsites.
+- **Structured sections, numbering & outlines:** `section_helper.Section`, `section_helper.get_sections`, `section_helper.split_to_sections`, `section_helper.autonumber`, `section_helper.denumerify_section_titles`, `section_helper.drop_sections`, `section_helper.deromanize_section_numbers`, `section_helper.audit_headings`, `section_helper.apply_heading_outline`. See also `doc_curation_projects/general_tasks/content/section_fix`.
+- If a section/heading capability is missing (such as a new protected-span filter or raw-preserving operation), extend the Rust `section_helper` (`md_curation/src/content_processor/section_helper.rs`) with unit tests in `tests/section_test` (in `md_curation`) rather than hand-rolling heading regexes at callsites.
 
 ## Editing Metadata
 
@@ -61,7 +61,7 @@ Files should have proper TOML metadata (preferred over YAML). Useful functions i
 - `set_filename_from_title` — file name from the title.
 - Others: `transliterate_title`, `set_index_from_filename`, `ensure_ordinal_in_title`, `prepend_file_index_to_title`.
 
-See `doc_curation_projects/general_tasks/metadata_fix.py` for usage.
+See `doc_curation_projects/general_tasks/metadata_fix` for usage.
 
 ## Bulk transforms
 
@@ -96,7 +96,7 @@ library.apply_function(fn=MdFile.split_to_bits, dir_path=path_to_md,
                        target_frontmantter_type=MdFile.TOML, dry_run=False)
 ```
 
-`MdFile.split_to_bits(source_script, mixed_languages_in_titles, bits_dir_url, maybe_use_dravidian_variant, target_frontmantter_type, add_short_title, deromanize, start_index, dry_run, max_length)` writes one file per section into a sibling directory named after the source file (in place for `_index.md`). Worked invocations for Devanagari, Kannada and IAST sources are in `doc_curation_projects/general_tasks/splitter.py`.
+`MdFile.split_to_bits(source_script, mixed_languages_in_titles, bits_dir_url, maybe_use_dravidian_variant, target_frontmantter_type, add_short_title, deromanize, start_index, dry_run, max_length)` writes one file per section into a sibling directory named after the source file (in place for `_index.md`). Worked invocations for Devanagari, Kannada and IAST sources are in `doc_curation_projects/general_tasks/splitter`.
 
 Whenever you create markdown files in a directory within a `vishvAsa/*/content` path, fix the index files there:
 
@@ -116,4 +116,4 @@ ebook.make_all(source_dir=book_dir, out_path=out_dir, metadata={"author": "..."}
                detail_pattern_to_remove=r"मूलम्.*", booklets=["a4"])
 ```
 
-`doc_curation_projects/ebooks/` holds the CSS path and worked examples (split by corpus, e.g. `vedAH_yajuH/ApastambaH/ekAgnikANDa.py`, `rAmAnujIyam.py`), including booklet page sizes and `split_locus`.
+`doc_curation_projects/ebooks/` holds the CSS path and worked examples (split by corpus, e.g. `vedAH_yajuH/ApastambaH/ekAgnikANDa`, `rAmAnujIyam`), including booklet page sizes and `split_locus`.

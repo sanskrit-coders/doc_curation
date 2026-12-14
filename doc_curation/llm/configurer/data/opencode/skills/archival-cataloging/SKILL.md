@@ -113,7 +113,7 @@ Audio archiving and curation live in `~/gitland/sanskrit-coders/audio_curation` 
 - **Local storage layout:**
   - Archive staging base: `/media/vvasuki/vData/audio/curation/archive`
   - YouTube curation staging: `/media/vvasuki/vData/audio/curation/archive/yt-curation/<slug>`
-- **YouTube channel / playlist → archive.org** (see `audio_curation_projects/shaastra_audio/archive_yt.py`, `audio_curation_projects/kannada_audio/archive_yt.py`, `audio_curation_projects/archive_yt_misc.py`):
+- **YouTube channel / playlist → archive.org** (see `audio_curation_projects/shaastra_audio/archive_yt`, `audio_curation_projects/kannada_audio/archive_yt`, `audio_curation_projects/archive_yt_misc`):
   ```python
   import os
   from audio_curation.scraping import youtube
@@ -138,7 +138,7 @@ Audio archiving and curation live in `~/gitland/sanskrit-coders/audio_curation` 
   )
   ```
   - `audio_curation.scraping.youtube.get_all()` wraps `yt-dlp` (`FFmpegExtractAudio` → 32 kbps MP3, `ST_%(upload_date)s_%(title).50s` filenames, `playlistreverse`, `restrictfilenames`, 60–90 s randomized sleep intervals) and tracks downloaded IDs incrementally in `<dest_dir>/ytdl-archive.txt`.
-  - YouTube auth/anti-bot settings live in `audio_curation/scraping/youtube.py` (`COOKIE_FILE` at `audio_curation/scraping/.yt_cookies.local`, auto-used by `get_all()` when the file exists; `extractor-args` using `youtube:player-client=tv_embedded`). Update `yt-dlp` frequently if YouTube blocks extraction.
+  - YouTube auth/anti-bot settings live in `audio_curation/scraping/youtube` (`COOKIE_FILE` at `audio_curation/scraping/.yt_cookies.local`, auto-used by `get_all()` when the file exists; `extractor-args` using `youtube:player-client=tv_embedded`). Update `yt-dlp` frequently if YouTube blocks extraction.
   - **Refreshing YouTube cookies (when `Sign in to confirm you're not a bot` errors return):** Stale cookies fail exactly like no cookies (verified Dec 2026: Aug-15 cookie file still 403s). Do NOT trust file age/expiry dates — verify with a `skip_download` test on a failing video ID.
     1. Log into YouTube in **system `google-chrome`** on this machine (`DISPLAY :1`). Logins in the OpenCode in-app browser use a separate profile and do NOT land in `~/.config/google-chrome`. After logging in, **open `youtube.com` in that same profile and confirm the avatar shows logged in** (session cookies like `LOGIN_INFO` are only set on a youtube.com visit; a bare Google/Gmail login is not enough).
     2. Chrome has multiple profiles (`Default`, `Profile 1`, ... — see `Local State`); work in the profile that actually holds the YouTube login.
@@ -157,14 +157,14 @@ Audio archiving and curation live in `~/gitland/sanskrit-coders/audio_curation` 
     4. Confirm the new file contains authenticated cookies (`SAPISID`, `LOGIN_INFO`, `SID` for `.youtube.com`) — a logged-out profile exports ~17 youtube cookies with none of these.
     5. Verify with `yt-dlp --cookies <file> --skip-download <failing-video-URL>` before restarting any sync job.
   - **Two classic failure modes (both seen Dec 2026):** (1) `secretstorage` missing from the venv → yt-dlp cannot unlock the GNOME keyring, Chrome `v11` cookies silently export as garbage, and every video 403s — fix with `pip install secretstorage` (declared in `audio_curation/requirements.txt`); (2) logged-out/stale profile → export has names but no real `SAPISID`/`LOGIN_INFO`/`SID` values. Always verify values, not just names.
-  - Project runners like `shaastra_audio/archive_yt.py` group channels/playlists into functions supporting `actions=["download", "upload"]` and regex filtering (`channel_pattern` / `playlist_pattern`) — add new channels/playlists there so periodic syncs stay centralized.
+  - Project runners like `shaastra_audio/archive_yt` group channels/playlists into functions supporting `actions=["download", "upload"]` and regex filtering (`channel_pattern` / `playlist_pattern`) — add new channels/playlists there so periodic syncs stay centralized.
   - **Archive.org new-item spam filter gotcha:** Creating a brand-new item via S3 with URLs/non-ASCII in `description` can trigger `503 ... appears to be spam`. Seed the new item first with a single file and clean ASCII metadata (`mediatype:audio`, `collection:opensource_audio`, `title`, `description`) via `ia upload`, after which `archive_utility.update_item()` uploads smoothly.
-- **Direct archive.org audio item management:** Use `audio_curation.archive_utility.ArchiveAudioItem(archive_id=..., repo_base=...)` (subclass of `curation_utils.archive_utility.ArchiveItem`) for `update_from_dir(dry_run=...)`, `update_metadata(...)`, `update_mp3_metadata(...)`, `download_original_files(...)`, `delete_unaccounted_for_files(...)`, and `delete_matching(pattern=..., dry_run=...)` (see `naaTTeri()` in `archive_yt.py`).
-- **Git-backed & normalized audio repos:** For curated collections needing ID3 tag normalization, loudness normalization, or speed variants (`audio_utils.mp3_utility`), subclass `audio_curation.audio_repo.BaseAudioRepo` / `NonGitArchiveRepo` and pair with `NormalizedRepo` / `SpeedFileRepo` and `ArchiveAudioItem` (see `audio_curation_projects/shaastra_audio/sthaaneshvara/sthaaneshvara-bhaaShaNaani.py` and `audio_curation_projects/kaavya_audio/tiruppaavai_pravachanam.py`).
+- **Direct archive.org audio item management:** Use `audio_curation.archive_utility.ArchiveAudioItem(archive_id=..., repo_base=...)` (subclass of `curation_utils.archive_utility.ArchiveItem`) for `update_from_dir(dry_run=...)`, `update_metadata(...)`, `update_mp3_metadata(...)`, `download_original_files(...)`, `delete_unaccounted_for_files(...)`, and `delete_matching(pattern=..., dry_run=...)` (see `naaTTeri()` in `archive_yt`).
+- **Git-backed & normalized audio repos:** For curated collections needing ID3 tag normalization, loudness normalization, or speed variants (`audio_utils.mp3_utility`), subclass `audio_curation.audio_repo.BaseAudioRepo` / `NonGitArchiveRepo` and pair with `NormalizedRepo` / `SpeedFileRepo` and `ArchiveAudioItem` (see `audio_curation_projects/shaastra_audio/sthaaneshvara/sthaaneshvara-bhaaShaNaani` and `audio_curation_projects/kaavya_audio/tiruppaavai_pravachanam`).
 - **Podcast RSS feeds (`~/gitland/sanskrit-coders/rss-feeds`):**
   - Request JSONs live at `feeds/<lang>/requestJsons/<name>.json` (`archiveIds`, `useArchiveOrder`, `filePattern`, `podcastTemplate`).
   - Active/ongoing feeds are wired in `build_feeds.sh` (GitHub Actions `.github/workflows/build.yml` runs on push to `master` and daily at `05:30 UTC`, publishing to the `auto-built-feeds` branch at `auto-built-feeds/<lang>/<name>.rss`); static/manual feeds are wired in `manually_build_feeds.sh` (`feeds/<lang>/<name>.rss` on `master`).
-  - **Generator (`audio_curation.podcast_rss`):** Pure-stdlib Python CLI in `~/gitland/sanskrit-coders/audio_curation/audio_curation/podcast_rss.py` (ported from the removed Scala `podcastFromRequest` in `db-interface`):
+  - **Generator (`audio_curation.podcast_rss`):** Pure-stdlib Python CLI in `~/gitland/sanskrit-coders/audio_curation/audio_curation/podcast_rss` (ported from the removed Scala `podcastFromRequest` in `db-interface`):
     ```bash
     ~/gitland/python_venv/bin/python -m audio_curation.podcast_rss \
       --request-json-path feeds/kn/requestJsons/melkote-scholars.json \
@@ -175,10 +175,10 @@ Audio archiving and curation live in `~/gitland/sanskrit-coders/audio_curation` 
 
 ## Blog and mail-stream archives
 
-- Archiving blogs (wordpress, medium, substack, mags etc.) — see `doc_curation_projects/blog/from_html.py`.
-- Archiving mail streams (googlegroups, mailman) — see `doc_curation_projects/mail_stream_dumper.py`.
+- Archiving blogs (wordpress, medium, substack, mags etc.) — see `doc_curation_projects/blog/from_html`.
+- Archiving mail streams (googlegroups, mailman) — see `doc_curation_projects/mail_stream_dumper`.
 
 ## Etext collection updates
 Check UT dharmashAstra library etexts https://sites.utexas.edu/sanskrit/resources/dharmasastra/ for new items, which are then generally dumped to  /home/vvasuki/gitland/vishvAsa/kalpAntaram/content/dharmaH/nibandhaH.  
-Call doc_curation_projects/misc/sanskrit_docs.py  
-Call /home/vvasuki/gitland/sanskrit-coders/doc_curation/doc_curation_projects/misc/muktabodha.py  
+Call doc_curation_projects/misc/sanskrit_docs  
+Call /home/vvasuki/gitland/sanskrit-coders/doc_curation/doc_curation_projects/misc/muktabodha  

@@ -71,11 +71,11 @@ The local `~/gitland/python_venv` contains editable checkouts of sister repos (`
    - Never push a consuming repo while pointing to an older PyPI release for newly added APIs.
 2. **Optional extras must be imported lazily**: Never import packages listed in `extras.txt` (like `pypdf`, `scipy`, `googleapiclient`, `google-genai`, `pymupdf`, `cv2`) at module top level. Use function-local imports so module imports and test collection succeed on a bare `pip install .`.
 3. **Guard local-only data in tests**: Tests requiring local checkouts (`~/gitland/...`), local corpora, or `vidyut.kosha` FST data must be guarded with `@pytest.mark.skipif(...)` or `pytest.importorskip(...)`.
-4. **Verify packaging & clean-CI parity before pushing**: Run `~/gitland/python_venv/bin/pytest tests/optional_deps_test.py` after any import/dependency/test change, and run `~/gitland/python_venv/bin/python scripts/verify_clean_ci.py` for packaging or dependency edits to test the built wheel in an isolated venv without editable sister repos or `extras.txt`. For Rust changes also run `cargo test --release` in the crate.
+4. **Verify packaging & clean-CI parity before pushing**: Run the optional-deps test (`tests/optional_deps_test`) after any import/dependency/test change, and run `scripts/verify_clean_ci.py` for packaging or dependency edits to test the built wheel in an isolated venv without editable sister repos or `extras.txt`. For Rust changes also run `cargo test --release` in the crate.
 
 ## Git
 
-See the git skill for single-repo rules plus bulk `github_helper.py` workflows (`status`/`push`/`pull-all`). Core safety rules (always apply):
+See the git skill for single-repo rules plus bulk `github_helper` workflows (`status`/`push`/`pull-all`). Core safety rules (always apply):
 
 - **Do not run `git pull --rebase --autostash` unconditionally before `git push`:** When a repo has an `AD` entry (staged in `.git/index`, deleted on disk), `--autostash` re-materializes that stale staged blob back onto disk. Commit only your own paths (`git commit --only ...`), try `git push` directly (or `git fetch` first), and only rebase when `git rev-list --count HEAD..@{u} > 0` — checking `git status --porcelain` for `AD` or unrelated dirty entries first (or rebasing in a temporary `git worktree` instead of `--autostash`).
 - **Keep `.git/index` in sync on file moves and deletes:** When relocating or deleting tracked/staged files via scripts or shell, use `git mv` / `git rm` (or `git rm --cached` on the old path) so `.git/index` does not retain an `AD` ghost of the old path.

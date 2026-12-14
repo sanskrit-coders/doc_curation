@@ -1,11 +1,11 @@
 ---
 name: git
-description: Safely commits, pushes, pulls, and inspects git repos — single-repo rules plus bulk github_helper.py workflows (status/push/pull-all, submodule ordering). Use when committing, pushing, pulling, or checking status across one or many repos.
+description: Safely commits, pushes, pulls, and inspects git repos — single-repo rules plus bulk github_helper workflows (status/push/pull-all, submodule ordering). Use when committing, pushing, pulling, or checking status across one or many repos.
 ---
 
 # Git
 
-Use `github_helper.py` for any multi-repo status/commit/push/pull work.
+Use `github_helper` for any multi-repo status/commit/push/pull work.
 Use scoped manual `git` only for single-repo edits.
 
 ## Single-repo safety rules
@@ -17,7 +17,7 @@ Use scoped manual `git` only for single-repo edits.
 - Refuse detached HEADs and unmerged conflicts — inspect and resolve first, never commit/push over them.
 - Verify with `gh run list --repo <org>/<repo>` after pushes and `curl` the live URL where applicable.
 
-## Bulk helper (`github_helper.py`)
+## Bulk helper (`github_helper`)
 
 Script: `/home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py`
 (run with `~/gitland/python_venv/bin/python`, **not** the default `python3`).

@@ -17,7 +17,7 @@ Review the current changes. List findings in severity order with file and line r
 - **Optional extras isolation**:
   - Heavy or optional packages listed in `extras.txt` (e.g. `pypdf`, `scipy`, `google-api-python-client`, `google_auth_oauthlib`, `google-genai`, `pymupdf`, `cv2`, `kraken`) must **never** be imported at module top-level.
   - Import them lazily inside the specific functions/methods that use them, ensuring that importing any module under a clean base environment does not fail with `ModuleNotFoundError`.
-  - Run `tests/optional_deps_test.py` (which sweeps all modules in the repo (`doc_curation` or `md_curation`), `pytest --collect-only`, `__init__.py` structure, syntax, and `package_data`), and run `scripts/verify_clean_ci.py` when packaging/dependencies change.
+  - Run the optional-deps test (`tests/optional_deps_test`, which sweeps all modules in the repo (`doc_curation` or `md_curation`), `pytest --collect-only`, `__init__` structure, syntax, and packaging), and run `scripts/verify_clean_ci.py` when packaging/dependencies change.
 - **Test environment isolation**:
   - Tests must never assume local-only resources (e.g. `~/gitland/...` checkouts, `vidyut.kosha` FST data, local LLM/ONNX weights).
   - Any test that depends on local data or optional packages must be guarded with `@pytest.mark.skipif(...)` (e.g. `needs_local_data`, `@needs_vidyut_kosha`) or `pytest.importorskip(...)`.
@@ -61,7 +61,7 @@ Tools are installed editable in `~/gitland/python_venv/bin/` (web bundles live a
 ### Operations, IDE integrations & gotchas
 
 - **IDE launchers ("Github-san tools")**: JetBrains (`~/gitland/sanskrit-coders/jetbrains_san`) and VS Code / Antigravity / Cursor (`~/gitland/sanskrit-coders/vscode_san`) plugins invoke `local-diff-san` directly from editor context menus.
-- **Server lifecycle & hot reload**: All four CLIs reuse an already-running server instance by default (passing `--restart` kills other running instances of that server first). UI templates and assets (`pr_review.html`, `local_diff.html`, `edit_core_comm.html`, `diff_viewer.{css,js}`, and `pada_svara/review_gui.py` `_load_rendered_html()`) reload dynamically from disk on browser tab reload (`F5` / Reload button) — only Python backend changes outside templates/assets require `--restart`.
+- **Server lifecycle & hot reload**: All four CLIs reuse an already-running server instance by default (passing `--restart` kills other running instances of that server first). UI templates and assets (`pr_review.html`, `local_diff.html`, `edit_core_comm.html`, `diff_viewer.{css,js}`, and `pada_svara` review GUI `_load_rendered_html()`) reload dynamically from disk on browser tab reload (`F5` / Reload button) — only Python backend changes outside templates/assets require `--restart`.
 - **Static docs & `.gitignore` note**: Regenerate GitHub Pages bundles with `--export-static docs/{local_diff,pull_requests}/index.html`. Global `.gitignore` ignores `local_diff` on bare `git`/`rg` commands, so use `rg -u` and `git add -u` when touching `local_diff/` or `docs/local_diff/`.
 
 ## Dyuganga (द्युमत्स्याः) — human-proofreader PR reviews

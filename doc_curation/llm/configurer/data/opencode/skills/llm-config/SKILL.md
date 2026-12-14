@@ -31,12 +31,12 @@ Everything under `data/antigravity/`, `data/copilot/`, `data/kilo/`, `data/muse/
 
 ### Private skills
 
-A skill that must not live in the public `doc_curation` repo (personal/family data, tokens-adjacent tooling) lives in a private vault instead — currently `~/gitland/vishvAsa/rahaShTippanyaH/content/opencode/skills/<name>/` (`PRIVATE_SKILLS_ROOT` in `common.py`; override with env `DOC_CURATION_PRIVATE_SKILLS_ROOT`). Management is identical to canonical skills, via one relative symlink:
+A skill that must not live in the public `doc_curation` repo (personal/family data, tokens-adjacent tooling) lives in a private vault instead — currently `~/gitland/vishvAsa/rahaShTippanyaH/content/opencode/skills/<name>/` (`PRIVATE_SKILLS_ROOT` in the configurer `common` module; override with env `DOC_CURATION_PRIVATE_SKILLS_ROOT`). Management is identical to canonical skills, via one relative symlink:
 
 - The canonical dir holds only a symlink `data/opencode/skills/<name> -> <relative path to the private dir>` (stored relative so the tracked link stays portable; `symlinks` compares resolved paths, so an absolute link to the same target is left unchanged).
 - `symlinks` scans `PRIVATE_SKILLS_ROOT` for dirs containing `SKILL.md`, creates/repairs those canonical links, and warns when a private `SKILL.md` frontmatter `name` ≠ directory name. A real (non-symlink) dir at the canonical place is a reported conflict, never deleted. `--prune` additionally removes dangling canonical private links whose private dir has vanished.
 - To privatize an existing skill: `mv` its canonical dir into the private root, then run `symlinks` — it creates the link. To un-privatize, reverse it.
-- Private skills so far: `money` (personal finance; scripts included — renamed from `investment` 2026-12-13) and `docs` (locating personal/family ID documents in the Dropbox vault + the sAMsthAnika-vivaraNAni sheet). Tests: `tests/configurer_symlinks_test.py`.
+- Private skills so far: `money` (personal finance; scripts included — renamed from `investment` 2026-12-13) and `docs` (locating personal/family ID documents in the Dropbox vault + the sAMsthAnika-vivaraNAni sheet). Tests: `tests/configurer_symlinks_test`.
 
 ## Updating derived AI prompts
 
@@ -119,7 +119,7 @@ A daily OpenCode automation, **"Daily OpenCode free-model notifier"** (`aut_26da
 - Renaming a command file renames the generated TOML too; the stale one is pruned. After a rename, run `sync` rather than editing the generated file.
 - Command names must match `[a-z0-9]+([-_][a-z0-9]+)*`; agent names allow only single hyphens.
 - Prompts in the generated TOML use `{{args}}` for the user's arguments, where Markdown commands use `$ARGUMENTS`.
-- A new harness needs an entry in `SYNCERS` (`sync.py`) and in `MANAGED_LINKS` (`symlinks.py`).
+- A new harness needs an entry in `SYNCERS` (configurer sync module) and in `MANAGED_LINKS` (configurer symlinks module).
 - `sync` only propagates *frontmatter description and body*; check the generated file after a large rewrite.
 
 ## Verify

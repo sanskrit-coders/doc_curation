@@ -88,7 +88,7 @@ Sūtra pages: `https://ashtadhyayi.github.io/suutra/<a>.<p>/<a>.<p>.<n>` (note `
 
 ## 5. Deriving a form on demand — vidyut via airaavata
 
-`~/gitland/sanskrit-coders/airaavata/airaavata/prakriyaa.py` wraps vidyut's `Vyakarana.derive` and prints each step as `सूत्र-num → intermediate form (sūtra text + link)` — the same format as our `tiNantAni` notes, because this is the script that generated them (`dump_tinantas`, `dump_subantas`, `dump_kRdantas`). Use it whenever a form is not in `shabdaprakriya.txt` (that file has ~4.9k entries only).
+`~/gitland/sanskrit-coders/airaavata/airaavata/prakriyaa` (the airaavata derivation CLI) wraps vidyut's `Vyakarana.derive` and prints each step as `सूत्र-num → intermediate form (sūtra text + link)` — the same format as our `tiNantAni` notes, because this is the script that generated them (`dump_tinantas`, `dump_subantas`, `dump_kRdantas`). Use it whenever a form is not in `shabdaprakriya.txt` (that file has ~4.9k entries only).
 
 Run with the venv python (~1.5 s to load the engine):
 
@@ -117,7 +117,7 @@ print(list(lookup_and_derive(s)))     # ['रामः']
 - `lookup_and_derive(pada, out_file_path=...)` writes a site-format derivation page (`## <form>` + step lines); `PRAKRIYA_DHATU`/`PRAKRIYA_SUP` are the target dirs for `tiNantAni`/`kRdantAni`/`sup`.
 - The kosha is keyed by **inflected padas, not roots**: `lookup_and_derive("भवति")` gives tiṅantas, while `lookup_and_derive("भू")` gives only the subanta parses of that spelling (several forms, e.g. `भू` and `भा`), and `type=PadaEntry.Tinanta` on it yields `None`. Start from a root by building `Pada.Tinanta` yourself, or lift the root out of a form: `[x for x in kosha.get(slp("भवति")) if isinstance(x, PadaEntry.Tinanta)][0].dhatu_entry.dhatu`. `type=` only filters the parses of one spelling.
 - Results are a **dict keyed by the final form**, so two different sūtra paths to the same form collapse to one. For alternatives, `from airaavata.prakriyaa import v` and iterate `v.derive(entry)` yourself.
-- `DATA_PATH` at the top of `prakriyaa.py` must point at a built vidyut-data (`.../vidyut-latest/{prakriya,kosha}`); edit the constant if it moved.
+- `DATA_PATH` at the top of the airaavata `prakriyaa` driver must point at a built vidyut-data (`.../vidyut-latest/{prakriya,kosha}`); edit the constant if it moved.
 - Never run the bulk `dump_*` functions on the local machine — those go to Kaggle/Colab.
 
 Verify each generated step against `sutraani/data.txt` before quoting it in an answer: the step text is vidyut's summary, and a code missing from `code_to_sutra` prints as `(??)`.

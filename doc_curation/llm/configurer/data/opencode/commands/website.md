@@ -1,5 +1,5 @@
 ---
-description: Maintains, commits, and pushes Hugo websites under ~/gitland/vishvAsa/ and sibling orgs (and optionally all curation repos) using the website and git skills and github_helper.py.
+description: Maintains, commits, and pushes Hugo websites under ~/gitland/vishvAsa/ and sibling orgs (and optionally all curation repos) using the website and git skills and the github_helper tool.
 ---
 Load the website and git skills and carry out the requested task:
 

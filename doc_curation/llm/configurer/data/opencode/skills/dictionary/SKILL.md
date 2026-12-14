@@ -18,7 +18,7 @@ Run `dict_curation.stardict.cli install` (also exposed as `~/gitland/python_venv
   --overwrite true
 ```
 
-Notes from `dict_curation/stardict/cli.py` and `installer.py`:
+Notes from `dict_curation/stardict/cli` and `installer`:
 - `~/gitland/python_venv/bin/dict-tools install ...` works equivalently.
 - Optional `--dictPattern "<regex>"` filters which dictionary names get installed (defaults to `".*"`).
 - Use `--overwrite false` to skip dictionaries whose local `.ifo` modification time is already newer than the tarball timestamp; use `--overwrite true` to force re-download and extraction.
@@ -29,29 +29,29 @@ Notes from `dict_curation/stardict/cli.py` and `installer.py`:
 
 ### Dictionary generation, packaging, CLI & curation (Python)
 Repository: `~/gitland/indic-dict/dict-curation/` (run with `~/gitland/python_venv/bin/python` / `~/gitland/python_venv/bin/pytest`):
-- `dict_curation/babylon/` — Core `.babylon` read, dump, clean, transliterate, headword, and language utilities (`__init__.py`, `cleaner.py`, `definitions_helper.py`, `exporter.py`, `header_helper.py`, `headwords_helper.py`, `language.py`, `lipi.py`).
+- `dict_curation/babylon/` — Core `.babylon` read, dump, clean, transliterate, headword, and language utilities (`__init__`, `cleaner`, `definitions_helper`, `exporter`, `header_helper`, `headwords_helper`, `language`, `lipi`).
 - `dict_curation/stardict/` — StarDict CLI, installer, headword expansion, build pipeline, GitHub Releases client, and atomic tarball utilities (ported from legacy Scala `dict-tools`):
-  - `cli.py` — CLI entrypoint (`install`, `makeIndicStardictTar`, `addStandardHeadwords`, `makeTars`, `makeStardict`, `makePerHeadwordMdFiles`, `writeTarsList`, `compressAllDicts`).
-  - `headwords.py` — Fast batched streaming `add_standard_headwords` (non-anusvāra variants, Devanāgarī from other Indic scripts, OPTITRANS, and IAST & ISO for `sa-head`, `sanskrit-kAvya`, `sanskrit-vyAkaraNa`).
-  - `builder.py` — End-to-end build pipeline (`DictionaryFolder`, `make_indic_stardict_tar`, `make_per_headword_md_files`, batch builders).
-  - `installer.py` — Concurrent installer (`dictionaryIndices.md` → `tars.MD` → atomic extraction).
-  - `github_repo.py` — Stdlib GitHub Releases/Commits API client (`current` release asset management + streaming uploads).
-  - `tar_utils.py` — Atomic ZipSlip-safe extraction (`extract_tar_atomically`), tarball creation, and `tars.MD` generation (`write_release_files_list_md` / `write_files_list_md`).
-  - `downloader.py`, `pushtoandroid.sh` — Legacy downloader & Android push script.
-- `dict_curation_projects/conversion/babylon/dict_specific/` — Source-specific Babylon dictionary builders (e.g., `apte_sa.py`, `kalpadruma.py`, `vAchaspatyam.py`, `hi_shabdasAgar.py`, `datuk2babylon.py`, etc.).
+  - `cli` — CLI entrypoint (`install`, `makeIndicStardictTar`, `addStandardHeadwords`, `makeTars`, `makeStardict`, `makePerHeadwordMdFiles`, `writeTarsList`, `compressAllDicts`).
+  - `headwords` — Fast batched streaming `add_standard_headwords` (non-anusvāra variants, Devanāgarī from other Indic scripts, OPTITRANS, and IAST & ISO for `sa-head`, `sanskrit-kAvya`, `sanskrit-vyAkaraNa`).
+  - `builder` — End-to-end build pipeline (`DictionaryFolder`, `make_indic_stardict_tar`, `make_per_headword_md_files`, batch builders).
+  - `installer` — Concurrent installer (`dictionaryIndices.md` → `tars.MD` → atomic extraction).
+  - `github_repo` — Stdlib GitHub Releases/Commits API client (`current` release asset management + streaming uploads).
+  - `tar_utils` — Atomic ZipSlip-safe extraction (`extract_tar_atomically`), tarball creation, and `tars.MD` generation (`write_release_files_list_md` / `write_files_list_md`).
+  - `downloader`, `pushtoandroid.sh` — Legacy downloader & Android push script.
+- `dict_curation_projects/conversion/babylon/dict_specific/` — Source-specific Babylon dictionary builders (e.g., `apte_sa`, `kalpadruma`, `vAchaspatyam`, `hi_shabdasAgar`, `datuk2babylon`, etc.).
 - `dict_curation_projects/conversion/babylon/dict_specific/veda/` — Vedic padapāṭha svara and prakṛti-svara generators in US notation (`᳓` / `᳙`):
-  - `padasvara_common.py` — shared Babylon writer, read-only mirror guard (`assert_writable_dict_dest`), & classical→US accent normalizers
-  - `taittiriya.py` (`kyv-ts-padasvara`), `taittiriya_brahmana.py` (`kyv-tb-pada-svara` for `*TB*`, `kyv-tk-pada-svara` for `*TK*`), `krishna_yajur_ks_ms.py` (`kyv-ms-pada-svara` for `*MS*`, `kyv-ks-pada-svara` for accented `*KS*` chapters), `rgveda.py` (`rv-padasvara-dev`), `atharva.py` (`av-padasvara`), `madhyandina.py` (`syv-vs-m-padasvara` for `*VS-M*`, `syv-vs-k-padasvara` for `*VS-K*`), `shatapatha.py` (`syv-sb-m-pada-svara` for `*SB-M*`, `syv-sb-k-pada-svara` for `*SB-K*`), `dhatupatha_svara.py` (`dhAtupAThaH_sasvaraH`)
-  - `prakrti_svara.py` (`kyv-ts-prakRti-svara`, `kyv-tb-prakRti-svara`, `kyv-tk-prakRti-svara`, `kyv-ms-prakRti-svara`, `kyv-ks-prakRti-svara`, `rv-prakRti-svara-dev`, `av-prakRti-svara`, `syv-vs-m-prakRti-svara`, `syv-vs-k-prakRti-svara`, `syv-sb-m-prakRti-svara`)
-- `dict_curation_projects/dump/` — Scrapers and Vidyut/vyākaraṇa generators (`vidyut_dicts.py`, `vidyut-calls.sh`, `bhagavad-go-maNDala.py`, `scrape_rkencp.py`, `shabda_kasustubha.py`, etc.; run heavy dumps on Kaggle/Colab, not locally).
+  - `padasvara_common` — shared Babylon writer, read-only mirror guard (`assert_writable_dict_dest`), & classical→US accent normalizers
+  - `taittiriya` (`kyv-ts-padasvara`), `taittiriya_brahmana` (`kyv-tb-pada-svara` for `*TB*`, `kyv-tk-pada-svara` for `*TK*`), `krishna_yajur_ks_ms` (`kyv-ms-pada-svara` for `*MS*`, `kyv-ks-pada-svara` for accented `*KS*` chapters), `rgveda` (`rv-padasvara-dev`), `atharva` (`av-padasvara`), `madhyandina` (`syv-vs-m-padasvara` for `*VS-M*`, `syv-vs-k-padasvara` for `*VS-K*`), `shatapatha` (`syv-sb-m-pada-svara` for `*SB-M*`, `syv-sb-k-pada-svara` for `*SB-K*`), `dhatupatha_svara` (`dhAtupAThaH_sasvaraH`)
+  - `prakrti_svara` (`kyv-ts-prakRti-svara`, `kyv-tb-prakRti-svara`, `kyv-tk-prakRti-svara`, `kyv-ms-prakRti-svara`, `kyv-ks-prakRti-svara`, `rv-prakRti-svara-dev`, `av-prakRti-svara`, `syv-vs-m-prakRti-svara`, `syv-vs-k-prakRti-svara`, `syv-sb-m-prakRti-svara`)
+- `dict_curation_projects/dump/` — Scrapers and Vidyut/vyākaraṇa generators (`vidyut_dicts`, `vidyut-calls.sh`, `bhagavad-go-maNDala`, `scrape_rkencp`, `shabda_kasustubha`, etc.; run heavy dumps on Kaggle/Colab, not locally).
 
 ### Shell wrappers & migration helpers (`dict-tools`)
 Repository: `~/gitland/indic-dict/dict-tools/`:
-- `bin/bash/` — Thin shell wrappers (`_run_dict_curation.sh`, `full_build.sh`, `babylon_add_optitrans.sh`, `make_tarballs.sh`, `tsv_to_stardict.sh`, `update_tars_md.sh`, `tar_all_dicts.sh`) invoking `dict_curation.stardict.cli`, plus standalone utilities (`tsv_to_babylon.sh`, `decompile_all.sh`, `sync_all_repos.sh`, `fix_timestamps.py`).
-- `bin/python/migrate_gh_pages_tars_to_releases.py` — One-shot helper to migrate any `gh-pages` `.tar.gz` tarballs into `current` GitHub Releases and rewrite `tars.MD`.
+- `bin/bash/` — Thin shell wrappers (`_run_dict_curation.sh`, `full_build.sh`, `babylon_add_optitrans.sh`, `make_tarballs.sh`, `tsv_to_stardict.sh`, `update_tars_md.sh`, `tar_all_dicts.sh`) invoking `dict_curation.stardict.cli`, plus standalone utilities (`tsv_to_babylon.sh`, `decompile_all.sh`, `sync_all_repos.sh`, `fix_timestamps`).
+- `bin/python/migrate_gh_pages_tars_to_releases` — One-shot helper to migrate any `gh-pages` `.tar.gz` tarballs into `current` GitHub Releases and rewrite `tars.MD`.
 
 ### Dictionary data repositories & local mirrors
-- `~/gitland/indic-dict/dicts/` — Local clones of `indic-dict/stardict-*` repositories (`stardict-sanskrit`, `stardict-sanskrit-kAvya`, `stardict-sanskrit-vyAkaraNa`, `stardict-index`, etc.). `doc_curation` reads dictionary data from these repos (e.g. `stardict-sanskrit-kAvya/`, `stardict-sanskrit/`, `stardict-sanskrit-vyAkaraNa/`; see `shatapatha_solver.py`, `provenance.py`).
+- `~/gitland/indic-dict/dicts/` — Local clones of `indic-dict/stardict-*` repositories (`stardict-sanskrit`, `stardict-sanskrit-kAvya`, `stardict-sanskrit-vyAkaraNa`, `stardict-index`, etc.). `doc_curation` reads dictionary data from these repos (e.g. `stardict-sanskrit-kAvya/`, `stardict-sanskrit/`, `stardict-sanskrit-vyAkaraNa/`; see `shatapatha_solver`, `provenance`).
 - `~/gitland/indic-dict/stardict/` — Secondary local clone mirror of `stardict-*` repositories.
 - `~/gitland/sanskrit/raw_etexts/koshaH/indic-dict/` — **Read-only** legacy path containing submodules `kAvya/`, `sanskrit/`, `vyAkaraNa/`. Do not write here; prefer `~/gitland/indic-dict/dicts/`.
 - `~/gitland/indic-dict/dicts/stardict-index/dictionaryIndices.md` — Master list of `tars.MD` feeds across all `indic-dict` repos.

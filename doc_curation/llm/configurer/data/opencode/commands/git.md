@@ -1,5 +1,5 @@
 ---
-description: Inspects, commits, pushes, and pulls git repos (website + curation/code repos) via the git skill and github_helper.py.
+description: Inspects, commits, pushes, and pulls git repos (website + curation/code repos) via the git skill and the github_helper tool.
 ---
 Load the git skill and carry out the requested git task:
 
