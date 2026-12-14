@@ -64,6 +64,26 @@ def test_blank_landscape_not_double():
   assert not detector.is_double_page_image(blank)
 
 
+def test_detect_bright_gap_spread():
+  np = pytest.importorskip("numpy")
+  width, height = 1200, 850
+  img = np.full((height, width), 235, np.uint8)
+  _add_text_dashes(img, width, height, 0, width // 2 - 50, 7)
+  _add_text_dashes(img, width, height, width // 2 + 50, width, 8)
+  layout = detector.detect_double_page_layout(img)
+  assert layout.is_double_page
+  assert layout.rotation == 0
+  assert abs(layout.gutter - 0.5) < 0.06
+
+
+def test_landscape_single_page_spanning_middle_not_double():
+  np = pytest.importorskip("numpy")
+  width, height = 1200, 850
+  img = np.full((height, width), 235, np.uint8)
+  _add_text_dashes(img, width, height, 0, width, 11)
+  assert not detector.is_double_page_image(img)
+
+
 def test_split_double_page_pdf_end_to_end(tmp_path):
   pymupdf = pytest.importorskip("pymupdf")
   pytest.importorskip("numpy")

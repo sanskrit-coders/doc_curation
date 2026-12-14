@@ -177,14 +177,35 @@ fn rotate(
   }
 }
 
-/// Horizontal position of the gutter as a fraction of page width.
-/// Falls back to the centre when no dark central seam is found.
-pub fn find_page_gutter(pixels: &[u8], height: usize, width: usize) -> f64 {
+/// Zero-padded moving average (np.convolve(..., 'same') equivalent).
+fn smoothed_columns(values: &[f32]) -> Vec<f32> {
+  let width = values.len();
+  let window = (width / 100).max(3);
+  let offset = (window - 1) / 2;
+  let mut out = vec![0f32; width];
+  for i in 0..width {
+    let start = i as i32 - offset as i32;
+    let mut acc = 0f32;
+    for k in 0..window {
+      let idx = start + k as i32;
+      if idx >= 0 && (idx as usize) < width {
+        acc += values[idx as usize];
+      }
+    }
+    out[i] = acc / window as f32;
+  }
+  out
+}
+
+/// Darkness-based gutter: (position, found). `found` means a column in the
+/// central band is significantly darker than the flanking reference columns
+/// (a shadowed spine seam).
+fn gutter_darkness(pixels: &[u8], height: usize, width: usize) -> (f64, bool) {
   if width == 0 || height == 0 || pixels.len() < height * width {
-    return 0.5;
+    return (0.5, false);
   }
   if (width as f64) < height as f64 * MIN_ASPECT_RATIO {
-    return 0.5;
+    return (0.5, false);
   }
   let mut columns = vec![0f32; width];
   for y in 0..height {
@@ -197,26 +218,12 @@ pub fn find_page_gutter(pixels: &[u8], height: usize, width: usize) -> f64 {
   for v in columns.iter_mut() {
     *v *= inv_h;
   }
-  // Smoothed with a zero-padded moving average (np.convolve(..., 'same')).
-  let window = (width / 100).max(3);
-  let offset = (window - 1) / 2;
-  let mut smoothed = vec![0f32; width];
-  for i in 0..width {
-    let start = i as i32 - offset as i32;
-    let mut acc = 0f32;
-    for k in 0..window {
-      let idx = start + k as i32;
-      if idx >= 0 && (idx as usize) < width {
-        acc += columns[idx as usize];
-      }
-    }
-    smoothed[i] = acc / window as f32;
-  }
+  let smoothed = smoothed_columns(&columns);
 
   let low = (width as f64 * GUTTER_RANGE.0) as usize;
   let high = ((width as f64 * GUTTER_RANGE.1) as usize).min(width);
   if low >= high {
-    return 0.5;
+    return (0.5, false);
   }
   let mut candidate = low;
   for i in (low + 1)..high {
@@ -232,10 +239,47 @@ pub fn find_page_gutter(pixels: &[u8], height: usize, width: usize) -> f64 {
   reference_values.extend_from_slice(&smoothed[r2]);
   let reference = median(&mut reference_values);
   if reference > 0.0 && smoothed[candidate] < reference * GUTTER_DARKNESS_RATIO as f32 {
-    candidate as f64 / width as f64
+    (candidate as f64 / width as f64, true)
   } else {
-    0.5
+    (0.5, false)
   }
+}
+
+/// Horizontal position of the gutter as a fraction of page width.
+/// Falls back to the centre when no dark central seam is found.
+pub fn find_page_gutter(pixels: &[u8], height: usize, width: usize) -> f64 {
+  gutter_darkness(pixels, height, width).0
+}
+
+/// Ink-valley gutter: position in the central band minimizing smoothed
+/// column ink. Works for shadowed seams and bright inter-page gaps alike.
+fn ink_valley_gutter(ink: &[bool], height: usize, width: usize) -> f64 {
+  let mut columns = vec![0f32; width];
+  for y in 0..height {
+    let row = &ink[y * width..(y + 1) * width];
+    for (x, &v) in row.iter().enumerate() {
+      if v {
+        columns[x] += 1.0;
+      }
+    }
+  }
+  let inv_h = 1.0 / height as f32;
+  for v in columns.iter_mut() {
+    *v *= inv_h;
+  }
+  let smoothed = smoothed_columns(&columns);
+  let low = (width as f64 * GUTTER_RANGE.0) as usize;
+  let high = ((width as f64 * GUTTER_RANGE.1) as usize).min(width);
+  if low >= high {
+    return 0.5;
+  }
+  let mut candidate = low;
+  for i in (low + 1)..high {
+    if smoothed[i] < smoothed[candidate] {
+      candidate = i;
+    }
+  }
+  candidate as f64 / width as f64
 }
 
 fn median(values: &mut [f32]) -> f32 {
@@ -317,6 +361,12 @@ fn gutter_content_score(ink: &[bool], height: usize, width: usize, gutter: f64) 
 /// Detect whether a grayscale page image is a two-page spread, trying upright
 /// and sideways orientations. The returned rotation is the clockwise rotation
 /// needed to make the spread upright before splitting.
+///
+/// Acceptance needs content on both halves plus seam evidence at the split
+/// point: either a low-ink valley in the central band (bright gap or shadow
+/// seam — preferred gutter), or, upright only, a darkness-detected seam
+/// (tight-margin spreads whose text reaches the spine). Sideways spreads
+/// additionally need the low-ink valley, or a dark seam with low band ink.
 pub fn detect_double_page_layout(
   pixels: &[u8],
   height: usize,
@@ -332,25 +382,40 @@ pub fn detect_double_page_layout(
     if (rw as f64) < rh as f64 * min_aspect_ratio {
       continue;
     }
-    let gutter = find_page_gutter(&rotated, rh, rw);
-    let ink = content_ink(&rotated, rh, rw);
-    let (left, right) = match &ink {
-      Some(ink) => half_content_scores(ink, rh, rw, gutter),
-      None => (0.0, 0.0),
+    let ink = match content_ink(&rotated, rh, rw) {
+      Some(ink) => ink,
+      None => continue,
     };
-    let mut is_two_up = left.min(right) >= min_half_content;
-    if is_two_up && rotation != 0 {
-      if let Some(ink) = &ink {
-        let gutter_content = gutter_content_score(ink, rh, rw, gutter);
-        is_two_up = gutter_content <= GUTTER_CONTENT_RATIO * left.min(right);
+    // Preferred: ink-valley gutter with a low-ink centre band.
+    let valley = ink_valley_gutter(&ink, rh, rw);
+    let (vl, vr) = half_content_scores(&ink, rh, rw, valley);
+    if vl.min(vr) >= min_half_content {
+      let band = gutter_content_score(&ink, rh, rw, valley);
+      if band <= GUTTER_CONTENT_RATIO * vl.min(vr) {
+        return PageLayout {
+          is_double_page: true,
+          rotation,
+          gutter: valley,
+        };
       }
     }
-    if is_two_up {
-      return PageLayout {
-        is_double_page: true,
-        rotation,
-        gutter,
-      };
+    // Fallback: darkness-detected seam (upright tight-margin spreads;
+    // sideways spreads also need a low-ink band at that seam).
+    let (dark_gutter, dark_found) = gutter_darkness(&rotated, rh, rw);
+    if dark_found {
+      let (dl, dr) = half_content_scores(&ink, rh, rw, dark_gutter);
+      if dl.min(dr) >= min_half_content {
+        let accept = rotation == 0
+          || gutter_content_score(&ink, rh, rw, dark_gutter)
+            <= GUTTER_CONTENT_RATIO * dl.min(dr);
+        if accept {
+          return PageLayout {
+            is_double_page: true,
+            rotation,
+            gutter: dark_gutter,
+          };
+        }
+      }
     }
   }
   PageLayout::default()
@@ -461,5 +526,33 @@ mod tests {
     assert_eq!((h90, w90), (6, 4));
     let (_, h270, w270) = rotate(&img, 4, 6, 270);
     assert_eq!((h270, w270), (6, 4));
+  }
+
+  #[test]
+  fn detects_bright_gap_spread() {
+    // Two pages with a wide blank gap at the spine (no dark seam).
+    let (h, w) = (850usize, 1200usize);
+    let mut img = blank(h, w, 235);
+    add_text_dashes(&mut img, h, w, 0, w / 2 - 50);
+    add_text_dashes(&mut img, h, w, w / 2 + 50, w);
+    let layout = detect_double_page_layout(&img, h, w, MIN_HALF_CONTENT, MIN_ASPECT_RATIO);
+    assert!(layout.is_double_page, "{layout:?}");
+    assert_eq!(layout.rotation, 0);
+    assert!((layout.gutter - 0.5).abs() < 0.06, "{layout:?}");
+  }
+
+  #[test]
+  fn rejects_landscape_single_page_spanning_middle() {
+    // One landscape page with text lines running across the centre.
+    let (h, w) = (850usize, 1200usize);
+    let mut img = blank(h, w, 235);
+    add_text_dashes(&mut img, h, w, 0, w);
+    assert!(!is_double_page_image(
+      &img,
+      h,
+      w,
+      MIN_HALF_CONTENT,
+      MIN_ASPECT_RATIO
+    ));
   }
 }
