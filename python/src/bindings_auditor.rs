@@ -77,11 +77,30 @@ fn auditor_strip_js_includes(text: &str) -> String { A::strip_js_includes(text) 
 #[pyfunction]
 fn auditor_strip_marks_for_probe(s: &str) -> String { A::strip_marks_for_probe(s) }
 
+#[pyfunction]
+#[pyo3(signature = (tika_dir, vp_dir=None, with_corpus_counts=false))]
+fn auditor_audit_shaunaka_padapatha_vs_samhita(tika_dir: &str, vp_dir: Option<&str>, with_corpus_counts: bool) -> PyResult<String> {
+    let summary = doc_curation::sanskrit::accent::padapatha_samhita_audit::audit_shaunaka_padapatha_vs_samhita(tika_dir, vp_dir, with_corpus_counts)
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
+    serde_json::to_string(&summary).map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))
+}
+
+#[pyfunction]
+#[pyo3(signature = (tika_dir, fixes_json, vp_dir=None, dry_run=false))]
+fn auditor_apply_shaunaka_token_fixes(tika_dir: &str, fixes_json: &str, vp_dir: Option<&str>, dry_run: bool) -> PyResult<Vec<String>> {
+    let fixes: Vec<doc_curation::sanskrit::accent::padapatha_samhita_audit::TokenFixSpec> =
+        serde_json::from_str(fixes_json).map_err(|e| pyo3::exceptions::PyValueError::new_err(e.to_string()))?;
+    doc_curation::sanskrit::accent::padapatha_samhita_audit::apply_shaunaka_token_fixes(tika_dir, vp_dir, &fixes, dry_run)
+        .map_err(pyo3::exceptions::PyValueError::new_err)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(auditor_extract_canonical_padapatha_blocks, m)?)?;
     m.add_function(wrap_pyfunction!(auditor_audit_padapatha_heuristics, m)?)?;
     m.add_function(wrap_pyfunction!(auditor_audit_vp_file_for_tiikaa_includes, m)?)?;
     m.add_function(wrap_pyfunction!(auditor_strip_js_includes, m)?)?;
     m.add_function(wrap_pyfunction!(auditor_strip_marks_for_probe, m)?)?;
+    m.add_function(wrap_pyfunction!(auditor_audit_shaunaka_padapatha_vs_samhita, m)?)?;
+    m.add_function(wrap_pyfunction!(auditor_apply_shaunaka_token_fixes, m)?)?;
     Ok(())
 }

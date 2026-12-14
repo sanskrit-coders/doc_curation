@@ -183,6 +183,66 @@ fn koil_strip_nav_bullets_from_centum_or_decad(md: &str) -> String {
     misc_sites::koil::strip_nav_bullets_from_centum_or_decad(md)
 }
 
+// ---- titus ----
+
+#[pyfunction]
+fn titus_to_devanagari(raw: &str) -> String {
+    misc_sites::titus::titus_to_devanagari(raw)
+}
+
+#[pyfunction]
+fn titus_parse_av_hymn_html(html: &str) -> Option<(u32, u32, Vec<Vec<String>>)> {
+    misc_sites::titus::parse_titus_av_hymn_html(html)
+}
+
+#[pyfunction]
+fn titus_split_by_double_danda(verses_h5: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    misc_sites::titus::split_titus_by_double_danda(&verses_h5)
+}
+
+#[pyfunction]
+fn titus_align_prose_hymn(
+    book: u32,
+    hymn: u32,
+    local_mulas: Vec<String>,
+    titus_lines_dev: Vec<String>,
+) -> Vec<String> {
+    misc_sites::titus::align_titus_prose_hymn(book, hymn, &local_mulas, &titus_lines_dev)
+}
+
+#[pyfunction]
+#[pyo3(signature = (content, new_body, summary=None))]
+fn titus_replace_shaunaka_mulam_block(
+    content: &str,
+    new_body: &str,
+    summary: Option<&str>,
+) -> Option<String> {
+    let sum = summary.unwrap_or(misc_sites::titus::DEFAULT_SHAUNAKA_SUMMARY);
+    misc_sites::titus::replace_shaunaka_mulam_block(content, new_body, sum)
+}
+
+#[pyfunction]
+#[pyo3(signature = (titus_dir, sp_base, vedah_static, vedah_rk_static, summary=None, dry_run=false))]
+fn titus_import_shaunaka_mulam_from_html_dir(
+    titus_dir: &str,
+    sp_base: &str,
+    vedah_static: &str,
+    vedah_rk_static: &str,
+    summary: Option<&str>,
+    dry_run: bool,
+) -> PyResult<Vec<String>> {
+    let sum = summary.unwrap_or(misc_sites::titus::DEFAULT_SHAUNAKA_SUMMARY);
+    misc_sites::titus::import_shaunaka_mulam_from_html_dir(
+        titus_dir,
+        sp_base,
+        vedah_static,
+        vedah_rk_static,
+        sum,
+        dry_run,
+    )
+    .map_err(to_pyerr)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(archive_identifier_from_url, m)?)?;
     m.add_function(wrap_pyfunction!(archive_leaf_count, m)?)?;
@@ -205,5 +265,12 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(koil_unwrap_koyil_links_and_fake_newlines, m)?)?;
     m.add_function(wrap_pyfunction!(koil_clean_koyil_markdown, m)?)?;
     m.add_function(wrap_pyfunction!(koil_strip_nav_bullets_from_centum_or_decad, m)?)?;
+
+    m.add_function(wrap_pyfunction!(titus_to_devanagari, m)?)?;
+    m.add_function(wrap_pyfunction!(titus_parse_av_hymn_html, m)?)?;
+    m.add_function(wrap_pyfunction!(titus_split_by_double_danda, m)?)?;
+    m.add_function(wrap_pyfunction!(titus_align_prose_hymn, m)?)?;
+    m.add_function(wrap_pyfunction!(titus_replace_shaunaka_mulam_block, m)?)?;
+    m.add_function(wrap_pyfunction!(titus_import_shaunaka_mulam_from_html_dir, m)?)?;
     Ok(())
 }

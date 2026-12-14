@@ -5,3 +5,4 @@ pub mod advaita_shaaradaa;
 pub mod archive;
 pub mod koil;
 pub mod svarupa;
+pub mod titus;
