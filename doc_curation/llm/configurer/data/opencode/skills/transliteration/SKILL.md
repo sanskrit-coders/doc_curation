@@ -3,7 +3,7 @@ name: transliteration
 description: "Transliterates Sanskrit across scripts with the sanscript Rust crate (wrapped in Python by indic_transliteration and in JS by sanscript.js; aksharamukha_helper for phonetic Tamil); covers Keyman/m17n input methods. Use when text must be converted between scripts or typed with an Indic IME. For Vedic accent marks, use the accenting skill."
 ---
 
-Transliterate Sanskrit with the **`sanscript` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust`, crates.io `sanscript >= 0.3`), which compiles all **89 `common_maps` schemes** directly from vendored TOMLs (`common_maps/`). Both the Python package `indic_transliteration` (PyO3 `_core`, `venv: ~/gitland/python_venv`) and the JS package `@indic-transliteration/sanscript` (WASM) are thin wrappers over it.
+Transliterate Sanskrit with the **`sanscript` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust`, crates.io `sanscript >= 0.3.1`), which compiles all **89 `common_maps` schemes** directly from vendored TOMLs (`common_maps/`) and also owns `dedup`, `roman_numerals`, `sacred_texts_scheme`, and `tamil_tools` (`extras`). Legacy PDF/text font decoders live in the sibling **`font_converter` Rust crate** (`sanscript.rust/font_converter/`, `data/*.toml`). Both the Python package `indic_transliteration` (PyO3 `_core`, `venv: ~/gitland/python_venv`) and the JS package `@indic-transliteration/sanscript` (WASM) are thin wrappers over these crates.
 
 - Phonetic/spoken Tamil ↔ Devanagari: `aksharamukha_helper.transliterate_tamil` (Python)
 - Everything else (all 89 Brahmic & Roman `common_maps` schemes):
