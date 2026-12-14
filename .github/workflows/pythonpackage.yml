@@ -43,7 +43,7 @@ jobs:
         find doc_curation -type l | head
     - name: Build package
       run: |
-        maturin build --release --interpreter ${{ matrix.python-version }} --out dist
+        docker run --rm -v "$PWD":/io -w /io quay.io/pypa/manylinux_2_34_x86_64 /opt/python/cp312-cp312/bin/maturin build --release --interpreter python3.12 --out dist
         twine check dist/*
         python -m pip install dist/*.whl
     - name: Copy built extension into source tree for pytest
