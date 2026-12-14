@@ -173,6 +173,12 @@ def load_chitrapathak_ocr_results(results_jsonl_path: str | Path) -> list[dict[s
   return rows
 
 
+def unwrap_chitrapathak_page(text: str) -> str:
+  """Unwrap physical line breaks and de-hyphenate split Latin/Devanagari words (Rust core)."""
+  from doc_curation import _core
+  return _core.pdf_ocr_chitrapathak_unwrap_page(text)
+
+
 def export_results_to_markdown(
   results_jsonl_path: str | Path,
   dest_md: str | Path,
@@ -180,6 +186,7 @@ def export_results_to_markdown(
   title: str | None = None,
   include_page_markers: bool = True,
   flag_repeat_loops: bool = True,
+  unwrap_lines: bool = True,
 ) -> Path:
   """Write Chitrapathak-2 OCR results to Markdown with optional ``[[Pnnn]]`` markers."""
   rows = load_chitrapathak_ocr_results(results_jsonl_path)
@@ -193,6 +200,8 @@ def export_results_to_markdown(
     if include_page_markers and pno is not None:
       parts.append(f"[[P{int(pno):03d}]]")
     txt = str(r.get("clean_text") or "").strip()
+    if unwrap_lines and txt:
+      txt = unwrap_chitrapathak_page(txt)
     if flag_repeat_loops and r.get("repeat_loop"):
       txt = f"<!-- REPEAT_LOOP -->\n{txt}"
     if txt:
@@ -204,20 +213,8 @@ def export_results_to_markdown(
 
 
 def _parse_pages_arg(spec: str | None) -> tuple[int, ...]:
-  if not spec:
-    return ()
-  out: list[int] = []
-  for part in spec.split(","):
-    part = part.strip()
-    if not part:
-      continue
-    m = re.match(r"^(\d+)\s*-\s*(\d+)$", part)
-    if m:
-      lo, hi = int(m.group(1)), int(m.group(2))
-      out.extend(range(lo, hi + 1))
-    else:
-      out.append(int(part))
-  return tuple(out)
+  from doc_curation import _core
+  return tuple(_core.pdf_ocr_chitrapathak_parse_pages_arg(spec))
 
 
 def _build_cli():
@@ -254,6 +251,7 @@ def _build_cli():
   p_ex.add_argument("--jsonl", required=True)
   p_ex.add_argument("--dest", required=True)
   p_ex.add_argument("--title", default=None)
+  p_ex.add_argument("--no-unwrap", action="store_true", help="Keep raw physical OCR line breaks.")
   return ap
 
 
@@ -290,7 +288,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(json.dumps(res, indent=2))
     return 0 if res.get("completed") else 1
   if args.cmd == "export":
-    export_results_to_markdown(args.jsonl, args.dest, title=args.title)
+    export_results_to_markdown(args.jsonl, args.dest, title=args.title, unwrap_lines=not args.no_unwrap)
     return 0
   return 1
 

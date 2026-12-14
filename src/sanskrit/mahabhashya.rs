@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::pdf::ocr::chitrapathak_ocr::unwrap_chitrapathak_page;
 use crate::{DocError, Result};
 
 pub const CHARUDEV_SUMMARY_TITLE: &str = "चारुदेव-शास्त्री (हिन्दी)";
@@ -111,17 +112,6 @@ const AHNIKA_SPECS: [(u32, u32, u32, u32, u32, usize, usize, usize); 26] = [
   (26, 2, 3, 46, 73, 6, 2526, 3104),
   (27, 2, 4, 1, 61, 6, 3106, 4015),
   (28, 2, 4, 62, 85, 6, 4017, 4714),
-];
-
-/// (ahnika_num, start_sutra, end_sutra, sara_start_1b, sara_end_1b, body_start_1b, body_end_1b)
-const CHARUDEV_AHNIKA_3_9_SPECS: [(u32, u32, u32, usize, usize, usize, usize); 7] = [
-  (3, 1, 3, 2800, 2833, 2834, 4183),
-  (4, 4, 10, 4184, 4241, 4242, 5701),
-  (5, 11, 26, 5702, 5758, 5759, 6781),
-  (6, 27, 44, 6782, 6833, 6834, 8242),
-  (7, 45, 55, 8243, 8274, 8275, 9372),
-  (8, 56, 59, 9373, 9408, 9409, 10988),
-  (9, 60, 75, 10988, 11029, 11030, 12988),
 ];
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1073,7 +1063,7 @@ pub fn clean_charudev_lines(lines: &[String]) -> String {
 
   let hdr_re = re_cached(
     &HDR_RE,
-    r"^(?:[०-९\d]{1,4}\s*|['’`\s]*(?:व्याकरण[\s\-]*म[हद]{1,2}ाभाष्य\S*|व्याकरण\s*महाभाष्य\S*)\s*|['’`\s]*(?:प्रथम|द्वितीय|तृतीय|चतुर्थ|यतुर्थ|पञ्चम|पचम|पश्चिम|षष्ठ|पठ|सप्तम|अष्टम|नवम|मवम|नंवम)\s*[आमा]?ह्?न?ि?क[ं\.\s]*|RVIE\s*अष्टम\s*आह्निक\s*|[.,;:!|`~*•·\-–—={}\[\]()'\x22\\/#?।॥]+)$",
+    r"^(?:\[\[\s*P?\d+\s*\]\]|[०-९\d]{1,4}\s*|['’`\s]*(?:व्याकरण[\s\-]*म[हद]{1,2}ाभाष्य\S*|व्याकरण\s*महाभाष्य\S*)\s*|['’`\s]*(?:प्रथम|द्वितीय|तृतीय|चतुर्थ|यतुर्थ|पञ्चम|पचम|पश्चिम|षष्ठ|पठ|सप्तम|अष्टम|नवम|मवम|नंवम)\s*[आमा]?ह्?न?ि?क[ं\.\s]*|RVIE\s*अष्टम\s*आह्निक\s*|[.,;:!|`~*•·\-–—={}\[\]()'\x22\\/#?।॥]+)$",
   );
   let trail_re = re_cached(
     &TRAIL_RE,
@@ -1109,15 +1099,147 @@ pub fn clean_charudev_lines(lines: &[String]) -> String {
   cleaned.join("\n\n").trim().to_string()
 }
 
+/// Dynamic anchor bounds for Charudev Shastri (Āhnikas 1–9), supporting both Drive-OCR & Chitrapathak-2.
+struct CharudevBounds {
+  paspasa_start: usize,
+  paspasa_end: usize,
+  sara2_range: (usize, usize),
+  pratyahara_start: usize,
+  pratyahara_end: usize,
+  /// For ahnikas 3..=9: (ahn, n1, n2, sara_lo, sara_hi, body_lo, body_hi)
+  ahnika_3_9: Vec<(u32, u32, u32, usize, usize, usize, usize)>,
+}
+
+fn find_charudev_line(lines: &[String], lo: usize, hi: usize, pats: &[&str]) -> Option<usize> {
+  let end = hi.min(lines.len());
+  for pat in pats {
+    for i in lo..end {
+      if lines[i].contains(pat) {
+        return Some(i);
+      }
+    }
+  }
+  None
+}
+
+fn locate_charudev_bounds(lines: &[String]) -> CharudevBounds {
+  let n = lines.len();
+  let paspasa_start = find_charudev_line(lines, 0, n, &["अथ शब्दानुशासनम्", "अथेत्ययं शब्दोऽधिकारार्थः"])
+    .unwrap_or(83.min(n.saturating_sub(1)));
+
+  let sara2_lo = find_charudev_line(
+    lines,
+    paspasa_start + 20,
+    n,
+    &["द्वितीय आह्निक का संक्षिप्त सार", "द्वितीय आह्निक में प्रतिपादित", "अथ द्वितीयाह्निकम्"],
+  )
+  .unwrap_or(1107.min(n.saturating_sub(1)));
+  let pratyahara_start = find_charudev_line(
+    lines,
+    sara2_lo,
+    n,
+    &["अथ द्वितीयाह्निकम्", "अकारस्य विवृतोपदेश आकार"],
+  )
+  .unwrap_or(1148.min(n.saturating_sub(1)));
+  let paspasa_end = find_charudev_line(lines, paspasa_start + 20, sara2_lo, &["पस्पशा नामक प्रथम आह्निक समाप्त"])
+    .map(|i| i + 1)
+    .unwrap_or(sara2_lo);
+
+  let ahn_specs: [(u32, u32, u32, &[&str], &[&str]); 7] = [
+    (
+      3, 1, 3,
+      &["तृतीय आह्निक का संक्षिप्त सार", "तृतीय आह्निक में प्रतिपादित", "तृतीय आह्निक के प्रतिपाद्य"],
+      &["कुत्वं कस्मान्न भवति", "वृद्धिरादैच् ॥ (१।१।१)", "वृद्धिरादैच्"],
+    ),
+    (
+      4, 4, 10,
+      &["चतुर्थ आह्निक में प्रतिपादित", "चतुर्थ आह्निक का संक्षिप्त सार", "चतुर्थ आह्निक के प्रतिपाद्य"],
+      &["धातुग्रहणं किमर्थम्", "न धातुलोप आर्धधातुके"],
+    ),
+    (
+      5, 11, 26,
+      &["पञ्चम आह्निक के प्रतिपाद्य", "पञ्चम आह्निक में प्रतिपादित", "पञ्चम आह्निक का संक्षिप्त सार", "पंचम आह्निक"],
+      &["किमर्थमीदादीनां", "किमर्थम् ईदादीनां", "ईदूदेद् द्विवचनं प्रगृह्यम्"],
+    ),
+    (
+      6, 27, 44,
+      &["षष्ठ आह्निक में प्रतिपाद्य", "षष्ठ आह्निक में प्रतिपादित", "षष्ठ आह्निक का संक्षिप्त सार", "षष्ठ आह्निक के प्रतिपाद्य"],
+      &["सर्वादीनीति कोऽयं समासः", "सर्वादीनीति को ऽयं समासः", "सर्वादीनि सर्वनामानि"],
+    ),
+    (
+      7, 45, 55,
+      &["सप्तम आह्निक में प्रतिपादित", "सप्तम आह्निक का संक्षिप्त सार", "सप्तम आह्निक के प्रतिपाद्य"],
+      &["किमियं वाक्यस्य सम्प्रसारणसंज्ञा", "किमियं वाक्यस्य संप्रसारणसंज्ञा", "इग्यणः सम्प्रसारणम्"],
+    ),
+    (
+      8, 56, 59,
+      &["अष्टम आह्निक में प्रतिपादित", "अष्टम आह्निक का संक्षिप्त सार", "अष्टम आह्निक के प्रतिपाद्य"],
+      &["वत्करणं किमर्थम्", "स्थानिवदादेशो ऽनल्विधौ", "स्थानिवदादेशोऽनल्विधौ"],
+    ),
+    (
+      9, 60, 75,
+      &["नवम आह्निक में प्रतिपादित", "नवम आह्निक का संक्षिप्त सार", "नवम आह्निक के प्रतिपाद्य"],
+      &["अर्थस्य संज्ञा कर्तव्या", "अदर्शनं लोपः"],
+    ),
+  ];
+
+  // Locate each ahnika's sara start and body start monotonically
+  let mut cursor = pratyahara_start + 50;
+  let mut raw_anchors: Vec<(u32, u32, u32, usize, usize)> = Vec::with_capacity(7);
+  for &(ahn, n1, n2, sara_pats, body_pats) in &ahn_specs {
+    let s_lo = find_charudev_line(lines, cursor, n, sara_pats);
+    let b_search_lo = s_lo.map(|x| x + 2).unwrap_or(cursor);
+    let b_hit = find_charudev_line(lines, b_search_lo, n, body_pats).unwrap_or(b_search_lo);
+    // Back up 1-3 lines to include the sūtra heading line right before the first bhāṣya question
+    let mut b_lo = b_hit;
+    for back in 1..=3 {
+      if b_hit >= back && b_hit - back >= b_search_lo {
+        let prev = lines[b_hit - back].trim();
+        if !prev.is_empty() && prev.chars().count() < 80 && (prev.contains('१') || prev.contains('1') || prev.contains("॥")) {
+          b_lo = b_hit - back;
+        }
+      }
+    }
+    let sara_start = s_lo.unwrap_or(b_lo);
+    raw_anchors.push((ahn, n1, n2, sara_start, b_lo));
+    cursor = (b_hit + 20).min(n);
+  }
+
+  let pratyahara_end = raw_anchors.first().map(|a| a.3).unwrap_or(n);
+  let mut ahnika_3_9 = Vec::with_capacity(7);
+  for idx in 0..raw_anchors.len() {
+    let (ahn, n1, n2, s_lo, b_lo) = raw_anchors[idx];
+    let body_hi = if idx + 1 < raw_anchors.len() {
+      raw_anchors[idx + 1].3
+    } else {
+      n
+    };
+    ahnika_3_9.push((ahn, n1, n2, s_lo, b_lo, b_lo, body_hi));
+  }
+
+  CharudevBounds {
+    paspasa_start,
+    paspasa_end,
+    sara2_range: (sara2_lo, pratyahara_start),
+    pratyahara_start,
+    pratyahara_end,
+    ahnika_3_9,
+  }
+}
+
 fn extract_charudev_data(
   charu_path: &Path,
   sdata: &[SutraEntry],
   bhashya: &HashMap<String, String>,
 ) -> Result<(Vec<String>, HashMap<u32, String>, HashMap<String, String>, usize, usize)> {
   let raw_lines: Vec<String> = fs::read_to_string(charu_path)?.lines().map(|s| s.to_string()).collect();
+  let cb = locate_charudev_bounds(&raw_lines);
   let mut ahnika_saras: HashMap<u32, String> = HashMap::new();
-  if raw_lines.len() >= 1129 {
-    ahnika_saras.insert(2, clean_charudev_lines(&raw_lines[1107..1129]));
+  if cb.sara2_range.0 < cb.sara2_range.1 {
+    let s2 = clean_charudev_lines(&raw_lines[cb.sara2_range.0..cb.sara2_range.1]);
+    if !s2.is_empty() {
+      ahnika_saras.insert(2, s2);
+    }
   }
 
   let s11: Vec<(u32, String)> = sdata
@@ -1133,8 +1255,8 @@ fn extract_charudev_data(
   let mut total_expected = 0usize;
   let mut total_matched = 0usize;
 
-  for &(ahn, n1, n2, s1, s2, l1, l2) in &CHARUDEV_AHNIKA_3_9_SPECS {
-    let mut sara_raw: Vec<String> = raw_lines[s1.saturating_sub(1)..s2.min(raw_lines.len())].to_vec();
+  for &(ahn, n1, n2, s1, s2, l1, l2) in &cb.ahnika_3_9 {
+    let mut sara_raw: Vec<String> = if s1 < s2 { raw_lines[s1..s2.min(raw_lines.len())].to_vec() } else { Vec::new() };
     let navam_marker = "नवम आह्निक में प्रतिपादित विषय का संक्षिप्त सार";
     if ahn == 9 {
       if let Some(first) = sara_raw.first_mut() {
@@ -1150,7 +1272,7 @@ fn extract_charudev_data(
 
     let expected: Vec<(u32, String)> = s11.iter().filter(|(n, _)| *n >= n1 && *n <= n2).cloned().collect();
     total_expected += expected.len();
-    let mut sub_lines: Vec<String> = raw_lines[l1.saturating_sub(1)..l2.min(raw_lines.len())].to_vec();
+    let mut sub_lines: Vec<String> = if l1 < l2 { raw_lines[l1..l2.min(raw_lines.len())].to_vec() } else { Vec::new() };
     if ahn == 8 {
       if let Some(last) = sub_lines.last_mut() {
         if let Some(pos) = last.find(navam_marker) {
@@ -1913,8 +2035,33 @@ fn build_paspasa(
     ],
   );
 
-  // Pre-split Charudev shared page L494..L577 cleanly between adh 5 and adh 6
-  let charu_5_6_raw = clean_charudev_lines(&charu_lines[493..577.min(charu_lines.len())]);
+  // Dynamic monotonic anchors for all 12 Paspaśā adhikaraṇas in Charudev Shastri
+  let cb = locate_charudev_bounds(charu_lines);
+  let charu_anchors = find_monotonic_anchors(
+    charu_lines,
+    cb.paspasa_start,
+    cb.paspasa_end,
+    &[
+      &["अथ शब्दानुशासनम्", "अथेत्ययं शब्दोऽधिकारार्थः"],
+      &["कानि पुनः शब्दानुशासनस्य"],
+      &["उक्तः शब्दः", "शब्दानुशासनमिदानीं कर्तव्यम्"],
+      &["किं पुनराकृतिः पदार्थ"],
+      &["किं पुनर्नित्यः शब्द"],
+      &["कथं पुनरिदं भगवतः", "कैथं पुनरिदं भगवतः", "सिद्धे शब्दार्थसम्बन्धे"],
+      &["अथवा द्रव्य एव पदार्थे", "अथ कं पुनः पदार्थ"],
+      &["प्रियतद्धिता दाक्षिणात्याः", "यदि तर्हि लोक एषु प्रमाणम्"],
+      &["अस्त्यप्रयुक्तः", "सन्ति वै शब्दा अप्रयुक्ताः"],
+      &["किं पुनः शब्दस्य ज्ञाने धर्म", "ज्ञाने धर्म इति चेत्तथा"],
+      &["अथ व्याकरणमित्यस्य शब्दस्य", "अथ व्याकरणमित्यस्य"],
+      &["वृत्तिसमवायार्थ उपदेश", "वृत्तिसमवायार्थो वर्णानामुपदेशः"],
+    ],
+  );
+  // Pre-split Charudev shared page cleanly between adh 5 and adh 6
+  let charu_5_6_raw = if charu_anchors[4] < charu_anchors[6] {
+    clean_charudev_lines(&charu_lines[charu_anchors[4]..charu_anchors[6]])
+  } else {
+    String::new()
+  };
   let mut p5_list = Vec::new();
   let mut p6_list = Vec::new();
   for para in charu_5_6_raw.split("\n\n").map(str::trim).filter(|p| !p.is_empty()) {
@@ -1927,29 +2074,27 @@ fn build_paspasa(
   let charu_5_text = p5_list.join("\n\n");
   let charu_6_text = p6_list.join("\n\n");
 
-  let specs: [(u32, &str, usize, usize, &[&str]); 12] = [
-    (1, "01_shabda-svarUpa-nirNyaH.md", 84, 144, &["0.p1.pas_1", "0.p1.pas_2"]),
+  let specs: [(u32, &str, &[&str]); 12] = [
+    (1, "01_shabda-svarUpa-nirNyaH.md", &["0.p1.pas_1", "0.p1.pas_2"]),
     (
       2,
       "02_shabda-shAstra-prayojanam.md",
-      144,
-      407,
       &[
         "0.p1.pas_3", "0.p1.pas_4.1", "0.p1.pas_4.2", "0.p1.pas_4.3", "0.p1.pas_4.4",
         "0.p1.pas_4.5", "0.p1.pas_4.6", "0.p1.pas_4.7", "0.p1.pas_4.8", "0.p1.pas_4.9",
         "0.p1.pas_4.10", "0.p1.pas_4.11", "0.p1.pas_4.12", "0.p1.pas_4.13", "0.p1.pas_5",
       ],
     ),
-    (3, "03_nirmANa-rItiH.md", 407, 485, &["0.p1.pas_6", "0.p1.pas_7"]),
-    (4, "04_jAti-vyakti-padArtha-nirNayaH.md", 485, 494, &["0.p1.pas_8"]),
-    (5, "05_shabdanityatA.md", 494, 503, &["0.p1.pas_9"]),
-    (6, "06_dharmajanakatA.md", 495, 577, &["0.p1.pas_10.1"]),
-    (7, "07_nityatA-paxa-nirNayaH.md", 577, 660, &["0.p1.pas_10.2"]),
-    (8, "08_dharma-niyamaH.md", 660, 687, &["0.p1.pas_11"]),
-    (9, "09_shabda-viSayaH.md", 687, 757, &["0.p1.pas_12"]),
-    (10, "10_shabdajJNAna-dharmajanakatA.md", 757, 839, &["0.p1.pas_13"]),
-    (11, "11_vyAkaraNam.md", 839, 959, &["0.p1.pas_14"]),
-    (12, "12_varNopadeshaH.md", 959, 1096, &["0.p1.pas_15"]),
+    (3, "03_nirmANa-rItiH.md", &["0.p1.pas_6", "0.p1.pas_7"]),
+    (4, "04_jAti-vyakti-padArtha-nirNayaH.md", &["0.p1.pas_8"]),
+    (5, "05_shabdanityatA.md", &["0.p1.pas_9"]),
+    (6, "06_dharmajanakatA.md", &["0.p1.pas_10.1"]),
+    (7, "07_nityatA-paxa-nirNayaH.md", &["0.p1.pas_10.2"]),
+    (8, "08_dharma-niyamaH.md", &["0.p1.pas_11"]),
+    (9, "09_shabda-viSayaH.md", &["0.p1.pas_12"]),
+    (10, "10_shabdajJNAna-dharmajanakatA.md", &["0.p1.pas_13"]),
+    (11, "11_vyAkaraNam.md", &["0.p1.pas_14"]),
+    (12, "12_varNopadeshaH.md", &["0.p1.pas_15"]),
   ];
 
   static FM_RE: OnceLock<Regex> = OnceLock::new();
@@ -1959,7 +2104,7 @@ fn build_paspasa(
   let gauna_re = re_cached(&GAUNA_RE, r"(?m)^- \*\*");
   let hd_re = re_cached(&HD_RE, r"(?m)^#{2,4}\s+.+$");
 
-  for (idx_s, &(adh_num, fname, cl1, cl2, en_locs)) in specs.iter().enumerate() {
+  for (idx_s, &(adh_num, fname, en_locs)) in specs.iter().enumerate() {
     let raw_file = fs::read_to_string(src_dir.join(fname))?;
     let (mut fm, mut body) = if let Some(m) = fm_re.find(&raw_file) {
       (m.as_str().trim().to_string(), raw_file[m.end()..].to_string())
@@ -1998,10 +2143,12 @@ fn build_paspasa(
     let sub_lo = sub_anchors[idx_s];
     let sub_hi = if idx_s + 1 < sub_anchors.len() { sub_anchors[idx_s + 1] } else { v1b.pratyahara_start };
     let sub_text = if sub_lo < sub_hi { clean_subrahmanya_lines(&vol1[sub_lo..sub_hi]) } else { String::new() };
+    let charu_lo = charu_anchors[idx_s];
+    let charu_hi = if idx_s + 1 < charu_anchors.len() { charu_anchors[idx_s + 1] } else { cb.paspasa_end };
     let charu_text = match adh_num {
       5 => charu_5_text.clone(),
       6 => charu_6_text.clone(),
-      _ => clean_charudev_lines(&charu_lines[cl1.saturating_sub(1)..(cl2.saturating_sub(1)).min(charu_lines.len())]),
+      _ => if charu_lo < charu_hi { clean_charudev_lines(&charu_lines[charu_lo..charu_hi]) } else { String::new() },
     };
 
     let mut units: Vec<(Option<String>, String, String, String)> = Vec::new();
@@ -2207,10 +2354,25 @@ fn build_pratyahara(
     "## अन्तःस्थानाम् अण्सूपदेशः",
   ];
 
+  // Dynamic monotonic anchors for the 6 Śivasūtra sections in Charudev Āhnika 2
+  let cb = locate_charudev_bounds(charu_lines);
+  let charu_anchors = find_monotonic_anchors(
+    charu_lines,
+    cb.pratyahara_start,
+    cb.pratyahara_end,
+    &[
+      &["अथ द्वितीयाह्निकम्", "अकारस्य विवृतोपदेश"],
+      &["ऋलृक्", "अथ लृकारोपदेशः", "लृकारोपदेशः किमर्थः"],
+      &["इदं विचार्यते", "इमानि सन्ध्यक्षराणि", "एओङ्"],
+      &["हयवरट्", "सर्वे वर्णाः सकृदुपदिष्टाः"],
+      &["लण्", "अयं णकारो द्विरनुबध्यते"],
+      &["किमर्थमिमौ मुखनासिकावचनावुभ", "ञमङणनम्"],
+    ],
+  );
+
   struct PratFile {
     file: &'static str,
     title: &'static str,
-    charu_range: (usize, usize),
     sections: Vec<(String, String, String, String, Vec<AhnikaChunk>)>,
   }
 
@@ -2218,7 +2380,6 @@ fn build_pratyahara(
     PratFile {
       file: "01_a-i-uN.md",
       title: "०१ अइउण्",
-      charu_range: (1149, 1501),
       sections: vec![
         ("## विवृतोपदेशप्रतिज्ञानिरूपणम्".into(), "0.s1.1".into(), slice_raw(12, 66), en_by_loc.get("0.p1.ss_1.1").cloned().unwrap_or_default(), chunks_2_adh1),
         ("## वर्णसमाम्नाये जातिपक्षाधिकरणम्".into(), "0.s1.2".into(), slice_raw(67, 120), en_by_loc.get("0.p1.ss_1.2").cloned().unwrap_or_default(), chunks_2_adh2),
@@ -2227,13 +2388,11 @@ fn build_pratyahara(
     PratFile {
       file: "02_R-lRk.md",
       title: "०२ ऋलृक्",
-      charu_range: (1501, 1715),
       sections: vec![("## लृकारोपदेशप्रयोजननिरूपणम्".into(), "0.s2".into(), slice_raw(121, 171), en_by_loc.get("0.p1.ss_2").cloned().unwrap_or_default(), vec![])],
     },
     PratFile {
       file: "03_e-oN_ai-auch.md",
       title: "०३ एओङ्, ऐऔच्",
-      charu_range: (1715, 2084),
       sections: vec![
         ("## सन्ध्यक्षरेष्व् अतपर-पाठ-निर्णयः".into(), "0.s3-4.1".into(), eo_parts[0].clone(), en_by_loc.get("0.p1.ss_3-4.1").cloned().unwrap_or_default(), vec![]),
         ("## वर्णैकदेशविचारः".into(), "0.s3-4.2".into(), eo_parts[1].clone(), en_by_loc.get("0.p1.ss_3-4.2").cloned().unwrap_or_default(), vec![]),
@@ -2242,7 +2401,6 @@ fn build_pratyahara(
     PratFile {
       file: "04_ha-ya-va-raT.md",
       title: "०४ हयवरट्",
-      charu_range: (2084, 2562),
       sections: (0..6)
         .map(|i| {
           (
@@ -2258,13 +2416,11 @@ fn build_pratyahara(
     PratFile {
       file: "05_laN.md",
       title: "०५ लण्",
-      charu_range: (2562, 2746),
       sections: vec![("## व्याख्यानत इति परिभाषाधिकरणम्".into(), "0.s6".into(), slice_raw(439, 496), en_by_loc.get("0.p1.ss_6").cloned().unwrap_or_default(), vec![])],
     },
     PratFile {
       file: "06_JNa-ma-Na-Na-nam_jha-bhaJN.md",
       title: "०६ ञमङणनम्, झभञ्",
-      charu_range: (2746, 2800),
       sections: vec![
         ("## ञमङणनम् - झभञ्".into(), "0.s7-8.1".into(), slice_raw(496, 515), en_by_loc.get("0.p1.ss_7-8.1").cloned().unwrap_or_default(), vec![]),
         ("## अक्षरशब्दनिर्वचनम्".into(), "0.s7-8.2".into(), slice_raw(516, 524), en_by_loc.get("0.p1.ss_7-8.2").cloned().unwrap_or_default(), vec![]),
@@ -2278,8 +2434,9 @@ fn build_pratyahara(
     let sub_hi = if fi + 1 < sub_anchors.len() { sub_anchors[fi + 1] } else { v1b.vrddhi_start };
     let sub_text = if sub_lo < sub_hi { clean_subrahmanya_lines(&vol1[sub_lo..sub_hi]) } else { String::new() };
     let (sub_ov, sub_rest) = split_subrahmanya_overview(&sub_text);
-    let (cl1, cl2) = spec.charu_range;
-    let charu_text = clean_charudev_lines(&charu_lines[cl1.saturating_sub(1)..(cl2.saturating_sub(1)).min(charu_lines.len())]);
+    let cl1 = charu_anchors[fi];
+    let cl2 = if fi + 1 < charu_anchors.len() { charu_anchors[fi + 1] } else { cb.pratyahara_end };
+    let charu_text = if cl1 < cl2 { clean_charudev_lines(&charu_lines[cl1..cl2]) } else { String::new() };
 
     let mula_texts: Vec<String> = spec.sections.iter().map(|s| s.2.clone()).collect();
     let sub_slices = split_subrahmanya_to_sections(&sub_rest, &mula_texts);
@@ -2528,107 +2685,8 @@ fn build_sutras(
 }
 
 // ---------------------------------------------------------------------------
-// Chitrapathak-2 Vol. 1 upgrader (replaces Drive-OCR body of subrahmaNya-shAstrI/1.md)
+// Chitrapathak-2 upgraders (Subrahmanya Vol. 1 + Charudev Āhnikas 1–9)
 // ---------------------------------------------------------------------------
-
-fn is_mostly_devanagari(s: &str) -> bool {
-  let mut dev = 0usize;
-  let mut lat = 0usize;
-  for c in s.chars() {
-    if ('\u{0900}'..='\u{097F}').contains(&c) {
-      dev += 1;
-    } else if c.is_alphabetic() {
-      lat += 1;
-    }
-  }
-  dev >= 2 && dev * 10 >= (dev + lat) * 6
-}
-
-fn is_page_structural_line(s: &str) -> bool {
-  static ROMAN_RE: OnceLock<Regex> = OnceLock::new();
-  static HDR_RE: OnceLock<Regex> = OnceLock::new();
-  static PAGE_NUM_RE: OnceLock<Regex> = OnceLock::new();
-  static ENDS_RE: OnceLock<Regex> = OnceLock::new();
-  let sa = strip_latin_diacritics(s);
-  re_cached(&ROMAN_RE, r"^(?:I|II|III|IV|V|VI|VII|VIII|IX|X|XI|XII|XIII|XIV|XV)\.?$").is_match(&sa)
-    || re_cached(&PAGE_NUM_RE, r"^\d{1,4}$").is_match(&sa)
-    || re_cached(
-      &HDR_RE,
-      r"(?i)^(?:LECTURES\s+(?:ON|IN|UN)\s+|PASPAS['’`\s]*A?H?N[IT]?KA|PRATYAHARAHN[IT]KA|VRDDH[YV]AHN[IT]KA)",
-    )
-    .is_match(&sa)
-    || (re_cached(&ENDS_RE, r"(?i)(?:ahnik|vrddhy).*ends\.?$").is_match(&sa) && s.chars().count() < 80)
-    || (s.chars().count() < 32 && (s.contains("पस्पशाह्निकम्") || s.contains("प्रत्याहाराह्निकम्") || s.contains("वृद्धयाह्निकम्") || s.contains("वृद्ध्याह्निकम्")))
-}
-
-/// Unwrap physical line breaks and de-hyphenate split words from Chitrapathak-2 page OCR.
-pub fn unwrap_chitrapathak_page(text: &str) -> String {
-  static NEW_PARA_RE: OnceLock<Regex> = OnceLock::new();
-  let new_para_re = re_cached(&NEW_PARA_RE, r"^(?:\d+\.\s|\*|†|\+|Note\b|NOTE\b|Cf\.|N\.B\.|\(\d+\)|#{1,4}\s)");
-
-  let mut out: Vec<String> = Vec::new();
-  let mut prev_raw_len = 0usize;
-  let mut prev_is_dev = false;
-  let mut prev_struct = true;
-
-  for raw in text.lines() {
-    let s = raw.trim();
-    if s.is_empty() {
-      continue;
-    }
-    let cur_len = s.chars().count();
-    let cur_dev = is_mostly_devanagari(s);
-    let cur_struct = is_page_structural_line(s);
-
-    let mut joined = false;
-    if !prev_struct && !cur_struct {
-      if let Some(prev) = out.last_mut() {
-        let ends_hyph_word = prev.ends_with('-')
-          && prev.chars().rev().nth(1).map(|c| c.is_alphabetic() || ('\u{0900}'..='\u{097F}').contains(&c)).unwrap_or(false);
-        let first_ch = s.chars().next().unwrap_or(' ');
-        let starts_dev = ('\u{0900}'..='\u{097F}').contains(&first_ch);
-        let starts_lower_lat = first_ch.is_alphabetic() && !starts_dev && first_ch.is_lowercase();
-
-        if ends_hyph_word && ((prev_is_dev && starts_dev) || (!prev_is_dev && starts_lower_lat)) {
-          let low_prev = prev.to_lowercase();
-          if !prev_is_dev && (low_prev.ends_with("non-") || low_prev.ends_with("self-")) {
-            prev.push_str(s);
-          } else {
-            prev.pop();
-            prev.push_str(s);
-          }
-          joined = true;
-        } else if prev_is_dev == cur_dev && !new_para_re.is_match(s) {
-          let ends_term = prev.ends_with('.')
-            || prev.ends_with('!')
-            || prev.ends_with('?')
-            || prev.ends_with('।')
-            || prev.ends_with('॥')
-            || prev.ends_with("||")
-            || prev.ends_with(':')
-            || prev.ends_with('*');
-          if !ends_term {
-            prev.push(' ');
-            prev.push_str(s);
-            joined = true;
-          } else if !prev_is_dev && prev.ends_with('.') && prev_raw_len >= 46 && cur_len >= 12 {
-            prev.push(' ');
-            prev.push_str(s);
-            joined = true;
-          }
-        }
-      }
-    }
-
-    if !joined {
-      out.push(s.to_string());
-    }
-    prev_raw_len = cur_len;
-    prev_is_dev = cur_dev;
-    prev_struct = cur_struct;
-  }
-  out.join("\n\n")
-}
 
 pub fn upgrade_subrahmanya_vol1_from_chitrapathak(
   orig_md_path: &Path,
@@ -2693,6 +2751,69 @@ pub fn upgrade_subrahmanya_vol1_from_chitrapathak(
     new_body_lines,
     repeat_loop_pages,
     out_md: out_md_path.display().to_string(),
+  })
+}
+
+pub fn upgrade_charudev_from_chitrapathak(
+  orig_path: &Path,
+  jsonl_paths: &[PathBuf],
+  out_path: &Path,
+) -> Result<UpgradeReport> {
+  let orig = fs::read_to_string(orig_path)?;
+  let orig_lines: Vec<String> = orig.lines().map(|s| s.to_string()).collect();
+  let cb = locate_charudev_bounds(&orig_lines);
+
+  let mut by_page: BTreeMap<i32, (String, bool)> = BTreeMap::new();
+  for jp in jsonl_paths {
+    for raw in fs::read_to_string(jp)?.lines() {
+      if raw.trim().is_empty() {
+        continue;
+      }
+      let v: Value = serde_json::from_str(raw)?;
+      if v.get("status").and_then(|x| x.as_str()) != Some("ok") {
+        continue;
+      }
+      let pno = v.get("page").and_then(|x| x.as_i64()).unwrap_or(0) as i32;
+      let txt = v.get("text").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+      let loop_flag = v.get("repeat_loop").and_then(|x| x.as_bool()).unwrap_or(false);
+      if !txt.is_empty() {
+        by_page.insert(pno, (txt, loop_flag));
+      }
+    }
+  }
+  if by_page.is_empty() {
+    return Err(DocError::msg("No status=ok rows in Charudev JSONL inputs"));
+  }
+  let min_pdf = *by_page.keys().next().unwrap_or(&0);
+  let max_pdf = *by_page.keys().next_back().unwrap_or(&0);
+  let mut repeat_loop_pages = Vec::new();
+  let mut new_body_parts = Vec::new();
+  for (&pdf_p, (txt, lf)) in &by_page {
+    if *lf {
+      repeat_loop_pages.push(pdf_p);
+    }
+    let unwrapped = unwrap_chitrapathak_page(txt);
+    new_body_parts.push(format!("[[P{pdf_p:03}]]\n\n{unwrapped}"));
+  }
+  let new_body = new_body_parts.join("\n\n");
+  let new_body_lines = new_body.lines().count();
+
+  let prefix = orig_lines[..cb.paspasa_start].join("\n");
+  let merged = if prefix.trim().is_empty() {
+    format!("{new_body}\n")
+  } else {
+    format!("{prefix}\n\n{new_body}\n")
+  };
+  fs::write(out_path, merged)?;
+
+  Ok(UpgradeReport {
+    pages_loaded: by_page.len(),
+    min_pdf_page: min_pdf,
+    max_pdf_page: max_pdf,
+    orig_body_lines: orig_lines.len().saturating_sub(cb.paspasa_start),
+    new_body_lines,
+    repeat_loop_pages,
+    out_md: out_path.display().to_string(),
   })
 }
 
@@ -2948,22 +3069,5 @@ mod tests {
     assert!(!cleaned.contains("प्रथम आह्निक"));
     assert!(!cleaned.contains("नवम आह्निक"));
     assert!(!cleaned.contains("\nक\n"));
-  }
-
-  #[test]
-  fn test_unwrap_chitrapathak_page_dehyphenates_latin_and_devanagari() {
-    let page = "LECTURES ON PATANJALI'S MAHABHASYA\n\
-The expression is a sutra-like sen-\n\
-tence of the Mahābhāṣyakāra and it is non-\n\
-eternal in nature.\n\
-संज्ञा-\n\
-संप्रत्ययार्थः\n\
-I\n\
-अथ शब्दानुशासनम्\n\
-6";
-    let out = unwrap_chitrapathak_page(page);
-    assert!(out.contains("sentence of the Mahābhāṣyakāra and it is non-eternal"));
-    assert!(out.contains("संज्ञासंप्रत्ययार्थः"));
-    assert!(out.contains("\n\nI\n\nअथ शब्दानुशासनम्"));
   }
 }

@@ -102,6 +102,22 @@ fn mahabhashya_upgrade_vol1_from_chitrapathak_json(
   serde_json::to_string(&rep).map_err(to_pyerr)
 }
 
+#[pyfunction]
+fn mahabhashya_upgrade_charudev_from_chitrapathak_json(
+  orig_path: &str,
+  jsonl_paths: Vec<String>,
+  out_path: &str,
+) -> PyResult<String> {
+  let jps: Vec<std::path::PathBuf> = jsonl_paths.into_iter().map(std::path::PathBuf::from).collect();
+  let rep = mahabhashya::upgrade_charudev_from_chitrapathak(
+    Path::new(orig_path),
+    &jps,
+    Path::new(out_path),
+  )
+  .map_err(to_pyerr)?;
+  serde_json::to_string(&rep).map_err(to_pyerr)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(mahabhashya_clean_devanagari_encoding, m)?)?;
   m.add_function(wrap_pyfunction!(mahabhashya_clean_commentary_chunk, m)?)?;
@@ -116,5 +132,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(mahabhashya_build_sarva_prastuti_json, m)?)?;
   m.add_function(wrap_pyfunction!(mahabhashya_verify_sarva_prastuti_json, m)?)?;
   m.add_function(wrap_pyfunction!(mahabhashya_upgrade_vol1_from_chitrapathak_json, m)?)?;
+  m.add_function(wrap_pyfunction!(mahabhashya_upgrade_charudev_from_chitrapathak_json, m)?)?;
   Ok(())
 }

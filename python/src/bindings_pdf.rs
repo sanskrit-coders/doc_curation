@@ -277,6 +277,11 @@ fn pdf_ocr_chitrapathak_parse_pages_arg(spec: Option<&str>) -> Vec<i64> {
   pdf::ocr::chitrapathak_ocr::parse_pages_arg(spec)
 }
 
+#[pyfunction]
+fn pdf_ocr_chitrapathak_unwrap_page(text: &str) -> String {
+  pdf::ocr::chitrapathak_ocr::unwrap_chitrapathak_page(text)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(pdf_drive_ocr_clean_drive_ocr_markdown_pure, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_drive_viewonly_extract_file_id, m)?)?;
@@ -309,6 +314,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(pdf_ocr_gemini_build_repair_prompt, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_ocr_gemini_apply_repairs_to_markdown, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_ocr_chitrapathak_parse_pages_arg, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_ocr_chitrapathak_unwrap_page, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_font_decoder_merge_same_y_lines_data, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_font_decoder_dedupe_overlapping_spans_data, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_font_decoder_merge_orphan_superscript_lines_data, m)?)?;

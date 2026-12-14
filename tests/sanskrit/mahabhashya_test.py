@@ -108,3 +108,23 @@ def test_verify_sarva_prastuti_minimal(tmp_path: Path):
   assert rep["ok"] is True
   assert rep["errors"] == []
   assert rep["stats"]["clusters"] == 1
+
+
+def test_upgrade_charudev_from_chitrapathak_merges_batches(tmp_path: Path):
+  orig = tmp_path / "charu.txt"
+  orig.write_text("Preface line\n\nअथ शब्दानुशासनम्\nOld body\n", encoding="utf-8")
+  b1 = tmp_path / "b1.jsonl"
+  b2 = tmp_path / "b2.jsonl"
+  b1.write_text(json.dumps({"page": 6, "status": "ok", "text": "अथ शब्दानुशासनम्\nनया भाग १"}, ensure_ascii=False) + "\n", encoding="utf-8")
+  b2.write_text(json.dumps({"page": 758, "status": "ok", "text": "नवाह्निक महाभाष्य सम्पूर्ण हुआ ।"}, ensure_ascii=False) + "\n", encoding="utf-8")
+  out = tmp_path / "charu_out.txt"
+  rep = mb.upgrade_charudev_from_chitrapathak(orig, [b1, b2], out)
+  assert rep["pages_loaded"] == 2
+  assert rep["min_pdf_page"] == 6
+  assert rep["max_pdf_page"] == 758
+  txt = out.read_text(encoding="utf-8")
+  assert "Preface line" in txt
+  assert "[[P006]]" in txt and "[[P758]]" in txt
+  assert "नया भाग १" in txt
+  assert "Old body" not in txt
+

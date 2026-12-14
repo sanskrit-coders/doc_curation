@@ -17,6 +17,12 @@ def test_clean_and_repeat_loop_helpers():
   assert clean_ocr_text("hello\x00world\r\n\r\n\r\nnext") == "helloworld\n\nnext"
   assert not has_repeat_loop("निष्कारणो धर्मः षडङ्गो वेदोऽध्येयो ज्ञेयश्चेति ।")
   assert has_repeat_loop("అల్లెంగిల్ " * 10)
+  unwrapped = chitrapathak_ocr.unwrap_chitrapathak_page(
+    "The sutra-like sen-\ntence is non-\neternal.\nसंज्ञा-\nसंप्रत्ययार्थः\nI\nअथ शब्दानुशासनम्"
+  )
+  assert "sentence is non-eternal." in unwrapped
+  assert "संज्ञासंप्रत्ययार्थः" in unwrapped
+  assert "\n\nI\n\nअथ शब्दानुशासनम्" in unwrapped
 
 
 def test_stage_and_push_kernel_dry_run(tmp_path):
