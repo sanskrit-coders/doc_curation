@@ -5,6 +5,7 @@ Modules:
 - :mod:`fixer` – regex-based corrections of Sanskrit text.
 - :mod:`hyphenator` – local sandhi-preserving pada/samAsa hyphenator.
 - :mod:`seeker` – analysis helpers (sentence splitting, verse detection).
+- :mod:`proofread_check` – mechanical Markdown proofread checks (footnotes, page markers, unresolved suggestions, junk lines).
 """
 
 from doc_curation.sanskrit import accent
@@ -227,6 +228,13 @@ from doc_curation.sanskrit.hyphenator import (
   hyphenate_word,
   hyphene,
 )
+from doc_curation.sanskrit.proofread_check import (
+  check_footnotes,
+  check_markdown,
+  check_page_markers,
+  find_junk_lines,
+  find_unresolved_suggestions,
+)
 
 __all__ = [
   "AccentValidationIssue",
@@ -289,6 +297,9 @@ __all__ = [
   "build_clean_vp_base",
   "build_cut_lookup",
   "build_sb_vp_from_padapatha",
+  "check_footnotes",
+  "check_markdown",
+  "check_page_markers",
   "check_padapatha_header",
   "classical_padapatha_to_us",
   "clean_deva_for_sandhi",
@@ -311,6 +322,8 @@ __all__ = [
   "extract_sb_syllables",
   "fill_vp_accents_from_padapatha",
   "find_bad_gati_kta_purvapadas",
+  "find_junk_lines",
+  "find_unresolved_suggestions",
   "find_fake_sandhi_svara_arrows",
   "find_false_nighata_arrows",
   "find_false_post_udatta_svarita_arrows",

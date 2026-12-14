@@ -12,6 +12,7 @@ mod bindings_padapatha_fixer;
 mod bindings_pdf;
 mod bindings_proofreader;
 mod bindings_proofreader2;
+mod bindings_proofread_check;
 mod bindings_provenance;
 mod bindings_scraping;
 mod bindings_seeker_fixer;
@@ -25,6 +26,7 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
   bindings_seeker_fixer::register(m)?;
   bindings_proofreader::register(m)?;
   bindings_proofreader2::register(m)?;
+  bindings_proofread_check::register(m)?;
   bindings_hyphenator::register(m)?;
   bindings_misc_core::register(m)?;
   bindings_accent_engines1::register(m)?;
