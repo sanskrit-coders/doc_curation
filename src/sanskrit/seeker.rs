@@ -37,8 +37,11 @@ fn single_danda_pat() -> &'static FR {
 fn punct_pat() -> &'static Regex {
   PUNCT_PAT.get_or_init(|| Regex::new(r"[?!;]").unwrap())
 }
-fn close_emphasis_re() -> &'static Regex {
-  CLOSE_EMPHASIS_RE.get_or_init(|| Regex::new(r"(?:\*\*|__)+").unwrap())
+fn close_emphasis_re() -> &'static FR {
+  static R: OnceLock<FR> = OnceLock::new();
+  R.get_or_init(|| {
+    FR::new(r#"(?:[ \t]*(?:\*\*|__|[*]|[”’"'](?=\s|$|\*|\[)|\[\[P[^\]\n]+\]\]|\[\^[^\]\n]+\]))+"#).unwrap()
+  })
 }
 fn hindi_re() -> &'static FR {
   _HINDI_RE.get_or_init(|| {
@@ -166,6 +169,30 @@ fn add_balanced_paren_spans(text: &str, spans: &mut Vec<(usize, usize)>) {
   }
 }
 
+fn add_balanced_double_bracket_spans(text: &str, spans: &mut Vec<(usize, usize)>) {
+  let bytes = text.as_bytes();
+  let mut i = 0usize;
+  let mut depth = 0usize;
+  let mut start = 0usize;
+  while i + 1 < bytes.len() {
+    if bytes[i] == b'[' && bytes[i + 1] == b'[' {
+      if depth == 0 { start = i; }
+      depth += 1;
+      i += 2;
+      continue;
+    }
+    if bytes[i] == b']' && bytes[i + 1] == b']' && depth > 0 {
+      depth -= 1;
+      i += 2;
+      if depth == 0 {
+        spans.push((start, i));
+      }
+      continue;
+    }
+    i += 1;
+  }
+}
+
 fn add_regex_spans(text: &str, pat: &str, spans: &mut Vec<(usize, usize)>) {
   if let Ok(re) = Regex::new(pat) {
     for m in re.find_iter(text) {
@@ -219,6 +246,8 @@ pub fn split_to_sentences(text: &str, respect_verse_blocks: bool) -> Vec<String>
 
   let mut spans: Vec<(usize, usize)> = Vec::new();
   add_balanced_paren_spans(&text, &mut spans);
+  add_balanced_double_bracket_spans(&text, &mut spans);
+  add_regex_spans(&text, r"(?s)\[\[.*?\]\]", &mut spans);
   add_regex_spans(&text, r"\[[^\[\]]*\]", &mut spans);
   add_regex_spans(&text, "‘[^’]*’", &mut spans);
   add_regex_spans(&text, "“[^”]*”", &mut spans);
@@ -263,8 +292,20 @@ pub fn split_to_sentences(text: &str, respect_verse_blocks: bool) -> Vec<String>
   let mut start: usize = 0;
   for (_, _bs, be) in bounds {
     let mut end = be;
-    if let Some(m) = close_emphasis_re().find(&text[end..]) {
-      if m.start() == 0 { end = end + m.end(); }
+    if let Ok(Some(m)) = close_emphasis_re().find(&text[end..]) {
+      if m.start() == 0 {
+        let candidate_end = end + m.end();
+        // Only consume trailing [[P...]] / [^...] / quotes if followed by whitespace, *, end-of-line, or end-of-text (not inline prose like `। [[P19]] किञ्च`).
+        let tail_after = &text[candidate_end..];
+        let matched = &text[end..candidate_end];
+        if !matched.contains("[[") && !matched.contains("[^") {
+          end = candidate_end;
+        } else if tail_after.is_empty() || tail_after.starts_with('\n') || tail_after.trim_start().is_empty() {
+          end = candidate_end;
+        } else if let Some(m2) = Regex::new(r"^[ \t]*(?:\*\*|__|\*)+").unwrap().find(&text[end..]) {
+          end = end + m2.end();
+        }
+      }
     }
     let sent = text[start..end].trim().to_string();
     if !sent.is_empty() { sentences.push(sent); }
@@ -325,5 +366,15 @@ mod tests {
     let text = "धर्म अऱु अऩ अऴ अऩ्ऱ अऱु";
     assert!(is_sanskrit_nagari(text, 4));
     assert!(!is_sanskrit_nagari(text, 3));
+  }
+
+  #[test]
+  fn split_to_sentences_preserves_wiki_brackets_and_trailers() {
+    let s1 = "कथम् [[त [तन्निवर्तनाभावः]|तन्-निवर्तनाभावः । यद् उक्तम्]] सर्वम् ।";
+    assert_eq!(split_to_sentences(s1, false), vec![s1]);
+    let s2 = "**इति दुरूहशिक्षायां प्रथमाधिकार-भङ्गः ॥ १ ॥ [[P19]]** [^2_2]";
+    assert_eq!(split_to_sentences(s2, false), vec![s2]);
+    let s3 = "*इति दुरूह-शिक्षणीय-मीमांसागतोपायत्वाभाव-फलक-विशेषत्व-प्रतिक्षेपकाधिकार-भङ्गो दशमः ॥ १० ॥*";
+    assert_eq!(split_to_sentences(s3, false), vec![s3]);
   }
 }
