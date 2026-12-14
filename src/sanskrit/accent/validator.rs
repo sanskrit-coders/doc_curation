@@ -591,8 +591,15 @@ pub fn find_vp_integrity_issues(vp_body: &str) -> Vec<String> {
     issues
 }
 
+fn is_consonant_only_syllable(s: &str) -> bool {
+    // consonant-only token like "प्", "व्" (ends with halant, no independent vowel/matra)
+    if s.is_empty() { return false; }
+    let has_vowel = s.chars().any(|c| matches!(c, '\u{0904}'..='\u{0914}' | '\u{0960}'..='\u{0961}' | '\u{093E}'..='\u{094C}' | '\u{0962}'..='\u{0963}') );
+    if has_vowel { return false; }
+    s.chars().any(|c| ('\u{0915}'..='\u{0939}').contains(&c))
+}
+
 pub fn has_post_udatta_svarita_in_mula(mula_clean: &str, target_word_bare: &str, _pauses: &str) -> bool {
-    // Conservative port: detect classical svarita (U+0951) following udātta in US-converted text.
     let params = sanscript::accent::UsAccentParams {
         udatta: "᳓".to_string(),
         svarita_new: "᳙".to_string(),
@@ -602,35 +609,32 @@ pub fn has_post_udatta_svarita_in_mula(mula_clean: &str, target_word_bare: &str,
         dep_svarita_new: String::new(),
     };
     let us = sanscript::accent::to_us_accents(mula_clean, &params);
-    // Find svarita signs in original and check preceding udātta in US form.
-    // Simple heuristic: look for words containing target_word_bare and see if they have post-udatta svarita pattern.
     let raw_syls = crate::sanskrit::accent::reconciler::split_vyanjanas_and_svaras(mula_clean);
     let us_syls = crate::sanskrit::accent::reconciler::split_vyanjanas_and_svaras(&us);
     if raw_syls.len() != us_syls.len() { return false; }
+    let pauses_re = Regex::new(r"^[।॥,;]+$").unwrap();
     for idx in 0..raw_syls.len() {
         let syl = &raw_syls[idx];
         if syl.contains('\u{0951}') && !syl.contains('\u{0952}') && !syl.contains('᳙') {
-            // find previous syllable index (skip spaces/punct)
             let mut prev_i: Option<usize> = None;
             let mut j = idx as isize - 1;
             while j >= 0 {
                 let s = &raw_syls[j as usize];
-                if s.chars().all(|c| c.is_whitespace()) || Regex::new(r"^[।॥,;]+$").unwrap().is_match(s) { j -= 1; continue; }
+                if s.chars().all(|c| c.is_whitespace()) || pauses_re.is_match(s) || is_consonant_only_syllable(s) { j -= 1; continue; }
                 prev_i = Some(j as usize); break;
             }
             if let Some(pi) = prev_i {
                 if us_syls[pi].contains('᳓') && !us_syls[idx].contains('᳙') {
-                    // extract word around idx
                     let mut ws = idx;
                     while ws > 0 {
                         let s = &raw_syls[ws-1];
-                        if s.chars().all(|c| c.is_whitespace()) || Regex::new(r"^[।॥,;]+$").unwrap().is_match(s) { break; }
+                        if s.chars().all(|c| c.is_whitespace()) || pauses_re.is_match(s) { break; }
                         ws -= 1;
                     }
                     let mut we = idx+1;
                     while we < raw_syls.len() {
                         let s = &raw_syls[we];
-                        if s.chars().all(|c| c.is_whitespace()) || Regex::new(r"^[।॥,;]+$").unwrap().is_match(s) { break; }
+                        if s.chars().all(|c| c.is_whitespace()) || pauses_re.is_match(s) { break; }
                         we += 1;
                     }
                     let w_bare = sanscript::accent::strip_accents(&crate::sanskrit::accent::reconciler::join_strings(&raw_syls[ws..we]));
@@ -1078,24 +1082,114 @@ pub fn find_missing_aa_upasarga_splits(pp_lines: &[String]) -> Vec<String> {
 }
 
 pub fn find_invalid_or_rubberstamp_provenance(pp_lines: &[String]) -> Vec<String> {
-    let mut hits = Vec::new();
+    let fake_sutra_phrases = [
+        "बहुव्रीहौ समासस्य",
+        "अव्ययीभावे प्रकृत्या पूर्वपदम्",
+        "द्वन्द्वे प्रकृत्या पूर्वपदम्",
+        "णिनिः नित्",
+        "णिनि नित्",
+        "इनिः नित्",
+        "इनि नित्",
+        "ल्युः नित्",
+        "ल्युट् नित्",
+        "ल्यु नित्",
+        "उदात्तं शुनः",
+        "गतिर्गतावत्",
+        "परो गतिरनुदात्तः",
+        "द्विरुपसर्गे परो गति",
+    ];
+    let lyut_re = FRegex::new(r"ल्यु(?:ट्|ः|(?![अ-ह\u093e-\u094d]))").unwrap();
+    let lyut_antodatta_allow = ["६.२.१५०","६.२.१५१","६.२.१४८","६.२.१४९","६.२.१५३","६.२.१५४","६.२.१६०","६.२.१७२","५.४.","द्वन्द्व","स्वरव्यत्यय","स्वरान्यत्व","छान्दस"];
     let sutra_re = Regex::new(r"पा॰\s*([०-९0-9]+)\.([०-९0-9]+)\.([०-९0-9]+)(?:[–\-]([०-९0-9]+))?").unwrap();
     let deva_to_ascii = |s:&str| -> String { s.chars().map(|c| match c { '०'=>'0','१'=>'1','२'=>'2','३'=>'3','४'=>'4','५'=>'5','६'=>'6','७'=>'7','८'=>'8','९'=>'9', _=>c }).collect() };
     let max_pada: [i32;32] = [75,73,93,110,72,38,73,85,150,188,176,117,178,145,168,144,136,140,119,160,223,199,139,175,103,118,120,97,74,108,119,68];
+    let mut hits = Vec::new();
     for ln in pp_lines {
         let items = parse_padapatha_items(ln);
         if items.is_empty() { continue; }
-        let prov = &items[0].prov;
+        let it = &items[0];
+        let prov = &it.prov;
+        if prov.is_empty() { continue; }
+
+        // 1. Out-of-bounds पा॰ A.P.S reference or fake grammatical claims
+        let mut bad_sutra = false;
         for caps in sutra_re.captures_iter(prov) {
             let a: i32 = deva_to_ascii(caps.get(1).unwrap().as_str()).parse().unwrap_or(0);
             let p: i32 = deva_to_ascii(caps.get(2).unwrap().as_str()).parse().unwrap_or(0);
             let s1: i32 = deva_to_ascii(caps.get(3).unwrap().as_str()).parse().unwrap_or(0);
-            let s2: Option<i32> = caps.get(4).map(|m| deva_to_ascii(m.as_str()).parse().unwrap_or(0));
-            if a < 1 || a > 8 { hits.push(ln.clone()); break; }
-            let max_s = max_pada[((a-1)*4 + (p-1)) as usize];
-            if p < 1 || p > 4 || s1 < 1 || s1 > max_s || s2.map(|x| x < s1 || x > max_s).unwrap_or(false) { hits.push(ln.clone()); break; }
+            let s2: i32 = caps.get(4).map(|m| deva_to_ascii(m.as_str()).parse().unwrap_or(0)).unwrap_or(s1);
+            if !(a >= 1 && a <= 8 && p >= 1 && p <= 4) { bad_sutra = true; break; }
+            let pmax = max_pada[((a-1)*4 + (p-1)) as usize];
+            if !(s1 >= 1 && s1 <= pmax && s1 <= s2 && s2 <= pmax) { bad_sutra = true; break; }
         }
-        // rubber-stamp: same long provenance repeated many times is not checked here (needs context) - skip
+        let gatir_gata_bad = FRegex::new(r"गतिर्गता(?!वत)(?=[,\s;)]|$)").unwrap().is_match(prov).unwrap_or(false);
+        if bad_sutra || fake_sutra_phrases.iter().any(|fp| prov.contains(fp)) || gatir_gata_bad {
+            hits.push(ln.clone());
+            continue;
+        }
+
+        // 2. Bare `समासस्वरः` without explicit rule
+        if prov.contains("समासस्वर") {
+            let prov_no_61158 = FRegex::new(r"पा॰\s*६\.१\.१५८(?![०-९0-9])").unwrap().replace_all(prov, "");
+            if !["पा॰","उणादि","फि॰"].iter().any(|k| prov_no_61158.contains(k)) {
+                hits.push(ln.clone());
+                continue;
+            }
+        }
+
+        // 3. Rubber-stamped / bare मूल-पाठः etc
+        if prov.contains("अनाम्नातम्") { hits.push(ln.clone()); continue; }
+        if ["मूल-पाठः","आरण्यक-पाठः","एकाग्निकाण्ड-पाठः"].iter().any(|t| prov.contains(t))
+            && !["पा॰","उणादि","फि॰","सामगान","स्तोभ","व्याहृति"].iter().any(|k| prov.contains(k)) {
+            hits.push(ln.clone()); continue;
+        }
+        if prov.contains("पारिभाषिकः स्वरव्यत्ययः") && it.vyat && !has_us_accents(&it.r#ref) {
+            hits.push(ln.clone()); continue;
+        }
+
+        // 4. ल्यप् misaccent
+        if prov.contains("ल्यप्") && !prov.contains("नञ्") && !it.r#ref.contains('?') {
+            let (_, mks) = syllables_with_marks(&it.r#ref);
+            if !mks.is_empty() && !mks.last().unwrap().is_empty() { hits.push(ln.clone()); continue; }
+            if it.r#ref.contains('-') {
+                let first_mem = it.r#ref.split('-').next().unwrap_or("");
+                if has_us_accents(first_mem) && upasarga_prefixes().contains(&bare_devanagari(first_mem).as_str()) {
+                    // only gati prefixes set as in Python
+                }
+            }
+            if it.r#ref.contains('-') {
+                let first_mem = it.r#ref.split('-').next().unwrap_or("");
+                let gati_set: HashSet<&str> = ["प्र","परा","अप","सम्","सं","सँ","सङ्","सञ्","सण्","सन्","अनु","अव","निस्","निर्","निः","निष्","निश्","दुस्","दुर्","दुः","दुष्","दुश्","वि","आ","नि","अधि","अपि","अति","सु","उत्","उद्","उच्","उज्","उन्","उल्","अभि","प्रति","परि","उप"].into_iter().collect();
+                if has_us_accents(first_mem) && gati_set.contains(bare_devanagari(first_mem).as_str()) { hits.push(ln.clone()); continue; }
+            }
+        }
+
+        // 5. ल्युट् / ल्युः misanalyzed as ६.१.२२३ antodātta
+        let prov_primary = prov.split(';').next().unwrap_or(prov);
+        if lyut_re.is_match(prov_primary).unwrap_or(false) && !it.r#ref.contains('?') && !lyut_antodatta_allow.iter().any(|al| prov.contains(al)) {
+            if it.r#ref.contains('-') || prov_primary.contains("६.१.२२३") || prov_primary.contains("समासस्य") {
+                let last_mem = it.r#ref.rsplit('-').next().unwrap_or(&it.r#ref);
+                let re_na = FRegex::new(r"[क-हअ-औ][^-\s]*?[नण](?:(?:ा\u1cd3(?:य|त्|ः|न्|नि|भिः|भ्यः|नाम्|सु|म्)?)|(?:े\u1cd3(?:न|भ्यः|भिः|षु)?)|(?:ो\u1cd3ः)|(?:ौ\u1cd3)|(?:ी\u1cd3(?:ः|म्|भिः|भ्यः|नाम्|षु)?)|(?:[ंँः]?\u1cd3(?:म्|स्य|योः)?))$").unwrap();
+                if re_na.is_match(last_mem).unwrap_or(false) { hits.push(ln.clone()); continue; }
+            }
+        }
+
+        // 6. ण्वुल् / णल् missing लिति/६.१.१९३
+        if (prov_primary.contains("ण्वुल्") || prov_primary.contains("णल्")) && prov_primary.contains("३.१.३")
+            && !["६.१.१९३","लिति"].iter().any(|k| prov_primary.contains(k)) {
+            hits.push(ln.clone()); continue;
+        }
+
+        // 7. शानच् / कानच् missing चित्/६.१.१६३/६.१.१८६
+        if (prov_primary.contains("शानच्") || prov_primary.contains("कानच्")) && prov_primary.contains("३.१.३")
+            && !["६.१.१६३","चित्","चितः","६.१.१८६","३.१.४","स्य","क्यच्","श्यन्"].iter().any(|k| prov_primary.contains(k)) {
+            hits.push(ln.clone()); continue;
+        }
+
+        // 8. ण्यत् misattributed to ६.१.२१३
+        if prov_primary.contains("ण्यत्") && (prov_primary.contains("यतोऽनावः") || prov_primary.contains("६.१.२१३")) {
+            hits.push(ln.clone()); continue;
+        }
     }
     hits
 }
@@ -1125,28 +1219,86 @@ pub fn find_missing_commentator_attributions(pp_lines: &[String], available_comm
     hits
 }
 
-pub fn find_tinanta_sutra_on_non_tinanta(_pp_lines: &[String]) -> Vec<String> {
-    // Conservative minimal port: detect obvious pronoun/particle cases.
+pub fn find_tinanta_sutra_on_non_tinanta(pp_lines: &[String], nominal_homograph_checker: Option<&dyn Fn(&str, &str, &str, &str) -> bool>) -> Vec<String> {
+    let tin_adhikara_re = FRegex::new(r"८\.१\.(?:२[८९]|[३४५][०-९]|६[०-८])(?![०-९])").unwrap();
+    let negated_sutra_re = Regex::new(r"८\.१\.[०-९]+\s*न\s*प्रवर्तते|न\s*पा॰\s*८\.१\.").unwrap();
     let pronoun_non_tin: HashSet<&str> = ["अहम्","माम्","मा","मया","मह्यम्","मे","मत्","मम","मयि","आवाम्","नौ","वयम्","अस्मान्","नः","अस्माभिः","अस्मभ्यम्","अस्मत्","अस्माकम्","अस्मासु","त्वम्","त्वाम्","त्वा","त्वया","तुभ्यम्","ते","त्वत्","तव","त्वयि","युवाम्","वाम्","वान्","यूयम्","युष्मान्","वः","युष्माभिः","युष्मभ्यम्","युष्मत्","युष्माकम्","युष्मासु","सः","तम्","तेन","तस्मै","तस्मात्","तस्य","तस्मिन्","तौ","तान्","तैः","तेभ्यः","तेषाम्","तेषु","सा","ताम्","तया","तस्यै","तस्याः","तस्याम्","ताः","ताभिः","ताभ्यः","तासाम्","तासु","तत्","तद्","तानि","एषः","एतम्","एतेन","एतस्मै","एतस्मात्","एतस्य","एतस्मिन्","एषा","एताम्","एतस्यै","एतत्","एतद्","एते","एताः","एतानि","एनम्","एनाम्","एनत्","एनान्","अयम्","इमम्","अनेन","अस्मै","अस्मात्","अस्मिन्","इयम्","इमाम्","अनया","अस्यै","अस्याः","अस्याम्","इदम्","इमौ","इमे","इमान्","एभिः","एभ्यः","एषाम्","एषु","इमाः","आभिः","आभ्यः","आसाम्","आसु","इमानि","असौ","अमुम्","अमुना","अमुष्मै","अमुष्मात्","अमुष्य","अमुष्मिन्","अमू","अमी","अमून्","अमूः","अमूनि","यः","यम्","येन","यस्मै","यस्मात्","यस्य","यस्मिन्","या","याम्","यया","यस्यै","यस्याः","यस्याम्","यत्","यद्","यौ","ये","यान्","यैः","येभ्यः","येषाम्","येषु","याः","याभिः","याभ्यः","यासाम्","यासु","यावत्","तावत्","कम्","केन","कस्मै","कस्मात्","कस्य","कस्मिन्","का","काम्","किम्","के","काः","कानि"].into_iter().collect();
     let particle_gati_non_tin: HashSet<&str> = ["च","वा","उ","हि","नहि","ह","अह","इत्","चित्","स्म","किल","खलु","वै","एव","इव","न","नो","मो","नेत्","चेत्","कुवित्","कच्चित्","स्विद्","नु","सु","कम्","शम्","शमु","नमः","स्वस्ति","स्वाहा","स्वधा","वषट्","वट्","इह","चेह","नेह","अत्र","तत्र","यत्र","कुत्र","सर्वत्र","यदा","तदा","कदा","सदा","यथा","तथा","कथम्","एवम्","इति","अथ","अथो","उत","उतो","अद्य","श्वः","ह्यः","पुरा","पुनः","प्रातः","सायम्","उच्चैः","नीचैः","शनैः","अतः","ततः","यतः","पुरस्तात्","अभितः","परितः","सर्वतः","विश्वतः","अन्ततः","उत्तरतः","दक्षिणतः","पुरतः","पृष्ठतः","उभयतः","अन्यतः","अग्रतः","मध्यतः","परतः","स्वतः","एकतः","प्र","परा","अप","सम्","सं","सँ","अनु","अभि","निस्","निर्","निः","दुस्","दुर्","वि","आ","नि","अधि","अपि","अति","उत्","उद्","प्रति","परि","उप"].into_iter().collect();
-    let tin_re = FRegex::new(r"८\.१\.(?:२[८९]|[३४५][०-९]|६[०-८])(?![०-९])").unwrap();
-    let neg_re = Regex::new(r"८\.१\.[०-९]+\s*न\s*प्रवर्तते|न\s*पा॰\s*८\.१\.").unwrap();
+    let verb_explicit_re = Regex::new(r"(?:√|लट्|लोट्|लिङ्|लङ्|लुङ्|लिट्|लेट्|लृट्|लृङ्|आशीर्लिङ्)").unwrap();
+    let asya_upasargas: HashSet<&str> = ["वि","अप","नि","परा","प्र","उत्","उद्","अभि","सम्","सं","परि","अति"].into_iter().collect();
+    let nom_prov_re = FRegex::new(r"(?:प्रातिपदिकम्|तत्पुरुष|बहुव्रीह|कर्मधारय|अव्ययीभाव|द्वन्द्व|समास|नञ्|(?<![अ-औक-ह])(?:क्तः|क्तिन्|शतृ|शानच्|ल्युट्|घञ्|ण्यत्|तव्यत्|तुमुन्|क्त्वा|ल्यप्|ष्यञ्)(?![अ-औक-ह]))").unwrap();
+    let nom_endings = ["ायै","ायाः","ायाम्","ाभ्याम्","ेभ्यः","ाभ्यः","ृभ्यः","िभ्यः","ुभ्यः","ेभिः","ाभिः","िभिः","ुभिः","ृभिः","ेषु","ासु","िषु","ुषु","ृषु","ानाम्","ीनाम्","ूनाम्","ॄणाम्"];
+    let hi_clause_breakers: HashSet<&str> = ["मा","नो","शमु","उ","तस्मै","तत्","सः","अथ","यत्र","यः","यत्"].into_iter().collect();
+
+    let parsed: Vec<_> = pp_lines.iter().map(|ln| parse_padapatha_items(ln)).collect();
+    let mut items = Vec::new();
+    for itl in &parsed { if itl.len()!=1 { return vec![]; } items.push(itl[0].clone()); }
+    let bares: Vec<String> = items.iter().map(|it| bare_devanagari(&it.r#ref)).collect();
+
     let mut hits = Vec::new();
-    for ln in _pp_lines {
-        let items = parse_padapatha_items(ln);
-        if items.is_empty() { continue; }
-        let it=&items[0];
+    for (i, (ln, it)) in pp_lines.iter().zip(items.iter()).enumerate() {
+        let bare = &bares[i];
         if it.r#ref.contains('?') { continue; }
-        if tin_re.is_match(&it.prov).unwrap_or(false) && !neg_re.is_match(&it.prov) {
-            let bare = bare_devanagari(&it.r#ref);
-            if pronoun_non_tin.contains(bare.as_str()) || particle_gati_non_tin.contains(bare.as_str()) { hits.push(ln.clone()); }
+        if tin_adhikara_re.is_match(&it.prov).unwrap_or(false) && !negated_sutra_re.is_match(&it.prov) {
+            let prev_bare = if i>0 { bares[i-1].clone() } else { String::new() };
+            let mut bad = false;
+            if (bare=="याः" && ["√या","याति","यातेः","लुङ्","लङ्","लेट्"].iter().any(|k| it.prov.contains(k)))
+                || (bare=="एताम्" && ["लोट्","√इ"].iter().any(|k| it.prov.contains(k))) {
+                if nom_prov_re.is_match(&it.prov).unwrap_or(false) { bad = true; }
+            } else if pronoun_non_tin.contains(bare.as_str()) || particle_gati_non_tin.contains(bare.as_str()) {
+                bad = true;
+            } else if bare == "अस्य" {
+                let (_, mks) = syllables_with_marks(&it.r#ref);
+                if mks == vec!["".to_string(), "U".to_string()] {
+                    bad = true;
+                } else if items.len() > 1 && !asya_upasargas.contains(prev_bare.as_str()) && !["अस्यत","असन","क्षिप","लोट्"].iter().any(|k| it.prov.contains(k)) {
+                    bad = true;
+                }
+            } else if nom_prov_re.is_match(&it.prov).unwrap_or(false) {
+                bad = true;
+            } else if bare.ends_with("स्य") && bare != "अस्य" && bare != "दुवस्य"
+                && !(bare=="स्य" && (upasarga_prefixes().contains(&prev_bare.as_str()) || verb_explicit_re.is_match(&it.prov)))
+                && !["स्यति","स्यते","स्यसि","स्यथ","स्यामि","स्यामः","स्यन्ते","स्यन्ति","स्यस्व"].iter().any(|suf| bare.ends_with(suf)) {
+                bad = true;
+            } else if nom_endings.iter().any(|e| bare.ends_with(e))
+                && !(bare=="यायाः" && ["लिङ्","√या","याति","यातेः"].iter().any(|k| it.prov.contains(k))) {
+                bad = true;
+            } else if let Some(cb) = nominal_homograph_checker {
+                if cb(bare, &it.r#ref, &it.prov, &prev_bare) { bad = true; }
+            }
+            if bad { hits.push(ln.clone()); continue; }
+        }
+
+        if it.prov.contains("८.१.३४") && !negated_sutra_re.is_match(&it.prov) {
+            let hi_indices: Vec<usize> = bares.iter().enumerate().filter_map(|(k,b)| if b=="हि" || b=="नहि" { Some(k) } else { None }).collect();
+            if hi_indices.is_empty() { hits.push(ln.clone()); continue; }
+            let last_hi = hi_indices.iter().copied().filter(|k| *k < i).max();
+            if last_hi.is_none() {
+                if hi_indices.contains(&(i+1)) { continue; }
+                hits.push(ln.clone()); continue;
+            }
+            let last_hi = last_hi.unwrap();
+            if it.vyat && !has_us_accents(&it.ar) && has_us_accents(&it.r#ref) {
+                let between_b = &bares[last_hi+1..i];
+                let between_it = &items[last_hi+1..i];
+                if between_b.iter().any(|b| hi_clause_breakers.contains(b.as_str()))
+                    || between_it.iter().any(|bi| bi.prov.contains("६.१.१९८") || bi.prov.contains("पादाद")) {
+                    hits.push(ln.clone());
+                    continue;
+                }
+            }
         }
     }
     hits
 }
 
-pub fn find_fake_sandhi_svara_arrows(pp_lines: &[String], _mula_clean: &str) -> Vec<String> {
-    // Conservative: flag only obvious identical-accent/hyphen-only fake arrows.
+pub fn find_fake_sandhi_svara_arrows(pp_lines: &[String], mula_clean: &str, python_checker: Option<&dyn Fn(&[String], &str) -> Vec<String>>) -> Vec<String> {
+    // Full sandhi-mapping logic depends on private reconciler helpers (map_pp_to_vp_syllables etc.)
+    // which cannot be modified here. Use Python callback seam when provided for full parity.
+    if let Some(cb) = python_checker {
+        return cb(pp_lines, mula_clean);
+    }
+    // Conservative fallback: identical-accent / hyphen-only fake arrows.
     let mut hits = Vec::new();
     for ln in pp_lines {
         let items = parse_padapatha_items(ln);
@@ -1176,6 +1328,7 @@ pub fn validate_padapatha_block(
   pp_body: &str,
   mula_body: &str,
   vp_body: &str,
+  verified_prakrtibhava_pairs: Option<&HashSet<(String,String)>>,
   check_hiatus: bool,
   check_zero_accent: bool,
   check_unresolved_arrows: bool,
@@ -1189,18 +1342,26 @@ pub fn validate_padapatha_block(
   check_gati_kta: bool,
   check_homographs: bool,
   check_fake_sandhi_arrows: bool,
+  vidyut_simplex_checker: Option<&dyn Fn(&str)->bool>,
+  nominal_homograph_checker: Option<&dyn Fn(&str,&str,&str,&str)->bool>,
+  fake_sandhi_checker: Option<&dyn Fn(&[String], &str) -> Vec<String>>,
 ) -> Vec<AccentValidationIssue> {
   let mut issues: Vec<AccentValidationIssue> = Vec::new();
-  if let Some(hdr_err) = check_padapatha_header(header, pp_body) { issues.push(hdr_err); }
+  let hdr_err = check_padapatha_header(header, pp_body);
+  if let Some(h) = hdr_err { issues.push(h); }
+
   let pp_lines: Vec<String> = pp_body.lines().map(|ln| ln.trim().to_string()).filter(|ln| ln.starts_with("- ")).collect();
   for ln in find_virama_matra_glitches(&pp_lines) { issues.push(AccentValidationIssue{kind:"virama_matra_glitch".into(), message:"Invalid virāma+mātrā in padapāṭha".into(), line:ln}); }
+
   if forbid_zero_abbreviation {
     let re0 = Regex::new(r"[\u0905-\u0939][\u093e-\u094d\u0901-\u0903]*\u0966").unwrap();
     for ln in &pp_lines { if re0.is_match(ln) { issues.push(AccentValidationIssue{kind:"zero_abbrev_sign".into(), message:"Use Devanagari abbreviation sign पा॰ (U+0970), never digit-zero पा\u{0966} (U+0966)".into(), line:ln.clone()}); } }
   }
+
   if forbid_dubious_sources {
     for ln in find_forbidden_accent_sources(&pp_lines) { issues.push(AccentValidationIssue{kind:"forbidden_accent_source".into(), message:"Dubious accent sources *TA* and *EK* are forbidden in पद-पाठः (यान्त्रिकः) (*ŚB* is allowed)".into(), line:ln}); }
   }
+
   for ln in &pp_lines {
     let bad_zero = FRegex::new(r"\*[A-Za-zŚś][A-Za-z0-9Śś-]*\*-0(?![/0-9])").unwrap().is_match(ln).unwrap_or(false)
       || {
@@ -1211,95 +1372,222 @@ pub fn validate_padapatha_block(
       };
     if bad_zero { issues.push(AccentValidationIssue{kind:"zero_corpus_count".into(), message:"Corpus occurrence count must be positive (-M with M>=1, or -M/N with N>M>=0 and N>=1), never bare *-0 or *-M/0".into(), line:ln.clone()}); }
   }
-  if forbid_uncounted_corpus_tags { for ln in find_uncounted_corpus_tags(&pp_lines) { issues.push(AccentValidationIssue{kind:"uncounted_corpus_tag".into(), message:"Corpus tag (*TS*, *RV*, *TB*, *TK*, *AV*, *ŚB*, *SB-M*, *SB-K*, *VS-M*, *VS-K*, *VS*, *KS*, *MS*) lacks positive -N frequency count".into(), line:ln}); } }
-  if forbid_rubberstamp_provenance { for ln in find_invalid_or_rubberstamp_provenance(&pp_lines) { issues.push(AccentValidationIssue{kind:"invalid_or_rubberstamp_provenance".into(), message:"Fake/out-of-bounds पा॰ sūtra, bare समासस्वरः, misaccented ल्यप्, or unanalyzed मूल-पाठः/अनाम्नातम् provenance".into(), line:ln}); } }
+
+  if forbid_uncounted_corpus_tags {
+    for ln in find_uncounted_corpus_tags(&pp_lines) { issues.push(AccentValidationIssue{kind:"uncounted_corpus_tag".into(), message:"Corpus tag (*TS*, *RV*, *TB*, *TK*, *AV*, *ŚB*, *SB-M*, *SB-K*, *VS-M*, *VS-K*, *VS*, *KS*, *MS*) lacks positive -N frequency count".into(), line:ln}); }
+  }
+
+  if forbid_rubberstamp_provenance {
+    for ln in find_invalid_or_rubberstamp_provenance(&pp_lines) { issues.push(AccentValidationIssue{kind:"invalid_or_rubberstamp_provenance".into(), message:"Fake/out-of-bounds पा॰ sūtra, bare समासस्वरः, misaccented ल्यप्, or unanalyzed मूल-पाठः/अनाम्नातम् provenance".into(), line:ln}); }
+  }
+
   for ln in find_malformed_arrows(&pp_lines) { issues.push(AccentValidationIssue{kind:"malformed_arrow".into(), message:"Multiple arrows on a single padapāṭha bullet".into(), line:ln}); }
-  if check_unresolved_arrows { for ln in find_unresolved_question_arrows(&pp_lines) { issues.push(AccentValidationIssue{kind:"unresolved_arrow".into(), message:"Unresolved → **?** placeholder in padapāṭha".into(), line:ln}); } }
-  if check_gati_kta { for ln in find_bad_gati_kta_purvapadas(&pp_lines) { issues.push(AccentValidationIssue{kind:"bad_gati_kta_purvapada".into(), message:"Gati+kta pūrvapada places udātta on -ta instead of gati (पा॰ ६.२.४९ गतिरनन्तरः + ६.२.१)".into(), line:ln}); } }
+
+  if check_unresolved_arrows {
+    for ln in find_unresolved_question_arrows(&pp_lines) { issues.push(AccentValidationIssue{kind:"unresolved_arrow".into(), message:"Unresolved → **?** placeholder in padapāṭha".into(), line:ln}); }
+  }
+
+  if check_gati_kta {
+    for ln in find_bad_gati_kta_purvapadas(&pp_lines) { issues.push(AccentValidationIssue{kind:"bad_gati_kta_purvapada".into(), message:"Gati+kta pūrvapada places udātta on -ta instead of gati (पा॰ ६.२.४९ गतिरनन्तरः + ६.२.१)".into(), line:ln}); }
+  }
+
   let has_inherited_note = get_inherited_padapatha_source(pp_body).is_some();
-  if check_zero_accent { for ln in find_unlicensed_unaccented_padas(&pp_lines, has_inherited_note) { issues.push(AccentValidationIssue{kind:"unlicensed_anudatta".into(), message:"Zero-accent pada violates पा॰ ६.१.१५८ without explicit पा॰ ८.१.* / २.४.* nighāta rule".into(), line:ln}); } }
-  if check_upasarga_tinanta { for ln in find_unsplit_upasarga_tinantas(&pp_lines, forbid_compound_upasarga_tinanta, None) { issues.push(AccentValidationIssue{kind:"unsplit_upasarga_tinanta".into(), message:"Unsplit/misclassified upasarga+tiṅanta under पा॰ ८.१.२८/७१ (split upasarga, keep gati-kṛdanta hyphenated)".into(), line:ln}); } }
-  for ln in find_multi_udatta_padas(&pp_lines) { issues.push(AccentValidationIssue{kind:"multi_udatta_pada".into(), message:"Pada has multiple US udāttas/svaritas or dependent marks (misapplied samāsa-svara or svarita leak)".into(), line:ln}); }
-  for ln in find_tinanta_sutra_on_non_tinanta(&pp_lines) { issues.push(AccentValidationIssue{kind:"tinanta_sutra_on_non_tinanta".into(), message:"पा॰ ८.१.२८–६८ / तिङन्त-tag misapplied to a non-finite pada or across a हि boundary".into(), line:ln}); }
-  if check_homographs { for ln in find_suspect_homograph_accents(&pp_lines, mula_body) { issues.push(AccentValidationIssue{kind:"suspect_homograph_accent".into(), message:"Suspect sense/case homograph (वेद/अन्तक/महस्/धर्म/parasavarṇa-ablative): verify accent/case against मूलम् meaning and Pāṇini".into(), line:ln}); } }
-  if check_fake_sandhi_arrows { for ln in find_fake_sandhi_svara_arrows(&pp_lines, mula_body) { issues.push(AccentValidationIssue{kind:"fake_sandhi_svara_arrow".into(), message:"Arrow is fake sandhi/compound-boundary svara: मूलम् already matches padapāṭha sandhi result (पा॰ ६.१/८.२) or only hyphenation differs".into(), line:ln}); } }
-  let mut mula_clean = mula_body.to_string();
-  if !mula_clean.is_empty() {
-    mula_clean = Regex::new(r"\[([^\]\n]+)\]\([^)]+\)").unwrap().replace_all(&mula_clean, "$1").to_string();
-    mula_clean = Regex::new(r"https?://\S+").unwrap().replace_all(&mula_clean, " ").to_string();
+  if check_zero_accent {
+    for ln in find_unlicensed_unaccented_padas(&pp_lines, has_inherited_note) { issues.push(AccentValidationIssue{kind:"unlicensed_anudatta".into(), message:"Zero-accent pada violates पा॰ ६.१.१५८ without explicit पा॰ ८.१.* / २.४.* nighāta rule".into(), line:ln}); }
   }
-  if check_nighata_arrows {
-    for ln in find_false_nighata_arrows(&pp_lines, &mula_clean) { issues.push(AccentValidationIssue{kind:"false_nighata_arrow".into(), message:"False पा॰ ८.१.२८/८.१.१९ nighāta arrow (pāda-initial / after आमन्त्रित ८.१.७२ / after तिङन्त / चवा ८.१.५९ / यद्वृत्त ८.१.६६ / metrical पादादि)".into(), line:ln}); }
-  }
-  if !mula_clean.trim().is_empty() {
-    for ln in find_false_post_udatta_svarita_arrows(&pp_lines, &mula_clean) { issues.push(AccentValidationIssue{kind:"false_svarita_arrow".into(), message:"False svarita arrow: मूलम् has classical ॑ immediately after udātta (dependent/independent ambiguity)".into(), line:ln}); }
-    if check_hiatus {
-      for (w1,w2,ctx) in find_unexplained_aa_hiatuses(&pp_lines, &mula_clean, None) { issues.push(AccentValidationIssue{kind:"suspicious_aa_hiatus".into(), message: format!("Suspicious -अ/-आ + vowel hiatus in मूलम् without daṇḍa: {} + {} near {:?}", w1,w2,ctx), line:String::new()}); }
+
+  if check_upasarga_tinanta {
+    for ln in find_unsplit_upasarga_tinantas(&pp_lines, forbid_compound_upasarga_tinanta, vidyut_simplex_checker) {
+      let msg = if forbid_compound_upasarga_tinanta {
+        "Tiṅanta retains unseparated upasarga (must split upasarga into its own bullet) or misclassifies nominal/kṛdanta"
+      } else {
+        "Main-clause पा॰ ८.१.२८ tiṅanta retains unseparated upasarga or misclassifies nominal/kṛdanta"
+      };
+      issues.push(AccentValidationIssue{kind:"unsplit_upasarga_tinanta".into(), message: msg.into(), line:ln});
     }
   }
-  if check_nighata_arrows && !mula_clean.trim().is_empty() {
-    for ln in find_missing_aa_upasarga_splits(&pp_lines) { issues.push(AccentValidationIssue{kind:"missing_aa_upasarga_split".into(), message:"Spurious double-canceling/strip-arrow around ८.२.५ आ᳓ + अ sandhi: use single `आ → **आ᳓** (*TS*)` then unaccented verb".into(), line:ln}); }
+
+  for ln in find_multi_udatta_padas(&pp_lines) { issues.push(AccentValidationIssue{kind:"multi_udatta".into(), message:"Pada carries >1 accent violating पा॰ ६.१.१५८ without पा॰ ६.२.१४०/१४१ license".into(), line:ln}); }
+
+  let mut mula_clean = mula_body.trim().to_string();
+  mula_clean = Regex::new(r"(?m)^\[\^[^\]]+\]:.*$").unwrap().replace_all(&mula_clean, "").to_string();
+  mula_clean = Regex::new(r"\[\^[^\]]+\]").unwrap().replace_all(&mula_clean, "").to_string();
+  mula_clean = Regex::new(r"\+\+\+\([^)]*\)\+\+\+").unwrap().replace_all(&mula_clean, "").to_string();
+  mula_clean = Regex::new(r"\[\[([^|\]]*)\|([^\]]*)\]\]").unwrap().replace_all(&mula_clean, "$1").to_string();
+  for ln in find_false_post_udatta_svarita_arrows(&pp_lines, &mula_clean) { issues.push(AccentValidationIssue{kind:"false_svarita_arrow".into(), message:"Classical ॑ after udātta allows ᳙ without vyatyasta arrow".into(), line:ln}); }
+
+  if check_nighata_arrows {
+    for ln in find_false_nighata_arrows(&pp_lines, &mula_clean) { issues.push(AccentValidationIssue{kind:"false_nighata_arrow".into(), message:"False पा॰ ८.१.२८/८.१.१९ de-accenting arrow at पादादि (८.१.१८), after तिङ्, after पादादि-आमन्त्रित (८.१.७२), चवायोगे (८.१.५९), or in यद्वृत्त/हि clause (८.१.६६/८.१.३४)".into(), line:ln}); }
   }
-  let _ = vp_body;
+
+  if check_homographs {
+    for ln in find_suspect_homograph_accents(&pp_lines, &mula_clean) { issues.push(AccentValidationIssue{kind:"suspect_homograph_accent".into(), message:"Sense-sensitive homograph or parasavarṇa ablative uses unjustified rare/wrong-sense accent or case".into(), line:ln}); }
+  }
+
+  for ln in find_tinanta_sutra_on_non_tinanta(&pp_lines, nominal_homograph_checker) { issues.push(AccentValidationIssue{kind:"tinanta_sutra_misapplied".into(), message:"Tiṅ-adhikāra sūtra (पा॰ ८.१.२८–६८, e.g. हि च ८.१.३४ / यद्वृत्तान्नित्यम् ८.१.६६) misapplied to non-tiṅanta or across हि clause boundary".into(), line:ln}); }
+
+  for ln in find_missing_aa_upasarga_splits(&pp_lines) { issues.push(AccentValidationIssue{kind:"missing_aa_upasarga_split".into(), message:"Final udātta before अ-verb or double-canceling आ + अ-verb arrows indicates आ᳓ + verb sandhi (पा॰ ८.२.५)".into(), line:ln}); }
+
+  if check_fake_sandhi_arrows {
+    for ln in find_fake_sandhi_svara_arrows(&pp_lines, &mula_clean, fake_sandhi_checker) { issues.push(AccentValidationIssue{kind:"fake_sandhi_svara_arrow".into(), message:"Fake vyatyasta arrow: ref pada under sandhi (पा॰ ६.१.७७/८७/८८/१०१/१०९ + पा॰ ८.२.४–६) already produces मूलम्'s exact svara".into(), line:ln}); }
+  }
+
+  if check_hiatus {
+    for (w1,w2,span) in find_unexplained_aa_hiatuses(&pp_lines, &mula_clean, verified_prakrtibhava_pairs) { issues.push(AccentValidationIssue{kind:"aa_hiatus".into(), message: format!("Uncoalesced -अ/-आ + vowel hiatus {} + {}", w1,w2), line:span}); }
+  }
+
+  if !vp_body.is_empty() {
+    for msg in find_vp_integrity_issues(vp_body) { issues.push(AccentValidationIssue{kind:"vp_integrity".into(), message: msg, line:String::new()}); }
+  }
   issues
 }
 
-pub fn validate_accented_markdown(markdown_text: &str) -> Vec<AccentValidationIssue> {
-    let mut issues: Vec<AccentValidationIssue> = Vec::new();
-    let balanced = md_curation::content_processor::details::common::has_balanced_details(markdown_text, true);
-    if !balanced { issues.push(AccentValidationIssue { kind:"tag_unbalanced".into(), message:"Unbalanced <details> tags".into(), line:String::new() }); }
-    if let Ok(dmatches) = md_curation::content_processor::details::common::parse_details(markdown_text, None, true, true, false, false) {
-        for d in &dmatches {
-            let title = d.title.trim();
-            if title.starts_with("विश्वास-प्रस्तुतिः") {
-                for iss in find_vp_integrity_issues(&d.body_raw) { issues.push(AccentValidationIssue { kind:"vp_integrity".into(), message:iss, line:String::new() }); }
-            }
-        }
-        for (i, d) in dmatches.iter().enumerate() {
-            let title = d.title.trim().to_string();
-            if !title.starts_with("पद-पाठः (यान्त्रिकः") { continue; }
-            let mut mula_body = String::new();
-            let mut vp_body = String::new();
-            for j in (0..i).rev() {
-                let t = dmatches[j].title.trim();
-                if t.starts_with("पद-पाठः (यान्त्रिकः") { break; }
-                if t.starts_with("मूलम्") && mula_body.is_empty() { mula_body = dmatches[j].body_raw.clone(); }
-                if t.starts_with("विश्वास-प्रस्तुतिः") { vp_body = dmatches[j].body_raw.clone(); break; }
-                if i-j > 12 { break; }
-            }
-            let is_sb = mula_body.contains('\u{1CD8}') || markdown_text.contains("<summary>C R Swaminathan</summary>") || markdown_text.contains("<summary>मूलम् - काण्व-ब्राह्मणम्</summary>");
-            let mut block_issues = validate_padapatha_block(&title, &d.body_raw, &mula_body, &vp_body, true, true, true, true, is_sb, true, true, true, true, true, true, true, true);
-            issues.append(&mut block_issues);
-        }
+pub fn validate_accented_markdown(
+  text: &str,
+  verified_prakrtibhava_pairs: Option<&HashSet<(String,String)>>,
+  check_html_balance: bool,
+  check_hiatus: bool,
+  check_vp: bool,
+  forbid_compound_upasarga_tinanta: Option<bool>,
+  forbid_zero_abbreviation: Option<bool>,
+  forbid_uncounted_corpus_tags: Option<bool>,
+  forbid_rubberstamp_provenance: bool,
+  check_fake_sandhi_arrows: Option<bool>,
+  vidyut_simplex_checker: Option<&dyn Fn(&str)->bool>,
+  nominal_homograph_checker: Option<&dyn Fn(&str,&str,&str,&str)->bool>,
+  fake_sandhi_checker: Option<&dyn Fn(&[String], &str) -> Vec<String>>,
+) -> Vec<AccentValidationIssue> {
+  let mut issues: Vec<AccentValidationIssue> = Vec::new();
+  if check_html_balance {
+    // matches Python: include_seeker.has_balanced_tags(text)
+    let balanced = md_curation::content_processor::include::seeker::has_balanced_tags(text, false, true);
+    if !balanced { issues.push(AccentValidationIssue { kind:"tag_unbalanced".into(), message:"Mismatched <details> or <div> closing tags".into(), line:String::new() }); }
+  }
+
+  let dmatches = md_curation::content_processor::details::common::parse_details(text, None, true, true, false, false);
+  let blocks: Vec<(usize,usize,String,String)> = match dmatches {
+    Ok(v) => v.into_iter().map(|d| (d.start, d.end, d.title.trim().to_string(), d.body_raw)).collect(),
+    Err(_) => Vec::new(),
+  };
+
+  let mut doc_commentators: HashSet<String> = HashSet::new();
+  for (_,_,bh,_) in &blocks {
+    if bh.contains("हरदत्त") { doc_commentators.insert("हरदत्तः".to_string()); }
+    if bh.contains("भास्कर") && !bh.contains("विनियोग") && !bh.contains("अवतारिका") { doc_commentators.insert("भास्करः".to_string()); }
+    if bh.contains("सायण") && !bh.contains("विनियोग") { doc_commentators.insert("सायणः".to_string()); }
+  }
+  let has_kanva_sb_doc = text.contains("<summary>C R Swaminathan</summary>")
+    || text.contains("<summary>मूलम् - काण्व-ब्राह्मणम्</summary>")
+    || blocks.iter().any(|(_,_,bh,bb)| (bh=="मूलम्" || bh=="मूलम् - काण्व-ब्राह्मणम्" || bh=="मूलम् - काण्वम्") && bb.contains('\u{1CD8}'));
+
+  for i in 0..blocks.len() {
+    let (spos, _, ref hdr, ref body) = blocks[i];
+    if !hdr.starts_with("पद-पाठः (यान्त्रिकः") { continue; }
+    let mut mula_b = String::new();
+    let mut mula_prio: i32 = -1;
+    let mut vp_b = String::new();
+    let mut is_sb_cluster = false;
+    let mut j: isize = i as isize - 1;
+    while j >= 0 {
+      let (_, je, ref jh, ref jb) = blocks[j as usize];
+      if jh.starts_with("पद-पाठः (यान्त्रिकः") { break; }
+      if spos >= je { if let Some(slice) = text.get(je..spos) { if slice.contains("\n##") { break; } } else { /* unsafe boundary, skip */ } }
+      if spos > je && (spos - je) > 40000 { break; }
+      if jh == "मूलम् - Weber" || jh == "मूलम् - श्रीधरादि" || jh == "मूलम् - माध्यन्दिन-ब्राह्मणम्" || jh == "मूलम् - काण्व-ब्राह्मणम्" || jh == "मूलम् - माध्यन्दिनम्" || jh == "मूलम् - काण्वम्" || (jh == "मूलम्" && (jb.contains('\u{1CD8}') || has_kanva_sb_doc)) {
+        is_sb_cluster = true;
+      }
+      if jh.starts_with("मूलम्") {
+        let prio = if jh.contains("Weber") { 3 } else if jh.contains("श्रीधरादि") { 2 } else if jh.contains("विस्वर") || jh.contains("Makoto") { 0 } else { 1 };
+        if prio > mula_prio { mula_b = jb.clone(); mula_prio = prio; }
+      }
+      if check_vp && vp_b.is_empty() && jh.starts_with("विश्वास-प्रस्तुतिः") { vp_b = jb.clone(); }
+      j -= 1;
     }
-    issues
+    let forbid_up_tin = forbid_compound_upasarga_tinanta.unwrap_or(is_sb_cluster);
+    let forbid_zero_ab = forbid_zero_abbreviation.unwrap_or(true);
+    let forbid_unc_tags = forbid_uncounted_corpus_tags.unwrap_or(!is_sb_cluster);
+    let chk_fake_sandhi = check_fake_sandhi_arrows.unwrap_or(!is_sb_cluster);
+    issues.extend(validate_padapatha_block(
+      hdr,
+      body,
+      &mula_b,
+      &vp_b,
+      verified_prakrtibhava_pairs,
+      check_hiatus,
+      true, // check_zero_accent
+      true, // check_unresolved_arrows
+      true, // check_upasarga_tinanta
+      forbid_up_tin,
+      forbid_zero_ab,
+      true, // forbid_dubious_sources
+      forbid_unc_tags,
+      forbid_rubberstamp_provenance,
+      true, // check_nighata_arrows
+      true, // check_gati_kta
+      true, // check_homographs
+      chk_fake_sandhi,
+      vidyut_simplex_checker,
+      nominal_homograph_checker,
+      fake_sandhi_checker,
+    ));
+    if !doc_commentators.is_empty() {
+      let pp_lines: Vec<String> = body.lines().map(|ln| ln.trim().to_string()).filter(|ln| ln.starts_with("- ")).collect();
+      for ln in find_missing_commentator_attributions(&pp_lines, &doc_commentators) {
+        issues.push(AccentValidationIssue { kind:"missing_commentator_attribution".into(), message:"Trailing commentator attribution (— हरदत्तः/भास्करः/सायणः) cites a commentator absent from this document".into(), line:ln });
+      }
+    }
+  }
+  issues
 }
 
-fn strip_spans(text: &str, spans: &[(usize,usize)]) -> String {
-    if spans.is_empty() { return text.to_string(); }
-    let mut sorted = spans.to_vec(); sorted.sort_by_key(|x| x.0);
-    let mut out = String::new(); let mut last=0usize;
-    for (a,b) in sorted { let aa=a.min(text.len()); let bb=b.min(text.len()); if aa>last { out.push_str(&text[last..aa]); } last = last.max(bb); }
-    if last < text.len() { out.push_str(&text[last..]); }
-    out
-}
-
-pub fn validate_paired_vp_and_tk(vprastuti_text: &str, tiikaa_text: &str) -> Vec<AccentValidationIssue> {
-    let mut issues: Vec<AccentValidationIssue> = Vec::new();
-    let vp_spans = find_js_include_spans(vprastuti_text);
-    let vp_clean = strip_spans(vprastuti_text, &vp_spans);
-    for iss in find_vp_integrity_issues(&vp_clean) { issues.push(AccentValidationIssue { kind:"vp_integrity".into(), message:iss, line:String::new() }); }
-    if let Ok(dmatches) = md_curation::content_processor::details::common::parse_details(tiikaa_text, None, true, true, false, false) {
-        for (i,d) in dmatches.iter().enumerate() {
-            let title = d.title.trim().to_string();
-            if !title.starts_with("पद-पाठः (यान्त्रिकः") { continue; }
-            let mut mula_body = String::new();
-            for j in (0..i).rev() { let t = dmatches[j].title.trim(); if t.starts_with("मूलम्") { mula_body = dmatches[j].body_raw.clone(); break; } if i-j>10 { break; } }
-            let mut bi = validate_padapatha_block(&title, &d.body_raw, &mula_body, &vp_clean, true, true, true, true, false, true, true, true, true, true, true, true, true);
-            issues.append(&mut bi);
-        }
-    }
-    if !md_curation::content_processor::details::common::has_balanced_details(vprastuti_text, true) { issues.push(AccentValidationIssue { kind:"tag_unbalanced".into(), message:"Unbalanced <details> tags in vishvAsa-prastutiH".into(), line:String::new() }); }
-    if !md_curation::content_processor::details::common::has_balanced_details(tiikaa_text, true) { issues.push(AccentValidationIssue { kind:"tag_unbalanced".into(), message:"Unbalanced <details> tags in tiikaa".into(), line:String::new() }); }
-    issues
+pub fn validate_paired_vp_and_tk(
+  vp_text: &str,
+  tk_text: &str,
+  verified_prakrtibhava_pairs: Option<&HashSet<(String,String)>>,
+  check_html_balance: bool,
+  check_hiatus: bool,
+  forbid_zero_abbreviation: Option<bool>,
+  forbid_uncounted_corpus_tags: bool,
+  forbid_rubberstamp_provenance: bool,
+  check_fake_sandhi_arrows: Option<bool>,
+  vidyut_simplex_checker: Option<&dyn Fn(&str)->bool>,
+  nominal_homograph_checker: Option<&dyn Fn(&str,&str,&str,&str)->bool>,
+  fake_sandhi_checker: Option<&dyn Fn(&[String], &str) -> Vec<String>>,
+) -> Vec<AccentValidationIssue> {
+  let js_tk = crate::sanskrit::accent::reconciler::find_js_include_spans(tk_text);
+  // strip spans
+  let mut tk_outer = String::new();
+  let mut last = 0usize;
+  for (a,b) in &js_tk { if *a > last { tk_outer.push_str(&tk_text[last..*a]); } if *b > last { last = *b; } }
+  tk_outer.push_str(&tk_text[last..]);
+  let mut issues: Vec<AccentValidationIssue> = Vec::new();
+  if check_html_balance && !md_curation::content_processor::include::seeker::has_balanced_tags(tk_text, false, true) {
+    issues.push(AccentValidationIssue { kind:"tag_unbalanced".into(), message:"Mismatched <details> or <div> closing tags".into(), line:String::new() });
+  }
+  issues.extend(validate_accented_markdown(
+      &tk_outer,
+      verified_prakrtibhava_pairs,
+      false,
+      check_hiatus,
+      false,
+      None,
+      forbid_zero_abbreviation,
+      Some(forbid_uncounted_corpus_tags),
+      forbid_rubberstamp_provenance,
+      check_fake_sandhi_arrows,
+      vidyut_simplex_checker,
+      nominal_homograph_checker,
+      fake_sandhi_checker,
+  ));
+  let vp_body = if vp_text.starts_with("+++") {
+      let parts: Vec<&str> = vp_text.splitn(3, "+++").collect();
+      if parts.len()==3 { parts[2].to_string() } else { vp_text.to_string() }
+  } else { vp_text.to_string() };
+  let js_vp = crate::sanskrit::accent::reconciler::find_js_include_spans(&vp_body);
+  let mut vp_outer = String::new();
+  let mut last2=0usize;
+  for (a,b) in &js_vp { if *a > last2 { vp_outer.push_str(&vp_body[last2..*a]); } if *b > last2 { last2 = *b; } }
+  vp_outer.push_str(&vp_body[last2..]);
+  for msg in find_vp_integrity_issues(&vp_outer) { issues.push(AccentValidationIssue { kind:"vp_integrity".into(), message: msg, line:String::new() }); }
+  issues
 }

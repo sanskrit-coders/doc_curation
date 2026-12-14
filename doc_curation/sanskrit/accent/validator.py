@@ -2302,6 +2302,243 @@ def validate_paired_vp_and_tk(
   return issues
 
 
+
+
+# --- Python seams kept for Rust aggregator callbacks (vidyut / private-reconciler-mapping) ---
+
+def _nominal_tin_homograph_py(bare_w: str, ref_w: str, prov: str, prev_bare: str = "") -> bool:
+  """Vidyut-backed nominal/participle homograph check (Python seam for Rust aggregator)."""
+  if has_us_accents(ref_w) or "-" in ref_w or not bare_w.endswith(("ताम्", "तः", "ये")):
+    return False
+  verb_explicit_re = re.compile(r"(?:√|लट्|लोट्|लिङ्|लङ्|लुङ्|लिट्|लेट्|लृट्|लृङ्|आशीर्लिङ्)")
+  pos_corpus_re = re.compile(r"\*(?:RV|TS|TB|TK|AV|SB-M|SB-K|VS-M|VS-K|VS|KS|MS|Whitney|Lanman)\*-(?!0(?:/|,|\)))[1-9]")
+  zero_slash_pos_re = re.compile(r"\*[A-Z-]+\*-0/[1-9]")
+  if verb_explicit_re.search(prov) or pos_corpus_re.search(prov):
+    return False
+  try:
+    from vidyut.kosha import PadaEntry, PratipadikaEntry
+    from doc_curation.sanskrit.accent.shatapatha_solver import _kosha_get_slp
+  except Exception:
+    return False
+  slp = sanscript.transliterate(bare_w, sanscript.DEVANAGARI, sanscript.SLP1)
+  ents = list(_kosha_get_slp(slp))
+  subs = [e for e in ents if isinstance(e, PadaEntry.Subanta)]
+  tins = [e for e in ents if isinstance(e, PadaEntry.Tinanta)]
+  if not subs or not tins:
+    return False
+  if prev_bare in UPASARGA_PREFIXES and bare_w.startswith("अ") and any(str(t.lakara) in ("la~N", "lu~N") for t in tins):
+    return False
+  has_non_krt = any(not isinstance(e.pratipadika_entry, PratipadikaEntry.Krdanta) for e in subs)
+  if not (has_non_krt or zero_slash_pos_re.search(prov)):
+    return False
+  for t in tins:
+    if getattr(t.dhatu_entry.dhatu, "prefixes", None):
+      return False
+    lak = str(t.lakara)
+    pur = str(t.purusha)
+    vac = str(t.vacana)
+    if not (
+      (pur in ("praTama", "maDyama") and vac == "dvi")
+      or lak == "lu~w"
+      or (bare_w.endswith("ताम्") and lak == "lo~w" and pur == "praTama" and vac in ("eka", "dvi"))
+      or (bare_w.endswith("ये") and pur == "uttama" and vac == "eka")
+    ):
+      return False
+  return True
+
+def _fake_sandhi_svara_arrows_py(pp_lines: Sequence[str], mula_clean: str) -> list[str]:
+  """Return ``ar → **ref**`` bullets whose ``ref`` pada under external or compound-internal sandhi
+  (``पा॰ ६.१.७७/८७/८८/१०१/१०९`` + ``पा॰ ८.२.४–६``) already produces ``मूलम्``'s exact saṁhitā svara,
+  or where ``ar`` and ``ref`` differ only by hyphenation with identical syllable accents.
+  """
+  from doc_curation.sanskrit.accent.reconciler import (
+    _extract_vp_pieces,
+    _flatten_pp_syllables,
+    _map_pp_to_vp_syllables,
+    _merged_valid_marks,
+    _pp_member_starts,
+  )
+  from doc_curation.sanskrit.accent.sandhi_check import word_to_slp_options
+
+  parsed_per_ln = [parse_padapatha_items(ln) for ln in pp_lines]
+  if any(len(x) != 1 for x in parsed_per_ln):
+    return []
+  items = [x[0] for x in parsed_per_ln]
+  if not any(it.vyat for it in items):
+    return []
+
+  s_mula = re.sub(r"\[\[[^\]]*\]\]", " ", mula_clean or "")
+  s_mula = re.sub(r"\([^)]*/[^)]*\)", " ", s_mula)
+  s_mula = re.sub(r"\(\d+\)|\[\d+\]", " ", s_mula).strip()
+  has_mula_accents = any(ch in s_mula for ch in ("\u0951", "\u0952", "\u1cd3", "\u1cd9"))
+
+  vp_pieces = []
+  pp_keys: list[tuple[str, str]] = []
+  pp_meta: list[tuple[int, int]] = []
+  pp_refs: list[str] = []
+  member_starts: set[int] = set()
+  pp_si_to_mula: dict[int, tuple[int, int, tuple[int, ...]]] = {}
+  item_pp_sis: dict[int, list[int]] = {ii: [] for ii in range(len(items))}
+  us_mula = ""
+
+  if has_mula_accents:
+    us_mula = (
+      s_mula
+      if any(ch in s_mula for ch in ("\u1cd3", "\u1cd9"))
+      else accent.to_US_accents(s_mula, pauses=LINE_BREAK_PAUSES)
+    )
+    vp_pieces = _extract_vp_pieces(us_mula)
+    if vp_pieces:
+      pp_keys, pp_meta, pp_refs, _ = _flatten_pp_syllables(items)
+      vp_keys, vp_meta = [], []
+      for pi, pc in enumerate(vp_pieces):
+        for vsi, kv in enumerate(pc["keys"]):
+          vp_keys.append(kv)
+          vp_meta.append((pi, vsi))
+      member_starts = _pp_member_starts(items)
+      pc_syl_sources = _map_pp_to_vp_syllables(
+        us_mula, vp_pieces, pp_keys, pp_meta, vp_keys, vp_meta, member_starts
+      )
+      for pi, pc_s in enumerate(pc_syl_sources):
+        for vsi, srcs in enumerate(pc_s):
+          for src in srcs:
+            for psi in src:
+              pp_si_to_mula[psi] = (pi, vsi, src)
+      for psi, (ii, _) in enumerate(pp_meta):
+        item_pp_sis[ii].append(psi)
+
+  hits: list[str] = []
+  for ii, (ln, it) in enumerate(zip(pp_lines, items)):
+    if not it.vyat or "?" in it.ref:
+      continue
+    if any(tok in it.prov for tok in ("नश्यति", "लुप्त", "पाठभेद")):
+      continue
+    same_bare = (
+      bare_devanagari(it.ar) == bare_devanagari(it.ref)
+      or bool(word_to_slp_options(it.ar) & word_to_slp_options(it.ref))
+    )
+    if not same_bare:
+      continue
+
+    ks_ar, mks_ar = syllables_with_marks(it.ar)
+    ks_rf, mks_rf = syllables_with_marks(it.ref)
+    if ks_ar == ks_rf and mks_ar == mks_rf:
+      hits.append(ln)
+      continue
+
+    if not vp_pieces:
+      continue
+    psis = item_pp_sis[ii]
+    if not psis:
+      continue
+
+    unmapped = [psi for psi in psis if psi not in pp_si_to_mula]
+    check_psis = psis
+    if unmapped:
+      # Spaced virāma-yaṇ boundary (`दुरि॒तात्य् अ॒ग्निः` where `-ि`/`-ु` turned into `य्`/`व्` before space + vowel)
+      if (
+        len(unmapped) == 1
+        and len(psis) >= 2
+        and unmapped[0] == psis[-1]
+        and pp_refs[psis[-1]] == ""
+        and pp_keys[psis[-1]][1] in ("i", "u", "r", "l")
+        and re.search(r"[यवरल]्\s+[अ-औ]", us_mula)
+      ):
+        check_psis = psis[:-1]
+      else:
+        continue
+
+    # Enforce monotonic `(pi, vsi)` ordering relative to adjacent mapped syllables
+    prev_pos = None
+    for p_prev in range(check_psis[0] - 1, -1, -1):
+      if p_prev in pp_si_to_mula:
+        prev_pos = pp_si_to_mula[p_prev][:2]
+        break
+    next_pos = None
+    for p_next in range(psis[-1] + 1, len(pp_keys)):
+      if p_next in pp_si_to_mula:
+        next_pos = pp_si_to_mula[p_next][:2]
+        break
+    first_pos = pp_si_to_mula[check_psis[0]][:2]
+    last_pos = pp_si_to_mula[check_psis[-1]][:2]
+    if (prev_pos is not None and first_pos < prev_pos) or (next_pos is not None and last_pos > next_pos):
+      continue
+
+    all_match = True
+    for psi in check_psis:
+      pi, vsi, src = pp_si_to_mula[psi]
+      pc = vp_pieces[pi]
+      mula_mk = pc["old_mks"][vsi]
+      next_starts_av = (pi + 1 < len(vp_pieces)) and vp_pieces[pi + 1]["old"].startswith("ऽ")
+
+      if len(src) == 1:
+        ref_mk = pp_refs[psi]
+        if mula_mk == ref_mk:
+          continue
+        if ref_mk == "S" and mula_mk == "" and has_post_udatta_svarita_in_mula(s_mula, bare_devanagari(it.ref)):
+          continue
+        all_match = False
+        break
+
+      # Guard: virāma-final word (`तान्`, `तत्`, `वाक्`) + vowel-initial word resyllabifies (1+1=2 syllables), never 2->1
+      s_first = src[0]
+      i_first, si_first = pp_meta[s_first]
+      i_second, _ = pp_meta[src[1]]
+      if (
+        i_first != i_second
+        and si_first == len(item_pp_sis[i_first]) - 1
+        and accent.strip_accents(items[i_first].ref).endswith("्")
+      ):
+        all_match = False
+        break
+
+      if len(src) == 2:
+        s1, s2 = src
+        _, si2 = pp_meta[s2]
+        valid_mks, _ = _merged_valid_marks(
+          pp_refs,
+          pp_keys,
+          pc,
+          vsi,
+          s1,
+          s2,
+          next_starts_av,
+          allow_8_2_6_ekadesha_svarita=True,
+          is_pAdAdi_s2=(si2 == 0 or s2 in member_starts),
+        )
+        if pp_refs[s1] == "" and pp_refs[s2] == "U":
+          valid_mks = {"U"}
+      else:
+        r_marks = [pp_refs[sx] for sx in src]
+        valid_mks = {"U"} if "U" in r_marks else ({"S"} if "S" in r_marks else {""})
+        if r_marks[0] == "U" and all(x == "" for x in r_marks[1:]):
+          valid_mks = {"U", "S"}
+
+      if mula_mk not in valid_mks:
+        all_match = False
+        break
+
+    if all_match:
+      hits.append(ln)
+  return hits
+
+
+_ASHTADHYAYI_PADA_MAX: tuple[int, ...] = (
+  75, 73, 93, 110,
+  72, 38, 73, 85,
+  150, 188, 176, 117,
+  178, 145, 168, 144,
+  136, 140, 119, 160,
+  223, 199, 139, 175,
+  103, 118, 120, 97,
+  74, 108, 119, 68,
+)
+_DEVA_DIGIT_TRANS = str.maketrans("०१२३४५६७८९", "0123456789")
+_BARE_CORPUS_TAG_RE = re.compile(r"\*(?:TS|RV|TB|TK|AV|ŚB|SB-M|SB-K|VS-M|VS-K|VS|KS|MS)\*(?!-\d)")
+_SUTRA_CITE_RE = re.compile(r"पा॰\s*([०-९0-9]+)\.([०-९0-9]+)\.([०-९0-9]+)(?:[–\-]([०-९0-9]+))?")
+
+
+
 # --- Rust core delegation (overrides pure functions when extension is available) ---
 try:
     from doc_curation import _core as _accent_core
@@ -2310,7 +2547,18 @@ except Exception:
 
 _HAS_ACCENT_CORE = _accent_core is not None and hasattr(_accent_core, 'val_check_padapatha_header')
 
-# Delegates to Rust validator core when available (vidyut simplex checker passed as Python seam below).
+def _coerce_issue(r):
+    if isinstance(r, AccentValidationIssue):
+        return r
+    return AccentValidationIssue(kind=r.kind, message=r.message, line=getattr(r, 'line', ''))
+
+# Delegates to Rust validator core when available.
+# Python seams retained (documented):
+# - _is_vidyut_simplex_tinanta: vidyut.kosha lookup (Python/optional dep) passed as callback.
+# - _fake_sandhi_svara_arrows_py: original Python implementation passed as callback because
+#   full sandhi-mapping parity depends on private reconciler helpers not exposed across crate
+#   boundary; Rust has a conservative fallback but aggregator uses this seam for exact parity.
+# - _nominal_tin_homograph_py: vidyut-based homograph check passed as callback.
 if _HAS_ACCENT_CORE:
     def check_padapatha_header(header: str, pp_body: str):
         r = _accent_core.val_check_padapatha_header(header, pp_body)
@@ -2321,9 +2569,8 @@ if _HAS_ACCENT_CORE:
     def find_virama_matra_glitches(pp_lines):
         return _accent_core.val_find_virama_matra_glitches(list(pp_lines))
 
-    # find_false_post_udatta_svarita_arrows: kept Python-primary (mark-order/parsing edge cases; Rust port conservative).
-    # def find_false_post_udatta_svarita_arrows(pp_lines, mula_clean: str, *, pauses: str = LINE_BREAK_PAUSES):
-    #     return _accent_core.val_find_false_post_udatta_svarita_arrows(list(pp_lines), mula_clean)
+    def find_false_post_udatta_svarita_arrows(pp_lines, mula_clean: str, *, pauses: str = LINE_BREAK_PAUSES):
+        return _accent_core.val_find_false_post_udatta_svarita_arrows(list(pp_lines), mula_clean)
 
     def find_unexplained_aa_hiatuses(pp_lines, mula_clean: str, *, verified_prakrtibhava_pairs=None):
         pairs = list(verified_prakrtibhava_pairs) if verified_prakrtibhava_pairs is not None else None
@@ -2341,15 +2588,13 @@ if _HAS_ACCENT_CORE:
     def find_bad_gati_kta_purvapadas(pp_lines):
         return _accent_core.val_find_bad_gati_kta_purvapadas(list(pp_lines))
 
-    # find_false_nighata_arrows: kept Python-primary (deep metrical/clause heuristics; Rust port partial).
-    # def find_false_nighata_arrows(pp_lines, mula_clean: str = ""):
-    #     return _accent_core.val_find_false_nighata_arrows(list(pp_lines), mula_clean)
+    def find_false_nighata_arrows(pp_lines, mula_clean: str = ""):
+        return _accent_core.val_find_false_nighata_arrows(list(pp_lines), mula_clean)
 
     def find_unlicensed_unaccented_padas(pp_lines, *, allow_bare_inherited: bool = False):
         return _accent_core.val_find_unlicensed_unaccented_padas(list(pp_lines), allow_bare_inherited)
 
     def find_unsplit_upasarga_tinantas(pp_lines, *, forbid_compound_upasarga_tinanta: bool = False):
-        # Pass vidyut simplex checker as Python glue seam.
         return _accent_core.val_find_unsplit_upasarga_tinantas(list(pp_lines), forbid_compound_upasarga_tinanta, _is_vidyut_simplex_tinanta)
 
     def find_multi_udatta_padas(pp_lines):
@@ -2358,25 +2603,20 @@ if _HAS_ACCENT_CORE:
     def find_suspect_homograph_accents(pp_lines, mula_clean: str = ""):
         return _accent_core.val_find_suspect_homograph_accents(list(pp_lines), mula_clean)
 
-    # find_tinanta_sutra_on_non_tinanta: kept Python-primary (uses vidyut/kosha and long pronoun/nominal homograph heuristics; full port deferred).
-    # def find_tinanta_sutra_on_non_tinanta(pp_lines):
-    #     return _accent_core.val_find_tinanta_sutra_on_non_tinanta(list(pp_lines))
+    def find_tinanta_sutra_on_non_tinanta(pp_lines):
+        return _accent_core.val_find_tinanta_sutra_on_non_tinanta(list(pp_lines), _nominal_tin_homograph_py)
 
-    # find_missing_aa_upasarga_splits: kept Python-primary (heuristic not fully at parity).
-    # def find_missing_aa_upasarga_splits(pp_lines):
-    #     return _accent_core.val_find_missing_aa_upasarga_splits(list(pp_lines))
+    def find_missing_aa_upasarga_splits(pp_lines):
+        return _accent_core.val_find_missing_aa_upasarga_splits(list(pp_lines))
 
-    # find_fake_sandhi_svara_arrows: kept Python-primary (heuristic not fully at parity).
-    # def find_fake_sandhi_svara_arrows(pp_lines, mula_clean: str):
-    #     return _accent_core.val_find_fake_sandhi_svara_arrows(list(pp_lines), mula_clean)
+    def find_fake_sandhi_svara_arrows(pp_lines, mula_clean: str):
+        return _accent_core.val_find_fake_sandhi_svara_arrows(list(pp_lines), mula_clean, _fake_sandhi_svara_arrows_py)
 
-    # find_uncounted_corpus_tags: kept Python-primary (edge-case parity not fully verified).
-    # def find_uncounted_corpus_tags(pp_lines):
-    #     return _accent_core.val_find_uncounted_corpus_tags(list(pp_lines))
+    def find_uncounted_corpus_tags(pp_lines):
+        return _accent_core.val_find_uncounted_corpus_tags(list(pp_lines))
 
-    # find_invalid_or_rubberstamp_provenance: kept Python-primary (rubber-stamp context heuristics not fully ported).
-    # def find_invalid_or_rubberstamp_provenance(pp_lines):
-    #     return _accent_core.val_find_invalid_or_rubberstamp_provenance(list(pp_lines))
+    def find_invalid_or_rubberstamp_provenance(pp_lines):
+        return _accent_core.val_find_invalid_or_rubberstamp_provenance(list(pp_lines))
 
     def find_missing_commentator_attributions(pp_lines, available_commentators=()):
         return _accent_core.val_find_missing_commentator_attributions(list(pp_lines), list(available_commentators))
@@ -2384,11 +2624,17 @@ if _HAS_ACCENT_CORE:
     def find_vp_integrity_issues(vp_body: str):
         return _accent_core.val_find_vp_integrity_issues(vp_body)
 
-    def _coerce_issue(r):
-        if isinstance(r, AccentValidationIssue):
-            return r
-        return AccentValidationIssue(kind=r.kind, message=r.message, line=getattr(r, 'line', ''))
+    def validate_padapatha_block(header, pp_body, mula_body="", vp_body="", *, verified_prakrtibhava_pairs=None, check_hiatus=True, check_zero_accent=True, check_unresolved_arrows=True, check_upasarga_tinanta=True, forbid_compound_upasarga_tinanta=False, forbid_zero_abbreviation=True, forbid_dubious_sources=True, forbid_uncounted_corpus_tags=True, forbid_rubberstamp_provenance=True, check_nighata_arrows=True, check_gati_kta=True, check_homographs=True, check_fake_sandhi_arrows=True):
+        pairs = list(verified_prakrtibhava_pairs) if verified_prakrtibhava_pairs is not None else None
+        res = _accent_core.val_validate_padapatha_block(header, pp_body, mula_body, vp_body, verified_prakrtibhava_pairs=pairs, check_hiatus=check_hiatus, check_zero_accent=check_zero_accent, check_unresolved_arrows=check_unresolved_arrows, check_upasarga_tinanta=check_upasarga_tinanta, forbid_compound_upasarga_tinanta=forbid_compound_upasarga_tinanta, forbid_zero_abbreviation=forbid_zero_abbreviation, forbid_dubious_sources=forbid_dubious_sources, forbid_uncounted_corpus_tags=forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance=forbid_rubberstamp_provenance, check_nighata_arrows=check_nighata_arrows, check_gati_kta=check_gati_kta, check_homographs=check_homographs, check_fake_sandhi_arrows=check_fake_sandhi_arrows, vidyut_simplex_checker=_is_vidyut_simplex_tinanta, nominal_homograph_checker=_nominal_tin_homograph_py, fake_sandhi_checker=_fake_sandhi_svara_arrows_py)
+        return [_coerce_issue(r) for r in res]
 
-    # Aggregators kept Python-primary so they compose mixed Rust/Python sub-functions and preserve
-    # exact issue kinds/messages/ordering. Rust aggregator bindings remain available (_accent_core.val_*).
-    # (Do not override validate_padapatha_block / validate_accented_markdown / validate_paired_vp_and_tk here.)
+    def validate_accented_markdown(text, *, verified_prakrtibhava_pairs=None, check_html_balance=True, check_hiatus=True, check_vp=True, forbid_compound_upasarga_tinanta=None, forbid_zero_abbreviation=None, forbid_uncounted_corpus_tags=None, forbid_rubberstamp_provenance=True, check_fake_sandhi_arrows=None):
+        pairs = list(verified_prakrtibhava_pairs) if verified_prakrtibhava_pairs is not None else None
+        res = _accent_core.val_validate_accented_markdown(text, verified_prakrtibhava_pairs=pairs, check_html_balance=check_html_balance, check_hiatus=check_hiatus, check_vp=check_vp, forbid_compound_upasarga_tinanta=forbid_compound_upasarga_tinanta, forbid_zero_abbreviation=forbid_zero_abbreviation, forbid_uncounted_corpus_tags=forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance=forbid_rubberstamp_provenance, check_fake_sandhi_arrows=check_fake_sandhi_arrows, vidyut_simplex_checker=_is_vidyut_simplex_tinanta, nominal_homograph_checker=_nominal_tin_homograph_py, fake_sandhi_checker=_fake_sandhi_svara_arrows_py)
+        return [_coerce_issue(r) for r in res]
+
+    def validate_paired_vp_and_tk(vp_text, tk_text, *, verified_prakrtibhava_pairs=None, check_html_balance=True, check_hiatus=True, forbid_zero_abbreviation=None, forbid_uncounted_corpus_tags=True, forbid_rubberstamp_provenance=True, check_fake_sandhi_arrows=None):
+        pairs = list(verified_prakrtibhava_pairs) if verified_prakrtibhava_pairs is not None else None
+        res = _accent_core.val_validate_paired_vp_and_tk(vp_text, tk_text, verified_prakrtibhava_pairs=pairs, check_html_balance=check_html_balance, check_hiatus=check_hiatus, forbid_zero_abbreviation=forbid_zero_abbreviation, forbid_uncounted_corpus_tags=forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance=forbid_rubberstamp_provenance, check_fake_sandhi_arrows=check_fake_sandhi_arrows, vidyut_simplex_checker=_is_vidyut_simplex_tinanta, nominal_homograph_checker=_nominal_tin_homograph_py, fake_sandhi_checker=_fake_sandhi_svara_arrows_py)
+        return [_coerce_issue(r) for r in res]
