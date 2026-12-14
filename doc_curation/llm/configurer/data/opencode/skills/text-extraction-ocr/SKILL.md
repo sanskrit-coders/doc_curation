@@ -33,7 +33,7 @@ Extract text from the PDF or scan you are given. Always inspect the embedded tex
 
 ### 3. Adding New Font Decoders
 - Pure font/script converters and their TOML glyph tables live in `indic_transliteration/font_converter/` (data in `indic_transliteration/font_converter/data/*.toml`); PDF-specific helpers live in `doc_curation/pdf/`.
-- When adding or modifying a converter in `indic_transliteration`/`sanscript`: scheme tables and transliteration now live in the `sanscript` Rust crate (`~/gitland/indic-transliteration/sanscript.rust`) — bump its `Cargo.toml` version, `cargo publish`, wait for crates.io, then bump the pin; Python `indic_transliteration` remains for uncovered schemes. Then run `pytest tests/pdf/font_decoder_test tests/optional_deps_test` plus `scripts/verify_clean_ci`.
+- When adding or modifying a scheme or converter in `indic_transliteration`/`sanscript`: scheme tables and transliteration for all 89 `common_maps` schemes live in the `sanscript` Rust crate (`~/gitland/indic-transliteration/sanscript.rust`) — update `common_maps/`, bump `Cargo.toml`, `cargo publish`, wait for crates.io, then rebuild `indic_transliteration` (`maturin`); legacy font tables (`indic_transliteration/font_converter/`) remain Python. Then run `pytest tests/pdf/font_decoder_test tests/optional_deps_test` plus `scripts/verify_clean_ci`.
 
 ## OCR Fallback
 

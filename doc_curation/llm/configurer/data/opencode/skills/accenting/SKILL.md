@@ -1,16 +1,22 @@
 ---
 name: accenting
-description: Applies, converts, checks and repairs Vedic accent marks (US udAtta ᳓ / svarita ᳙, dependent ॒/॑/᳜) with the sanscript Rust crate's accent module (Python: indic_transliteration), recording provenance for any accent it invents.
+description: "Applies, converts, checks and repairs Vedic accent marks (US udAtta ᳓ / svarita ᳙, dependent ॒/॑/᳜) with the sanscript Rust crate's accent module (wrapped in Python by indic_transliteration), recording provenance for any accent it invents."
 ---
 
-Apply and evaluate Vedic accent marks (venv: `~/gitland/python_venv`). The helpers all live in one module:
+Apply and evaluate Vedic accent marks. All accent conversion and detection logic lives in the **`sanscript` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust/src/accent.rs`); Python's `indic_transliteration` (`venv: ~/gitland/python_venv`) exposes a thin PyO3 wrapper over `sanscript::accent` (pivoting non-Devanagari Brahmic schemes through Devanagari):
 
-```python
-from indic_transliteration import sanscript
-from indic_transliteration.sanscript.schemes.brahmic import accent
-```
+- **Rust (preferred for new/bulk code):**
+  ```rust
+  use sanscript::accent::{to_us_accents, add_dependent_accents, UsAccentParams, DependentAccentParams};
+  let us = to_us_accents(text, &UsAccentParams::default());
+  ```
+- **Python wrapper (scripts / CLI):**
+  ```python
+  from indic_transliteration import sanscript
+  from indic_transliteration.sanscript.schemes.brahmic import accent
+  ```
 
-The primary implementation is now the `sanscript` Rust crate (`~/gitland/indic-transliteration/sanscript.rust/src/accent.rs`); the Python imports above remain valid. `doc_curation.sanskrit.accent` audit/fix logic likewise lives in `doc_curation/src/sanskrit/accent/` behind Python shells with unchanged APIs.
+`doc_curation.sanskrit.accent` audit/fix logic likewise lives in `doc_curation/src/sanskrit/accent/` behind Python shells with unchanged APIs.
 
 ## Changing accent notation
 

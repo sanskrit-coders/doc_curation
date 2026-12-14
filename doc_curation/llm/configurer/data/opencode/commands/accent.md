@@ -1,5 +1,5 @@
 ---
-description: Applies, converts, checks and repairs Vedic accent marks (udAtta ᳓ / svarita ᳙) via indic_transliteration's accent module.
+description: Applies, converts, checks and repairs Vedic accent marks (udAtta ᳓ / svarita ᳙) via sanscript's Rust accent module (Python wrapper indic_transliteration).
 ---
 Load the accenting skill and work on the given Vedic text:
 

@@ -1,18 +1,19 @@
 ---
 name: transliteration
-description: Transliterates Sanskrit across scripts with the sanscript Rust crate (Python: indic_transliteration; aksharamukha_helper for Tamil); covers Keyman/m17n input methods and sanscript.js. Use when text must be converted between scripts or typed with an Indic IME. For Vedic accent marks, use the accenting skill.
+description: "Transliterates Sanskrit across scripts with the sanscript Rust crate (wrapped in Python by indic_transliteration and in JS by sanscript.js; aksharamukha_helper for phonetic Tamil); covers Keyman/m17n input methods. Use when text must be converted between scripts or typed with an Indic IME. For Vedic accent marks, use the accenting skill."
 ---
 
-Transliterate Sanskrit with the `sanscript` Rust crate (`~/gitland/indic-transliteration/sanscript.rust`, published as crate `sanscript`) or its Python wrapper `indic_transliteration` (venv: `~/gitland/python_venv`). Python APIs below are unchanged; schemes the Rust crate does not cover yet (e.g. Tamil via aksharamukha, SLP1/ITRANS-family fallbacks via vidyut-lipi) still go through Python `indic_transliteration`.
+Transliterate Sanskrit with the **`sanscript` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust`, crates.io `sanscript >= 0.3`), which compiles all **89 `common_maps` schemes** directly from vendored TOMLs (`common_maps/`). Both the Python package `indic_transliteration` (PyO3 `_core`, `venv: ~/gitland/python_venv`) and the JS package `@indic-transliteration/sanscript` (WASM) are thin wrappers over it.
 
-- Tamil: `aksharamukha_helper.transliterate_tamil` (Python)
-- Everything else: `sanscript.transliterate` (Rust crate `sanscript` / Python `indic_transliteration.sanscript`)
+- Phonetic/spoken Tamil ↔ Devanagari: `aksharamukha_helper.transliterate_tamil` (Python)
+- Everything else (all 89 Brahmic & Roman `common_maps` schemes):
+  - **Rust:** `sanscript::transliterate(text, Scheme::Devanagari, Scheme::Slp1)` or `sanscript::transliterate_named(text, "devanagari", "bengali")`
+  - **Python wrapper:**
+    ```python
+    from indic_transliteration import sanscript
 
-```python
-from indic_transliteration import sanscript
-
-slp1 = sanscript.transliterate(devanagari_text, sanscript.DEVANAGARI, sanscript.SLP1)
-```
+    slp1 = sanscript.transliterate(devanagari_text, sanscript.DEVANAGARI, sanscript.SLP1)
+    ```
 
 Always specify source and target schemes explicitly (`sanscript.DEVANAGARI`, `sanscript.SLP1`, `sanscript.IAST`, etc.).
 
@@ -33,4 +34,4 @@ Do not add or drop accent marks here — see the `accenting` skill.
 
 ## JS transliteration (sanscript.js)
 
-- Repo: `~/gitland/indic-transliteration/sanscript.js` (`npm i @indic-transliteration/sanscript`; note Vikram Iyer's separate `sanscript` package is a different variant). Use for browser/node transliteration: `Sanscript.t(input, from, to)` with scheme names from [common_maps](https://github.com/indic-transliteration/common_maps) (`hk`, `iast`, `itrans`, `slp1`, `devanagari`, …). `##` toggles transliteration off/on inline.
+- Repo: `~/gitland/indic-transliteration/sanscript.js` (`npm i @indic-transliteration/sanscript`; note Vikram Iyer's separate `sanscript` package is a different variant). Thin JS wrapper around the Rust `sanscript` WASM module (`rust-wasm/`, built into a self-contained UMD `sanscript.js` via `npm run dist`, requiring Rust `wasm32-unknown-unknown`). Use for browser/node transliteration: `Sanscript.t(input, from, to)` with scheme names from [common_maps](https://github.com/indic-transliteration/common_maps) (`hk`, `iast`, `itrans`, `slp1`, `devanagari`, …). `##` toggles transliteration off/on inline.
