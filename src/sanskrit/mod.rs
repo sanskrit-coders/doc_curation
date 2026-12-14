@@ -3,5 +3,6 @@ pub mod accent;
 pub mod fixer;
 pub mod grammar_lookup;
 pub mod hyphenator;
+pub mod mahabhashya;
 pub mod proofread_check;
 pub mod seeker;

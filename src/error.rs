@@ -21,3 +21,9 @@ impl From<md_curation::error::MdError> for DocError {
     DocError::Message(e.to_string())
   }
 }
+
+impl From<serde_json::Error> for DocError {
+  fn from(e: serde_json::Error) -> Self {
+    DocError::Message(e.to_string())
+  }
+}
