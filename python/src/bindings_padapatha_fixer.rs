@@ -52,6 +52,42 @@ fn padapatha_fixer_repair_sandhi_leaks_body(body: &str) -> (String, i32) { P::re
 #[pyfunction]
 fn padapatha_fixer_repair_amredita_body(body: &str) -> (String, i32) { P::repair_amredita_body(body) }
 
+#[pyfunction]
+#[pyo3(signature = (markdown_text, skip_js_includes=true))]
+fn padapatha_fixer_repair_resnick_split_compounds(markdown_text: &str, skip_js_includes: bool) -> (String, i32) {
+    P::repair_resnick_split_compounds(markdown_text, skip_js_includes)
+}
+
+#[pyfunction]
+#[pyo3(signature = (markdown_text, skip_js_includes=true))]
+fn padapatha_fixer_repair_avahayami_misplits(markdown_text: &str, skip_js_includes: bool) -> (String, i32) {
+    P::repair_avahayami_misplits(markdown_text, skip_js_includes)
+}
+
+#[pyfunction]
+#[pyo3(signature = (markdown_text, skip_js_includes=true))]
+fn padapatha_fixer_repair_ya_svaha_misplits(markdown_text: &str, skip_js_includes: bool) -> (String, i32) {
+    P::repair_ya_svaha_misplits(markdown_text, skip_js_includes)
+}
+
+#[pyfunction]
+#[pyo3(signature = (markdown_text, skip_js_includes=true))]
+fn padapatha_fixer_repair_vaikhanasa_sandhi_misplits(markdown_text: &str, skip_js_includes: bool) -> (String, i32) {
+    P::repair_vaikhanasa_sandhi_misplits(markdown_text, skip_js_includes)
+}
+
+#[pyfunction]
+#[pyo3(signature = (markdown_text, skip_js_includes=true))]
+fn padapatha_fixer_repair_bhyas_misplits(markdown_text: &str, skip_js_includes: bool) -> (String, i32) {
+    P::repair_bhyas_misplits(markdown_text, skip_js_includes)
+}
+
+#[pyfunction]
+#[pyo3(signature = (markdown_text, skip_js_includes=true))]
+fn padapatha_fixer_repair_accusative_8119_before_avahayami(markdown_text: &str, skip_js_includes: bool) -> (String, i32) {
+    P::repair_accusative_8119_before_avahayami(markdown_text, skip_js_includes)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(padapatha_fixer_repair_asya_tinanta_misapplied, m)?)?;
     m.add_function(wrap_pyfunction!(padapatha_fixer_repair_sandhi_leaks, m)?)?;
@@ -62,5 +98,11 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(padapatha_fixer_repair_asya_body, m)?)?;
     m.add_function(wrap_pyfunction!(padapatha_fixer_repair_sandhi_leaks_body, m)?)?;
     m.add_function(wrap_pyfunction!(padapatha_fixer_repair_amredita_body, m)?)?;
+    m.add_function(wrap_pyfunction!(padapatha_fixer_repair_resnick_split_compounds, m)?)?;
+    m.add_function(wrap_pyfunction!(padapatha_fixer_repair_avahayami_misplits, m)?)?;
+    m.add_function(wrap_pyfunction!(padapatha_fixer_repair_ya_svaha_misplits, m)?)?;
+    m.add_function(wrap_pyfunction!(padapatha_fixer_repair_vaikhanasa_sandhi_misplits, m)?)?;
+    m.add_function(wrap_pyfunction!(padapatha_fixer_repair_bhyas_misplits, m)?)?;
+    m.add_function(wrap_pyfunction!(padapatha_fixer_repair_accusative_8119_before_avahayami, m)?)?;
     Ok(())
 }

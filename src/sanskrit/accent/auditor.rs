@@ -654,6 +654,11 @@ pub fn audit_padapatha_markdown(
 
         let mula_us = if blk.mula.is_empty() { String::new() } else { to_us(&blk.mula) };
         let mula_has_accents = mula_us.contains(US_UDATTA) || mula_us.contains(US_SVARITA) || mula_us.contains('\u{1CD8}');
+        let mula_compact: String = sanscript::accent::strip_accents(&blk.mula)
+            .chars()
+            .filter(|c| !c.is_whitespace() && !matches!(c, '।' | '॥' | ',' | ';' | '|' | '-' | '\u{200C}' | '\u{200D}'))
+            .collect();
+        let block_bares: HashSet<String> = flat.iter().map(|(_, it)| strip_marks_for_probe(&it.r#ref)).collect();
         let comm_all_text = blk.commentaries.values().cloned().collect::<Vec<_>>().join("\n");
         let vp_plain = strip_marks_for_probe(&Regex::new(r"\+\+\+.*?\+\+\+").unwrap().replace_all(&blk.vp, " ").to_string());
 
@@ -1007,6 +1012,84 @@ pub fn audit_padapatha_markdown(
                 }
             }
 
+            // 10b2. Split tatpuruṣa / karmadhāraya compound (unaccented bare-stem arrow X → **X́** before accented nominal Ý)
+            if is_arrow && !has_svara_mark(&old_tok) && has_svara_mark(&new_tok) && idx_it + 1 < flat.len() && !mula_compact.is_empty() {
+                let old_bare = strip_marks_for_probe(&old_tok);
+                let skip_stems = [
+                    "न","च","वा","हि","तु","उ","ह","एव","इव","अथ","अथो","इति","इह","अत्र","तत्र","यत्र",
+                    "यथा","तथा","सदा","पुरा","सह","विना","तव","मम","मा","सा","या","ता","का","अह","उत","अपि",
+                    "अद्य","श्वः","ह्यः","पर","अपर","कदा","यदा","तदा","नम","अध","क","कि","के","ते","मे","ये",
+                    "फट्","स्वाहा","स्वधा","वषट्","खलु","नु","वै","अयम्","इदम्","तत्","यत्","सः",
+                    "त्वयि","मयि","दिशि","विक्षु","सखा","अर्यमा","सुत्वा","हविषा","मन्थिना","शीर्षा","उक्था",
+                ];
+                let ok_halanta_stems = ["जगत्","सरित्","बृहत्","महत्","मरुत्","विद्युत्","सत्","चित्","पृषत्","दिक्","वाक्","ऋक्","षट्"];
+                let inflected_tail = [
+                    "ः","म्","ं","स्य","ाय","ेन","ेण","ेषु","ासु","भ्यः","भिः","ान्","ात्","े","ो","ै","ौ",
+                    "ति","सि","मि","न्ति","थ","हि","स्व","न्तु","तु","ताम्","ते","से","थे","या","यै","ानि","िनि","ुनि",
+                ];
+                let stem_ok = old_bare.chars().count() >= 2
+                    && !upasarga_bare_set().contains(old_bare.as_str())
+                    && !skip_stems.contains(&old_bare.as_str())
+                    && !inflected_tail.iter().any(|suf| old_bare.ends_with(suf))
+                    && (!old_bare.ends_with('्') || ok_halanta_stems.contains(&old_bare.as_str()));
+                if stem_ok {
+                    let nxt_it_tc = &flat[idx_it+1].1;
+                    let nxt_is_arrow_tc = nxt_it_tc.vyat;
+                    let nxt_tok_tc = nxt_it_tc.r#ref.trim_matches('*').trim().to_string();
+                    let nxt_bare_tc = strip_marks_for_probe(&nxt_tok_tc);
+                    let nxt_prov_tc = nxt_it_tc.prov.clone();
+                    if !nxt_is_arrow_tc
+                        && has_svara_mark(&nxt_tok_tc)
+                        && nxt_bare_tc.chars().count() >= 2
+                        && !upasarga_bare_set().contains(nxt_bare_tc.as_str())
+                        && !particle_p0_set().contains(nxt_bare_tc.as_str())
+                        && !["स्वाहा","स्वधा","नमः","वषट्","तत्","यत्","इदम्","अयम्","अहम्","वयम्"].contains(&nxt_bare_tc.as_str())
+                        && !["तिङन्त","८.१.२८","८.१.१८","८.१.६६"].iter().any(|k| nxt_prov_tc.contains(k))
+                    {
+                        let nxt_probe: String = if nxt_bare_tc.ends_with("म्") || nxt_bare_tc.ends_with("न्") || nxt_bare_tc.ends_with("त्") {
+                            nxt_bare_tc.chars().take(nxt_bare_tc.chars().count().saturating_sub(2)).collect()
+                        } else if nxt_bare_tc.ends_with('ः') || nxt_bare_tc.ends_with('ं') {
+                            nxt_bare_tc.chars().take(nxt_bare_tc.chars().count().saturating_sub(1)).collect()
+                        } else {
+                            nxt_bare_tc.clone()
+                        };
+                        let joined_probe = format!("{}{}", old_bare, nxt_probe);
+                        let joined_norm = joined_probe.replace("त्त्व", "त्व");
+                        let mula_norm = mula_compact.replace("त्त्व", "त्व");
+                        if !nxt_probe.is_empty() && (mula_compact.contains(&joined_probe) || mula_norm.contains(&joined_norm)) {
+                            findings.push(AuditFinding {
+                                category: "split_tatpurusha_compound".into(),
+                                path: path.to_string(),
+                                line: ln.clone(),
+                                detail: format!("bare-stem arrow '{} → {}' before accented '{}' likely splits a single compound ('{}-{}', पा॰ ६.१.२२३ / ६.२.१३९)", old_tok, new_tok, nxt_tok_tc, old_bare, nxt_tok_tc),
+                            });
+                        }
+                    }
+                }
+            }
+
+            // 10b3. Possible vocative देवीः mis-accented as nominative देवीः᳓
+            if new_tok == "देवीः᳓"
+                && !prov.contains("आमन्त्रित")
+                && !prov.contains("८.१.१९")
+                && !prov.contains("६.१.१९८")
+            {
+                let voc_2pl_verbs = ["धत्त","वहत","हित","यच्छत","इत","एत","पश्यत","पिबत","कृणुत","कुरुत","दत्त","जिन्वत","स्पृशत","उक्षत","ऊढ्वम्","प्रतिगृह्णीत","गृह्णीत","स्थ","स्त"];
+                let voc_2pl_prons = ["वः","यूयम्","युष्मान्"];
+                let vp_bang = blk.vp.contains("देवीर्!") || blk.vp.contains("देवीः!");
+                let has_2pl_cue = block_bares.iter().any(|w| voc_2pl_verbs.contains(&w.as_str()) || voc_2pl_prons.contains(&w.as_str()));
+                let not_acc_or_rel = !["याः","अपः","चतस्रः"].contains(&prev_bare.as_str());
+                if vp_bang || (has_2pl_cue && not_acc_or_rel) {
+                    let hint = if idx_it == 0 { "दे᳓वीः (पा॰ ६.१.१९८)" } else { "देवीः (पा॰ ८.१.१९)" };
+                    findings.push(AuditFinding {
+                        category: "possible_vocative_devih".into(),
+                        path: path.to_string(),
+                        line: ln.clone(),
+                        detail: format!("'देवीः᳓' in 2pl/vocative context may be vocative {}", hint),
+                    });
+                }
+            }
+
             // 10c. Devanagari ङ्/ड् OCR confusion
             let ok_ng_stems = ["प्राङ्","प्रत्यङ्","उदङ्","तिर्यङ्","अर्वाङ्","सम्यङ्","न्यङ्","अपाङ्","पराङ्","अधराङ्","सध्र्यङ्","सदृङ्","दध्र्यङ्","अन्वाङ्","अभ्याङ्","अध्याङ्","सध्रीङ्","प्रतीङ्","समीङ्","अवाङ्","विश्वङ्","विष्ङ्","वृङ्धि","अङ्धि","युङ्धि","भङ्धि","वृङ्ध्व","अङ्ध्व","युङ्ध्व"];
             if bare_ref.contains('ङ') && (re_bad_ng_for_d().is_match(&bare_ref) || (re_ng_bad_ctx().is_match(&bare_ref) && !ok_ng_stems.iter().any(|ok| bare_ref.contains(ok)))) {
@@ -1017,9 +1100,27 @@ pub fn audit_padapatha_markdown(
             if is_arrow {
                 let n_old_acc = old_tok.chars().filter(|c| *c==US_UDATTA || *c==US_SVARITA).count();
                 let n_new_acc = new_tok.chars().filter(|c| *c==US_UDATTA || *c==US_SVARITA).count();
-                if n_old_acc == 2 && n_new_acc < 2 && {
+                let is_true_dual_accent_stem = {
+                    const DUAL_STEMS: &[&str] = &[
+                        "बृहस्पति","बृहस्पत","ब्रह्मणस्पति","ब्रह्मणस्पत","वाचस्पति","वाचस्पत",
+                        "शचीपति","शचीपत","वनस्पति","वनस्पत","सदसस्पति","जगतस्पति","रायस्पोष",
+                        "नराशंस","तनूनपात्","द्यावा","मित्रावरुण","इन्द्रावरुण","इन्द्राग्नी",
+                        "इन्द्राविष्णू","इन्द्राबृहस्पती","इन्द्रासोमा","अग्नीषोम","अग्निषोम","सोमारुद्र",
+                        "अहोरात्र","परिधातवै","उषासानक्ता","नक्तोषासा","नाभानेदिष्ठ","शुनश्शेप","शुनासीर",
+                        "यातवै","वोढवे","हन्तवै","अनुएतवै","अन्वेतवै","अभिचरितवै",
+                        "अग्नाविष्णू","अग्नीवरुण","शण्डामर्क","शुक्रामन्थिन","बम्बाविश्ववयस",
+                        "अङ्गापरूंषि","इध्माबर्हि","सत्यराजान्","विश्वेदेवा","मातरापितरा",
+                        "सूर्याचन्द्रमस","इन्द्रापूष","इन्द्रावायू",
+                    ];
+                    DUAL_STEMS.iter().any(|st| bare_ref.contains(st))
+                };
+                if n_old_acc == 2 && n_new_acc < 2 && is_true_dual_accent_stem && {
                     let parts: Vec<&str> = old_tok.split('-').collect();
-                    parts.len() == 2 && !strip_marks_for_probe(parts[0]).is_empty() && !strip_marks_for_probe(parts[1]).is_empty()
+                    parts.len() == 2
+                        && !strip_marks_for_probe(parts[0]).is_empty()
+                        && !strip_marks_for_probe(parts[1]).is_empty()
+                        && parts[0].chars().filter(|c| *c==US_UDATTA || *c==US_SVARITA).count() == 1
+                        && parts[1].chars().filter(|c| *c==US_UDATTA || *c==US_SVARITA).count() == 1
                 }
                     && !["आमन्त्रित","६.१.१९८","८.१.१९","समाहारद्वन्द्व"].iter().any(|tag| prov.contains(tag))
                     && (prov.contains("अनेकोदात्त") || !["इन्द्राग्नी","रायस्पोष","ओषधिवनस्पत"].iter().any(|ex| bare_ref.starts_with(ex))) {
@@ -1291,5 +1392,92 @@ mod tests {
         let hits: Vec<_> = findings.iter().filter(|f| f.category=="svarita_824_placement").collect();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].line.contains("त᳙त्र"));
+    }
+
+    #[test]
+    fn test_audit_possible_vocative_devih() {
+        let md = r#"
+<details open><summary>विश्वास-प्रस्तुतिः</summary>
+
+म᳓यि क्षत्रं᳓ व᳓र्च आ᳓ धत्त देवीः᳓ ॥
+</details>
+<details><summary>मूलम्</summary>
+
+मयि क्षत्रं वर्च आ धत्त देवीः ॥
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- म᳓यि (*TS*-57)
+- क्षत्र᳓म् (*TS*-33)
+- व᳓र्चः (*TS*-31)
+- आ᳓ (*TS*-1105)
+- धत्त (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-16)
+- देवीः᳓ (*TS*-16/38)
+</details>
+"#;
+        let (findings, _) = audit_padapatha_markdown(md, "voc_devih.md", None, None, None, None);
+        let hits: Vec<_> = findings.iter().filter(|f| f.category == "possible_vocative_devih").collect();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].detail.contains("पा॰ ८.१.१९"));
+
+        // Nominative / accusative 3pl context must NOT fire:
+        let md_nom = r#"
+<details><summary>मूलम्</summary>
+
+अपो देवीर् उप ब्रुवे ॥
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- अपः᳓ (*TS*-54)
+- देवीः᳓ (*TS*-16/38)
+- उ᳓प (*TS*-723)
+- ब्रुवे (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)
+</details>
+"#;
+        let (f_nom, _) = audit_padapatha_markdown(md_nom, "nom_devih.md", None, None, None, None);
+        assert!(!f_nom.iter().any(|f| f.category == "possible_vocative_devih"));
+    }
+
+    #[test]
+    fn test_audit_split_tatpurusha_compound() {
+        let md = r#"
+<details><summary>मूलम्</summary>
+
+ना॒राय॒णप॑रं ब्र॒ह्म॒ त॒त्वन्ना॑राय॒णः प॑रः ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - 1/4 व्यत्यस्त-स्वराः)</summary>
+
+- नारायण᳓-परम् (बहुव्रीहौ पा॰ ६.२.१)
+- ब्रह्म → **ब्र᳓ह्म** (*TS*-70/157)
+- तत्त्व᳓म् (प्रत्ययस्वरः पा॰ ३.१.३)
+- नारायणः᳓ (*MW*)
+</details>
+"#;
+        let (findings, _) = audit_padapatha_markdown(md, "brahma_tattva.md", None, None, None, None);
+        let hits: Vec<_> = findings.iter().filter(|f| f.category == "split_tatpurusha_compound").collect();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].detail.contains("ब्रह्म-तत्त्व᳓म्"));
+    }
+
+    #[test]
+    fn test_audit_false_dual_accent_strip_precision() {
+        let md = r#"
+<details><summary>मूलम्</summary>
+
+इ᳓न्द्राव᳓रुणयोः वि᳓श्वेदेवाः᳓ स्व᳓धा᳓ अज᳓र᳓म् ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - 4/4 व्यत्यस्त-स्वराः)</summary>
+
+- इ᳓न्द्रा-व᳓रुणयोः → **इ᳓न्द्रावरुणयोः** (अनेकोदात्त-दोषः पा॰ ६.१.१५८)
+- वि᳓श्वे-देवाः᳓ → **वि᳓श्वे-देवाः** (अनेकोदात्त-दोषः पा॰ ६.१.१५८)
+- स्व᳓-धा᳓ → **स्व-धा᳓** (अनेकोदात्त-दोषः पा॰ ६.१.१५८)
+- अ-ज᳓र᳓म् → **अ-ज᳓रम्** (अनेकोदात्त-दोषः पा॰ ६.१.१५८)
+</details>
+"#;
+        let (findings, _) = audit_padapatha_markdown(md, "dual_prec.md", None, None, None, None);
+        let hits: Vec<_> = findings.iter().filter(|f| f.category == "false_dual_accent_strip").collect();
+        assert_eq!(hits.len(), 2);
+        assert!(hits.iter().any(|h| h.line.contains("इ᳓न्द्रा-व᳓रुणयोः")));
+        assert!(hits.iter().any(|h| h.line.contains("वि᳓श्वे-देवाः᳓")));
     }
 }
