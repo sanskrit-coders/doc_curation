@@ -94,6 +94,11 @@ fn auditor_apply_shaunaka_token_fixes(tika_dir: &str, fixes_json: &str, vp_dir: 
         .map_err(pyo3::exceptions::PyValueError::new_err)
 }
 
+#[pyfunction]
+fn auditor_us_marks_to_classical_pada(pp_raw: &str, us_marks: Vec<String>) -> Option<String> {
+    doc_curation::sanskrit::accent::padapatha_samhita_audit::us_marks_to_classical_pada(pp_raw, &us_marks)
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(auditor_extract_canonical_padapatha_blocks, m)?)?;
     m.add_function(wrap_pyfunction!(auditor_audit_padapatha_heuristics, m)?)?;
@@ -102,5 +107,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(auditor_strip_marks_for_probe, m)?)?;
     m.add_function(wrap_pyfunction!(auditor_audit_shaunaka_padapatha_vs_samhita, m)?)?;
     m.add_function(wrap_pyfunction!(auditor_apply_shaunaka_token_fixes, m)?)?;
+    m.add_function(wrap_pyfunction!(auditor_us_marks_to_classical_pada, m)?)?;
     Ok(())
 }

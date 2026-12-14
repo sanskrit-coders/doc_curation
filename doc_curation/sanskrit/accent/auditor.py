@@ -52,6 +52,12 @@ Vedic corpora (*EK*, *TA*, *TB*, *TS*, *ŚB*, etc.) for adjudication:
   display non-vocative shapes (halanta fragments, finite verb endings, oblique/accusative endings).
 - ``unhyphenated_dual_accent_compound``: compound padas carrying ≥ 2 accents without a compound hyphen
   (e.g. ``बृ᳓हस्प᳓तिः`` instead of ``बृ᳓हस्-प᳓तिः``).
+- ``possible_vocative_devih``: ``देवीः᳓`` in a 2nd-person plural / vocative context (e.g. with ``धत्त``,
+  ``वहत``, ``हित``, ``वः``, ``यूयम्``, or ``देवीर्!`` in VP) where vocative ``दे᳓वीः`` (``पा॰ ६.१.१९८``)
+  or anudātta ``देवीः`` (``पा॰ ८.१.१९``) is expected.
+- ``split_tatpurusha_compound``: 0-accent bare-stem arrow ``X → **X́**`` immediately preceding accented
+  nominal ``Ý`` where ``मूलम्`` has ``X`` directly adjacent to ``Ý`` (e.g. ``ब्रह्म → **ब्र᳓ह्म**`` +
+  ``तत्त्व᳓म्`` splitting ``ब्रह्म-तत्त्व᳓म्``).
 
 CLI usage::
 
@@ -379,6 +385,34 @@ def audit_directory_trees(
       report.blocks_scanned += n_blocks
       report.findings.extend(file_findings)
   return report
+
+
+def audit_shaunaka_padapatha_vs_samhita(
+  tika_dir: str,
+  vp_dir: str | None = None,
+  with_corpus_counts: bool = False,
+) -> dict:
+  """3-way syllable-level audit of classical ``पदपाठः`` vs ``मूलम् - शौनकम्`` and ``विश्वास-प्रस्तुतिः`` (Rust-backed)."""
+  return json.loads(_core.auditor_audit_shaunaka_padapatha_vs_samhita(tika_dir, vp_dir, with_corpus_counts))
+
+
+def apply_shaunaka_token_fixes(
+  tika_dir: str,
+  fixes: Sequence[dict[str, str]],
+  vp_dir: str | None = None,
+  dry_run: bool = False,
+) -> list[str]:
+  """Apply surgical token-level fixes to ``मूलम् - शौनकम्``, ``विश्वास-प्रस्तुतिः``, and/or ``पदपाठः`` blocks (Rust-backed).
+
+  Each item in ``fixes`` is a dict ``{"rel_path", "target", "old_word", "new_word"}`` where
+  ``target`` is one of ``"mula"``, ``"vp"``, ``"both"``, or ``"pp"``.
+  """
+  return list(_core.auditor_apply_shaunaka_token_fixes(tika_dir, json.dumps(list(fixes)), vp_dir, dry_run))
+
+
+def us_marks_to_classical_pada(pp_raw: str, us_marks: Sequence[str]) -> str | None:
+  """Convert a classical padapāṭha surface token (preserving ``ऽ``) to canonical dependent accents for ``us_marks``."""
+  return _core.auditor_us_marks_to_classical_pada(pp_raw, list(us_marks))
 
 
 def main(argv: Sequence[str] | None = None) -> int:

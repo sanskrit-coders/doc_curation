@@ -33,7 +33,7 @@ fn re_details_shaunaka_mula() -> &'static fancy_regex::Regex {
     static R: OnceLock<fancy_regex::Regex> = OnceLock::new();
     R.get_or_init(|| {
         fancy_regex::Regex::new(
-            r"(?s)<details><summary>मूलम् - शौनकम्(?: \([^)]*\))?</summary>\s*\n(.*?)\n</details>",
+            r"(?s)<details><summary>मूलम् - शौनकम्(?: \([^)]*\))?</summary>[ \t]*\n((?:(?!</details>).)*?)</details>",
         )
         .unwrap()
     })
@@ -43,7 +43,7 @@ fn re_details_padapatha() -> &'static fancy_regex::Regex {
     static R: OnceLock<fancy_regex::Regex> = OnceLock::new();
     R.get_or_init(|| {
         fancy_regex::Regex::new(
-            r"(?s)<details><summary>पद-?पाठः(?:\s*-\s*शौनकः)?</summary>\s*\n(.*?)\n</details>",
+            r"(?s)<details><summary>पद-?पाठः(?:\s*-\s*शौनकः)?</summary>[ \t]*\n((?:(?!</details>).)*?)</details>",
         )
         .unwrap()
     })
@@ -788,16 +788,137 @@ pub fn audit_shaunaka_padapatha_vs_samhita(
     Ok(summary)
 }
 
+/// Convert a classical padapāṭha surface token (preserving any compound avagraha `ऽ`)
+/// into canonical classical dependent-accent notation matching `us_marks` (`""` / `"U"` / `"S"` per syllable).
+/// Returns `None` if syllable count mismatches, if `us_marks` has >1 accent (e.g. devatā-dvandva),
+/// or if round-trip parsing via `classical_pada_to_us` does not match `us_marks`.
+pub fn us_marks_to_classical_pada(pp_raw: &str, us_marks: &[String]) -> Option<String> {
+    let bare: String = pp_raw
+        .trim()
+        .chars()
+        .filter(|&c| {
+            !matches!(
+                c,
+                '\u{0951}' | '\u{0952}' | '\u{1CE1}' | '\u{1CD3}' | '\u{1CD9}' | '\u{200C}' | '\u{200D}'
+            )
+        })
+        .collect();
+    if bare.is_empty() {
+        return None;
+    }
+
+    // Locate byte offset immediately after each syllable's vowel nucleus + yogavāha (ं/ः/ँ).
+    let chars: Vec<(usize, char)> = bare.char_indices().collect();
+    let mut ins_offsets: Vec<usize> = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let (b, c) = chars[i];
+        let is_indep_v = matches!(c, '\u{0905}'..='\u{0914}' | '\u{0960}' | '\u{0961}');
+        let is_cons = ('\u{0915}'..='\u{0939}').contains(&c) || c == 'ळ';
+        if is_indep_v {
+            let mut end_b = b + c.len_utf8();
+            let mut j = i + 1;
+            while j < chars.len() && matches!(chars[j].1, 'ं' | 'ः' | 'ँ' | '\u{093C}') {
+                end_b = chars[j].0 + chars[j].1.len_utf8();
+                j += 1;
+            }
+            ins_offsets.push(end_b);
+            i = j;
+            continue;
+        }
+        if is_cons {
+            let mut j = i + 1;
+            if j < chars.len() && chars[j].1 == '\u{093C}' {
+                j += 1;
+            }
+            if j < chars.len() && chars[j].1 == '्' {
+                i = j + 1;
+                continue;
+            }
+            let mut end_b = chars[j - 1].0 + chars[j - 1].1.len_utf8();
+            if j < chars.len()
+                && matches!(chars[j].1, '\u{093E}'..='\u{094C}' | '\u{0962}' | '\u{0963}')
+            {
+                end_b = chars[j].0 + chars[j].1.len_utf8();
+                j += 1;
+            }
+            while j < chars.len() && matches!(chars[j].1, 'ं' | 'ः' | 'ँ' | '\u{093C}') {
+                end_b = chars[j].0 + chars[j].1.len_utf8();
+                j += 1;
+            }
+            ins_offsets.push(end_b);
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+
+    let n = ins_offsets.len();
+    if n == 0 || n != us_marks.len() {
+        return None;
+    }
+
+    let accented: Vec<(usize, &str)> = us_marks
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !m.is_empty())
+        .map(|(idx, m)| (idx, m.as_str()))
+        .collect();
+    if accented.len() > 1 {
+        return None;
+    }
+
+    let mut cl_marks: Vec<&str> = vec![""; n];
+    if accented.is_empty() {
+        for m in cl_marks.iter_mut() {
+            *m = "\u{0952}";
+        }
+    } else {
+        let (acc_idx, acc_kind) = accented[0];
+        for m in cl_marks.iter_mut().take(acc_idx) {
+            *m = "\u{0952}";
+        }
+        if acc_kind == "U" {
+            if acc_idx + 1 < n {
+                cl_marks[acc_idx + 1] = "\u{0951}";
+            }
+        } else if acc_kind == "S" {
+            cl_marks[acc_idx] = "\u{0951}";
+        } else {
+            return None;
+        }
+    }
+
+    let mut out = String::with_capacity(bare.len() + n * 3);
+    let mut prev = 0usize;
+    for (idx, &off) in ins_offsets.iter().enumerate() {
+        out.push_str(&bare[prev..off]);
+        out.push_str(cl_marks[idx]);
+        prev = off;
+    }
+    out.push_str(&bare[prev..]);
+
+    // Round-trip verification invariant
+    let rt = classical_pada_to_us(&out)?;
+    let (_, rt_mks) = syllables_with_marks(&rt.us);
+    if rt_mks != us_marks {
+        return None;
+    }
+    Some(out)
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct TokenFixSpec {
     pub rel_path: String,
-    pub target: String, // "mula" | "vp" | "both"
+    pub target: String, // "mula" | "vp" | "both" | "pp"
     pub old_word: String,
     pub new_word: String,
 }
 
-/// Apply verified token-level accent fixes to `मूलम् - शौनकम् (...)` in `tika_dir` and/or
-/// `विश्वास-प्रस्तुतिः` in `vp_dir`. Returns sorted list of modified absolute file paths.
+/// Apply verified token-level accent fixes to `मूलम् - शौनकम् (...)` (`target="mula"|"both"`),
+/// `पदपाठः` / `पदपाठः - शौनकः` (`target="pp"`) in `tika_dir`, and/or
+/// `विश्वास-प्रस्तुतिः` (`target="vp"|"both"`) in `vp_dir`.
+/// Returns sorted list of modified absolute file paths.
 pub fn apply_shaunaka_token_fixes(
     tika_dir: &str,
     vp_dir: Option<&str>,
@@ -807,6 +928,7 @@ pub fn apply_shaunaka_token_fixes(
     let tika_root = Path::new(tika_dir);
     let vp_root = vp_dir.map(Path::new);
     let mut mula_by_file: BTreeMap<PathBuf, Vec<(String, String)>> = BTreeMap::new();
+    let mut pp_by_file: BTreeMap<PathBuf, Vec<(String, String)>> = BTreeMap::new();
     let mut vp_by_file: BTreeMap<PathBuf, Vec<(String, String)>> = BTreeMap::new();
 
     for fx in fixes {
@@ -815,6 +937,12 @@ pub fn apply_shaunaka_token_fixes(
         }
         if fx.target == "mula" || fx.target == "both" {
             mula_by_file
+                .entry(tika_root.join(&fx.rel_path))
+                .or_default()
+                .push((fx.old_word.clone(), fx.new_word.clone()));
+        }
+        if fx.target == "pp" {
+            pp_by_file
                 .entry(tika_root.join(&fx.rel_path))
                 .or_default()
                 .push((fx.old_word.clone(), fx.new_word.clone()));
@@ -832,6 +960,31 @@ pub fn apply_shaunaka_token_fixes(
     for (fp, pairs) in mula_by_file {
         let txt = fs::read_to_string(&fp).map_err(|e| format!("{}: {e}", fp.display()))?;
         let Some(caps) = re_details_shaunaka_mula().captures(&txt).ok().flatten() else {
+            continue;
+        };
+        let m_body = caps.get(1).unwrap();
+        let mut body = m_body.as_str().to_string();
+        for (old_w, new_w) in pairs {
+            body = replace_exact_devanagari_token(&body, &old_w, &new_w);
+        }
+        if body != m_body.as_str() {
+            let mut out = String::with_capacity(txt.len() + 32);
+            out.push_str(&txt[..m_body.start()]);
+            out.push_str(&body);
+            out.push_str(&txt[m_body.end()..]);
+            if out.matches("<details").count() != out.matches("</details>").count() {
+                return Err(format!("Unbalanced <details> in {}", fp.display()));
+            }
+            if !dry_run {
+                fs::write(&fp, &out).map_err(|e| format!("{}: {e}", fp.display()))?;
+            }
+            changed.push(fp.to_string_lossy().into_owned());
+        }
+    }
+
+    for (fp, pairs) in pp_by_file {
+        let txt = fs::read_to_string(&fp).map_err(|e| format!("{}: {e}", fp.display()))?;
+        let Some(caps) = re_details_padapatha().captures(&txt).ok().flatten() else {
             continue;
         };
         let m_body = caps.get(1).unwrap();
@@ -970,5 +1123,52 @@ mod tests {
         assert!(p.possible_dropped_final_anudatta);
         let p_ok = classical_pada_to_us("द॒ध्मः॒").unwrap();
         assert!(!p_ok.possible_dropped_final_anudatta);
+    }
+
+    #[test]
+    fn us_marks_to_classical_pada_roundtrips_all_cases() {
+        assert_eq!(
+            us_marks_to_classical_pada("द॒ध्मः", &["", ""].map(String::from)).as_deref(),
+            Some("द॒ध्मः॒")
+        );
+        assert_eq!(
+            us_marks_to_classical_pada("अ॒स्तु", &["", ""].map(String::from)).as_deref(),
+            Some("अ॒स्तु॒")
+        );
+        assert_eq!(
+            us_marks_to_classical_pada("ई॒शा॑नः", &["U", "", ""].map(String::from)).as_deref(),
+            Some("ईशा॑नः")
+        );
+        assert_eq!(
+            us_marks_to_classical_pada("अभिऽदास॑ति", &["", "", "U", "", ""].map(String::from)).as_deref(),
+            Some("अ॒भि॒ऽदास॑ति")
+        );
+        assert_eq!(
+            us_marks_to_classical_pada("वी॒र्याणि", &["", "S", ""].map(String::from)).as_deref(),
+            Some("वी॒र्या॑णि")
+        );
+        assert_eq!(
+            us_marks_to_classical_pada("भे॒ष॒ज॒म्", &["", "", "U"].map(String::from)).as_deref(),
+            Some("भे॒ष॒जम्")
+        );
+        assert_eq!(
+            us_marks_to_classical_pada("ते", &[""].map(String::from)).as_deref(),
+            Some("ते॒")
+        );
+        assert_eq!(
+            us_marks_to_classical_pada("ते॒", &["U"].map(String::from)).as_deref(),
+            Some("ते")
+        );
+        assert_eq!(
+            us_marks_to_classical_pada("बृ॒ह॒स्पतिः॑", &["U", "", "U", ""].map(String::from)),
+            None
+        );
+    }
+
+    #[test]
+    fn empty_padapatha_block_does_not_bleed_into_next_details() {
+        let md = "<details><summary>पदपाठः</summary>\n\n\n</details>\n\n<details><summary>पद-पाठः (यान्त्रिकः - पैप्पलादम्)</summary>\n\n- च (अनुदात्तम्)\n</details>\n";
+        let cap = re_details_padapatha().captures(md).unwrap().unwrap();
+        assert_eq!(cap.get(1).unwrap().as_str().trim(), "");
     }
 }
