@@ -29,24 +29,27 @@ fn re_gloss() -> &'static Regex {
     R.get_or_init(|| Regex::new(r"\+\+\+\([^)]*\)\+\+\+").unwrap())
 }
 
-fn re_details_shaunaka_mula() -> &'static fancy_regex::Regex {
-    static R: OnceLock<fancy_regex::Regex> = OnceLock::new();
+fn re_open_shaunaka_mula() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        fancy_regex::Regex::new(
-            r"(?s)<details><summary>मूलम् - शौनकम्(?: \([^)]*\))?</summary>[ \t]*\n((?:(?!</details>).)*?)</details>",
-        )
-        .unwrap()
+        Regex::new(r"<details><summary>मूलम् - शौनकम्(?: \([^)]*\))?</summary>[ \t]*\n").unwrap()
     })
 }
 
-fn re_details_padapatha() -> &'static fancy_regex::Regex {
-    static R: OnceLock<fancy_regex::Regex> = OnceLock::new();
+fn re_open_padapatha() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        fancy_regex::Regex::new(
-            r"(?s)<details><summary>पद-?पाठः(?:\s*-\s*शौनकः)?</summary>[ \t]*\n((?:(?!</details>).)*?)</details>",
-        )
-        .unwrap()
+        Regex::new(r"<details><summary>पद-?पाठः(?:\s*-\s*शौनकः)?</summary>[ \t]*\n").unwrap()
     })
+}
+
+/// Find the `(start, end)` byte span of the body inside a `<details>` block whose opening
+/// tag matches `open_re`, stopping at the first `</details>` (O(n), zero backtracking).
+fn find_details_body_span(txt: &str, open_re: &Regex) -> Option<(usize, usize)> {
+    let m = open_re.find(txt)?;
+    let start = m.end();
+    let rel_end = txt[start..].find("</details>")?;
+    Some((start, start + rel_end))
 }
 
 fn re_frontmatter() -> &'static Regex {
@@ -627,16 +630,16 @@ pub fn audit_shaunaka_padapatha_vs_samhita(
             .into_owned();
         let txt = fs::read_to_string(&fp).map_err(|e| format!("{}: {e}", fp.display()))?;
 
-        let Some(mula_cap) = re_details_shaunaka_mula().captures(&txt).ok().flatten() else {
+        let Some((ms, me)) = find_details_body_span(&txt, re_open_shaunaka_mula()) else {
             continue;
         };
-        let Some(pp_cap) = re_details_padapatha().captures(&txt).ok().flatten() else {
+        let Some((ps, pe)) = find_details_body_span(&txt, re_open_padapatha()) else {
             continue;
         };
         summary.files_with_pp_and_mula += 1;
 
-        let mula_body = mula_cap.get(1).unwrap().as_str().trim();
-        let pp_body = pp_cap.get(1).unwrap().as_str().trim();
+        let mula_body = txt[ms..me].trim();
+        let pp_body = txt[ps..pe].trim();
 
         let (items, parsed) = parse_canonical_padapatha_items(pp_body);
         if items.is_empty() {
@@ -959,19 +962,19 @@ pub fn apply_shaunaka_token_fixes(
 
     for (fp, pairs) in mula_by_file {
         let txt = fs::read_to_string(&fp).map_err(|e| format!("{}: {e}", fp.display()))?;
-        let Some(caps) = re_details_shaunaka_mula().captures(&txt).ok().flatten() else {
+        let Some((bs, be)) = find_details_body_span(&txt, re_open_shaunaka_mula()) else {
             continue;
         };
-        let m_body = caps.get(1).unwrap();
-        let mut body = m_body.as_str().to_string();
+        let orig_body = &txt[bs..be];
+        let mut body = orig_body.to_string();
         for (old_w, new_w) in pairs {
             body = replace_exact_devanagari_token(&body, &old_w, &new_w);
         }
-        if body != m_body.as_str() {
+        if body != orig_body {
             let mut out = String::with_capacity(txt.len() + 32);
-            out.push_str(&txt[..m_body.start()]);
+            out.push_str(&txt[..bs]);
             out.push_str(&body);
-            out.push_str(&txt[m_body.end()..]);
+            out.push_str(&txt[be..]);
             if out.matches("<details").count() != out.matches("</details>").count() {
                 return Err(format!("Unbalanced <details> in {}", fp.display()));
             }
@@ -984,19 +987,19 @@ pub fn apply_shaunaka_token_fixes(
 
     for (fp, pairs) in pp_by_file {
         let txt = fs::read_to_string(&fp).map_err(|e| format!("{}: {e}", fp.display()))?;
-        let Some(caps) = re_details_padapatha().captures(&txt).ok().flatten() else {
+        let Some((bs, be)) = find_details_body_span(&txt, re_open_padapatha()) else {
             continue;
         };
-        let m_body = caps.get(1).unwrap();
-        let mut body = m_body.as_str().to_string();
+        let orig_body = &txt[bs..be];
+        let mut body = orig_body.to_string();
         for (old_w, new_w) in pairs {
             body = replace_exact_devanagari_token(&body, &old_w, &new_w);
         }
-        if body != m_body.as_str() {
+        if body != orig_body {
             let mut out = String::with_capacity(txt.len() + 32);
-            out.push_str(&txt[..m_body.start()]);
+            out.push_str(&txt[..bs]);
             out.push_str(&body);
-            out.push_str(&txt[m_body.end()..]);
+            out.push_str(&txt[be..]);
             if out.matches("<details").count() != out.matches("</details>").count() {
                 return Err(format!("Unbalanced <details> in {}", fp.display()));
             }
@@ -1168,7 +1171,7 @@ mod tests {
     #[test]
     fn empty_padapatha_block_does_not_bleed_into_next_details() {
         let md = "<details><summary>पदपाठः</summary>\n\n\n</details>\n\n<details><summary>पद-पाठः (यान्त्रिकः - पैप्पलादम्)</summary>\n\n- च (अनुदात्तम्)\n</details>\n";
-        let cap = re_details_padapatha().captures(md).unwrap().unwrap();
-        assert_eq!(cap.get(1).unwrap().as_str().trim(), "");
+        let (s, e) = find_details_body_span(md, re_open_padapatha()).unwrap();
+        assert_eq!(md[s..e].trim(), "");
     }
 }
