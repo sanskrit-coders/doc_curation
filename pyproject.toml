@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "doc_curation"
-version = "0.2.1"
+version = "0.2.2"
 description = "Sanskrit document curation: accent audit/fix, hyphenation, proofreader transforms, Hugo sites, scraping and OCR helpers (Rust core, Python shell)."
 readme = "README.md"
 requires-python = ">=3.12"

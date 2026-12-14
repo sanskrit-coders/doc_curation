@@ -1,6 +1,6 @@
 [package]
 name = "doc_curation"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 authors = ["Sanskrit programmers <sanskrit-programmers@googlegroups.com>"]
 description = "Sanskrit text curation core: accent audit/fix, hyphenation, proofreader transforms, Hugo site catalog, scraping/OCR helpers (Rust core, Python shell)."
