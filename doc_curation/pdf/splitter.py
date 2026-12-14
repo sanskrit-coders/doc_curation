@@ -2,6 +2,7 @@
 Split PDFs whose pages contain two photographed book pages into single-page PDFs.
 """
 import logging
+import math
 import os
 import shutil
 
@@ -63,8 +64,25 @@ def split_double_page_pdf(pdf_path, backup_suffix=BACKUP_SUFFIX,
             crop.x0 + new_page.cropbox.x0, crop.y0 + new_page.cropbox.y0,
             crop.x1 + new_page.cropbox.x0, crop.y1 + new_page.cropbox.y0,
           )
-          if crop not in new_page.mediabox:
-            new_page.set_mediabox(new_page.mediabox | crop)
+          # PyMuPDF's set_cropbox flips Y around mediabox.y1 and checks
+          # [mediabox.x0, mediabox.x1] x [mediabox.y0, mediabox.y1] (where
+          # y_pdf = mb.y1 - crop.y1). Expand X if needed, and clamp Y into
+          # [0, mb.y1 - mb.y0] with a float32-safe upper bound so pre-cropped
+          # PDFs with non-zero mediabox origins never fail by 1 ULP.
+          mb = new_page.mediabox
+          if crop.x0 < mb.x0 or crop.x1 > mb.x1:
+            mb = pymupdf.Rect(min(mb.x0, crop.x0), mb.y0, max(mb.x1, crop.x1), mb.y1)
+            new_page.set_mediabox(mb)
+            mb = new_page.mediabox
+          max_y = mb.y1 - mb.y0
+          while mb.y1 - max_y < mb.y0:
+            max_y = math.nextafter(max_y, -math.inf)
+          crop = pymupdf.Rect(
+            max(mb.x0, min(mb.x1, crop.x0)),
+            max(0.0, min(max_y, crop.y0)),
+            max(mb.x0, min(mb.x1, crop.x1)),
+            max(0.0, min(max_y, crop.y1)),
+          )
           new_page.set_cropbox(crop)
 
       output.set_metadata(source.metadata)

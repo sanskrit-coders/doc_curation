@@ -110,3 +110,47 @@ def test_split_double_page_pdf_end_to_end(tmp_path):
     assert len(split_doc) == 4
   with pymupdf.open(str(backup)) as backup_doc:
     assert len(backup_doc) == 2
+
+
+def test_split_double_page_pdf_offset_mediabox_and_rotated(tmp_path):
+  """Regression: pre-cropped PDFs with non-zero mediabox.y0 or rotation=270
+  must not raise `ValueError: CropBox not in MediaBox`."""
+  pymupdf = pytest.importorskip("pymupdf")
+  pytest.importorskip("numpy")
+  Image = pytest.importorskip("PIL.Image")
+  from doc_curation.pdf import splitter
+
+  spread = _two_up_image()
+  buf = io.BytesIO()
+  Image.fromarray(spread).save(buf, format="PNG")
+
+  # Case 1: non-zero mediabox origin + offset cropbox
+  pdf_offset = tmp_path / "offset_mb.pdf"
+  doc = pymupdf.open()
+  for _ in range(2):
+    page = doc.new_page(width=1224, height=790.55)
+    page.insert_image(pymupdf.Rect(177.1, 0.0, 1224.0, 699.0), stream=buf.getvalue())
+    page.set_mediabox(pymupdf.Rect(177.1, 90.87, 1224.0, 790.55))
+    mb = page.mediabox
+    page.set_cropbox(pymupdf.Rect(mb.x0, 0.0, mb.x1, 699.0))
+  doc.save(str(pdf_offset))
+  doc.close()
+  assert splitter.split_double_page_pdf(str(pdf_offset)) is not None
+  with pymupdf.open(str(pdf_offset)) as out:
+    assert len(out) == 4
+
+  # Case 2: pre-rotated (rot=270) + offset cropbox
+  rot_buf = io.BytesIO()
+  Image.fromarray(spread).rotate(-90, expand=True).save(rot_buf, format="PNG")
+  pdf_rot = tmp_path / "rot270.pdf"
+  doc = pymupdf.open()
+  for _ in range(2):
+    page = doc.new_page(width=850, height=1200)
+    page.insert_image(page.rect, stream=rot_buf.getvalue())
+    page.set_rotation(270)
+    page.set_cropbox(pymupdf.Rect(33.84, 0.0, 850.0, 1190.0))
+  doc.save(str(pdf_rot))
+  doc.close()
+  assert splitter.split_double_page_pdf(str(pdf_rot)) is not None
+  with pymupdf.open(str(pdf_rot)) as out:
+    assert len(out) == 4
