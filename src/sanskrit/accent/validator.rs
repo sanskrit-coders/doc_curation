@@ -8,10 +8,14 @@ use std::collections::HashSet;
 use std::sync::OnceLock;
 
 use crate::sanskrit::accent::reconciler::{
-    bare_devanagari, has_us_accents, parse_padapatha_items, parse_padapatha_header,
-    syllables_with_marks, split_padapatha_line_comment, find_js_include_spans,
+    bare_devanagari, extract_vp_pieces, flatten_pp_syllables, has_us_accents,
+    map_pp_to_vp_syllables, merged_valid_marks, parse_padapatha_items, parse_padapatha_header,
+    pp_member_starts, syllables_with_marks, split_padapatha_line_comment, find_js_include_spans,
     sanitize_us_accents, get_inherited_padapatha_source, US_UDATTA, US_SVARITA,
 };
+use crate::sanskrit::accent::sandhi_check::word_to_slp_options;
+
+pub const LINE_BREAK_PAUSES: &str = r"[।॥,;]+";
 
 pub const VALID_ANUDATTA_RULE_TAGS: &[&str] = &[
   "८.१.२८","८.१.१८","८.१.१९","८.१.२०","८.१.२१","८.१.२२","८.१.२३","८.१.३","८.१.७०","८.१.७१",
@@ -1292,25 +1296,215 @@ pub fn find_tinanta_sutra_on_non_tinanta(pp_lines: &[String], nominal_homograph_
     hits
 }
 
-pub fn find_fake_sandhi_svara_arrows(pp_lines: &[String], mula_clean: &str, python_checker: Option<&dyn Fn(&[String], &str) -> Vec<String>>) -> Vec<String> {
-    // Full sandhi-mapping logic depends on private reconciler helpers (map_pp_to_vp_syllables etc.)
-    // which cannot be modified here. Use Python callback seam when provided for full parity.
-    if let Some(cb) = python_checker {
-        return cb(pp_lines, mula_clean);
+pub fn find_fake_sandhi_svara_arrows(pp_lines: &[String], mula_clean: &str) -> Vec<String> {
+    let parsed_per_ln: Vec<Vec<crate::sanskrit::accent::reconciler::PadapathaItem>> =
+        pp_lines.iter().map(|ln| parse_padapatha_items(ln)).collect();
+    if parsed_per_ln.iter().any(|x| x.len() != 1) {
+        return Vec::new();
     }
-    // Conservative fallback: identical-accent / hyphen-only fake arrows.
+    let items: Vec<crate::sanskrit::accent::reconciler::PadapathaItem> =
+        parsed_per_ln.into_iter().map(|mut x| x.remove(0)).collect();
+    if !items.iter().any(|it| it.vyat) {
+        return Vec::new();
+    }
+
+    let mut s_mula = Regex::new(r"\[\[[^\]]*\]\]").unwrap().replace_all(mula_clean, " ").to_string();
+    s_mula = Regex::new(r"\([^)]*/[^)]*\)").unwrap().replace_all(&s_mula, " ").to_string();
+    s_mula = Regex::new(r"\(\d+\)|\[\d+\]").unwrap().replace_all(&s_mula, " ").trim().to_string();
+    let has_mula_accents = s_mula.chars().any(|ch| matches!(ch, '\u{0951}' | '\u{0952}' | '\u{1cd3}' | '\u{1cd9}'));
+
+    let mut vp_pieces = Vec::new();
+    let mut pp_keys: Vec<(String, String)> = Vec::new();
+    let mut pp_meta: Vec<(usize, usize)> = Vec::new();
+    let mut pp_refs: Vec<String> = Vec::new();
+    let mut member_starts: HashSet<usize> = HashSet::new();
+    let mut pp_si_to_mula: std::collections::HashMap<usize, (usize, usize, Vec<usize>)> = std::collections::HashMap::new();
+    let mut item_pp_sis: std::collections::HashMap<usize, Vec<usize>> = (0..items.len()).map(|ii| (ii, Vec::new())).collect();
+    let mut us_mula = String::new();
+
+    if has_mula_accents {
+        us_mula = if s_mula.contains('\u{1cd3}') || s_mula.contains('\u{1cd9}') {
+            s_mula.clone()
+        } else {
+            let params = sanscript::accent::UsAccentParams {
+                udatta: "᳓".to_string(),
+                svarita_new: "᳙".to_string(),
+                pauses: LINE_BREAK_PAUSES.to_string(),
+                skip_pattern: r"\+\+\+(?:.+?)\+\+\+".to_string(),
+                sannatara_new: String::new(),
+                dep_svarita_new: String::new(),
+            };
+            sanscript::accent::to_us_accents(&s_mula, &params)
+        };
+        vp_pieces = extract_vp_pieces(&us_mula);
+        if !vp_pieces.is_empty() {
+            let (pk, pm, pr, _) = flatten_pp_syllables(&items);
+            pp_keys = pk;
+            pp_meta = pm;
+            pp_refs = pr;
+            let mut vp_keys: Vec<(String, String)> = Vec::new();
+            let mut vp_meta: Vec<(usize, usize)> = Vec::new();
+            for (pi, pc) in vp_pieces.iter().enumerate() {
+                for (vsi, kv) in pc.keys.iter().enumerate() {
+                    vp_keys.push(kv.clone());
+                    vp_meta.push((pi, vsi));
+                }
+            }
+            member_starts = pp_member_starts(&items);
+            let pc_syl_sources = map_pp_to_vp_syllables(&us_mula, &vp_pieces, &pp_keys, &pp_meta, &vp_keys, &vp_meta, &member_starts);
+            for (pi, pc_s) in pc_syl_sources.iter().enumerate() {
+                for (vsi, srcs) in pc_s.iter().enumerate() {
+                    for src in srcs {
+                        for &psi in src {
+                            pp_si_to_mula.insert(psi, (pi, vsi, src.clone()));
+                        }
+                    }
+                }
+            }
+            for (psi, &(ii, _)) in pp_meta.iter().enumerate() {
+                if let Some(v) = item_pp_sis.get_mut(&ii) {
+                    v.push(psi);
+                }
+            }
+        }
+    }
+
+    let spaced_yan_re = Regex::new(r"[यवरल]्\s+[अ-औ]").unwrap();
     let mut hits = Vec::new();
-    for ln in pp_lines {
-        let items = parse_padapatha_items(ln);
-        if items.is_empty() { continue; }
-        let it=&items[0];
+    for (ii, (ln, it)) in pp_lines.iter().zip(items.iter()).enumerate() {
         if !it.vyat || it.r#ref.contains('?') { continue; }
-        if ["नश्यति","लुप्त","पाठभेद"].iter().any(|t| it.prov.contains(t)) { continue; }
-        let same_bare = bare_devanagari(&it.ar) == bare_devanagari(&it.r#ref);
+        if ["नश्यति", "लुप्त", "पाठभेद"].iter().any(|t| it.prov.contains(t)) { continue; }
+        let same_bare = bare_devanagari(&it.ar) == bare_devanagari(&it.r#ref)
+            || {
+                let ar_opts: HashSet<String> = word_to_slp_options(&it.ar).into_iter().collect();
+                word_to_slp_options(&it.r#ref).into_iter().any(|o| ar_opts.contains(&o))
+            };
         if !same_bare { continue; }
-        let (ks_ar,mks_ar)=syllables_with_marks(&it.ar);
-        let (ks_rf,mks_rf)=syllables_with_marks(&it.r#ref);
-        if ks_ar==ks_rf && mks_ar==mks_rf { hits.push(ln.clone()); }
+
+        let (ks_ar, mks_ar) = syllables_with_marks(&it.ar);
+        let (ks_rf, mks_rf) = syllables_with_marks(&it.r#ref);
+        if ks_ar == ks_rf && mks_ar == mks_rf {
+            hits.push(ln.clone());
+            continue;
+        }
+
+        if vp_pieces.is_empty() { continue; }
+        let psis = match item_pp_sis.get(&ii) {
+            Some(v) if !v.is_empty() => v,
+            _ => continue,
+        };
+
+        let unmapped: Vec<usize> = psis.iter().copied().filter(|psi| !pp_si_to_mula.contains_key(psi)).collect();
+        let check_psis: &[usize] = if !unmapped.is_empty() {
+            let last_psi = *psis.last().unwrap();
+            if unmapped.len() == 1
+                && psis.len() >= 2
+                && unmapped[0] == last_psi
+                && pp_refs[last_psi].is_empty()
+                && ["i", "u", "r", "l"].contains(&pp_keys[last_psi].1.as_str())
+                && spaced_yan_re.is_match(&us_mula)
+            {
+                &psis[..psis.len() - 1]
+            } else {
+                continue;
+            }
+        } else {
+            psis.as_slice()
+        };
+
+        let mut prev_pos: Option<(usize, usize)> = None;
+        for p_prev in (0..check_psis[0]).rev() {
+            if let Some(&(pi, vsi, _)) = pp_si_to_mula.get(&p_prev) {
+                prev_pos = Some((pi, vsi));
+                break;
+            }
+        }
+        let mut next_pos: Option<(usize, usize)> = None;
+        for p_next in (*psis.last().unwrap() + 1)..pp_keys.len() {
+            if let Some(&(pi, vsi, _)) = pp_si_to_mula.get(&p_next) {
+                next_pos = Some((pi, vsi));
+                break;
+            }
+        }
+        let first_pos = (pp_si_to_mula[&check_psis[0]].0, pp_si_to_mula[&check_psis[0]].1);
+        let last_psi_chk = *check_psis.last().unwrap();
+        let last_pos = (pp_si_to_mula[&last_psi_chk].0, pp_si_to_mula[&last_psi_chk].1);
+        if prev_pos.map_or(false, |pp| first_pos < pp) || next_pos.map_or(false, |np| last_pos > np) {
+            continue;
+        }
+
+        let mut all_match = true;
+        for &psi in check_psis {
+            let (pi, vsi, ref src) = pp_si_to_mula[&psi];
+            let pc = &vp_pieces[pi];
+            let mula_mk = &pc.old_mks[vsi];
+            let next_starts_av = (pi + 1 < vp_pieces.len()) && vp_pieces[pi + 1].old.starts_with('ऽ');
+
+            if src.len() == 1 {
+                let ref_mk = &pp_refs[psi];
+                if mula_mk == ref_mk { continue; }
+                if ref_mk == "S" && mula_mk.is_empty() && has_post_udatta_svarita_in_mula(&s_mula, &bare_devanagari(&it.r#ref), LINE_BREAK_PAUSES) {
+                    continue;
+                }
+                all_match = false;
+                break;
+            }
+
+            let s_first = src[0];
+            let (i_first, si_first) = pp_meta[s_first];
+            let (i_second, _) = pp_meta[src[1]];
+            if i_first != i_second
+                && si_first == item_pp_sis[&i_first].len().saturating_sub(1)
+                && sanscript::accent::strip_accents(&items[i_first].r#ref).ends_with('्')
+            {
+                all_match = false;
+                break;
+            }
+
+            let valid_mks: HashSet<String> = if src.len() == 2 {
+                let (s1, s2) = (src[0], src[1]);
+                let (_, si2) = pp_meta[s2];
+                let (mut vm, _) = merged_valid_marks(
+                    &pp_refs,
+                    &pp_keys,
+                    pc,
+                    vsi,
+                    s1,
+                    s2,
+                    next_starts_av,
+                    true,
+                    false,
+                    si2 == 0 || member_starts.contains(&s2),
+                    &[],
+                );
+                if pp_refs[s1].is_empty() && pp_refs[s2] == "U" {
+                    vm = ["U".to_string()].into_iter().collect();
+                }
+                vm
+            } else {
+                let r_marks: Vec<&str> = src.iter().map(|&sx| pp_refs[sx].as_str()).collect();
+                let mut vm: HashSet<String> = if r_marks.contains(&"U") {
+                    ["U".to_string()].into_iter().collect()
+                } else if r_marks.contains(&"S") {
+                    ["S".to_string()].into_iter().collect()
+                } else {
+                    [String::new()].into_iter().collect()
+                };
+                if r_marks[0] == "U" && r_marks[1..].iter().all(|&x| x.is_empty()) {
+                    vm = ["U".to_string(), "S".to_string()].into_iter().collect();
+                }
+                vm
+            };
+
+            if !valid_mks.contains(mula_mk.as_str()) {
+                all_match = false;
+                break;
+            }
+        }
+
+        if all_match {
+            hits.push(ln.clone());
+        }
     }
     hits
 }
@@ -1344,7 +1538,6 @@ pub fn validate_padapatha_block(
   check_fake_sandhi_arrows: bool,
   vidyut_simplex_checker: Option<&dyn Fn(&str)->bool>,
   nominal_homograph_checker: Option<&dyn Fn(&str,&str,&str,&str)->bool>,
-  fake_sandhi_checker: Option<&dyn Fn(&[String], &str) -> Vec<String>>,
 ) -> Vec<AccentValidationIssue> {
   let mut issues: Vec<AccentValidationIssue> = Vec::new();
   let hdr_err = check_padapatha_header(header, pp_body);
@@ -1429,7 +1622,7 @@ pub fn validate_padapatha_block(
   for ln in find_missing_aa_upasarga_splits(&pp_lines) { issues.push(AccentValidationIssue{kind:"missing_aa_upasarga_split".into(), message:"Final udātta before अ-verb or double-canceling आ + अ-verb arrows indicates आ᳓ + verb sandhi (पा॰ ८.२.५)".into(), line:ln}); }
 
   if check_fake_sandhi_arrows {
-    for ln in find_fake_sandhi_svara_arrows(&pp_lines, &mula_clean, fake_sandhi_checker) { issues.push(AccentValidationIssue{kind:"fake_sandhi_svara_arrow".into(), message:"Fake vyatyasta arrow: ref pada under sandhi (पा॰ ६.१.७७/८७/८८/१०१/१०९ + पा॰ ८.२.४–६) already produces मूलम्'s exact svara".into(), line:ln}); }
+    for ln in find_fake_sandhi_svara_arrows(&pp_lines, &mula_clean) { issues.push(AccentValidationIssue{kind:"fake_sandhi_svara_arrow".into(), message:"Fake vyatyasta arrow: ref pada under sandhi (पा॰ ६.१.७७/८७/८८/१०१/१०९ + पा॰ ८.२.४–६) already produces मूलम्'s exact svara".into(), line:ln}); }
   }
 
   if check_hiatus {
@@ -1455,7 +1648,6 @@ pub fn validate_accented_markdown(
   check_fake_sandhi_arrows: Option<bool>,
   vidyut_simplex_checker: Option<&dyn Fn(&str)->bool>,
   nominal_homograph_checker: Option<&dyn Fn(&str,&str,&str,&str)->bool>,
-  fake_sandhi_checker: Option<&dyn Fn(&[String], &str) -> Vec<String>>,
 ) -> Vec<AccentValidationIssue> {
   let mut issues: Vec<AccentValidationIssue> = Vec::new();
   if check_html_balance {
@@ -1528,7 +1720,6 @@ pub fn validate_accented_markdown(
       chk_fake_sandhi,
       vidyut_simplex_checker,
       nominal_homograph_checker,
-      fake_sandhi_checker,
     ));
     if !doc_commentators.is_empty() {
       let pp_lines: Vec<String> = body.lines().map(|ln| ln.trim().to_string()).filter(|ln| ln.starts_with("- ")).collect();
@@ -1552,7 +1743,6 @@ pub fn validate_paired_vp_and_tk(
   check_fake_sandhi_arrows: Option<bool>,
   vidyut_simplex_checker: Option<&dyn Fn(&str)->bool>,
   nominal_homograph_checker: Option<&dyn Fn(&str,&str,&str,&str)->bool>,
-  fake_sandhi_checker: Option<&dyn Fn(&[String], &str) -> Vec<String>>,
 ) -> Vec<AccentValidationIssue> {
   let js_tk = crate::sanskrit::accent::reconciler::find_js_include_spans(tk_text);
   // strip spans
@@ -1577,7 +1767,6 @@ pub fn validate_paired_vp_and_tk(
       check_fake_sandhi_arrows,
       vidyut_simplex_checker,
       nominal_homograph_checker,
-      fake_sandhi_checker,
   ));
   let vp_body = if vp_text.starts_with("+++") {
       let parts: Vec<&str> = vp_text.splitn(3, "+++").collect();

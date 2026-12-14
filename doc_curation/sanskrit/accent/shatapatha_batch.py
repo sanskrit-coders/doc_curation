@@ -65,24 +65,22 @@ from doc_curation.sanskrit.accent.validator import validate_accented_markdown
 # UnifiedVedicLexicon/solver calls, vidyut.kosha, file apply/orchestration,
 # md_curation section/details parsing, validator/reconciler/audit/build pipelines,
 # and CLI.
-try:
-  from doc_curation import _core as _core_mod
-except Exception:
-  _core_mod = None
+from doc_curation import _core as _core_mod
 
 
 _SKIP_FILENAMES = frozenset({"_index.md", "file_list.md"})
-_SB_MARKS_RE = re.compile(r"[\u1cd8\u1cdf\u0957]")
 _PRATIKA_PAREN_RE = re.compile(r"\(\s*[\u0900-\u097f\u1cd0-\u1cff\u0951-\u0957\sऽ]{1,14}\)")
 _SUG_SPAN_RE = re.compile(r"\[\[([^|\]]+)\|([^\]]+)\]\]")
 _INLINE_NOTE_RE = re.compile(r"\+\+\+.*?\+\+\+|\[\[(?:\?+|!+)\]\]", re.S)
 SB_CORPUS_TAGS: tuple[str, ...] = ("VS-M", "VS-K", "TS", "RV", "AV", "TB", "TK")
 SB_K_CORPUS_TAGS: tuple[str, ...] = ("SB-M", "VS-M", "VS-K", "TS", "RV", "AV", "TB", "TK")
-_ZERO_CORPUS_COUNT_RE = re.compile(r"\*(?:SB-M|SB-K|VS-M|VS-K|VS|TS|RV|AV|TB|TK|TA|EK)\*-0(?:/0)?(?![0-9/])")
-_FORBIDDEN_TA_RE = re.compile(r"\*TA\*(?:-\d+(?:/\d+)?)?")
-_FORBIDDEN_EK_RE = re.compile(r"\*EK\*(?:-\d+(?:/\d+)?)?")
 _FORBIDDEN_SRC_RE = re.compile(r"\*(?:TA|EK)\*(?:-\d+(?:/\d+)?)?")
-_WEAK_PLACEHOLDER_PROV_RE = re.compile(r"अनाम्नातम्|अनुमानम्")
+
+_has_sb_marks = _core_mod.sb_batch_has_sb_marks
+_has_forbidden_ta = _core_mod.sb_batch_has_forbidden_ta
+_has_forbidden_ek = _core_mod.sb_batch_has_forbidden_ek
+_has_weak_placeholder_prov = _core_mod.sb_batch_has_weak_placeholder_provenance
+_has_zero_corpus_count = _core_mod.sb_batch_has_zero_corpus_count
 
 _WORKER_LEXICON: UnifiedVedicLexicon | None = None
 
@@ -102,13 +100,7 @@ def _solve_one_file_worker(args: tuple[str, str, str]) -> tuple[str, list[Kandik
 
 
 def _normalize_kanda_token(val: str | int) -> str:
-  if _core_mod is not None and hasattr(_core_mod, "sb_batch_normalize_kanda_token"):
-    return _core_mod.sb_batch_normalize_kanda_token(str(val))
-  s = str(val).strip()
-  m = re.match(r"^(\d+)(?:_.*)?$", s)
-  if m:
-    return f"{int(m.group(1)):02d}"
-  return s
+  return _core_mod.sb_batch_normalize_kanda_token(str(val))
 
 
 def _normalize_kandas_filter(kandas: Sequence[str | int] | None) -> set[str] | None:
@@ -118,12 +110,7 @@ def _normalize_kandas_filter(kandas: Sequence[str | int] | None) -> set[str] | N
 
 
 def _kanda_tag_for_rel(rel_posix: str) -> str:
-  if _core_mod is not None and hasattr(_core_mod, "sb_batch_kanda_tag_for_rel"):
-    return _core_mod.sb_batch_kanda_tag_for_rel(rel_posix)
-  parts = rel_posix.split("/")
-  if len(parts) >= 2:
-    return _normalize_kanda_token(parts[0])
-  return "00"
+  return _core_mod.sb_batch_kanda_tag_for_rel(rel_posix)
 
 
 def discover_sb_content_files(
@@ -132,65 +119,22 @@ def discover_sb_content_files(
   kandas: Sequence[str | int] | None = None,
 ) -> list[Path]:
   """Return deterministically sorted ŚB content ``.md`` files, skipping ``_index.md`` and ``file_list.md``."""
-  if _core_mod is not None and hasattr(_core_mod, "sb_batch_discover_sb_content_files"):
-    k_list = None if kandas is None else [str(k) for k in kandas]
-    return [Path(p) for p in _core_mod.sb_batch_discover_sb_content_files(str(sb_root), k_list)]
-  root = Path(sb_root)
-  k_filter = _normalize_kandas_filter(kandas)
-  out: list[Path] = []
-  for p in sorted(root.rglob("*.md"), key=lambda x: x.relative_to(root).as_posix()):
-    if p.name in _SKIP_FILENAMES:
-      continue
-    rel_posix = p.relative_to(root).as_posix()
-    ktag = _kanda_tag_for_rel(rel_posix)
-    if k_filter is not None and ktag not in k_filter:
-      continue
-    out.append(p)
-  return out
+  k_list = None if kandas is None else [str(k) for k in kandas]
+  return [Path(p) for p in _core_mod.sb_batch_discover_sb_content_files(str(sb_root), k_list)]
 
 
 def _first_us_mark(vp_text: str) -> str | None:
   """Return the US mark (``'U'``/``'S'``/``''``) of the first Devanagari syllable in ``vp_text``."""
-  if _core_mod is not None and hasattr(_core_mod, "sb_batch_first_us_mark"):
-    return _core_mod.sb_batch_first_us_mark(vp_text)
-  cleaned = _INLINE_NOTE_RE.sub(" ", vp_text)
-  cleaned = _PRATIKA_PAREN_RE.sub(" ", cleaned)
-  cleaned = _SUG_SPAN_RE.sub(r"\2", cleaned)
-  _, marks = syllables_with_marks(cleaned)
-  return marks[0] if marks else None
+  return _core_mod.sb_batch_first_us_mark(vp_text)
 
 
 def _vp_body_to_clean_for_audit(vp_body: str) -> str:
   """Produce an unaccented, annotation-free Devanagari VP string preserving ``ऽ`` and ``-`` for audit/sandhi."""
-  if _core_mod is not None and hasattr(_core_mod, "sb_batch_vp_body_to_clean_for_audit"):
-    return _core_mod.sb_batch_vp_body_to_clean_for_audit(vp_body)
-  s = _INLINE_NOTE_RE.sub(" ", vp_body)
-  s = _PRATIKA_PAREN_RE.sub(" ", s)
-  s = _SUG_SPAN_RE.sub(r"\1", s)
-  s = accent.strip_accents(s)
-  s = s.replace("᳟", "").replace("᳭", "").replace("ᳮ", "").replace("\ua8f3", "ं")
-  # Preserve paragraph/blockquote breaks (\n\n) and clause-dash line breaks (` - \n`, `-\n+`, `- +`) as pauses
-  s = re.sub(r"\n\s*\n+", " । ", s)
-  s = re.sub(r"-[ \t]*\n[ \t]*(?:>[ \t]*|\+)?", " । ", s)
-  s = re.sub(r"(?:^|\s)-[ \t]+\+", " । ", s)
-  s = re.sub(r"(?m)^[ \t]*>[ \t]*", "", s)
-  # Strip mid-word quotes/bold/`+` markers (e.g. `ऽसी᳓"ति`, `+अशनाया`) and hiatus `ऽ` before independent vowels (e.g. `ऽआ᳓सीत्`)
-  s = re.sub(r'["\'“”‘’\*\+]+', "", s)
-  s = re.sub(r"ऽ(?=[अआइईउऊऋॠऌॡएऐओऔ])", "", s)
-  # Rejoin yaṇ-sandhi `-य्`/`-व्` separated by whitespace/comma before an initial vowel (`प्रयच्छेतेत्य्, अन्नाद्यम्` -> `प्रयच्छेतेत्यन्नाद्यम्`, `पृथिव्य् अन्तरिक्षं` -> `पृथिव्यन्तरिक्षं`)
-  _v_matra = {"अ": "", "आ": "ा", "इ": "ि", "ई": "ी", "उ": "ु", "ऊ": "ू", "ऋ": "ृ", "ॠ": "ॄ", "ऌ": "ॢ", "ए": "े", "ऐ": "ै", "ओ": "ो", "औ": "ौ"}
-  s = re.sub(r"([यव])्[\s,]+([अआइईउऊऋॠऌॡएऐओऔ])", lambda m: m.group(1) + _v_matra[m.group(2)], s)
-  # Collapse any adjacent double vowel mātrā typo (e.g. `नाो` -> `नो` in pre-existing preserved US blocks) for audit
-  s = re.sub(r"([\u093e-\u094c])([\u093e-\u094c])", r"\2", s)
-  s = s.replace("छ्रिर", "छिर")
-  s = re.sub(r" {2,}", " ", s)
-  return s.strip()
+  return _core_mod.sb_batch_vp_body_to_clean_for_audit(vp_body)
 
 
 def _reason_bucket(reason: str) -> str:
-  if _core_mod is not None and hasattr(_core_mod, "sb_batch_reason_bucket"):
-    return _core_mod.sb_batch_reason_bucket(reason)
-  return reason.split(":", 1)[0].strip()
+  return _core_mod.sb_batch_reason_bucket(reason)
 
 
 # ---------------------------------------------------------------------------
@@ -230,72 +174,12 @@ def enrich_provenance_with_corpus_counts(
   just = just.replace("पा\u0966", "पा॰")
   allowed_set = frozenset(corpus_tags)
   counts = {c: n for c, n in lookup_corpus_counts(lex, pada_us).items() if c in allowed_set}
-  if _core_mod is not None and hasattr(_core_mod, "sb_batch_enrich_provenance_with_counts"):
-    new_just, unverified = _core_mod.sb_batch_enrich_provenance_with_counts(just, {str(k): int(v) for k, v in counts.items()}, [str(t) for t in corpus_tags])
-    return new_just, list(unverified)
-  # Python fallback (original logic)
-  unverified: list[str] = []
-  used: set[str] = set()
-  dropped_bare: list[str] = []
-  new_clauses: list[list[str]] = []
-  for clause in just.split(";"):
-    kept: list[str] = []
-    for seg in (s.strip() for s in clause.split(",")):
-      if not seg:
-        continue
-      if _BARE_TAGS_ONLY_RE.fullmatch(seg):
-        # Strip any forbidden *TA*/*EK* tags before tracking bare tags
-        non_forbidden = [c for c in re.findall(rf"\*({_CORPUS_RE})\*", seg)]
-        if non_forbidden:
-          dropped_bare.append(", ".join(f"*{c}*" for c in non_forbidden))
-        continue
-      if _FORBIDDEN_SRC_RE.search(seg):
-        # Drop any standalone *TA*/*EK* inline citation or strip it from a slash group
-        cleaned_seg = re.sub(r"\s*/\s*\*(?:TA|EK)\*(?:-\d+)?|\*(?:TA|EK)\*(?:-\d+)?\s*/\s*", "", seg).strip()
-        if not cleaned_seg or _FORBIDDEN_SRC_RE.search(cleaned_seg):
-          continue
-        seg = cleaned_seg
-      m_inl = _INLINE_FORM_TAG_RE.match(seg)
-      if m_inl and "/" not in seg.split(" ", 1)[0]:
-        cname = m_inl.group(1)
-        if cname in ("TA", "EK"):
-          continue
-        if cname == "VS" and "VS-M" in counts:
-          cname = "VS-M"
-        if cname in counts:
-          used.add(cname)
-          seg = f"*{cname}*-{counts[cname]}{m_inl.group(2)}"
-        else:
-          unverified.append(cname)
-      kept.append(seg)
-    new_clauses.append(kept)
-
-  for seg in dropped_bare:
-    unverified.extend(
-      c for c in re.findall(rf"\*({_CORPUS_RE})\*", seg)
-      if c not in counts and not (c == "VS" and "VS-M" in counts)
-    )
-  remaining = {c: n for c, n in counts.items() if c not in used}
-  counts_clause = ", ".join(f"*{c}*-{n}" for c, n in remaining.items())
-  if counts_clause:
-    first = new_clauses[0] if new_clauses else []
-    if not new_clauses:
-      new_clauses.append(first)
-    first.append(counts_clause)
-  elif dropped_bare:
-    # Nothing attested for the exact form: unverifiable bare tags are dropped when the remaining provenance is
-    # still solid (sūtra / inline cited form); otherwise they are kept verbatim so solidity is not lost.
-    # Either way they are reported, and counts are never invented.
-    for seg in dropped_bare:
-      unverified.extend(re.findall(rf"\*({_CORPUS_RE})\*", seg))
-    rest = "; ".join(", ".join(k) for k in new_clauses if k)
-    if not is_solid_provenance(rest):
-      first = new_clauses[0] if new_clauses else []
-      if not new_clauses:
-        new_clauses.append(first)
-      first.append(", ".join(dropped_bare))
-  new_just = "; ".join(", ".join(k) for k in new_clauses if k)
-  return new_just, sorted(set(unverified))
+  new_just, unverified = _core_mod.sb_batch_enrich_provenance_with_counts(
+    just,
+    {str(k): int(v) for k, v in counts.items()},
+    [str(t) for t in corpus_tags],
+  )
+  return new_just, list(unverified)
 
 
 def enrich_items_with_corpus_counts(
@@ -633,11 +517,11 @@ def _parse_adjudication_items(raw_items: Any) -> tuple[list[PadapathaItem], list
         errs.append(f"item[{idx}] ({it.ar} → {it.ref}): vyatyasta item lacks solid provenance ({it.prov!r})")
       if it.vyat and it.ar == it.ref:
         errs.append(f"item[{idx}] ({it.ref}): no-op vyatyasta arrow")
-      if "ऽ" in it.ref or _SB_MARKS_RE.search(it.ref):
+      if "ऽ" in it.ref or _has_sb_marks(it.ref):
         errs.append(f"item[{idx}] ({it.ref}): illegal_pada_chars (avagraha ऽ or raw ŚB mark in pada)")
-      if it.vyat and ("ऽ" in it.ar or _SB_MARKS_RE.search(it.ar)):
+      if it.vyat and ("ऽ" in it.ar or _has_sb_marks(it.ar)):
         errs.append(f"item[{idx}] ({it.ar} → {it.ref}): illegal_pada_chars (avagraha ऽ or raw ŚB mark in vyat_from)")
-      if _WEAK_PLACEHOLDER_PROV_RE.search(it.prov):
+      if _has_weak_placeholder_prov(it.prov):
         errs.append(f"item[{idx}] ({it.ref}): weak_placeholder_provenance ({it.prov!r})")
       items.append(it)
       continue
@@ -653,11 +537,11 @@ def _parse_adjudication_items(raw_items: Any) -> tuple[list[PadapathaItem], list
       continue
     if not just:
       errs.append(f"item[{idx}] ({pada}): empty 'just' provenance")
-    if "ऽ" in pada or _SB_MARKS_RE.search(pada):
+    if "ऽ" in pada or _has_sb_marks(pada):
       errs.append(f"item[{idx}] ({pada}): illegal_pada_chars (avagraha ऽ or raw ŚB mark in pada)")
-    if vyat_from and ("ऽ" in vyat_from or _SB_MARKS_RE.search(vyat_from)):
+    if vyat_from and ("ऽ" in vyat_from or _has_sb_marks(vyat_from)):
       errs.append(f"item[{idx}] ({vyat_from} → {pada}): illegal_pada_chars (avagraha ऽ or raw ŚB mark in vyat_from)")
-    if _WEAK_PLACEHOLDER_PROV_RE.search(just):
+    if _has_weak_placeholder_prov(just):
       errs.append(f"item[{idx}] ({pada}): weak_placeholder_provenance ({just!r})")
     vyat = bool(vyat_from)
     ar = vyat_from if vyat else pada
@@ -938,7 +822,7 @@ def verify_and_apply_adjudications(
 
       if not preserve_vp and vp_clean is None:
         item_errs.append("vp_clean is required for non-US kaṇḍikā")
-      elif vp_clean is not None and _SB_MARKS_RE.search(vp_clean):
+      elif vp_clean is not None and _has_sb_marks(vp_clean):
         item_errs.append("vp_clean contains leftover ŚB accent marks (᳘/᳟/ॗ)")
 
       vp_eval = vp_clean if vp_clean is not None else _vp_body_to_clean_for_audit(slot.vp_body)
@@ -1005,11 +889,11 @@ def verify_and_apply_adjudications(
         # 1. Unmapped syllables + leftover ŚB marks on built VP
         if ent["unmapped"]:
           errors.append(f"unmapped_vp_syllables: {ent['unmapped'][:6]}")
-        if not ent["preserve_vp"] and _SB_MARKS_RE.search(ent["vp_acc"]):
+        if not ent["preserve_vp"] and _has_sb_marks(ent["vp_acc"]):
           errors.append("leftover_sb_marks_in_vp")
-        if any(_FORBIDDEN_TA_RE.search(it.prov) for it in items):
+        if any(_has_forbidden_ta(it.prov) for it in items):
           errors.append("forbidden_ta_source: *TA* is forbidden in ŚB पद-पाठः (allowed: VS-M, VS-K, TS, RV, AV, TB, TK)")
-        if any(_FORBIDDEN_EK_RE.search(it.prov) for it in items):
+        if any(_has_forbidden_ek(it.prov) for it in items):
           errors.append("forbidden_ek_source: *EK* is forbidden in ŚB पद-पाठः (allowed: VS-M, VS-K, TS, RV, AV, TB, TK)")
 
         # 2. Forward-sandhi round-trip verification
@@ -1557,9 +1441,9 @@ def audit_full_sb_corpus(
         continue
 
       # (a) Check for leftover ŚB marks in converted विश्वास-प्रस्तुतिः
-      if _SB_MARKS_RE.search(sl.vp_body):
+      if _has_sb_marks(sl.vp_body):
         without_pratika = _PRATIKA_PAREN_RE.sub("", sl.vp_body)
-        if _SB_MARKS_RE.search(without_pratika):
+        if _has_sb_marks(without_pratika):
           failures.append(
             SbKandikaAuditFailure(
               kandika_id=kid,
@@ -1571,7 +1455,7 @@ def audit_full_sb_corpus(
             )
           )
         else:
-          pratikas = [m.group(0) for m in _PRATIKA_PAREN_RE.finditer(sl.vp_body) if _SB_MARKS_RE.search(m.group(0))]
+          pratikas = [m.group(0) for m in _PRATIKA_PAREN_RE.finditer(sl.vp_body) if _has_sb_marks(m.group(0))]
           pratika_notes.append(f"{kid}: {pratikas}")
 
       # (b) Every US-accented kaṇḍikā must have पद-पाठः right after contiguous मूलम् - *
@@ -1600,7 +1484,7 @@ def audit_full_sb_corpus(
             detail="Found digit-zero पा\\u0966 instead of Devanagari abbreviation sign पा॰ (U+0970)",
           )
         )
-      if _ZERO_CORPUS_COUNT_RE.search(sl.pp_body):
+      if _has_zero_corpus_count(sl.pp_body):
         failures.append(
           SbKandikaAuditFailure(
             kandika_id=kid,
@@ -1611,7 +1495,7 @@ def audit_full_sb_corpus(
             detail="Found invalid *CORPUS*-0 occurrence count in पद-पाठः",
           )
         )
-      if _FORBIDDEN_TA_RE.search(sl.pp_body):
+      if _has_forbidden_ta(sl.pp_body):
         failures.append(
           SbKandikaAuditFailure(
             kandika_id=kid,
@@ -1622,7 +1506,7 @@ def audit_full_sb_corpus(
             detail="Found forbidden *TA* citation in ŚB पद-पाठः (allowed corpora: VS-M, VS-K, TS, RV, AV, TB, TK)",
           )
         )
-      if _FORBIDDEN_EK_RE.search(sl.pp_body):
+      if _has_forbidden_ek(sl.pp_body):
         failures.append(
           SbKandikaAuditFailure(
             kandika_id=kid,
@@ -1633,7 +1517,7 @@ def audit_full_sb_corpus(
             detail="Found forbidden *EK* citation in ŚB पद-पाठः (allowed corpora: VS-M, VS-K, TS, RV, AV, TB, TK)",
           )
         )
-      if _WEAK_PLACEHOLDER_PROV_RE.search(sl.pp_body):
+      if _has_weak_placeholder_prov(sl.pp_body):
         failures.append(
           SbKandikaAuditFailure(
             kandika_id=kid,
@@ -1647,7 +1531,7 @@ def audit_full_sb_corpus(
 
       items = parse_padapatha_items(sl.pp_body)
       for _it in items:
-        if "ऽ" in _it.ref or _SB_MARKS_RE.search(_it.ref) or (_it.vyat and ("ऽ" in _it.ar or _SB_MARKS_RE.search(_it.ar))):
+        if "ऽ" in _it.ref or _has_sb_marks(_it.ref) or (_it.vyat and ("ऽ" in _it.ar or _has_sb_marks(_it.ar))):
           failures.append(
             SbKandikaAuditFailure(
               kandika_id=kid,

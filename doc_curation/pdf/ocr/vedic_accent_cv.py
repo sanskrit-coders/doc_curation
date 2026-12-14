@@ -575,274 +575,22 @@ def extract_visual_units(page_res: dict) -> tuple[list[list[dict]], list[dict]]:
 
 
 def clean_drive_markdown(raw: str) -> str:
-  """Strip Google Drive Markdown escapes/emphasis and non-Telugu OCR speck lines."""
-  s = re.sub(r"\\([!*\|\[\]_~`#>-])", r"\1", raw)
-  s = re.sub(r"\*\*([^*]+?)\*\*", r"\1", s)
-  s = s.replace("**", "")
-  lines = []
-  for ln in s.splitlines():
-    st = ln.strip()
-    if not st:
-      continue
-    if re.fullmatch(r"[>\s|!1IlL24.,\-/\\]+", st) and not any("\u0C00" <= c <= "\u0C7F" for c in st):
-      continue
-    lines.append(st)
-  return "\n".join(lines)
+  """Strip Google Drive Markdown escapes/emphasis and non-Telugu OCR speck lines (Rust-backed)."""
+  from doc_curation._core import pdf_ocr_vacv_clean_drive_markdown
+  return pdf_ocr_vacv_clean_drive_markdown(raw)
 
 
 def tokenize_telugu_aksaras(text: str) -> list[dict]:
-  """Tokenize Telugu OCR text into akṣara, daṇḍa, numeral, and misc tokens with width priors."""
-  tokens = []
-  i = 0
-  n = len(text)
-  space_before = False
-
-  while i < n:
-    ch = text[i]
-    if ch.isspace():
-      space_before = True
-      i += 1
-      continue
-    if text[i : i + 2] in ("||", "॥", "II", "|।", "।|"):
-      tokens.append(dict(text="॥", kind="d2", space_before=space_before, pred_w=20.0, split_ok=True))
-      space_before = False
-      i += 2
-      continue
-    if ch in ("|", "।", "॥", "!"):
-      kind = "d2" if ch == "॥" else "d1"
-      tokens.append(
-          dict(
-              text="॥" if kind == "d2" else "।",
-              kind=kind,
-              space_before=space_before,
-              pred_w=18.0 if kind == "d2" else 7.0,
-              split_ok=(kind == "d2"),
-          )
-      )
-      space_before = False
-      i += 1
-      continue
-    if ch in TELUGU_DIGITS or ch.isdigit():
-      tokens.append(dict(text=ch, kind="num", space_before=space_before, pred_w=38.0, split_ok=False))
-      space_before = False
-      i += 1
-      continue
-    if ch in TELUGU_CONSONANTS or ch in TELUGU_VOWELS:
-      j = i + 1
-      has_ottu = False
-      if ch in TELUGU_CONSONANTS:
-        while j + 1 < n and text[j] == TELUGU_VIRAMA and text[j + 1] in TELUGU_CONSONANTS:
-          has_ottu = True
-          j += 2
-        if j < n and text[j] == TELUGU_VIRAMA:
-          j += 1
-      while j < n and text[j] in TELUGU_MATRAS:
-        j += 1
-      has_mod = False
-      while j < n and text[j] in TELUGU_MODS:
-        has_mod = True
-        j += 1
-      tok = text[i:j]
-      pw = 40.0
-      if has_ottu:
-        pw += 16.0
-      if any(m in tok for m in ("\u0C3E", "\u0C4A", "\u0C4B", "\u0C4C")):
-        pw += 26.0
-      elif any(m in tok for m in ("\u0C46", "\u0C47", "\u0C48")):
-        pw += 14.0
-      elif any(m in tok for m in ("\u0C3F", "\u0C40", "\u0C41", "\u0C42", "\u0C43")):
-        pw += 6.0
-      if "య" in tok:
-        pw += 28.0
-      elif any(c in tok for c in ("మ", "భ", "ష", "స", "వ", "హ")):
-        pw += 12.0
-      if has_mod:
-        pw += 20.0
-      split_ok = (
-          has_mod
-          or any(m in tok for m in ("\u0C3E", "\u0C43", "\u0C44", "\u0C46", "\u0C47", "\u0C48", "\u0C4A", "\u0C4B", "\u0C4C"))
-          or any(sub in tok for sub in ("్య", "్మ", "్న", "్వ", "్ర", "్స"))
-      )
-      tokens.append(dict(text=tok, kind="ak", space_before=space_before, pred_w=pw, split_ok=split_ok))
-      space_before = False
-      i = j
-      continue
-    if ch in TELUGU_MODS or ch in TELUGU_MATRAS:
-      if tokens and not space_before:
-        tokens[-1]["text"] += ch
-        tokens[-1]["pred_w"] += 16.0
-        tokens[-1]["split_ok"] = True
-      else:
-        tokens.append(dict(text=ch, kind="other", space_before=space_before, pred_w=24.0, split_ok=False))
-      space_before = False
-      i += 1
-      continue
-    # Keep avagraha (ఽ) separate so an accent on the preceding vowel renders before ऽ
-    if ch == TELUGU_AVAGRAHA:
-      tokens.append(dict(text=ch, kind="other", space_before=space_before, pred_w=30.0, split_ok=False))
-      space_before = False
-      i += 1
-      continue
-    tokens.append(dict(text=ch, kind="other", space_before=space_before, pred_w=20.0, split_ok=False))
-    space_before = False
-    i += 1
-  return tokens
+  """Tokenize Telugu OCR text into akṣara, daṇḍa, numeral, and misc tokens (Rust-backed)."""
+  from doc_curation._core import pdf_ocr_vacv_tokenize_telugu_aksaras
+  return list(pdf_ocr_vacv_tokenize_telugu_aksaras(text))
 
 
 def align_tokens_to_units(tokens: list[dict], units: list[dict]) -> tuple[float, list[tuple]]:
-  """Align base Telugu tokens against segmented line glyph units via banded DP."""
-  n = len(tokens)
-  m = len(units)
-  if n == 0 and m == 0:
-    return 0.0, []
-  inf = 1e12
-  dp = [[inf] * (m + 1) for _ in range(n + 1)]
-  bp: list[list[tuple | None]] = [[None] * (m + 1) for _ in range(n + 1)]
-  dp[0][0] = 0.0
-
-  # Pre-extract flat primitive arrays to avoid per-cell dict/slice overhead in the inner loop.
-  kind_map = {"ak": 0, "num": 1, "d1": 2, "d2": 3}
-  t_kind = [kind_map.get(t["kind"], 4) for t in tokens]
-  t_pw = [float(t["pred_w"]) for t in tokens]
-  t_sb = [bool(t["space_before"]) for t in tokens]
-  t_sok = [bool(t.get("split_ok", False)) for t in tokens]
-  t_skip_c = [22.0 if k in (0, 1, 3) else 6.0 for k in t_kind]
-  pair_pw = [t_pw[i] + t_pw[i + 1] for i in range(max(0, n - 1))]
-  pair_has_d = [((t_kind[i] in (2, 3)) or (t_kind[i + 1] in (2, 3))) for i in range(max(0, n - 1))]
-
-  u_line = [u["line"] for u in units]
-  u_x0 = [float(u["x0"]) for u in units]
-  u_x1 = [float(u["x1"]) for u in units]
-  u_w = [u["w"] for u in units]
-  u_gap = [u["gap_before"] for u in units]
-  u_sb = [bool(u["space_before"]) for u in units]
-  u_ls = [bool(u["line_start"]) for u in units]
-  u_d1 = [bool(u["is_d1"]) for u in units]
-  u_d2 = [bool(u["is_d2"]) for u in units]
-  u_skip_c = [44.0 if u["accents"] else (6.0 if u["w"] <= 14 else 26.0) for u in units]
-
-  # Precompute valid 1/2/3-unit segment descriptors indexed by start unit j.
-  u_segs: list[list[tuple]] = [[] for _ in range(m)]
-  for j in range(m):
-    segs = u_segs[j]
-    s_pen = 5.0 if (u_sb[j] and (not u_ls[j]) and u_gap[j] >= 20) else 0.0
-    sb_j = u_sb[j] or u_ls[j]
-    d1_j = u_d1[j]
-    d2_j = u_d2[j]
-    segs.append((1, u_x1[j] - u_x0[j], sb_j, s_pen, d1_j, d2_j, 0.0, 0.0))
-    if j + 1 < m and u_line[j + 1] == u_line[j] and u_gap[j + 1] <= 25:
-      is_v_d2 = d1_j and u_d1[j + 1]
-      gap_p2 = 0.0 if is_v_d2 else (max(0, u_gap[j + 1] - 7) * 0.6)
-      base_p2 = 0.0 if is_v_d2 else 7.5
-      sok_p2 = 0.0 if is_v_d2 else 1.0
-      segs.append((2, u_x1[j + 1] - u_x0[j], sb_j, s_pen, False, is_v_d2, base_p2 + gap_p2, sok_p2 + gap_p2))
-      if j + 2 < m and u_line[j + 2] == u_line[j] and u_gap[j + 2] <= 25:
-        mg = max(u_gap[j + 1], u_gap[j + 2])
-        gp3 = max(0, mg - 5) * 0.8
-        segs.append((3, u_x1[j + 2] - u_x0[j], sb_j, s_pen, False, False, 12.0 + gp3, 5.0 + gp3))
-
-  band = max(45, int(0.28 * max(n, m)))
-  ratio = m / max(1, n)
-  for i in range(n + 1):
-    j_center = int(i * ratio)
-    j_lo = max(0, j_center - band)
-    j_hi = min(m, j_center + band)
-    dp_i = dp[i]
-    bp_i = bp[i]
-    has_next1 = i < n
-    if has_next1:
-      dp_i1 = dp[i + 1]
-      bp_i1 = bp[i + 1]
-      sc = t_skip_c[i]
-      tk = t_kind[i]
-      tpw = t_pw[i]
-      tsb = t_sb[i]
-      tsok = t_sok[i]
-    has_next2 = i + 2 <= n
-    if has_next2:
-      dp_i2 = dp[i + 2]
-      bp_i2 = bp[i + 2]
-      p_pw = pair_pw[i]
-      p_has_d = pair_has_d[i]
-      p_sb = t_sb[i]
-
-    for j in range(j_lo, j_hi + 1):
-      cur = dp_i[j]
-      if cur >= inf:
-        continue
-      if has_next1:
-        nc = cur + sc
-        if nc < dp_i1[j]:
-          dp_i1[j] = nc
-          bp_i1[j] = (i, j, "skip_t")
-      if j < m:
-        nc = cur + u_skip_c[j]
-        if nc < dp_i[j + 1]:
-          dp_i[j + 1] = nc
-          bp_i[j + 1] = (i, j, "skip_u")
-      if has_next1 and j < m:
-        for ku, vis_w, sb_j, s_pen, is_v_d1, is_v_d2, pen_no_sok, pen_sok in u_segs[j]:
-          dw = vis_w - tpw
-          if dw < 0.0:
-            dw = -dw
-          dw_c = 42.0 if dw > 42.0 else dw
-          cost = dw * 0.05 + (dw_c * dw_c) * 0.0025
-          if tsb:
-            if not sb_j:
-              cost += 5.0
-          else:
-            cost += s_pen
-          if tk == 3:
-            cost += -20.0 if is_v_d2 else (12.0 if is_v_d1 else 45.0)
-          elif tk == 2:
-            cost += -16.0 if is_v_d1 else (14.0 if is_v_d2 else 35.0)
-          elif tk <= 1:
-            if is_v_d1 or is_v_d2:
-              cost += 45.0
-          else:
-            if is_v_d1 or is_v_d2:
-              cost += 8.0
-            elif vis_w > 45.0:
-              cost += 12.0
-          if ku > 1:
-            cost += pen_sok if tsok else pen_no_sok
-          nc = cur + cost
-          if nc < dp_i1[j + ku]:
-            dp_i1[j + ku] = nc
-            bp_i1[j + ku] = (i, j, f"m_1_{ku}")
-      if has_next2 and j < m:
-        ku, vis_w, sb_j, s_pen, is_v_d1, is_v_d2, _, _ = u_segs[j][0]
-        if not (is_v_d1 or is_v_d2):
-          dw = vis_w - p_pw
-          if dw < 0.0:
-            dw = -dw
-          dw_c = 42.0 if dw > 42.0 else dw
-          cost = dw * 0.05 + (dw_c * dw_c) * 0.0025 + 6.0
-          if p_sb:
-            if not sb_j:
-              cost += 5.0
-          else:
-            cost += s_pen
-          if p_has_d:
-            cost += 25.0
-          if vis_w < 58.0:
-            cost += 10.0
-          nc = cur + cost
-          if nc < dp_i2[j + 1]:
-            dp_i2[j + 1] = nc
-            bp_i2[j + 1] = (i, j, "m_2_1")
-
-  ops = []
-  i, j = n, m
-  while i > 0 or j > 0:
-    step = bp[i][j]
-    if step is None:
-      raise RuntimeError(f"DP alignment failed to reach (0, 0) from ({i}, {j}) with n={n}, m={m}")
-    pi, pj, op = step
-    ops.append((pi, i, pj, j, op))
-    i, j = pi, pj
-  ops.reverse()
-  return float(dp[n][m]), ops
+  """Align base Telugu tokens against segmented line glyph units via banded DP (Rust-backed)."""
+  from doc_curation._core import pdf_ocr_vacv_align_tokens_to_units
+  cost, ops = pdf_ocr_vacv_align_tokens_to_units(list(tokens), list(units))
+  return float(cost), [tuple(o) for o in ops]
 
 
 def _attach_accent_to_token(tok_text: str, mark: str) -> str:
@@ -858,69 +606,20 @@ def render_accented_lines(
     n_lines: int,
     replace_dirgha_svarita: bool = True,
 ) -> tuple[list[dict], list[tuple[int, dict]], list[dict], list[dict]]:
-  """Reconstruct per-line Telugu and Devanagari strings and detect anomalies for Vision QA."""
-  line_items: list[list[str]] = [[] for _ in range(n_lines)]
-  skipped_tokens: list[tuple[int, dict]] = []
-  skipped_units: list[dict] = []
-  suspect_lines: dict[int, list[str]] = {}
-
-  def flag_line(line_num: int, reason: str) -> None:
-    suspect_lines.setdefault(line_num, [])
-    if reason not in suspect_lines[line_num]:
-      suspect_lines[line_num].append(reason)
-
-  def mark_for_units(us: list[dict]) -> str:
-    marks = [mt for u in us for mt, _ in u["accents"]]
-    if not marks:
-      return ""
-    if "||" in marks:
-      return SVARA_DIRGHA_SVARITA
-    if "|" in marks:
-      return SVARA_SVARITA
-    return SVARA_ANUDATTA
-
-  for t0, t1, u0, u1, op in ops:
-    if op == "skip_t":
-      skipped_tokens.append((t0, tokens[t0]))
-      if tokens[t0]["kind"] == "ak":
-        near_line = units[min(u0, len(units) - 1)]["line"] + 1 if units else 1
-        flag_line(near_line, f"skipped_token:{tokens[t0]['text']}")
-      continue
-    if op == "skip_u":
-      u = units[u0]
-      if u["accents"] or u["w"] > 15:
-        skipped_units.append(u)
-        flag_line(u["line"] + 1, f"skipped_unit:w={u['w']},acc={len(u['accents'])}")
-      continue
-    li = units[u0]["line"]
-    us = units[u0:u1]
-    ts = tokens[t0:t1]
-    mark = mark_for_units(us)
-    if len(ts) == 1:
-      if ts[0]["space_before"] and line_items[li]:
-        line_items[li].append(" ")
-      line_items[li].append(_attach_accent_to_token(ts[0]["text"], mark))
-    else:
-      if ts[0]["space_before"] and line_items[li]:
-        line_items[li].append(" ")
-      line_items[li].append(_attach_accent_to_token(ts[0]["text"], mark))
-      if ts[1]["space_before"]:
-        line_items[li].append(" ")
-      line_items[li].append(ts[1]["text"])
-
-  out_lines = []
-  for li in range(n_lines):
-    te = "".join(line_items[li]).strip()
-    deva = sanscript.transliterate(te, sanscript.TELUGU, sanscript.DEVANAGARI)
-    if replace_dirgha_svarita:
-      deva = deva.replace(SVARA_DIRGHA_SVARITA, SVARA_SVARITA)
-    m_susp = SUSPECT_TEXT_RE.search(te)
-    if m_susp:
-      flag_line(li + 1, f"suspect_text:{m_susp.group(0)}")
-    out_lines.append(dict(line=li + 1, te=te, deva=deva))
-
-  flags = [dict(line=ln, reasons=rs) for ln, rs in sorted(suspect_lines.items())]
-  return out_lines, skipped_tokens, skipped_units, flags
+  """Reconstruct per-line Telugu and Devanagari strings and detect anomalies (Rust-backed)."""
+  from doc_curation._core import pdf_ocr_vacv_render_accented_lines
+  tok_list = list(tokens)
+  unit_list = list(units)
+  out_lines, sk_t_idx, sk_u_idx, flags = pdf_ocr_vacv_render_accented_lines(
+    tok_list,
+    unit_list,
+    [tuple(o) for o in ops],
+    n_lines,
+    replace_dirgha_svarita,
+  )
+  skipped_tokens = [(idx, tok_list[idx]) for idx in sk_t_idx]
+  skipped_units = [unit_list[idx] for idx in sk_u_idx]
+  return list(out_lines), skipped_tokens, skipped_units, list(flags)
 
 
 def process_page_with_text(

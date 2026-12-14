@@ -130,10 +130,8 @@ def get_post_date(soup):
 
 def title_from_url_slug(url):
   """Derive a readable title from a Blogspot post URL slug (untitled posts)."""
-  from urllib.parse import urlsplit, unquote
-  slug = unquote(urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1])
-  slug = regex.sub(r"\.html?$", "", slug)
-  return regex.sub(r"[-_]+", " ", slug).strip() or None
+  from doc_curation import _core
+  return _core.blogspot_title_from_url_slug(url)
 
 
 def scrape_post(url, dir_path, dry_run=False, date_override=None,

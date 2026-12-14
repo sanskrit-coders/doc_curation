@@ -1,4 +1,3 @@
-import doc_curation.utils
 import regex
 from md_curation import content_processor, library
 from md_curation.content_processor.footnote import helper as footnote_helper

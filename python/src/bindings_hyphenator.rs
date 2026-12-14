@@ -195,7 +195,58 @@ fn split_edge_punctuation(token: &str) -> Option<(String,String,String)> {
     iast::split_edge_punctuation(token)
 }
 
+#[pyfunction]
+fn has_iast_merger_violation(unsplit_iast: &str, split_iast: &str) -> bool {
+    iast::has_iast_merger_violation(unsplit_iast, split_iast)
+}
+
+#[pyfunction]
+#[pyo3(signature = (text, sentinel_prefix="§§P", sentinel_suffix="§§"))]
+fn mask_iast_protected_spans(text: &str, sentinel_prefix: &str, sentinel_suffix: &str) -> (String, HashMap<String, String>) {
+    iast::mask_iast_protected_spans(text, sentinel_prefix, sentinel_suffix)
+}
+
+#[pyfunction]
+#[pyo3(signature = (old_span, new_span, require_iast_diacritic=true))]
+fn is_valid_iast_hyphen_edit(old_span: &str, new_span: &str, require_iast_diacritic: bool) -> bool {
+    iast::is_valid_iast_hyphen_edit(old_span, new_span, require_iast_diacritic)
+}
+
+#[pyfunction]
+#[pyo3(signature = (raw_map, excluded_tokens=None, expand_case_variants=true, require_iast_diacritic=false))]
+fn build_validated_iast_map(raw_map: HashMap<String, String>, excluded_tokens: Option<Vec<String>>, expand_case_variants: bool, require_iast_diacritic: bool) -> HashMap<String, String> {
+    let excl: HashSet<String> = excluded_tokens.unwrap_or_default().into_iter().collect();
+    iast::build_validated_iast_map(&raw_map, &excl, expand_case_variants, require_iast_diacritic)
+}
+
+#[pyfunction]
+fn apply_iast_hyphenation_map(text: &str, hyphen_map: HashMap<String, String>) -> (String, Vec<(String, String)>) {
+    iast::apply_iast_hyphenation_map(text, &hyphen_map)
+}
+
+#[pyfunction]
+fn reconcile_iast_hyphenation(orig_text: &str, cand_text: &str) -> (String, Vec<(String, String)>) {
+    iast::reconcile_iast_hyphenation(orig_text, cand_text)
+}
+
+#[pyfunction]
+#[pyo3(signature = (text, raw_text=None, require_iast_or_italic=true, excluded_hybrid_suffixes=None))]
+fn find_iast_merger_violations(text: &str, raw_text: Option<&str>, require_iast_or_italic: bool, excluded_hybrid_suffixes: Option<Vec<String>>) -> Vec<(String, String)> {
+    let suffixes = excluded_hybrid_suffixes.unwrap_or_else(|| iast::DEFAULT_HYBRID_ENGLISH_SUFFIXES.iter().map(|s| s.to_string()).collect());
+    iast::find_iast_merger_violations(text, raw_text, require_iast_or_italic, &suffixes)
+}
+
 // --- mixed ---
+
+#[pyfunction]
+fn mixed_default_non_sanskrit_words() -> Vec<String> {
+    mixed::default_non_sanskrit_words().into_iter().collect()
+}
+
+#[pyfunction]
+fn mixed_default_unsplit_words() -> Vec<String> {
+    mixed::default_unsplit_words().into_iter().collect()
+}
 
 #[pyfunction]
 #[pyo3(signature = (span, non_sanskrit_words=None, unsplit_words=None))]
@@ -222,9 +273,18 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // iast
     m.add_function(wrap_pyfunction!(iast_to_devanagari, m)?)?;
     m.add_function(wrap_pyfunction!(mask_iast_protected_spans_regex, m)?)?;
+    m.add_function(wrap_pyfunction!(mask_iast_protected_spans, m)?)?;
     m.add_function(wrap_pyfunction!(restore_iast_protected_spans, m)?)?;
     m.add_function(wrap_pyfunction!(split_edge_punctuation, m)?)?;
+    m.add_function(wrap_pyfunction!(has_iast_merger_violation, m)?)?;
+    m.add_function(wrap_pyfunction!(is_valid_iast_hyphen_edit, m)?)?;
+    m.add_function(wrap_pyfunction!(build_validated_iast_map, m)?)?;
+    m.add_function(wrap_pyfunction!(apply_iast_hyphenation_map, m)?)?;
+    m.add_function(wrap_pyfunction!(reconcile_iast_hyphenation, m)?)?;
+    m.add_function(wrap_pyfunction!(find_iast_merger_violations, m)?)?;
     // mixed
     m.add_function(wrap_pyfunction!(is_sanskrit_span, m)?)?;
+    m.add_function(wrap_pyfunction!(mixed_default_non_sanskrit_words, m)?)?;
+    m.add_function(wrap_pyfunction!(mixed_default_unsplit_words, m)?)?;
     Ok(())
 }

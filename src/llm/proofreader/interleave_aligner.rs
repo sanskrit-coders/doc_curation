@@ -77,7 +77,7 @@ pub fn clean_sanskrit_surface(text: &str) -> String {
     re_f(r"[*_+#>]").replace_all(&s, " ").to_string()
 }
 
-fn stem_of(word: &str) -> String {
+pub fn stem_of(word: &str) -> String {
     let mut w = word.trim_end_matches(|c| c=='ः'||c=='ं'||c=='म').to_string();
     if w.ends_with('्') { w = w.chars().take(w.chars().count()-1).collect(); }
     // also handle original trim of 'म्' (म + virama) which was intended
@@ -150,7 +150,13 @@ pub fn normalize_for_alignment(text: &str) -> CoreNorm {
 
 fn compact_str(s: &str) -> String { normalize_for_alignment(s).compact }
 
-fn iti_candidates_from_match(text: &str, m_start: usize, m_end: usize, m_g1: &str, max_words: usize) -> Vec<String> {
+pub fn iti_candidates_from_char_span(text: &str, start_char: usize, end_char: usize, g1: &str, max_words: usize) -> Vec<String> {
+    let ms = byte_idx(text, start_char);
+    let me = byte_idx(text, end_char);
+    iti_candidates_from_match(text, ms, me, g1, max_words)
+}
+
+pub fn iti_candidates_from_match(text: &str, m_start: usize, m_end: usize, m_g1: &str, max_words: usize) -> Vec<String> {
     let after = &text[m_end..];
     // Check continuation conditions
     if after.starts_with('\u{094D}') {
@@ -403,7 +409,7 @@ fn anchored_match(needle: &str, cm: &str, starts: &HashSet<usize>) -> bool {
     false
 }
 
-fn score_segment_against_cores(cues: &SegmentCues, seg_norm: &CoreNorm, core_norms: &[CoreNorm], stem_idf: &HashMap<String,f64>) -> (Vec<f64>, HashMap<usize,String>) {
+pub fn score_segment_against_cores(cues: &SegmentCues, seg_norm: &CoreNorm, core_norms: &[CoreNorm], stem_idf: &HashMap<String,f64>) -> (Vec<f64>, HashMap<usize,String>) {
     let n_cores = core_norms.len();
     let mut scores = vec![0.0f64; n_cores];
     let mut witness: HashMap<usize,String> = HashMap::new();

@@ -12,7 +12,7 @@ from md_curation import library
 import regex
 
 from doc_curation.book_data import get_subunit_data
-from doc_curation.utils import text_utils
+from md_curation.utils import text_utils
 from doc_curation_projects.sites.iitk.bhagavadgiitaa import folder_path_from_title
 
 

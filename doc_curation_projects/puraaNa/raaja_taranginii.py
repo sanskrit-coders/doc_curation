@@ -6,7 +6,7 @@ from md_curation import library, content_processor
 from md_curation.content_processor.footnote import helper as footnote_helper
 from md_curation.content_processor import include as include_helper, section_helper, details as details_helper, ocr_helper
 from doc_curation import sanskrit as sanskrit_helper
-from doc_curation.utils import patterns
+from md_curation.utils import patterns
 from md_curation.file import MdFile
 from md_curation.library import metadata_helper
 from indic_transliteration import sanscript

@@ -1,6 +1,6 @@
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyList, PySet, PyTuple};
-use std::collections::HashMap;
+use pyo3::types::{PyDict, PyFrozenSet, PyList, PySet, PyTuple};
+use std::collections::{HashMap, HashSet};
 
 use doc_curation::llm::proofreader::{guards, prompts, interleave_aligner, translation_aligner, cluster_splitter};
 
@@ -125,7 +125,108 @@ fn refine_interleave_plan(py: Python<'_>, plan: &Bound<'_, PyDict>, cores: Vec<S
     Ok(dict.into_any().unbind())
 }
 
+#[pyfunction]
+fn ia_clean_sanskrit_surface(text: &str) -> String {
+    interleave_aligner::clean_sanskrit_surface(text)
+}
+
+#[pyfunction]
+fn ia_stem_of(word: &str) -> String {
+    interleave_aligner::stem_of(word)
+}
+
+#[pyfunction]
+fn ia_normalize_for_alignment(py: Python<'_>, text: &str) -> PyResult<PyObject> {
+    let n = interleave_aligner::normalize_for_alignment(text);
+    let d = PyDict::new(py);
+    d.set_item("compact", n.compact)?;
+    d.set_item("starts", PyFrozenSet::new(py, n.starts.iter())?)?;
+    d.set_item("words", n.words)?;
+    d.set_item("stems", n.stems)?;
+    Ok(d.into_any().unbind())
+}
+
+#[pyfunction]
+#[pyo3(signature = (text, start_char, end_char, g1, max_words=3))]
+fn ia_iti_candidates_from_match(text: &str, start_char: usize, end_char: usize, g1: &str, max_words: usize) -> Vec<String> {
+    interleave_aligner::iti_candidates_from_char_span(text, start_char, end_char, g1, max_words)
+}
+
+#[pyfunction]
+fn ia_extract_segment_cues(py: Python<'_>, segment: &str) -> PyResult<PyObject> {
+    let c = interleave_aligner::extract_segment_cues(segment);
+    let d = PyDict::new(py);
+    d.set_item("explicit_pratikas", c.explicit_pratikas)?;
+    d.set_item("has_end_pratika", c.has_end_pratika)?;
+    d.set_item("bold_count", c.bold_count)?;
+    d.set_item("headwords", c.headwords)?;
+    d.set_item("lead_num", c.lead_num)?;
+    d.set_item("is_heading_only", c.is_heading_only)?;
+    d.set_item("is_colophon", c.is_colophon)?;
+    d.set_item("is_nigada_siddha", c.is_nigada_siddha)?;
+    d.set_item("is_sutra_continuation", c.is_sutra_continuation)?;
+    Ok(d.into_any().unbind())
+}
+
+#[pyfunction]
+#[pyo3(signature = (segment, prev_role=None, seen_tika_on_core=false))]
+fn ia_classify_segment_role(segment: &str, prev_role: Option<&str>, seen_tika_on_core: bool) -> String {
+    interleave_aligner::classify_segment_role(segment, None, prev_role, seen_tika_on_core)
+}
+
+fn core_norm_from_py(d: &Bound<'_, PyDict>) -> PyResult<interleave_aligner::CoreNorm> {
+    let compact: String = d.get_item("compact")?.unwrap().extract()?;
+    let starts_obj = d.get_item("starts")?.unwrap();
+    let mut starts: HashSet<usize> = HashSet::new();
+    for item in starts_obj.try_iter()? {
+        starts.insert(item?.extract::<usize>()?);
+    }
+    let words: Vec<String> = d.get_item("words")?.unwrap().extract()?;
+    let stems: Vec<String> = d.get_item("stems")?.unwrap().extract()?;
+    Ok(interleave_aligner::CoreNorm { compact, starts, words, stems })
+}
+
+#[pyfunction]
+fn ia_score_segment_against_cores(
+    py: Python<'_>,
+    cues: &Bound<'_, PyDict>,
+    seg_norm: &Bound<'_, PyDict>,
+    core_norms: &Bound<'_, PyList>,
+    stem_idf: HashMap<String, f64>,
+) -> PyResult<PyObject> {
+    let cues_rs = interleave_aligner::SegmentCues {
+        explicit_pratikas: cues.get_item("explicit_pratikas")?.unwrap().extract()?,
+        has_end_pratika: cues.get_item("has_end_pratika")?.unwrap().extract()?,
+        bold_count: cues.get_item("bold_count")?.unwrap().extract()?,
+        headwords: cues.get_item("headwords")?.unwrap().extract()?,
+        lead_num: cues.get_item("lead_num")?.map(|v| v.extract()).transpose()?.flatten(),
+        is_heading_only: cues.get_item("is_heading_only")?.unwrap().extract()?,
+        is_colophon: cues.get_item("is_colophon")?.unwrap().extract()?,
+        is_nigada_siddha: cues.get_item("is_nigada_siddha")?.unwrap().extract()?,
+        is_sutra_continuation: cues.get_item("is_sutra_continuation")?.unwrap().extract()?,
+    };
+    let seg_norm_rs = core_norm_from_py(seg_norm)?;
+    let mut cores_rs = Vec::new();
+    for item in core_norms.iter() {
+        cores_rs.push(core_norm_from_py(item.downcast::<PyDict>()?)?);
+    }
+    let (scores, witness) = interleave_aligner::score_segment_against_cores(&cues_rs, &seg_norm_rs, &cores_rs, &stem_idf);
+    let wit_d = PyDict::new(py);
+    for (k, v) in witness {
+        wit_d.set_item(k, v)?;
+    }
+    let tup = PyTuple::new(py, vec![
+        scores.into_pyobject(py)?.into_any().unbind(),
+        wit_d.into_any().unbind(),
+    ])?;
+    Ok(tup.into_any().unbind())
+}
+
 // ---- translation_aligner ----
+#[pyfunction]
+fn ta_candidate_word_starts(en_words: Vec<String>) -> HashMap<usize, f64> {
+    translation_aligner::candidate_word_starts(&en_words)
+}
 #[pyfunction]
 fn is_skippable_core(core_text: &str) -> bool { translation_aligner::is_skippable_core(core_text) }
 
@@ -227,7 +328,15 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // interleave_aligner
     m.add_function(wrap_pyfunction!(align_commentary_segments, m)?)?;
     m.add_function(wrap_pyfunction!(refine_interleave_plan, m)?)?;
+    m.add_function(wrap_pyfunction!(ia_clean_sanskrit_surface, m)?)?;
+    m.add_function(wrap_pyfunction!(ia_stem_of, m)?)?;
+    m.add_function(wrap_pyfunction!(ia_normalize_for_alignment, m)?)?;
+    m.add_function(wrap_pyfunction!(ia_iti_candidates_from_match, m)?)?;
+    m.add_function(wrap_pyfunction!(ia_extract_segment_cues, m)?)?;
+    m.add_function(wrap_pyfunction!(ia_classify_segment_role, m)?)?;
+    m.add_function(wrap_pyfunction!(ia_score_segment_against_cores, m)?)?;
     // translation_aligner
+    m.add_function(wrap_pyfunction!(ta_candidate_word_starts, m)?)?;
     m.add_function(wrap_pyfunction!(is_skippable_core, m)?)?;
     m.add_function(wrap_pyfunction!(align_cores_to_formatted_translation, m)?)?;
     m.add_function(wrap_pyfunction!(align_cores_to_translation_dp, m)?)?;

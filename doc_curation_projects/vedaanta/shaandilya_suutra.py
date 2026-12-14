@@ -1,7 +1,7 @@
 from md_curation import library
 from md_curation.content_processor import details as details_helper
 from md_curation.file import MdFile
-from doc_curation.utils import patterns
+from md_curation.utils import patterns
 
 
 def make_details(dir_path):

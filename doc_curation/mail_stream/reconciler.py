@@ -212,10 +212,8 @@ def build_reply_manifest(
 
 
 def save_manifest(manifest: Mapping[str, object], path: str | os.PathLike[str]) -> Path:
-    dest = Path(path)
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    return dest
+    from doc_curation import _core
+    return Path(_core.reconciler_save_manifest(dict(manifest), str(path)))
 
 
 def render_drafts_markdown(
@@ -226,106 +224,10 @@ def render_drafts_markdown(
     title: str = "Mail-Stream Reply Drafts",
 ) -> str:
     """Render all drafts (including already-sent ones) as proper Markdown in `<details open>` blocks."""
-    sent = sent_log or {}
-    root = Path(archive_root) if archive_root else None
-    drafts = list(manifest.get("drafts") or ())
-    opt_dups = list(manifest.get("optional_duplicates") or ())
-    skips = list(manifest.get("skips") or ())
-    already = list(manifest.get("already_answered") or ())
-
-    sent_count = sum(1 for d in drafts if str(d.get("id")) in sent)
-    lines: list[str] = [
-        f"# {title}",
-        "",
-        f"- **Total drafts:** {len(drafts)} (**{sent_count} sent**, **{len(drafts) - sent_count} remaining**) | "
-        f"**Optional duplicates:** {len(opt_dups)} | **Skipped:** {len(skips)}",
-        "- **Email format for sends:** Gmail HTML (`font-size: large`) rendered from Markdown + plain-text fallback.",
-        "",
-    ]
-
-    def _append_draft_block(d: Mapping[str, object]) -> None:
-        did = str(d["id"])
-        is_sent = did in sent
-        badge = "SENT" if is_sent else "READY"
-        subj = str(d.get("subject", ""))
-        rel = str(d.get("rel", ""))
-        body_path = Path(str(d["body_file"])) if d.get("body_file") else None
-        body_text = (
-            body_path.read_text(encoding="utf-8").strip()
-            if body_path and body_path.exists()
-            else str(d.get("attributed_body") or "").strip()
-        )
-        other_groups = list(d.get("other_groups") or ())
-        cc_note = f" | **Cross-posted groups:** `{', '.join(other_groups)}`" if other_groups else ""
-        sent_note = ""
-        if is_sent:
-            sinfo = sent[did]
-            sent_note = f" | **Sent:** `{sinfo.get('sent_at', '')}` (Gmail `id={sinfo.get('gmail_id', '')}`)"
-        local_link = (
-            f"[{rel}](file://{root / rel})" if root else f"`{rel}`"
-        )
-        draft_link = (
-            f" | **Draft file:** [{body_path.name}](file://{body_path})"
-            if body_path
-            else ""
-        )
-
-        lines.append(f"### <a id=\"{did.lower()}\"></a>{did} `[{badge}]` — {subj}")
-        lines.append("")
-        lines.append(
-            f"- **Thread:** {local_link}{draft_link}\n"
-            f"- **To:** `{d.get('to', '')}`{cc_note} | **Gmail `threadId`:** `{d.get('threadId', '')}`"
-            f" | **In-Reply-To:** `{d.get('in_reply_to', '')}`{sent_note}"
-        )
-        if d.get("duplicate_note"):
-            lines.append(f"- **Duplicate note:** {d['duplicate_note']}")
-        lines.append("")
-        lines.append(f"<details open><summary><b>{did} [{badge}] — {subj}</b></summary>")
-        lines.append("")
-        lines.append(body_text)
-        lines.append("")
-        lines.append("</details>")
-        lines.append("")
-
-    lines.append("## Draft Replies")
-    lines.append("")
-    for d in drafts:
-        _append_draft_block(d)
-
-    if opt_dups:
-        lines.append("---")
-        lines.append("")
-        lines.append("## Optional Duplicate Drafts (Not Queued by Default)")
-        lines.append("")
-        for d in opt_dups:
-            _append_draft_block(d)
-
-    if skips:
-        lines.append("---")
-        lines.append("")
-        lines.append(f"## Skipped Threads ({len(skips)})")
-        lines.append("")
-        lines.append("| # | Thread | Subject | Reason |")
-        lines.append("|---|---|---|---|")
-        for idx, s in enumerate(skips, 1):
-            rel = str(s.get("rel", ""))
-            tlink = f"[{rel}](file://{root / rel})" if root else f"`{rel}`"
-            subj_esc = str(s.get("subject", "")).replace("|", "\\|")
-            rsn_esc = str(s.get("reason") or s.get("skip_reason") or "").replace("|", "\\|").replace("\n", " ")
-            lines.append(f"| S{idx:02d} | {tlink} | {subj_esc} | {rsn_esc} |")
-        lines.append("")
-
-    if already:
-        lines.append(f"## Already Resolved Threads ({len(already)})")
-        lines.append("")
-        lines.append("| Thread | Subject | Note |")
-        lines.append("|---|---|---|")
-        for a in already:
-            rel = str(a.get("rel", ""))
-            tlink = f"[{rel}](file://{root / rel})" if root else f"`{rel}`"
-            subj_esc = str(a.get("subject", "")).replace("|", "\\|")
-            rsn_esc = str(a.get("reason") or a.get("skip_reason") or "").replace("|", "\\|").replace("\n", " ")
-            lines.append(f"| {tlink} | {subj_esc} | {rsn_esc} |")
-        lines.append("")
-
-    return "\n".join(lines)
+    from doc_curation import _core
+    return _core.reconciler_render_drafts_markdown(
+        dict(manifest),
+        sent_log=dict(sent_log) if sent_log is not None else None,
+        archive_root=str(archive_root) if archive_root is not None else None,
+        title=title,
+    )

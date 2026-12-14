@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 import regex
 
 from curation_utils import creds
+from doc_curation import _core
 
 _DEFAULT_TOKENS_PATH = inspect.signature(creds.get_toml_value).parameters["path"].default
 
@@ -125,10 +126,7 @@ def _parse_iso_z(text):
 
 def _status_kind(status):
   """Classify a key status string: "dead", "quota", or None (usable)."""
-  m = regex.match(r"^\s*(DEAD|QUOTA EXCEEDED)\b", str(status or ""), flags=regex.IGNORECASE)
-  if not m:
-    return None
-  return "dead" if m.group(1).upper() == "DEAD" else "quota"
+  return _core.llm_keys_status_kind(str(status or ""))
 
 
 def _default_usage_path():
@@ -312,100 +310,18 @@ def record_key_usage(key_id, now=None, model_id=None, usage_path=None):
 
 
 def _extract_limit_from_error(text):
-  m = regex.search(r"'quotaValue'\s*:\s*'(\d+)'", text)
-  if m:
-    return int(m.group(1))
-  m = regex.search(r"\blimit\s*:\s*(\d+)\b", text)
-  if m:
-    return int(m.group(1))
-  return None
+  return _core.llm_keys_extract_limit_from_error(str(text or ""))
 
 
 def _extract_model_from_error(text, fallback_model=None):
-  m = regex.search(r"'model'\s*:\s*'([^']+)'", text)
-  if m:
-    return m.group(1).removeprefix("models/")
-  m = regex.search(r"\bmodel:\s*([A-Za-z0-9_.\-]+)", text)
-  if m:
-    return m.group(1).removeprefix("models/")
-  return str(fallback_model).removeprefix("models/") if fallback_model else None
+  return _core.llm_keys_extract_model_from_error(str(text or ""), fallback_model)
 
 
 def _record_toml_limit(keys_file, tier, limit_name, value, model_id=None):
   """Persist an observed limit into ``[limits.gemini.<tier>]`` in ``keys_file``."""
   if not keys_file or not os.path.exists(keys_file):
     return False
-  with open(keys_file, "r", encoding="utf-8") as f:
-    parts = f.read().split("\n")
-  orig_mode = os.stat(keys_file).st_mode & 0o777
-  section = f"limits.gemini.{tier}"
-  target = tuple(section.split("."))
-  key_lhs = f'"{model_id}"' if model_id else limit_name
-
-  current = None
-  section_start = None
-  section_end = len(parts)
-  found_idx = None
-  for idx, line in enumerate(parts):
-    header = regex.match(r"^[ \t]*\[([^\[\]]+)\][ \t]*$", line)
-    if header:
-      if current == target and section_end == len(parts):
-        section_end = idx
-      inner = header.group(1).strip()
-      current = tuple(part.strip() for part in inner.split("."))
-      if current == target:
-        section_start = idx
-      continue
-    if current == target and not line.strip().startswith("#"):
-      pat = (
-        rf'^\s*(?:"{regex.escape(model_id)}"|{regex.escape(model_id)})\s*=\s*(.*)$'
-        if model_id
-        else rf"^\s*{regex.escape(limit_name)}\s*=\s*(.*)$"
-      )
-      if regex.match(pat, line):
-        found_idx = idx
-        break
-
-  if found_idx is not None:
-    if model_id:
-      m = regex.match(r"^(\s*\S+\s*=\s*)(\{.*\})(.*)$", parts[found_idx])
-      if m:
-        extras = _parse_inline_extras(m.group(2))
-        import tomllib
-        tbl = tomllib.loads(f"x = {m.group(2)}")["x"]
-        if isinstance(tbl, dict):
-          if tbl.get(limit_name) == int(value):
-            return False
-          tbl[limit_name] = int(value)
-          fields = [f"{k} = {_format_toml_value(v)}" for k, v in tbl.items()]
-          parts[found_idx] = f"{m.group(1)}{{{', '.join(fields)}}}{m.group(3)}"
-        else:
-          parts[found_idx] = f"{key_lhs} = {{{limit_name} = {int(value)}}}"
-      else:
-        parts[found_idx] = f"{key_lhs} = {{{limit_name} = {int(value)}}}"
-    else:
-      new_line = f"{limit_name} = {int(value)}"
-      if parts[found_idx].strip() == new_line:
-        return False
-      parts[found_idx] = new_line
-  elif section_start is not None:
-    insert_line = f"{key_lhs} = {{{limit_name} = {int(value)}}}" if model_id else f"{limit_name} = {int(value)}"
-    insert_at = section_end
-    while insert_at > section_start + 1 and not parts[insert_at - 1].strip():
-      insert_at -= 1
-    parts.insert(insert_at, insert_line)
-  else:
-    if parts and parts[-1].strip():
-      parts.append("")
-    parts.append(f"[{section}]")
-    parts.append(f"{key_lhs} = {{{limit_name} = {int(value)}}}" if model_id else f"{limit_name} = {int(value)}")
-
-  tmp_path = str(keys_file) + ".tmp"
-  with open(tmp_path, "w", encoding="utf-8") as f:
-    f.write("\n".join(parts))
-  os.replace(tmp_path, keys_file)
-  os.chmod(keys_file, orig_mode)
-  return True
+  return _core.llm_keys_record_toml_limit(str(keys_file), str(tier), str(limit_name), int(value), model_id)
 
 
 def record_observed_limit(key_id, exc=None, now=None, usage_path=None, keys_file=None, entry=None, model_id=None):
@@ -461,15 +377,7 @@ def _effective_cap(limit, pct):
     p = float(pct)
   except (TypeError, ValueError):
     return None
-  if lim == 0:
-    return 0
-  if lim < 0:
-    return None
-  if p <= 0:
-    return 0
-  if p >= 100:
-    return lim
-  return int(lim * p / 100.0)
+  return _core.llm_keys_effective_cap(lim, p)
 
 
 def _check_capacity_cap(key_id, entry, now, usage_data=None, tier_limits=None, model_id=None):
@@ -594,25 +502,11 @@ def _key_usability(name, entry, now, *, full_key_id=None, usage_data=None, tier_
 
 
 def _get_retry_delay(exc, default_delay):
-  """
-  Extract Gemini retryDelay from exception text, e.g.
+  """Extract Gemini retryDelay from exception text, falling back to default_delay."""
+  delay = _core.llm_keys_extract_retry_delay_from_text(str(exc))
+  if delay is not None:
+    return int(delay) if float(delay).is_integer() else delay
 
-      'retryDelay': '27s'
-
-  Falls back to the exponential backoff delay.
-  """
-  text = str(exc)
-
-  match = regex.search(r"'retryDelay':\s*'(\d+)s'", text)
-  if match:
-    return int(match.group(1))
-
-  match = regex.search(r"Please retry in ([\d.]+)s", text)
-  if match:
-    return float(match.group(1))
-
-  # Explicit server hint (e.g. Anthropic retry-after response header).
-  # Checked after the provider's own text signals so those keep precedence.
   response = getattr(exc, "response", None)
   headers = getattr(response, "headers", None)
   if headers is not None:
@@ -670,68 +564,12 @@ def _parse_inline_extras(inline_table_str):
 
 
 def _mark_key_status(keys_file, table_path, key_name, status, retry_after=None):
-  """Record a key status in the keys file; True if the file changed.
-
-  Rewrites `name = "secret"` (or an existing inline table) as single-line
-  `name = {key = "secret"[, <extra metadata>][, status = "<STATUS> - <ISO-UTC>"][, retry_after = N]}`
-  (single-line: multiline inline tables are invalid TOML 1.0). status=None
-  clears the status/retry_after flags while preserving extra metadata fields
-  such as ``high_capacity`` and ``usable_hours``. Only touches uncommented
-  entries in the target table; multiline values, tables and arrays are left
-  alone. Writes atomically.
-  """
-  with open(keys_file, "r", encoding="utf-8") as f:
-    parts = f.read().split("\n")
-  orig_mode = os.stat(keys_file).st_mode & 0o777
-  target = tuple(table_path.split("."))
-  current = None
-  changed = False
-  out = []
-  for line in parts:
-    header = regex.match(r"^[ \t]*\[([^\[\]]+)\][ \t]*$", line)
-    if header:
-      inner = header.group(1).strip()
-      if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in ("\"", "'"):
-        current = (inner[1:-1],)
-      else:
-        current = tuple(part.strip() for part in inner.split("."))
-      out.append(line)
-      continue
-    if current == target and not line.strip().startswith("#"):
-      m = regex.match(r"^(\s*)" + regex.escape(key_name) + r"\s*=\s*(.*)$",
-                      line, flags=regex.DOTALL)
-      if m:
-        indent, value = m.group(1), m.group(2).strip()
-        secret, extras, trailing = None, {}, ""
-        strm = regex.match(r"""^(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')(.*)$""",
-                           value, flags=regex.DOTALL)
-        if strm:
-          secret, trailing = strm.group(1), strm.group(2)
-        else:
-          inm = regex.match(r"^(\{.*\})(.*)$", value, flags=regex.DOTALL)
-          if inm:
-            keym = regex.search(r"""\bkey\s*=\s*(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*')""",
-                                inm.group(1))
-            if keym:
-              secret, trailing = keym.group(1), inm.group(2)
-              extras = _parse_inline_extras(inm.group(1))
-        if secret is not None and (not trailing.strip() or trailing.strip().startswith("#")):
-          fields = [f"key = {secret}"]
-          for ek, ev in extras.items():
-            fields.append(f"{ek} = {_format_toml_value(ev)}")
-          if status is not None:
-            fields.append(f"status = \"{status} - {_ist_now_iso()}\"")
-            if retry_after is not None:
-              fields.append(f"retry_after = {int(retry_after)}")
-          out.append(f"{indent}{key_name} = {{{', '.join(fields)}}}{trailing}")
-          changed = True
-          continue
-    out.append(line)
-  if not changed:
-    return False
-  tmp_path = str(keys_file) + ".tmp"
-  with open(tmp_path, "w", encoding="utf-8") as f:
-    f.write("\n".join(out))
-  os.replace(tmp_path, keys_file)
-  os.chmod(keys_file, orig_mode)
-  return True
+  """Record a key status in the keys file (Rust-backed atomic TOML line rewrite)."""
+  return _core.llm_keys_mark_key_status(
+    str(keys_file),
+    str(table_path),
+    str(key_name),
+    status,
+    int(retry_after) if retry_after is not None else None,
+    _ist_now_iso(),
+  )

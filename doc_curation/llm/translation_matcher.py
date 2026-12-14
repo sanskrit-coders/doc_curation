@@ -46,83 +46,51 @@ Token-minimal protocol (single sweep, cursor-based):
     warnings (free diagnostics, no extra LLM calls).
 """
 
-import json
 import logging
 import os
 import string
 
 import regex
 
+from doc_curation import _core
 from md_curation.content_processor import section_helper
 from md_curation.content_processor.details import common as details_common
 from md_curation.content_processor.details.maker import (
   translation_details)
 
 def _canon_text(s):
-  """Canonical translation text: the text exactly as the model sees it.
-
-  CR/LF become LF, space/tab runs collapse, a space is inserted
-  beforehand where dash-glue joins words (``karman.--But,`` gains a
-  space beforehand: ``karman. --But,`` — single hyphens in words like
-  ``well-known`` are untouched), ends stripped; newlines are KEPT (paragraph structure survives for
-  footnote-def detection).  Word indices throughout this module are
-  positions in ``text.split()`` — i.e. splitting by regex ``\\s`` —
-  and the prompt tells the model exactly this rule, so its counts
-  match.  Takes rebuilt with ``" ".join`` are canonical-text verbatim
-  (they may show `` -- `` where the source had ``--``).
-  """
-  t = (s or "").replace("\r\n", "\n").replace("\r", "\n")
-  t = regex.sub(r"[ \t]+", " ", t)
-  t = regex.sub(r"(\S)(--|—|–)", r"\1 \2", t)
-  return t.strip()
+  """Canonical translation text (Rust-backed)."""
+  return _core.tm_canon_text(s or "")
 
 
-#: Position-tag format carrying per-file consumed-word counts (see
-#: :func:`_pos_tag`).  Legacy bare tags are stripped by the same regex.
 def _pos_tag(n):
-  """Position-tag text recording ``n`` consumed words in its file."""
-  return f"<!-- TRANSLATION-MATCH-POS words={n} -->"
+  """Position-tag text recording ``n`` consumed words in its file (Rust-backed)."""
+  return _core.tm_pos_tag(n)
 
 
 def _strip_pos_tags(body):
   """Remove position tags (legacy and word-count variants)."""
-  return regex.sub(
-    r"<!--\s*TRANSLATION-MATCH-POS(?:\s+words=\d+)?\s*-->", "", body)
+  return _core.tm_strip_pos_tags(body)
 
 
 def _footnote_defs_from_text(body):
   """``{marker: def text}`` for ``[^x]:`` definition blocks in raw body."""
-  defs = {}
-  for m in regex.finditer(r"\[\^[^\]]+\]:.*?(?=\n\s*\n|\Z)", body,
-                          flags=regex.DOTALL):
-    text = _canon_text(m.group(0))
-    mk = regex.match(r"(\[\^[^\]]+\]):", text).group(1)
-    defs.setdefault(mk, text)
-  return defs
+  return _core.tm_footnote_defs_from_text(body)
 
 
 def _def_spans(body):
   """Raw ``(start, end)`` spans of ``[^x]:`` definition blocks."""
-  return [m.span()
-          for m in regex.finditer(r"\[\^[^\]]+\]:.*?(?=\n\s*\n|\Z)", body,
-                                  flags=regex.DOTALL)]
+  return _core.tm_def_spans(body)
 
 
 def _content_spans(body):
-  """Raw ``(start, end)`` spans of content words in canonical ``body``.
-
-  ``body`` must already be canonical (:func:`_canon_text`) with
-  position tags stripped; footnote-def ranges are excluded.
-  """
-  excluded = _def_spans(body)
-  return [(w.start(), w.end()) for w in regex.finditer(r"\S+", body)
-          if not any(s <= w.start() < e for s, e in excluded)]
+  """Raw ``(start, end)`` spans of content words in canonical ``body``."""
+  return _core.tm_content_spans(body)
 
 
 def _content_words(body):
   """Content-word list (see :func:`_content_spans`); canonicalizes."""
-  t = _canon_text(_strip_pos_tags(body or ""))
-  return [t[s:e] for s, e in _content_spans(t)]
+  return _core.tm_content_words(body or "")
 
 
 def _load_translation_data(translation_paths):
@@ -208,104 +176,20 @@ def _prompt_for_batch(core_batch, c_start, en_window, e_start,
 
 
 def _parse_mapping(reply):
-  """Extract (starts, skip, next_en) from model output.
-
-  Word indices throughout: ``starts`` maps each core to the FIRST word
-  of its span, ``next_en`` is the first word after the batch's last
-  span.  ``skip`` is optional (defaults to ``[]``): core indices with
-  genuinely no words rendering them, whose span must be empty.
-  """
-  text = (reply or "").strip()
-  m = regex.search(r"```(?:json)?\s*(\{.*?\})\s*```", text, flags=regex.DOTALL)
-  candidate = m.group(1) if m else text
-  try:
-    data = json.loads(candidate)
-  except ValueError:
-    # Fall back to the outermost {...} span.
-    m = regex.search(r"\{.*\}", text, flags=regex.DOTALL)
-    if not m:
-      raise ValueError(f"no JSON object found in reply: {text[:200]!r}")
-    data = json.loads(m.group(0))
-  if not isinstance(data, dict) or not isinstance(data.get("starts"), dict):
-    raise ValueError(f"reply lacks 'starts' dict: {text[:200]!r}")
-  starts, next_en = data["starts"], data.get("next_en")
-  if next_en is None:
-    raise ValueError(f"reply lacks 'next_en': {text[:200]!r}")
-  raw_skip = data.get("skip", [])
-  if raw_skip is None:
-    raw_skip = []
-  if not isinstance(raw_skip, list):
-    raise ValueError(f"'skip' must be a list of core indices: {text[:200]!r}")
-  try:
-    skip = sorted(set(int(v) for v in raw_skip))
-  except (TypeError, ValueError):
-    raise ValueError("'skip' entries must be integers")
-  return starts, skip, next_en
+  """Extract (starts, skip, next_en) from model output (Rust-backed)."""
+  return _core.tm_parse_mapping(reply or "")
 
 
 def _validate_batch(starts, skip, next_en, c_start, c_end, wlen,
                     remaining):
-  """Normalize to ({int: int}, [int], int), or raise ValueError.
-
-  All indices are WINDOW-RELATIVE (0-based positions in the model's
-  own whitespace split of the window text); the caller shifts them to
-  global.  Spans tile the window head word for word: the first start
-  must be 0, starts are non-decreasing, and every non-skipped core
-  takes at least one word (lazy empty spans are rejected so the model
-  cannot skim hard sentences).  Nothing is dropped or duplicated:
-  core ``i``'s take is exactly words ``[start[i], start[i+1])`` (the
-  last ends at ``next_en``), so clause-level splits land precisely.
-  Stopping early is always allowed — where the translation ends is the
-  model's call; the leftover tail is reported, never force-consumed.
-  """
+  """Normalize to ({int: int}, [int], int), or raise ValueError (Rust-backed)."""
   try:
     norm = {int(k): int(v) for k, v in starts.items()}
   except (TypeError, ValueError):
     raise ValueError("starts keys/values must be integers")
-  want = list(range(c_start, c_end))
-  if sorted(norm) != want:
-    raise ValueError(
-      f"starts keys {sorted(norm)} != expected core range {want}")
-  skip_set = set(skip)
-  if not skip_set <= set(want):
-    raise ValueError(f"skip {skip} outside batch core range {want}")
   if not isinstance(next_en, int) or isinstance(next_en, bool):
     raise ValueError("next_en must be an integer")
-  prev = None
-  for i in want:
-    v = norm[i]
-    if not 0 <= v <= wlen:
-      raise ValueError(
-        f"core {i} start {v} outside window [0, {wlen}] "
-        f"(your split holds {wlen} strings)")
-    if prev is not None and v < prev:
-      raise ValueError(f"starts not non-decreasing at core {i}")
-    prev = v
-  if norm[want[0]] != 0:
-    raise ValueError(
-      f"first start {norm[want[0]]} != window start 0 "
-      "(words before it would drop silently)")
-  for i in want:
-    end_i = norm[i + 1] if i + 1 < c_end else next_en
-    width = end_i - norm[i]
-    if i in skip_set:
-      if width != 0:
-        raise ValueError(
-          f"core {i} is skipped but takes {width} word(s); "
-          "skipped cores must have empty spans")
-    elif width < 1:
-      raise ValueError(
-        f"core {i} has an empty span but is not in 'skip'; either give it "
-        "at least one word or name it in 'skip' with genuine cause")
-  lo, hi = norm[want[-1]], wlen
-  if not lo <= next_en <= hi:
-    raise ValueError(f"next_en {next_en} outside [{lo}, {hi}]")
-  if remaining > 0 and next_en <= 0 and len(skip_set) < len(want):
-    raise ValueError(
-      f"batch consumed no translation words (stream has {remaining} "
-      "words left here); attach the window head to the batch instead "
-      "of stalling")
-  return norm, sorted(skip_set), next_en
+  return _core.tm_validate_batch(norm, list(skip), next_en, c_start, c_end, wlen, remaining)
 
 
 def seq_match_texts_to_translation(
@@ -375,33 +259,13 @@ def seq_match_texts_to_translation(
 
 def _plan_window(batch_chars, rem_core_chars, en_lens, e, m,
                  window_en_chars):
-  """End index (exclusive) of the EN window for a batch.
-
-  Proportional to the batch's share of remaining core text, plus
-  headroom, capped; always ≥1 word.
-  """
-  rem_core = rem_core_chars or 1
-  rem_en = sum(en_lens[e:]) or 1
-  want = int(batch_chars * rem_en / rem_core) + 1500
-  e_end = e + 1
-  while (e_end < m
-         and sum(en_lens[e:e_end + 1]) <= min(want, window_en_chars)):
-    e_end += 1
-  return e_end
+  """End index (exclusive) of the EN window for a batch (Rust-backed)."""
+  return _core.tm_plan_window(batch_chars, rem_core_chars, list(en_lens), e, m, window_en_chars)
 
 
 def _peek_batch(texts, lens, start, total, budget):
-  """``(start, [texts])`` of the batch beginning at ``start``.
-
-  Same budget rule as batching (at least one text); ``None`` when
-  ``start`` is already at the end.  Used for read-only lookahead.
-  """
-  if start >= total:
-    return None
-  u_end = start + 1
-  while u_end < total and sum(lens[start:u_end + 1]) <= budget:
-    u_end += 1
-  return (start, texts[start:u_end])
+  """``(start, [texts])`` of the batch beginning at ``start`` (Rust-backed)."""
+  return _core.tm_peek_batch(list(texts), list(lens), start, total, budget)
 
 
 def _map_batch(core_batch, c, en_window, e, n, m, generate_fn, max_retries,
@@ -470,49 +334,8 @@ def _map_batch(core_batch, c, en_window, e, n, m, generate_fn, max_retries,
 
 
 def _match_end_anchor(words, end_after):
-  """Exclusive end word-count of the stream for an ``end_after`` anchor.
-
-  The anchor is a distinctive phrase from the last in-scope stretch
-  (any script: verse fragment, section heading, colophon echo), treated
-  as a **regex** and matched locally on the canonical word-joined text —
-  no LLM, no domain knowledge in code.  Plain phrases work unchanged
-  (they match themselves); patterns like ``r"Here terminates .+?\\."``
-  are supported.  Matching is case-sensitive first, then case-insensitive
-  (mirroring the previous behaviour).  When several places match, the
-  **first (earliest) match wins**, so a non-greedy pattern stops at the
-  first occurrence; the stream then truncates at the next word boundary
-  after that match.  Empty / zero matches raise ValueError (fail-stop).
-  """
-  anchor = (end_after or "").strip()
-  if not anchor:
-    raise ValueError("end_after anchor is empty")
-  text = " ".join(words)
-
-  def _find(flags):
-    try:
-      pattern = regex.compile(anchor, flags)
-    except regex.error as e:
-      raise ValueError(
-        f"end_after pattern {end_after!r} is not a valid regex: {e}") from e
-    return list(pattern.finditer(text))
-
-  matches = _find(0)
-  if not matches:
-    matches = _find(regex.IGNORECASE)
-  if not matches:
-    raise ValueError(
-      f"end_after pattern {end_after!r} matches nowhere "
-      f"(stream has {len(words)} words)")
-  if len(matches) > 1:
-    logging.warning(
-      "end_after pattern %r matches %d places; using the first "
-      "(word~%d)", end_after, len(matches),
-      len(text[:matches[0].start()].split(" ")))
-  match = matches[0]
-  h = match.end()
-  gap = regex.search(r"\s", text[h:])
-  cut = len(text) if gap is None else h + gap.start()
-  return len(text[:cut].split(" ")) if text[:cut].strip() else 0
+  """Exclusive end word-count of the stream for an ``end_after`` anchor (Rust-backed)."""
+  return _core.tm_match_end_anchor(list(words), end_after or "")
 
 
 def _translation_files_sorted(translation_path, start_file=None,
@@ -575,103 +398,43 @@ def _translation_files_sorted(translation_path, start_file=None,
 
 def _continue_marker(done_core, total_core, next_en, total_en,
                      total_paras, files):
-  return ("<!-- TRANSLATION-MATCH-CONTINUE "
-          f"done_core={done_core} total_core={total_core} "
-          f"next_en={next_en} total_en={total_en} "
-          f"total_paras={total_paras} files={','.join(files)} -->")
+  return _core.tm_continue_marker(
+    done_core, total_core, next_en, total_en, total_paras, list(files)
+  )
 
 
 def _parse_continue_marker(text):
   """(done_core, next_en, total_core, total_en, total_paras, files) or None."""
-  m = regex.search(
-    r"<!--\s*TRANSLATION-MATCH-CONTINUE\s+done_core=(\d+)\s+"
-    r"total_core=(\d+)\s+next_en=(\d+)\s+total_en=(\d+)"
-    r"(?:\s+total_paras=(\d+))?(?:\s+files=([^>]*?))?\s*-->",
-    text)
-  if not m:
-    return None
-  files = [f for f in (m.group(6) or "").split(",") if f]
-  paras = int(m.group(5)) if m.group(5) is not None else None
-  return (int(m.group(1)), int(m.group(3)), int(m.group(2)),
-          int(m.group(4)), paras, files)
+  return _core.tm_parse_continue_marker(text)
 
 
 def _todo_tokens(cur_todo):
   """[(kind, text)] with kind in details/sep/bare, details never chopped."""
-  out = []
-  for blk, seg in details_common.split_details_and_gaps(cur_todo, skip_js_includes=False):
-    if not seg:
-      continue
-    if blk is not None:
-      out.append(("details", seg))
-      continue
-    for tok in regex.split(r"(\n\s*\n)", seg):
-      if not tok:
-        continue
-      if regex.fullmatch(r"\n\s*\n", tok):
-        out.append(("sep", tok))
-      elif not tok.strip():
-        out.append(("sep", tok))
-      else:
-        out.append(("bare", tok))
-  return out
+  return _core.tm_todo_tokens(cur_todo)
 
 
 def _split_header_rest(text):
-  """(header, rest): header runs through the last वैैयासिक line..."""
-  idxs = [m.start() for m in regex.finditer("वैयासिकन्यायमाला", text)]
-  if idxs:
-    line_end = text.find("\n", idxs[-1])
-    cut = len(text) if line_end == -1 else line_end + 1
-    return text[:cut], text[cut:]
-  m = regex.match(r"^\+\+\+.*?\+\+\+\n?", text, flags=regex.DOTALL)
-  header = m.group(0) if m else ""
-  return header, text[len(header):]
+  """(header, rest): header runs through the last वैयासिक line."""
+  return _core.tm_split_header_rest(text)
 
 
 def _bare_paras(rest):
-  """[(seg_index, para_text)] bare paragraphs outside <details> blocks."""
-  raw_segs = details_common.split_details_and_gaps(rest, skip_js_includes=False)
-  segments = [seg for _, seg in raw_segs]
-  paras = []
-  for si, (blk, seg) in enumerate(raw_segs):
-    if blk is not None:
-      continue
-    for para in regex.split(r"\n\s*\n", seg):
-      if para.strip():
-        paras.append((si, para.strip()))
-  return segments, paras
+  """[(seg_index, para_text)] bare paragraphs outside <details> blocks (Rust-backed)."""
+  return _core.tm_bare_paras(rest)
 
 
 def _has_bare_devanagari(rest):
-  bare = details_common.remove_details(rest, skip_js_includes=False, clean_newlines=False)
-  # Skip markdown headings and `--` attribution lines: like
-  # generic_sanskrit_vipra_mUla, those are never sentences to wrap.
-  bare = section_helper.strip_headings(bare, allow_leading_whitespace=True, skip_frontmatter=False)
-  bare = regex.sub(r"(?m)^\s*--.*$", "", bare)
-  return bool(regex.search(r"[\u0900-\u097F]{2,}", bare))
+  return _core.tm_has_bare_devanagari(rest)
 
 
 def _has_unmapped_mula(text, valid_titles=("Translation", "Translation - Notes")):
-  """True if some मूलम् block lacks a Translation block directly above."""
-  return any(not mapped for _, _, mapped in _mula_entries(text, valid_titles=valid_titles))
+  """True if some मूलम् block lacks a Translation block directly above (Rust-backed)."""
+  return _core.tm_has_unmapped_mula(text, list(valid_titles))
 
 
 def _split_leading_mapped(text, valid_titles=("Translation", "Translation - Notes")):
-  """(done_head, todo_tail): cut after the leading run of mapped मूलम् blocks."""
-  entries = _mula_entries(text, valid_titles=valid_titles)
-  run = 0
-  while run < len(entries) and entries[run][2]:
-    run += 1
-  if run == 0:
-    return "", text
-  mula_blocks = details_common.parse_details(
-    text, title_pattern="मूलम्", skip_js_includes=False, recursive=False
-  )
-  if run <= len(mula_blocks):
-    cut = mula_blocks[run - 1].end
-    return text[:cut], text[cut:]
-  return text, ""  # unreachable when entries are consistent
+  """(done_head, todo_tail): cut after the leading run of mapped मूलम् blocks (Rust-backed)."""
+  return _core.tm_split_leading_mapped(text, list(valid_titles))
 
 
 def _update_pos_tags(files_data, used_paths, next_en):
@@ -715,36 +478,18 @@ def _update_pos_tags(files_data, used_paths, next_en):
 
 def _count_translation_blocks(text, translation_title, notes_title):
   """Return ``(notes_count, empty_translation_count)`` using balanced ``details`` parsing."""
-  blocks = details_common.parse_details(text, skip_js_includes=False, recursive=True)
-  notes = sum(1 for b in blocks if b.title == notes_title)
-  empty = sum(1 for b in blocks if b.title == translation_title and not b.body)
-  return notes, empty
+  return _core.tm_count_translation_blocks(text, translation_title, notes_title)
 
 
 def _appendix_text(total_core, total_paras, used_files, done_text, tagged,
                    scope=None, unmatched=0, translation_title="Translation",
                    notes_title="Translation - Notes"):
-  """Appendix block; counts Notes/skipped blocks in done_text."""
-  notes, empty = _count_translation_blocks(done_text, translation_title, notes_title)
-  skipped = done_text.count(TRANSLATION_SKIPPED_TAG)
-  paras = total_paras if total_paras is not None else "?"
-  text = (
-    "<details><summary>Appendix</summary>\n\n"
-    f"- {total_core} sentences from {paras} paragraphs interleaved "
-    f"with translations from [{', '.join(used_files)}].\n"
-    f"- {notes} Translation - Notes blocks; {skipped} skipped "
-    "(no counterpart found).\n")
-  if scope:
-    text += f"- Scope: {scope}.\n"
-  if unmatched:
-    text += (f"- {unmatched} trailing translation words unmatched "
-             "(beyond file scope, per the model — not an error).\n")
-  if empty:
-    text += (f"- WARNING: {empty} empty Translation blocks (unexpected; "
-             "skips should leave no block behind).\n")
-  if tagged:
-    text += ("position tags advanced in: " + ", ".join(tagged) + ".\n")
-  return text + "</details>\n"
+  """Appendix block; counts Notes/skipped blocks in done_text (Rust-backed)."""
+  return _core.tm_appendix_text(
+    total_core, total_paras, list(used_files), done_text, list(tagged),
+    scope=scope, unmatched=unmatched,
+    translation_title=translation_title, notes_title=notes_title,
+  )
 
 
 def _atomic_write(path, content):
@@ -767,26 +512,17 @@ def _mula_blocks(rest):
 TRANSLATION_SKIPPED_TAG = "<!-- TRANSLATION-SKIPPED -->"
 
 
+def _mula_entries_with_spans(text, valid_titles=("Translation", "Translation - Notes")):
+  """[(start, end, block_text, sentence, mapped)] for each मूलम् block, in order."""
+  return _core.tm_mula_entries_with_spans(text, list(valid_titles))
+
+
 def _mula_entries(text, valid_titles=("Translation", "Translation - Notes")):
   """[(block_text, sentence, mapped)] for each मूलम् block, in order."""
-  all_blocks = details_common.parse_details(
-    text, skip_js_includes=False, recursive=False, require_summary=True
-  )
-  out = []
-  for i, blk in enumerate(all_blocks):
-    if blk.title != "मूलम्":
-      continue
-    prev = all_blocks[i - 1] if i > 0 else None
-    pre = text[prev.end if prev is not None else 0:blk.start]
-    skipped_here = TRANSLATION_SKIPPED_TAG in pre
-    pre_wo = pre.replace(TRANSLATION_SKIPPED_TAG, "")
-    mapped = False
-    if regex.fullmatch(r"\s*", pre_wo or ""):
-      if prev is not None:
-        mapped = prev.title in valid_titles
-      mapped = mapped or skipped_here
-    out.append((blk.raw, blk.body, mapped))
-  return out
+  return [
+    (raw, body, mapped)
+    for _, _, raw, body, mapped in _mula_entries_with_spans(text, valid_titles=valid_titles)
+  ]
 
 
 def _finalize_appendix(md_path, total_core, total_paras, used_files,
@@ -805,6 +541,7 @@ def _finalize_appendix(md_path, total_core, total_paras, used_files,
   body_nodetails = details_common.remove_details(
     cur_rest_nomarker, skip_js_includes=False, clean_newlines=False
   )
+  body_nodetails = regex.sub(r"\[\[[^\]]*\]\]", "", body_nodetails)
   if regex.search(r"[\u0900-\u097F]{2,}", body_nodetails):
     raise RuntimeError(f"{md_path}: bare Sanskrit remains at finalize.")
   notes, empty = _count_translation_blocks(cur_rest_nomarker, translation_title, notes_title)
@@ -960,15 +697,15 @@ def insert_translation_details(md_path, translation_dir_path, start_file=None,
     # starts at the first unmapped sentence.  Those skipped sentences
     # are already counted in done_core, so g0 stays cur_done_core.
     # A mapped block after an unmapped one means corruption → raise.
-    todo_entries = _mula_entries(cur_todo, valid_titles=valid_titles)
+    todo_entries_spans = _mula_entries_with_spans(cur_todo, valid_titles=valid_titles)
     skipped = 0
-    while skipped < len(todo_entries) and todo_entries[skipped][2]:
+    while skipped < len(todo_entries_spans) and todo_entries_spans[skipped][4]:
       skipped += 1
-    if any(mapped for _, _, mapped in todo_entries[skipped:]):
+    if any(mapped for _, _, _, _, mapped in todo_entries_spans[skipped:]):
       raise RuntimeError(
         f"{md_path}: mapped मूलम् block after unmapped ones; "
         "file changed incompatibly.")
-    todo_texts = [s for _, s, _ in todo_entries[skipped:]]
+    todo_texts = [s for _, _, _, s, _ in todo_entries_spans[skipped:]]
     if cur_done_core + len(todo_texts) != total_core:
       raise RuntimeError(
         f"{md_path}: expected {total_core - cur_done_core} remaining "
@@ -1020,15 +757,8 @@ def insert_translation_details(md_path, translation_dir_path, start_file=None,
 
     if dry_run:
       # Memory-only: mapping already validated above; carry remainder.
-      # Drop the mapped मूलम् blocks' sentences from memory todo by
-      # cutting after the batch's last block tag.
-      tags = [b for b, _, _ in todo_entries[skipped:skipped + n_sent]]
-      tail = mem_todo
-      for tag in tags:
-        idx = tail.find(tag)
-        assert idx != -1, "mapped block missing from memory todo"
-        tail = tail[idx + len(tag):]
-      mem_todo = tail
+      last_end = todo_entries_spans[skipped + n_sent - 1][1]
+      mem_todo = mem_todo[last_end:]
       done_core, next_en = g1, next_en_new
       continue
 
@@ -1058,32 +788,34 @@ def insert_translation_details(md_path, translation_dir_path, start_file=None,
       fresh_todo_parsed = regex.split(
         r"<!--\s*TRANSLATION-MATCH-CONTINUE.*?-->", fresh_todo_parsed,
         maxsplit=1, flags=regex.DOTALL)[1]
-    fresh_entries = _mula_entries(fresh_todo_parsed, valid_titles=valid_titles)
+    fresh_entries = _mula_entries_with_spans(fresh_todo_parsed, valid_titles=valid_titles)
     fresh_skip = 0
-    while (fresh_skip < len(fresh_entries) and fresh_entries[fresh_skip][2]):
+    while (fresh_skip < len(fresh_entries) and fresh_entries[fresh_skip][4]):
       fresh_skip += 1
-    fresh_texts = [s for _, s, _ in fresh_entries[fresh_skip:]]
+    fresh_texts = [s for _, _, _, s, _ in fresh_entries[fresh_skip:]]
     if fresh_texts[:len(batch_texts)] != batch_texts:
       raise RuntimeError(
         f"{md_path}: todo changed incompatibly before checkpoint.")
-    new_todo2 = fresh_todo_parsed
-    for (tag, _, _), tr, was_skipped in zip(
+    splice_parts = []
+    cursor = 0
+    for (b_start, b_end, tag, _, _), tr, was_skipped in zip(
         fresh_entries[fresh_skip:fresh_skip + len(batch_texts)],
         translations, skipped_flags):
+      splice_parts.append(fresh_todo_parsed[cursor:b_start])
       if was_skipped:
         # No counterpart: leave the mūlam bare, marked done via comment.
-        new_todo2 = new_todo2.replace(
-          tag, TRANSLATION_SKIPPED_TAG + "\n\n" + tag, 1)
-        continue
-      markers = [mk for mk in dict.fromkeys(
-        regex.findall(r"\[\^[^\]]+\]", tr or ""))
-        if mk in footnote_defs]
-      notes = "\n".join(footnote_defs[mk] for mk in markers) or None
-      new_todo2 = new_todo2.replace(
-        tag,
-        translation_details(tr, notes, translation_title=translation_title, notes_title=notes_title) + "\n\n" + tag,
-        1,
-      )
+        splice_parts.append(TRANSLATION_SKIPPED_TAG + "\n\n" + tag)
+      else:
+        markers = [mk for mk in dict.fromkeys(
+          regex.findall(r"\[\^[^\]]+\]", tr or ""))
+          if mk in footnote_defs]
+        notes = "\n".join(footnote_defs[mk] for mk in markers) or None
+        splice_parts.append(
+          translation_details(tr, notes, translation_title=translation_title, notes_title=notes_title) + "\n\n" + tag
+        )
+      cursor = b_end
+    splice_parts.append(fresh_todo_parsed[cursor:])
+    new_todo2 = "".join(splice_parts)
     new_done_core = cur_done_core + len(batch_texts)
     done_add, todo_new_raw = _split_leading_mapped(new_todo2, valid_titles=valid_titles)
     parts = [p for p in (done_body_prev.strip(), done_add.strip()) if p]

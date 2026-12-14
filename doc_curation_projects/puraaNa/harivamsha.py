@@ -10,7 +10,7 @@ from md_curation.library import arrangement
 from md_curation.file import MdFile
 from md_curation.library import metadata_helper
 from indic_transliteration import sanscript
-from doc_curation.utils import patterns
+from md_curation.utils import patterns
 
 BASE_DIR = "/home/vvasuki/gitland/vishvAsa/purANam_vaiShNavam/content/harivaMshaH/sarva-prastutiH/"
 

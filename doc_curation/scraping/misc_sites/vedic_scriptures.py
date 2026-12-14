@@ -2,7 +2,7 @@ import logging
 import os
 from urllib.parse import urljoin
 import regex
-from doc_curation.utils import text_utils, patterns
+from md_curation.utils import text_utils, patterns
 from md_curation.file import MdFile
 from md_curation.content_processor import details as details_helper
 from md_curation.library import metadata_helper

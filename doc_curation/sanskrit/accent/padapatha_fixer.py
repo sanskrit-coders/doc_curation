@@ -38,21 +38,14 @@ from doc_curation.sanskrit.accent.reconciler import (
   transform_padapatha_bodies,
 )
 
-try:
-    from doc_curation._core import (
-        padapatha_fixer_repair_asya_tinanta_misapplied as _rust_repair_asya_tinanta_misapplied,
-        padapatha_fixer_repair_sandhi_leaks as _rust_repair_sandhi_leaks,
-        padapatha_fixer_repair_amredita_bullets as _rust_repair_amredita_bullets,
-        padapatha_fixer_repair_abhinihita_te_svarita as _rust_repair_abhinihita_te_svarita,
-        padapatha_fixer_find_mula_accent_on_word as _rust_find_mula_accent_on_word,
-        padapatha_fixer_strip_us as _rust_strip_us,
-        padapatha_fixer_repair_asya_body as _rust_repair_asya_body,
-        padapatha_fixer_repair_sandhi_leaks_body as _rust_repair_sandhi_leaks_body,
-        padapatha_fixer_repair_amredita_body as _rust_repair_amredita_body,
-    )
-    _RUST_OK = True
-except Exception:
-    _RUST_OK = False
+from doc_curation._core import (
+    padapatha_fixer_repair_asya_tinanta_misapplied as _rust_repair_asya_tinanta_misapplied,
+    padapatha_fixer_repair_sandhi_leaks as _rust_repair_sandhi_leaks,
+    padapatha_fixer_repair_amredita_bullets as _rust_repair_amredita_bullets,
+    padapatha_fixer_repair_abhinihita_te_svarita as _rust_repair_abhinihita_te_svarita,
+    padapatha_fixer_find_mula_accent_on_word as _rust_find_mula_accent_on_word,
+    padapatha_fixer_strip_us as _rust_strip_us,
+)
 
 SAFE_ENCLITIC_8118: frozenset[str] = frozenset({
   "च", "वा", "ह", "उ", "ऊ", "स्म", "इव", "चित्", "चन",
@@ -233,37 +226,7 @@ def _is_unambiguous_vidyut_tinanta(bare: str) -> bool:
 
 
 def _strip_us(s: str) -> str:
-  if _RUST_OK:
-    return _rust_strip_us(s)
-  return s.replace(US_UDATTA, "").replace(US_SVARITA, "")
-
-
-def _repair_asya_body(body: str) -> tuple[str, int]:
-  changed = 0
-  prev_bare = ""
-  out_lines: list[str] = []
-  for ln in body.splitlines(keepends=True):
-    if ln.lstrip().startswith("- "):
-      m = _BULLET_RE.match(ln)
-      if m:
-        pref, tok, prov, trail = m.groups()
-        bare = reconciler.bare_devanagari(tok)
-        if (
-          bare in SAFE_ANVADESHA_2432
-          and not reconciler.has_us_accents(tok)
-          and _ASYA_8128_RE.search(prov)
-          and not (bare == "अस्य" and prev_bare in _ASYA_VERB_UPASARGAS and not _HIGH_PRONOUN_COUNT_RE.search(prov))
-        ):
-          new_prov = _ASYA_8128_RE.sub("अन्वादेशे अनुदात्तम्, पा॰ २.४.३२", prov, count=1)
-          ln = f"{pref}{tok} ({new_prov}){trail}"
-          changed += 1
-        prev_bare = bare
-      else:
-        prev_bare = ""
-    else:
-      prev_bare = ""
-    out_lines.append(ln)
-  return "".join(out_lines), changed
+  return _rust_strip_us(s)
 
 
 def repair_asya_tinanta_misapplied(
@@ -274,14 +237,8 @@ def repair_asya_tinanta_misapplied(
   """Replace ``तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८`` with ``अन्वादेशे अनुदात्तम्, पा॰ २.४.३२`` on anvādeśa pronouns."""
   if "८.१.२८" not in markdown_text:
     return markdown_text, 0
-  if _RUST_OK:
-    out, n = _rust_repair_asya_tinanta_misapplied(markdown_text, skip_js_includes)
-    return out, int(n)
-  return transform_padapatha_bodies(
-    markdown_text,
-    _repair_asya_body,
-    skip_js_includes=skip_js_includes,
-  )
+  out, n = _rust_repair_asya_tinanta_misapplied(markdown_text, skip_js_includes)
+  return out, int(n)
 
 
 def _repair_unlicensed_and_voc_chunk(
@@ -439,34 +396,6 @@ def repair_non_initial_accented_vocatives(
   return out, total
 
 
-def _repair_sandhi_leaks_body(body: str) -> tuple[str, int]:
-  changed = 0
-  out_lines: list[str] = []
-  for ln in body.splitlines(keepends=True):
-    if ln.lstrip().startswith("- "):
-      m = _BULLET_RE.match(ln)
-      if m:
-        pref, tok, prov, trail = m.groups()
-        spec = _SANDHI_LEAK_TABLE.get(tok)
-        if spec is not None:
-          new_tok, rule_tag, is_enc, fallback_cnt = spec
-          cleaned_prov = _BOGUS_8119_RE.sub("", prov).strip(" ,")
-          cleaned_prov = _MULA_RUBBER_RE.sub("", cleaned_prov).strip(" ,")
-          parts: list[str] = []
-          if is_enc and not any(t in cleaned_prov for t in ("८.१.१८", "८.१.२१", "८.१.२२", "८.१.२३")):
-            parts.append("अनुदात्तम्, पा॰ ८.१.१८")
-          if rule_tag not in cleaned_prov:
-            parts.append(rule_tag)
-          if cleaned_prov:
-            parts.append(cleaned_prov)
-          else:
-            parts.append(fallback_cnt)
-          ln = f"{pref}{new_tok} ({', '.join(parts)}){trail}"
-          changed += 1
-    out_lines.append(ln)
-  return "".join(out_lines), changed
-
-
 def repair_sandhi_leaks(
   markdown_text: str,
   *,
@@ -475,14 +404,8 @@ def repair_sandhi_leaks(
   """Restore unambiguous external sandhi leaks (``णः``, ``ट्वा``, ``टे``, ``षु᳓``, ``अस्मिं᳓ल्``, etc.) outside ``js_include``."""
   if "पद-पाठः (यान्त्रिकः" not in markdown_text:
     return markdown_text, 0
-  if _RUST_OK:
-    out, n = _rust_repair_sandhi_leaks(markdown_text, skip_js_includes)
-    return out, int(n)
-  return transform_padapatha_bodies(
-    markdown_text,
-    _repair_sandhi_leaks_body,
-    skip_js_includes=skip_js_includes,
-  )
+  out, n = _rust_repair_sandhi_leaks(markdown_text, skip_js_includes)
+  return out, int(n)
 
 
 def repair_padapatha_markdown(
@@ -692,7 +615,7 @@ def repair_abhinihita_te_svarita(
   """
   if f"अ{US_SVARITA}" not in markdown_text:
     return markdown_text, 0
-  if _RUST_OK and not use_vidyut:
+  if not use_vidyut:
     out, n = _rust_repair_abhinihita_te_svarita(markdown_text, skip_js_includes, False)
     return out, int(n)
   # Python path keeps vidyut callable seam (use_vidyut) and full parity.
@@ -789,40 +712,6 @@ _DIVADI_ACTIVE_YAMA_STEMS: tuple[str, ...] = (
 )
 
 
-def _repair_amredita_body(body: str) -> tuple[str, int]:
-  changed = 0
-  prev_tok = ""
-  prev_bare = ""
-  out_lines: list[str] = []
-  for ln in body.splitlines(keepends=True):
-    if ln.lstrip().startswith("- "):
-      m = _FULL_BULLET_RE.match(ln)
-      if m:
-        pref, tok, ar, prov, trail = m.groups()
-        bare = _strip_us(tok).replace("-", "")
-        if (
-          not ar
-          and not reconciler.has_us_accents(tok)
-          and prev_bare
-          and prev_bare == bare
-          and reconciler.has_us_accents(prev_tok)
-          and validator.find_unlicensed_unaccented_padas([ln.strip()])
-        ):
-          clean_p = _MULA_RUBBER_RE.sub("", prov).strip(" ,")
-          tail_s = f", {clean_p}" if clean_p else ""
-          out_lines.append(f"{pref}{tok} (द्विर्वचने परस्यानुदात्तत्वम्, पा॰ ८.१.३{tail_s}){trail}")
-          changed += 1
-          prev_tok, prev_bare = tok, bare
-          continue
-        prev_tok, prev_bare = (ar or tok), bare
-      else:
-        prev_tok = prev_bare = ""
-    else:
-      prev_tok = prev_bare = ""
-    out_lines.append(ln)
-  return "".join(out_lines), changed
-
-
 def repair_amredita_bullets(
   markdown_text: str,
   *,
@@ -831,14 +720,8 @@ def repair_amredita_bullets(
   """License adjacent identical-bare unlicensed unaccented bullets (āmreḍita) with ``पा॰ ८.१.३``."""
   if "पद-पाठः (यान्त्रिकः" not in markdown_text:
     return markdown_text, 0
-  if _RUST_OK:
-    out, n = _rust_repair_amredita_bullets(markdown_text, skip_js_includes)
-    return out, int(n)
-  return transform_padapatha_bodies(
-    markdown_text,
-    _repair_amredita_body,
-    skip_js_includes=skip_js_includes,
-  )
+  out, n = _rust_repair_amredita_bullets(markdown_text, skip_js_includes)
+  return out, int(n)
 
 
 def _repair_spurious_visarga_chunk(
@@ -1841,25 +1724,7 @@ def find_mula_accent_on_word(bare: str, mula_body: str) -> str | None:
   """If ``mula_body`` literally carries US accents on standalone or virāma-trailing ``bare`` (e.g. ``अ᳙ग्निम्᳓``),
   return the normalized US-accented token (e.g. ``अग्नि᳓म्``).
   """
-  if not bare or len(bare) < 2 or not mula_body:
-    return None
-  for raw_tok in re.split(r"[\s।॥,;|\\]+", mula_body):
-    if not raw_tok or (US_UDATTA not in raw_tok and US_SVARITA not in raw_tok):
-      continue
-    # Normalize GRETIL trailing virāma accent: `([क-ह]्)([᳓᳙])` -> move mark before final consonant.
-    norm = re.sub(r"([\u0915-\u0939]\u094d)([\u1cd3\u1cd9])", r"\2\1", raw_tok)
-    norm_no_sv = norm.replace(US_SVARITA, "") if (US_UDATTA in norm and US_SVARITA in norm) else norm
-    stripped = _strip_us(norm_no_sv)
-    if stripped == bare:
-      return norm_no_sv
-    if bare.endswith("म्") and stripped == bare[:-2] + "ं":
-      if norm_no_sv.endswith("ं" + US_UDATTA):
-        return norm_no_sv[:-2] + US_UDATTA + "म्"
-      if norm_no_sv.endswith("ं" + US_SVARITA):
-        return norm_no_sv[:-2] + US_SVARITA + "म्"
-      if norm_no_sv.endswith("ं"):
-        return norm_no_sv[:-1] + "म्"
-  return None
+  return _rust_find_mula_accent_on_word(bare, mula_body)
 
 
 _BROKEN_SPLIT_SUFFIXES: frozenset[str] = frozenset({

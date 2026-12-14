@@ -39,13 +39,12 @@ for rel in (
     assert (pkg_dir / rel).is_file(), f"Missing wheel asset: {rel}"
 skip = {
     "doc_curation.mail_stream.google_groups",
-    "doc_curation.scraping.misc_sites.pandanus",
     "doc_curation.scraping.misc_sites.satsangadhaaraa",
     "doc_curation.scraping.wikisource.item_dumpers",
 }
 count = 0
 for info in pkgutil.walk_packages(doc_curation.__path__, doc_curation.__name__ + "."):
-    if ".contrib." in info.name or info.name in skip or info.name.endswith(".svg-objects-export"):
+    if info.name in skip:
         continue
     importlib.import_module(info.name)
     count += 1

@@ -11,3 +11,5 @@ pub mod cross_recension;
 pub mod interleave_helper;
 pub mod block_auditor;
 pub mod accent_helper;
+pub mod text_normalizer;
+pub mod giant_block_fixer;

@@ -17,12 +17,9 @@ lxml
 rarfile
 scipy
 
-aksharamukha
-
 nltk
 translators
 
 anthropic
 google-genai
-metaai-sdk[api]>=5.0
 

@@ -1,6 +1,9 @@
 use fancy_regex::Regex as FRegex;
 use std::sync::OnceLock;
 
+use sanscript::tamil::{transliterate_tamil_with_options, TamilTranscribeMode, TamilTransliterateOptions};
+use sanscript::transliterate_named;
+
 fn data_image_def_re() -> &'static FRegex {
   static RE: OnceLock<FRegex> = OnceLock::new();
   RE.get_or_init(|| FRegex::new(r"(?m)^\[image\d+\]:\s*<data:image/[^>]+>\s*$").unwrap())
@@ -25,11 +28,18 @@ fn nl3_re() -> &'static FRegex {
   static RE: OnceLock<FRegex> = OnceLock::new();
   RE.get_or_init(|| FRegex::new(r"\n{3,}").unwrap())
 }
+fn tamil_run_re() -> &'static FRegex {
+  static RE: OnceLock<FRegex> = OnceLock::new();
+  RE.get_or_init(|| FRegex::new(r"[\u0B80-\u0BFF]+(?:\s+[\u0B80-\u0BFF]+)*").unwrap())
+}
+fn telugu_run_re() -> &'static FRegex {
+  static RE: OnceLock<FRegex> = OnceLock::new();
+  RE.get_or_init(|| FRegex::new(r"[\u0C00-\u0C7F]+(?:\s+[\u0C00-\u0C7F]+)*").unwrap())
+}
 
 /// Pure text-cleaning core for Google Drive ``text/markdown`` OCR export.
 /// Strips data-image defs/refs/inline, bold/italic jitter, escaped punctuation,
 /// stray non-details HTML tags, watermark substrings, normalizes newlines/spaces.
-/// Tamil/Telugu transliteration is intentionally left to the Python shell (network/aksharamukha).
 pub fn clean_drive_ocr_markdown_pure(
   text: &str,
   watermark_substrings: &[String],
@@ -48,13 +58,55 @@ pub fn clean_drive_ocr_markdown_pure(
   out = stray_html_tag_re().replace_all(&out, "").to_string();
   for wm in watermark_substrings {
     if wm.is_empty() { continue; }
-    // Case-insensitive literal replacement, mirroring Python re.escape + re.I.
     let pat = format!("(?i){}", fancy_regex::escape(wm));
     if let Ok(re) = FRegex::new(&pat) {
       out = re.replace_all(&out, "").to_string();
     }
   }
   out = out.replace("\r\n", "\n").replace('\r', "\n").replace('\x0c', "\n\n");
+  let lines: Vec<String> = out.split('\n').map(|ln| ln.trim_end().to_string()).collect();
+  out = lines.join("\n");
+  out = nl3_re().replace_all(&out, "\n\n").to_string();
+  out.trim().to_string()
+}
+
+/// Full pure Google Drive markdown OCR cleaner including optional Tamil/Telugu -> Devanāgarī transliteration.
+pub fn clean_drive_ocr_markdown(
+  text: &str,
+  transliterate_tamil: bool,
+  transliterate_telugu: bool,
+  watermark_substrings: &[String],
+  strip_bold_italic: bool,
+) -> String {
+  if text.is_empty() {
+    return String::new();
+  }
+  let mut out = clean_drive_ocr_markdown_pure(text, watermark_substrings, strip_bold_italic);
+  if transliterate_tamil && out.chars().any(|c| ('\u{0B80}'..='\u{0BFF}').contains(&c)) {
+    let opts = TamilTransliterateOptions {
+      source_script: "tamil".to_string(),
+      dest_script: "devanagari".to_string(),
+      mode: TamilTranscribeMode::Raw,
+      preserve_alveolar_na_ra: false,
+      apply_helper_postprocess: false,
+    };
+    out = tamil_run_re()
+      .replace_all(&out, |caps: &fancy_regex::Captures| {
+        let run = caps.get(0).map(|m| m.as_str()).unwrap_or("");
+        transliterate_tamil_with_options(run, &opts)
+          .unwrap_or_else(|_| run.to_string())
+          .replace(['\u{200c}', '\u{200d}'], "")
+      })
+      .to_string();
+  }
+  if transliterate_telugu && out.chars().any(|c| ('\u{0C00}'..='\u{0C7F}').contains(&c)) {
+    out = telugu_run_re()
+      .replace_all(&out, |caps: &fancy_regex::Captures| {
+        let run = caps.get(0).map(|m| m.as_str()).unwrap_or("");
+        transliterate_named(run, "telugu", "devanagari").unwrap_or_else(|| run.to_string())
+      })
+      .to_string();
+  }
   let lines: Vec<String> = out.split('\n').map(|ln| ln.trim_end().to_string()).collect();
   out = lines.join("\n");
   out = nl3_re().replace_all(&out, "\n\n").to_string();
@@ -73,5 +125,13 @@ mod tests {
     assert!(!cleaned.contains("**"));
     assert!(cleaned.contains("Madras-600."));
     assert!(cleaned.contains("Keep text with | danda and bold."));
+  }
+
+  #[test]
+  fn test_clean_drive_ocr_markdown_tamil_telugu() {
+    let raw = "தமிழ் மற்றும் తెలుగు";
+    let cleaned = clean_drive_ocr_markdown(raw, true, true, &[], true);
+    assert!(cleaned.contains("तमिऴ्"), "{cleaned}");
+    assert!(cleaned.contains("तॆलुगु"), "{cleaned}");
   }
 }

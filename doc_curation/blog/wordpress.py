@@ -30,10 +30,8 @@ def scrape_index(url, dir_path, dry_run=False):
 
 
 def month_str_from_url(url):
-  match = regex.match(r".+/(2\d\d\d/\d\d)/", url)
-  if match is None:
-    return None
-  return match.group(1)
+  from doc_curation import _core
+  return _core.wordpress_month_str_from_url(url)
 
 
 def get_month_urls(url, reverse=True, init_year_month_str=None):

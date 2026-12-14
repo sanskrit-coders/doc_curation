@@ -5,7 +5,7 @@ from md_curation.content_processor import details as details_helper, ocr_helper,
 from md_curation.file import MdFile
 from doc_curation.scraping.misc_sites import ebhaarati
 from doc_curation import sanskrit as sanskrit_helper
-from doc_curation.utils import patterns
+from md_curation.utils import patterns
 from indic_transliteration import tamil_tools
 
 

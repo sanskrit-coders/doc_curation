@@ -47,7 +47,13 @@ def is_monochrome_image(
   rg_std = float(np.std(arr[:, :, 0] - arr[:, :, 1]))
   bg_std = float(np.std(arr[:, :, 2] - arr[:, :, 1]))
   spread_p95 = float(np.percentile(arr.max(axis=2) - arr.min(axis=2), 95))
-  return max(rg_std, bg_std) <= max_channel_diff_std and spread_p95 <= max_spread_p95
+  from doc_curation import _core
+  return _core.pdf_compressor_is_likely_monochrome_from_stats(
+    max(rg_std, bg_std),
+    spread_p95,
+    max_channel_diff_std,
+    max_spread_p95,
+  )
 
 
 def _sample_text_chars(doc: Any, *, max_pages: int = 12) -> int:

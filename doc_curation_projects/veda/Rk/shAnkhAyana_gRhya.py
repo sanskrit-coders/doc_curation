@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 
 from doc_curation_projects import veda
 from doc_curation_projects.veda import suutra
-from doc_curation.utils import text_utils
+from md_curation.utils import text_utils
 from md_curation import library, content_processor
 from md_curation.content_processor import section_helper, include as include_helper
 from md_curation.file import MdFile

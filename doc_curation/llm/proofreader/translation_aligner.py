@@ -14,26 +14,7 @@ def is_skippable_core(core_text: str) -> bool:
 
 def candidate_word_starts(en_words: list[str]) -> dict[int, float]:
   """Map valid span-start word indices ``0..len(en_words)`` to boundary bonuses."""
-  n = len(en_words)
-  cands: dict[int, float] = {0: 3.0, n: 2.5}
-  conj_starts = {"or", "and", "nor", "but", "yet", "for", "so", "where", "when", "which", "who", "that", "as"}
-  for i in range(1, n):
-    prev = en_words[i - 1]
-    cur = en_words[i]
-    cur_low = cur.lstrip("('\"“‘-–—").lower()
-    if cur.startswith(("--", "—", "–")):
-      cands[i] = 3.2
-    elif prev.endswith((".", "?", "!", ".'", '".', "'.", '".', ").", "?'", '?"', "'?", '"?')):
-      cands[i] = 2.6
-    elif prev.endswith((";", ":", ";'", ":'", "';", '";', "':", '":')):
-      cands[i] = 1.8
-    elif prev.lower() in ("&c.", "etc.", "&c.,"):
-      cands[i] = 2.0
-    elif prev.endswith((",", ",'", ',"', "',", '",', "),")) or cur.startswith(("'", '"', "‘", "“", "(")):
-      cands[i] = 0.8
-    elif cur_low in conj_starts:
-      cands[i] = 0.6
-  return cands
+  return dict(_core.ta_candidate_word_starts(list(en_words)))
 
 
 def _iast_slp1_tokens(en_words):

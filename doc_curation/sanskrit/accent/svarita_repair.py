@@ -24,12 +24,13 @@ _CLASSICAL_MARKS_RE = re.compile(r"[\u0951\u0952\u1ce1१३]")
 
 
 def _bare_no_marks(text: str) -> str:
-  return re.sub(r"[\u0951-\u0957\u1cd0-\u1cf4\u1cf7-\u1cff]", "", text)
+  from doc_curation import _core
+  return _core.svarita_bare_no_marks(text)
 
 
 def _norm_match_key(text: str) -> str:
-  s = _bare_no_marks(text).replace("ऽ", "")
-  return re.sub(r"[ंँ](?=[क-ह]|$)", "म्", s)
+  from doc_curation import _core
+  return _core.svarita_norm_match_key(text)
 
 
 def _extract_details_body(text: str, summary_prefix: str) -> str:
@@ -55,50 +56,19 @@ def _split_padapatha_words(pp_text: str) -> list[str]:
 
 def _classical_pada_syllables_udatta(pp_word: str) -> list[int]:
   """Return 0-based udātta syllable indices derived from dependent-svarita marks on a ``पदपाठः`` word."""
-  # In Classical Vedavigraha padapāṭha:
-  # - `᳡` directly marks independent/kampa svarita (preserve syllable index as svarita, not udātta here)
-  # - In a contiguous run `... S1 S2(॑) ...`: dependent `॑` falls on the syllable AFTER udātta `S1`,
-  #   unless syllable 0 itself carries `॑` (initial svarita/or Roth-Whitney `S1॑` ambiguity).
-  syls = _DEV_SYL_RE.findall(pp_word.replace("ऽ", ""))
-  if not syls:
-    return []
-  udatta_idxs: list[int] = []
-  for idx, sy in enumerate(syls):
-    if "\u0951" in sy:
-      if idx == 0:
-        # In AV/VS Padapāṭha, `॑` on syllable 0 means syllable 0 itself if `idx==0` AND not followed by `॒`
-        # Wait: in classical AV PP, `अद॑ब्धः` puts `॑` on syl 1 (`द॑` -> udātta on syl 0 `अ`!).
-        # When syl 0 carries `॑`, wait: `सूर्य॑` puts `॑` on `र्य॑` (syl 1 -> udātta syl 0!).
-        # Syllable 0 carrying `॑` without preceding vowel occurs on monosyllables (`शम्`? no, `शम्।`).
-        if len(syls) == 1 or "\u0952" not in syls[1]:
-          udatta_idxs.append(0)
-      else:
-        udatta_idxs.append(idx - 1)
-  if not udatta_idxs and len(syls) == 1 and "\u0952" not in syls[0] and "\u1ce1" not in syls[0]:
-    # In AV Padapāṭha monosyllables (e.g. `शम्।`, `ताः।`) unmarked udātta has neither `॑` nor `॒`,
-    # whereas anudātta monosyllables (`उ।`? No, `च॒`, `नः॒`, `मे॒`, `ते॒`) carry `॒`.
-    udatta_idxs.append(0)
-  return udatta_idxs
+  from doc_curation import _core
+  return list(_core.svarita_classical_pada_syllables_udatta(pp_word))
 
 
 def _strip_syl1_svarita(word: str) -> str:
-  return _SYL_1_SVARITA_RE.sub(r"\1", word, count=1)
+  from doc_curation import _core
+  return _core.svarita_strip_syl1_svarita(word)
 
 
 def _set_udatta_on_syllable(word: str, target_idx: int) -> str:
   """Place ``᳓`` on 0-based Devanagari syllable index ``target_idx`` cleanly (stripping any syl-0 ``᳙``)."""
-  clean = _strip_syl1_svarita(word)
-  for idx, m in enumerate(_DEV_SYL_RE.finditer(clean)):
-    if idx == target_idx:
-      seg = m.group(0).replace(US_SVARITA, "").replace(US_UDATTA, "")
-      coda_m = re.search(r"(?:[क-ह]्(?![अ-औक-ह]))+$", seg)
-      if coda_m:
-        head, tail = seg[: coda_m.start()], seg[coda_m.start() :]
-        seg = head + US_UDATTA + tail
-      else:
-        seg = seg + US_UDATTA
-      return clean[: m.start()] + seg + clean[m.end() :]
-  return clean
+  from doc_curation import _core
+  return _core.svarita_set_udatta_on_syllable(word, target_idx)
 
 
 def _find_matching_pp_slice(w_bare: str, pp_words: Sequence[str], start_search: int = 0) -> tuple[int, list[str]]:

@@ -856,6 +856,38 @@ fn refine_opcodes(mut ops: Vec<Op>, pp_keys: &[(String,String)], pp_meta: &[(usi
                 } else if allow_leftward && i2i+1 < r.len() && ["delete","replace"].contains(&r[i2i].tag) && is_short_pp(&r[i2i+1], pp_len, vp_len) {
                     merged.push(Op{tag:"replace", i1:r[i2i].i1, i2:r[i2i+1].i2, j1:r[i2i].j1, j2:r[i2i+1].j2});
                     i2i+=2; changed=true;
+                } else if allow_leftward && i2i+2 < r.len()
+                    && r[i2i].tag=="replace"
+                    && (r[i2i].i2 - r[i2i].i1) >= 2
+                    && (r[i2i].i2 - r[i2i].i1) == (r[i2i].j2 - r[i2i].j1)
+                    && r[i2i+1].tag=="equal" && (r[i2i+1].i2 - r[i2i+1].i1) == 1
+                    && ["delete","replace","insert"].contains(&r[i2i+2].tag)
+                    && (r[i2i+2].i2 as isize - r[i2i+2].i1 as isize) != (r[i2i+2].j2 as isize - r[i2i+2].j1 as isize)
+                    && (r[i2i+2].i2 - r[i2i].i1) <= 160 && (r[i2i+2].j2 - r[i2i].j1) <= 160
+                    && (0..(r[i2i].i2 - r[i2i].i1)).any(|o| !same_onset(&pp_keys[r[i2i].i1 + o].0, &vp_keys[r[i2i].j1 + o].0))
+                {
+                    merged.push(Op{tag:"replace", i1:r[i2i].i1, i2:r[i2i+2].i2, j1:r[i2i].j1, j2:r[i2i+2].j2});
+                    i2i+=3; changed=true;
+                } else if allow_leftward && i2i+2 < r.len()
+                    && ["delete","replace","insert"].contains(&r[i2i].tag)
+                    && (r[i2i].i2 as isize - r[i2i].i1 as isize) != (r[i2i].j2 as isize - r[i2i].j1 as isize)
+                    && r[i2i+1].tag=="equal" && (r[i2i+1].i2 - r[i2i+1].i1) == 1
+                    && r[i2i+2].tag=="replace"
+                    && (r[i2i+2].i2 - r[i2i+2].i1) == (r[i2i+2].j2 - r[i2i+2].j1)
+                    && (r[i2i+2].i2 - r[i2i].i1) <= 160 && (r[i2i+2].j2 - r[i2i].j1) <= 160
+                    && (
+                        ((r[i2i+2].i2 - r[i2i+2].i1) >= 2 && (0..(r[i2i+2].i2 - r[i2i+2].i1)).any(|o| !same_onset(&pp_keys[r[i2i+2].i1 + o].0, &vp_keys[r[i2i+2].j1 + o].0)))
+                        || ((r[i2i+2].i2 - r[i2i+2].i1) == 1
+                            && r[i2i].tag=="replace" && (r[i2i].i2 - r[i2i].i1) == 2 && (r[i2i].j2 - r[i2i].j1) == 1
+                            && ["ai","au"].contains(&pp_keys[r[i2i].i1].1.as_str())
+                            && pp_keys[r[i2i].i1 + 1].0.is_empty()
+                            && vp_keys[r[i2i+1].j1].0 == if pp_keys[r[i2i].i1].1 == "ai" { "य" } else { "व" }
+                            && pp_keys[r[i2i+2].i1].0.is_empty()
+                            && !vp_keys[r[i2i+2].j1].0.is_empty())
+                    )
+                {
+                    merged.push(Op{tag:"replace", i1:r[i2i].i1, i2:r[i2i+2].i2, j1:r[i2i].j1, j2:r[i2i+2].j2});
+                    i2i+=3; changed=true;
                 } else {
                     merged.push(r[i2i].clone()); i2i+=1;
                 }
@@ -866,7 +898,7 @@ fn refine_opcodes(mut ops: Vec<Op>, pp_keys: &[(String,String)], pp_meta: &[(usi
     refined
 }
 
-pub(crate) fn merged_valid_marks(pp_refs: &[String], pp_keys: &[(String,String)], pc: &VpPiece, vsi: usize, s1: usize, s2: usize, next_starts_av: bool, allow_8_2_6_ekadesha_svarita: bool, prefer_8_2_6_svarita: bool, is_pAdAdi_s2: bool, extra_prev: &[usize]) -> (HashSet<String>, String) {
+pub fn merged_valid_marks(pp_refs: &[String], pp_keys: &[(String,String)], pc: &VpPiece, vsi: usize, s1: usize, s2: usize, next_starts_av: bool, allow_8_2_6_ekadesha_svarita: bool, prefer_8_2_6_svarita: bool, is_pAdAdi_s2: bool, extra_prev: &[usize]) -> (HashSet<String>, String) {
     let mut r1 = pp_refs[s1].clone();
     let r2 = pp_refs[s2].clone();
     if !extra_prev.is_empty() {
@@ -916,6 +948,182 @@ pub(crate) fn skip_elided_avagraha_lead(pc: &VpPiece, it: &PadapathaItem, si: us
     let chars: Vec<char> = old.chars().collect();
     if chars.len() > 1 && is_dev_vowel(chars[1]) { return false; }
     true
+}
+
+fn align_replace_span(
+    vp_work: &str,
+    vp_pieces: &[VpPiece],
+    pp_keys: &[(String, String)],
+    pp_meta: &[(usize, usize)],
+    vp_keys: &[(String, String)],
+    vp_meta: &[(usize, usize)],
+    member_starts: &HashSet<usize>,
+    i1: usize,
+    i2: usize,
+    j1: usize,
+    j2: usize,
+) -> Option<(HashMap<usize, usize>, Vec<Vec<usize>>)> {
+    #[derive(Clone)]
+    enum Act {
+        Map(usize, usize),
+        Merge(Vec<usize>),
+    }
+    let mut memo: HashMap<(usize, usize), Option<(i32, Vec<Act>)>> = HashMap::new();
+
+    fn solve(
+        p: usize,
+        v: usize,
+        vp_work: &str,
+        vp_pieces: &[VpPiece],
+        pp_keys: &[(String, String)],
+        pp_meta: &[(usize, usize)],
+        vp_keys: &[(String, String)],
+        vp_meta: &[(usize, usize)],
+        member_starts: &HashSet<usize>,
+        i1: usize,
+        i2: usize,
+        j1: usize,
+        j2: usize,
+        memo: &mut HashMap<(usize, usize), Option<(i32, Vec<Act>)>>,
+    ) -> Option<(i32, Vec<Act>)> {
+        if p == i2 && v == j2 {
+            return Some((0, Vec::new()));
+        }
+        if let Some(cached) = memo.get(&(p, v)) {
+            return cached.clone();
+        }
+        let mut best: Option<(i32, Vec<Act>)> = None;
+        let consider = |best: &mut Option<(i32, Vec<Act>)>, delta: i32, act: Act, sub: Option<(i32, Vec<Act>)>| {
+            if let Some((sc, mut rest)) = sub {
+                let mut acts = vec![act];
+                acts.append(&mut rest);
+                let cand = (delta + sc, acts);
+                if best.as_ref().map_or(true, |b| cand.0 > b.0) {
+                    *best = Some(cand);
+                }
+            }
+        };
+
+        // 1. Leading 1->0 or 2->0 left-merge onto j1 - 1
+        if p == i1
+            && v == j1
+            && i1 > 0
+            && j1 > 0
+            && pp_keys[i1].0.is_empty()
+            && (pp_meta[i1].1 == 0 || member_starts.contains(&i1))
+            && !((i2 - i1) == 2 && (j2 - j1) == 1 && pp_keys[i1 + 1].0.is_empty() && !vp_keys[j1].0.is_empty())
+        {
+            let mut ok_gap = true;
+            if j1 < vp_meta.len() {
+                let pi_prev = vp_meta[j1 - 1].0;
+                let pi_cur = vp_meta[j1].0;
+                ok_gap = pi_prev == pi_cur || no_punct_between(vp_work, vp_pieces[pi_prev].end, vp_pieces[pi_cur].start);
+            }
+            if ok_gap {
+                let sub1 = solve(p + 1, v, vp_work, vp_pieces, pp_keys, pp_meta, vp_keys, vp_meta, member_starts, i1, i2, j1, j2, memo);
+                consider(&mut best, 3, Act::Merge(vec![i1 - 1, i1, j1 - 1]), sub1);
+                if i1 + 1 < i2 && pp_keys[i1 + 1].0.is_empty() && (pp_meta[i1 + 1].1 == 0 || member_starts.contains(&(i1 + 1))) {
+                    let sub2 = solve(p + 2, v, vp_work, vp_pieces, pp_keys, pp_meta, vp_keys, vp_meta, member_starts, i1, i2, j1, j2, memo);
+                    consider(&mut best, 3, Act::Merge(vec![i1 - 1, i1, i1 + 1, j1 - 1]), sub2);
+                }
+            }
+        }
+
+        // 2. Trailing 1->0 right-merge of i2 - 1 with i2 onto j2
+        if p + 1 == i2 && v == j2 && j2 < vp_meta.len() && i2 < pp_keys.len() {
+            let next_prev_yan = if vp_meta[j2].1 == 0 { vp_pieces[vp_meta[j2].0].prev_yan_onset.as_deref() } else { None };
+            if let Some(npy) = next_prev_yan {
+                if ["i", "u", "r", "l"].contains(&pp_keys[p].1.as_str())
+                    && pp_keys[i2].0.is_empty()
+                    && same_onset(&pp_keys[p].0, npy)
+                {
+                    let sub = solve(i2, j2, vp_work, vp_pieces, pp_keys, pp_meta, vp_keys, vp_meta, member_starts, i1, i2, j1, j2, memo);
+                    consider(&mut best, 3, Act::Merge(vec![p, i2, j2]), sub);
+                }
+            } else if pp_keys[p].0.is_empty() && pp_keys[i2].0.is_empty() && same_onset(&pp_keys[p].0, &vp_keys[j2].0) {
+                let sub = solve(i2, j2, vp_work, vp_pieces, pp_keys, pp_meta, vp_keys, vp_meta, member_starts, i1, i2, j1, j2, memo);
+                consider(&mut best, 3, Act::Merge(vec![p, i2, j2]), sub);
+            }
+        }
+
+        // 3. 1->1 syllable correspondence
+        if p < i2 && v < j2 {
+            let same_on = same_onset(&pp_keys[p].0, &vp_keys[v].0);
+            let resyl_ok = v > 0
+                && vp_meta[v - 1].0 == vp_meta[v].0
+                && !vp_keys[v].0.is_empty()
+                && (((pp_meta[p].1 == 0 || member_starts.contains(&p))
+                    && ((pp_keys[p].0.is_empty()
+                        && (pp_keys[p].1 == vp_keys[v].1 || (pp_keys[p].1 == "a" && ["o", "e"].contains(&vp_keys[v].1.as_str()))))
+                        || (!pp_keys[p].0.is_empty()
+                            && vp_keys[v].0.ends_with(&pp_keys[p].0)
+                            && (pp_keys[p].1 == vp_keys[v].1 || (pp_keys[p].1 == "a" && ["o", "e"].contains(&vp_keys[v].1.as_str()))))))
+                    || (p > 0 && pp_keys[p - 1].1 == "r" && vp_keys[v].0 == format!("र{}", pp_keys[p].0) && pp_keys[p].1 == vp_keys[v].1)
+                    || (member_starts.contains(&p)
+                        && compound_stop_voice_pairs().contains(&(pp_keys[p].0.as_str(), vp_keys[v].0.as_str()))
+                        && pp_keys[p].1 == vp_keys[v].1));
+            if same_on || resyl_ok {
+                let sc = if pp_keys[p] == vp_keys[v] { 4 } else if pp_keys[p].1 == vp_keys[v].1 { 3 } else { 2 };
+                let sub = solve(p + 1, v + 1, vp_work, vp_pieces, pp_keys, pp_meta, vp_keys, vp_meta, member_starts, i1, i2, j1, j2, memo);
+                consider(&mut best, sc, Act::Map(p, v), sub);
+            }
+        }
+
+        // 4. 2->1 sandhi coalescence
+        let nu_vai_merge = p + 1 < i2 && v < j2 && pp_keys[p].0 == "न" && pp_keys[p].1 == "u" && pp_keys[p + 1].0 == "व" && vp_keys[v].0 == "नव";
+        if p + 1 < i2 && v < j2 && (pp_keys[p + 1].0.is_empty() || nu_vai_merge) {
+            let same_on = (same_onset(&pp_keys[p].0, &vp_keys[v].0) && !["ai", "au"].contains(&pp_keys[p].1.as_str())) || nu_vai_merge;
+            let stripped_vp_on = Regex::new(r"[यवरल]+$").unwrap().replace(&vp_keys[v].0, "").to_string();
+            let yan_ok = ["i", "u", "r", "l"].contains(&pp_keys[p].1.as_str())
+                && (vp_keys[v].0.contains(&pp_keys[p].0) || same_onset(&pp_keys[p].0, &stripped_vp_on))
+                && vp_keys[v].0.chars().any(|c| matches!(c, 'य' | 'व' | 'र' | 'ल'));
+            let resyl_merge = pp_keys[p].0.is_empty()
+                && (pp_meta[p].1 == 0 || member_starts.contains(&p))
+                && v > 0
+                && vp_meta[v - 1].0 == vp_meta[v].0
+                && !vp_keys[v].0.is_empty();
+            let prev_yan = if vp_meta[v].1 == 0 { vp_pieces[vp_meta[v].0].prev_yan_onset.as_deref() } else { None };
+            let spaced_yan = prev_yan.map_or(false, |py| ["i", "u", "r", "l"].contains(&pp_keys[p].1.as_str()) && same_onset(&pp_keys[p].0, py));
+            if same_on || yan_ok || resyl_merge || spaced_yan {
+                let sc_m = if same_on || yan_ok || spaced_yan { 4 } else { 3 };
+                let sub = solve(p + 2, v + 1, vp_work, vp_pieces, pp_keys, pp_meta, vp_keys, vp_meta, member_starts, i1, i2, j1, j2, memo);
+                consider(&mut best, sc_m, Act::Merge(vec![p, p + 1, v]), sub);
+            }
+        }
+
+        // 5. 3->1 double coalescence
+        if p + 2 < i2 && v < j2 && pp_keys[p + 1].0.is_empty() && pp_keys[p + 2].0.is_empty() {
+            let stripped_vp_on = Regex::new(r"[यवरल]+$").unwrap().replace(&vp_keys[v].0, "").to_string();
+            let yan3 = ["i", "u", "r", "l"].contains(&pp_keys[p].1.as_str())
+                && (vp_keys[v].0.contains(&pp_keys[p].0) || same_onset(&pp_keys[p].0, &stripped_vp_on))
+                && vp_keys[v].0.chars().any(|c| matches!(c, 'य' | 'व' | 'र' | 'ल'));
+            let vow3 = pp_keys[p].1 == "a"
+                && same_onset(&pp_keys[p].0, &vp_keys[v].0)
+                && pp_keys[p + 1].1 == "a"
+                && (pp_keys[p + 2].1 == "a"
+                    || (["i", "e", "ai"].contains(&pp_keys[p + 2].1.as_str()) && ["e", "ai"].contains(&vp_keys[v].1.as_str()))
+                    || (["u", "o", "au"].contains(&pp_keys[p + 2].1.as_str()) && ["o", "au"].contains(&vp_keys[v].1.as_str()))
+                    || (pp_keys[p + 2].1 == "r" && ["a", "r"].contains(&vp_keys[v].1.as_str())));
+            if yan3 || vow3 {
+                let sub = solve(p + 3, v + 1, vp_work, vp_pieces, pp_keys, pp_meta, vp_keys, vp_meta, member_starts, i1, i2, j1, j2, memo);
+                consider(&mut best, 4, Act::Merge(vec![p, p + 1, p + 2, v]), sub);
+            }
+        }
+
+        memo.insert((p, v), best.clone());
+        best
+    }
+
+    let (_, acts) = solve(i1, j1, vp_work, vp_pieces, pp_keys, pp_meta, vp_keys, vp_meta, member_starts, i1, i2, j1, j2, &mut memo)?;
+    let mut local_map = HashMap::new();
+    let mut local_merges = Vec::new();
+    for act in acts {
+        match act {
+            Act::Map(pi, vi) => { local_map.insert(pi, vi); }
+            Act::Merge(tup) => { local_merges.push(tup); }
+        }
+    }
+    Some((local_map, local_merges))
 }
 
 pub fn map_pp_to_vp_syllables(vp_work: &str, vp_pieces: &[VpPiece], pp_keys: &[(String,String)], pp_meta: &[(usize,usize)], vp_keys: &[(String,String)], vp_meta: &[(usize,usize)], member_starts: &HashSet<usize>) -> Vec<Vec<Vec<Vec<usize>>>> {
@@ -1005,23 +1213,13 @@ pub fn map_pp_to_vp_syllables(vp_work: &str, vp_pieces: &[VpPiece], pp_keys: &[(
                     pp_to_vp.insert(i1+2, j1+1);
                 }
             }
-            // Fallback: if nothing mapped, try simple greedy alignment
+            // Full DP fallback mirroring Python `_align_replace_span`.
             if pp_to_vp.len() + merged_pp_pairs.len() == before_cnt {
-                // simple greedy: try to match by same onset in order
-                let mut vi = j1;
-                for pi in i1..i2 {
-                    let mut matched = false;
-                    for vj in vi..j2 {
-                        if same_onset(&pp_keys[pi].0, &vp_keys[vj].0) || (pp_keys[pi].0.is_empty() && vp_keys[vj].0.is_empty()) {
-                            pp_to_vp.insert(pi, vj); vi = vj+1; matched=true; break;
-                        }
-                    }
-                    if !matched && (j2-j1)==1 && (i2-i1)>=2 {
-                        // try merge
-                        if pi+1 < i2 && pp_keys[pi+1].0.is_empty() {
-                            merged_pp_pairs.push(vec![pi, pi+1, j1]);
-                        }
-                    }
+                if let Some((local_map, local_merges)) = align_replace_span(
+                    vp_work, vp_pieces, pp_keys, pp_meta, vp_keys, vp_meta, member_starts, i1, i2, j1, j2
+                ) {
+                    for (k, v) in local_map { pp_to_vp.insert(k, v); }
+                    merged_pp_pairs.extend(local_merges);
                 }
             }
         } else if tag=="delete" {

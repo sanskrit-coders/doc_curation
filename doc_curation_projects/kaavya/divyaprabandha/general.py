@@ -5,7 +5,7 @@ import editdistance
 import regex
 
 from doc_curation import sanskrit as sanskrit_helper
-from doc_curation.utils import text_utils
+from md_curation.utils import text_utils
 from curation_utils import file_helper
 from md_curation import library, content_processor
 from md_curation.content_processor.footnote import helper as footnote_helper

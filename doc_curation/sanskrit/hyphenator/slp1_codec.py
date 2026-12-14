@@ -6,10 +6,7 @@ import random
 import regex
 from indic_transliteration import sanscript
 
-try:
-  from doc_curation import _core as _rust_core
-except Exception:
-  _rust_core = None
+from doc_curation import _core as _rust_core
 
 from doc_curation.llm.proofreader.guards import (
   canonical_sandhi_skeleton,
@@ -33,17 +30,12 @@ _CODEC_AVAGRAHA = "Z"
 
 def to_codec_slp1(text: str, from_scheme: str) -> str:
   """Transliterate *text* into the codec's SLP1 alphabet (avagraha always ``Z``)."""
-  slp = sanscript.transliterate(text, from_scheme, sanscript.SLP1)
-  if SLP1_AVAGRAHA != _CODEC_AVAGRAHA:
-    slp = slp.replace(SLP1_AVAGRAHA, _CODEC_AVAGRAHA)
-  return slp
+  return _rust_core.to_codec_slp1(text, from_scheme)
 
 
 def from_codec_slp1(slp: str, to_scheme: str) -> str:
   """Transliterate codec-SLP1 (avagraha ``Z``) into *to_scheme*."""
-  if SLP1_AVAGRAHA != _CODEC_AVAGRAHA:
-    slp = slp.replace(_CODEC_AVAGRAHA, SLP1_AVAGRAHA)
-  return sanscript.transliterate(slp, sanscript.SLP1, to_scheme)
+  return _rust_core.from_codec_slp1(slp, to_scheme)
 
 
 CHAR_TO_ID: dict[str, int] = {ch: idx + 2 for idx, ch in enumerate(SLP1_CHARS)}
@@ -136,21 +128,14 @@ def phon_category(ch: str) -> int:
   return 0
 
 
-def text_to_ids_and_cats(slp_str: str) -> tuple[list[int], list[int]]:
-  return [CHAR_TO_ID.get(ch, 1) for ch in slp_str], [phon_category(ch) for ch in slp_str]
+def text_to_ids_and_cats(slp_str: str):
+  ids, cats = _rust_core.text_to_ids_and_cats(slp_str)
+  return list(ids), list(cats)
 
 
-def strip_accents_tracking(slp_with_accents: str) -> tuple[str, dict[int, str]]:
-  clean_chars: list[str] = []
-  accents: dict[int, str] = {}
-  for ch in slp_with_accents:
-    if _ACCENT_RE.fullmatch(ch):
-      if clean_chars:
-        idx = len(clean_chars) - 1
-        accents[idx] = accents.get(idx, "") + ch
-    else:
-      clean_chars.append(ch)
-  return "".join(clean_chars), accents
+def strip_accents_tracking(slp_with_accents: str):
+  clean, accents = _rust_core.strip_accents_tracking(slp_with_accents)
+  return clean, dict(accents)
 
 
 def encode_curated_sentence(
@@ -1064,7 +1049,14 @@ def apply_slp1_predictions_to_paragraph(
       prev_end = tok_meta[i_sp - 1][1] - 1
       if "।" in gap or "॥" in gap:
         gap = regex.sub(r"([।॥]+)[ \t]+", r"\1  \n", gap)
-      elif 0 <= prev_end < len(clause_all) and clause_all[prev_end] == 1 and not regex.search(r"[\(\[\{“‘\"']\s*$", gap):
+      elif (
+        0 <= prev_end < len(clause_all)
+        and clause_all[prev_end] == 1
+        and regex.search(r"[ \t]", gap)
+        and not gap.lstrip().startswith(("]", ")", "-", "–", "—"))
+        and not gap.rstrip().endswith(("-", "–", "—"))
+        and not regex.search(r"[\(\[\{“‘\"']\s*$", gap)
+      ):
         left_letters = _dev_letter_count(cur_line)
         right_letters = _dev_letter_count(tail_from_tok)
         last_word = cur_line.rsplit(None, 1)[-1] if cur_line.strip() else ""
@@ -1117,36 +1109,3 @@ def apply_slp1_predictions_to_text(text: str, predict_fn, *, clause_newlines: bo
     for idx, p in enumerate(parts)
   ]
   return restore_protected_blocks("".join(out_parts), masks)
-
-
-# --- Rust core delegation (pure helpers) ---
-if _rust_core is not None:
-  _py_to_codec_slp1 = to_codec_slp1
-  def to_codec_slp1(text: str, from_scheme: str) -> str:
-    try:
-      return _rust_core.to_codec_slp1(text, from_scheme)
-    except Exception:
-      return _py_to_codec_slp1(text, from_scheme)
-
-  _py_from_codec_slp1 = from_codec_slp1
-  def from_codec_slp1(slp: str, to_scheme: str) -> str:
-    try:
-      return _rust_core.from_codec_slp1(slp, to_scheme)
-    except Exception:
-      return _py_from_codec_slp1(slp, to_scheme)
-
-  _py_text_to_ids_and_cats = text_to_ids_and_cats
-  def text_to_ids_and_cats(slp_str: str):
-    try:
-      ids, cats = _rust_core.text_to_ids_and_cats(slp_str)
-      return list(ids), list(cats)
-    except Exception:
-      return _py_text_to_ids_and_cats(slp_str)
-
-  _py_strip_accents_tracking = strip_accents_tracking
-  def strip_accents_tracking(slp_with_accents: str):
-    try:
-      clean, accents = _rust_core.strip_accents_tracking(slp_with_accents)
-      return clean, dict(accents)
-    except Exception:
-      return _py_strip_accents_tracking(slp_with_accents)

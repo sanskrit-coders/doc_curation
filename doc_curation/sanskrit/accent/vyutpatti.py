@@ -29,10 +29,7 @@ from md_curation.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent import shatapatha_solver as ss
 from doc_curation.sanskrit.accent.reconciler import US_SVARITA, US_UDATTA
 
-try:
-  from doc_curation import _core as _rust_core
-except Exception:  # pragma: no cover
-  _rust_core = None
+from doc_curation import _core as _rust_core
 
 # Pure primitives (accent stripping, mark mapping, number/token helpers) are
 # ported to Rust (src/sanskrit/accent/vyutpatti.rs, bindings_vyutpatti.rs).
@@ -305,9 +302,7 @@ _ASCII_TO_DEVA_DIGITS = str.maketrans("0123456789", "०१२३४५६७८
 
 
 def _to_deva_num(s: str) -> str:
-  if _rust_core is not None and hasattr(_rust_core, "vyutpatti_to_deva_num"):
-    return _rust_core.vyutpatti_to_deva_num(s)
-  return s.translate(_ASCII_TO_DEVA_DIGITS)
+  return _rust_core.vyutpatti_to_deva_num(s)
 
 
 # ---------------------------------------------------------------------------
@@ -332,21 +327,8 @@ class GrammarTables:
 
 
 def _clean_gana_tokens(words_str: str) -> frozenset[str]:
-  """Extract clean Devanagari nominal stems from a ``ganapath/data.txt`` entry."""
-  txt = re.sub(r"<[^>]+>", " ", words_str)
-  txt = re.sub(r"<<[^>>]+>>", " ", txt)
-  out: set[str] = set()
-  for piece in re.split(r"[।॥,\s;]+", txt):
-    tok = piece.strip()
-    if not tok or not _DEVA_LETTER_RE.search(tok):
-      continue
-    if tok.endswith("ः"):
-      tok = tok[:-1]
-    elif tok.endswith("म्") and len(tok) >= 3:
-      tok = tok[:-2]
-    if len(tok) >= 2:
-      out.add(tok)
-  return frozenset(out)
+  """Extract clean Devanagari nominal stems from a ``ganapath/data.txt`` entry (Rust-backed)."""
+  return frozenset(_rust_core.vyutpatti_clean_gana_tokens(words_str))
 
 
 def _unaadi_pratyay_accent_mode(pratyay: str) -> tuple[str, str] | None:
@@ -569,14 +551,12 @@ _VIRAMA_TRAIL_ACC_RE = regex.compile(r"((?:[क-ह]्)+)([\u0951\u0952]+)(?=$|
 
 
 def _strip_all_accents(s: str) -> str:
-  if _rust_core is not None and hasattr(_rust_core, "vyutpatti_strip_all_accents"):
-    return _rust_core.vyutpatti_strip_all_accents(s)
-  return _ALL_ACCENTS_RE.sub("", s)
+  return _rust_core.vyutpatti_strip_all_accents(s)
 
 
 def _fix_virama_trailing_accents(s: str) -> str:
   """Move classical accent marks placed after a virāma-consonant (`यमान्॑`) onto the preceding vowel (`यमा॑न्`)."""
-  return _VIRAMA_TRAIL_ACC_RE.sub(r"\2\1", s)
+  return _rust_core.vyutpatti_fix_virama_trailing_accents(s)
 
 
 def _preclean_trad_pp_token(raw_tok: str) -> str:
@@ -876,17 +856,7 @@ def _resolve_trad_iti_gloss(raw_tok: str) -> tuple[str, bool]:
 
 
 def _apply_us_marks_to_hyph(hyph_bare: str, marks: Sequence[str]) -> str:
-  if not marks or all(m == "" for m in marks):
-    return hyph_bare
-  parts = [p for p in hyph_bare.split("-") if p]
-  rendered: list[str] = []
-  idx = 0
-  for p in parts:
-    k = ss._fast_syllable_count(p)
-    sub = marks[idx : idx + k]
-    idx += k
-    rendered.append(ss._fast_apply_us_marks(p, sub))
-  return "-".join(rendered)
+  return _rust_core.vyutpatti_apply_us_marks_to_hyph(hyph_bare, list(marks))
 
 
 def normalize_trad_pp_token(raw_tok: str, *, is_pada_start: bool = False) -> TradPada | None:
@@ -1065,14 +1035,7 @@ _VW_ENTRY_RE = re.compile(
 
 def _strip_iast_accents_preserving_sh(s: str) -> str:
   """Strip acute/grave accents from IAST vowels while preserving ``ś``/``Ś`` (U+015B/U+015A)."""
-  import unicodedata
-  # Guard precomposed ś/Ś before NFD decomposition (since ś = s + \u0301!).
-  guarded = s.replace("ś", "\ue001").replace("Ś", "\ue002")
-  nfd = unicodedata.normalize("NFD", guarded)
-  stripped = "".join(c for c in nfd if c not in ("\u0301", "\u0300"))
-  nfc = unicodedata.normalize("NFC", stripped)
-  nfc = nfc.replace("\ue001", "ś").replace("\ue002", "Ś")
-  return nfc.replace("r̥̄", "ṝ").replace("r̥", "ṛ").replace("l̥", "ḷ")
+  return _rust_core.vyutpatti_strip_iast_accents_preserving_sh(s)
 
 
 def parse_vedaweb_morph(file_text: str) -> dict[str, list[VedawebMorphInfo]]:
@@ -1161,17 +1124,11 @@ def _kosha_get_deva(bare_deva: str) -> tuple:
 
 
 def _single_udatta_idx(marks: Sequence[str]) -> int | None:
-  idxs = [i for i, m in enumerate(marks) if m == "U"]
-  if len(idxs) == 1 and all(m != "S" for m in marks):
-    return idxs[0]
-  return None
+  return _rust_core.vyutpatti_single_udatta_idx(list(marks))
 
 
 def _single_svarita_idx(marks: Sequence[str]) -> int | None:
-  idxs = [i for i, m in enumerate(marks) if m == "S"]
-  if len(idxs) == 1 and all(m != "U" for m in marks):
-    return idxs[0]
-  return None
+  return _rust_core.vyutpatti_single_svarita_idx(list(marks))
 
 
 def _kosha_subanta_info(bare_deva: str) -> tuple[list[tuple[str, str, str, str]], bool, bool, bool]:

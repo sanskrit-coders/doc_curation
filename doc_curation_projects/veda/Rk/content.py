@@ -3,7 +3,7 @@ import textwrap
 
 from md_curation.content_processor import include as include_helper
 from doc_curation_projects.veda.Rk import json_lib
-from doc_curation.utils import text_utils
+from md_curation.utils import text_utils
 from md_curation import library
 from md_curation.file import MdFile
 from indic_transliteration import sanscript

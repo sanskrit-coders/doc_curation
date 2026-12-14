@@ -182,55 +182,17 @@ def fold_overprinted_latin_diacritics(
   macron_max_dy: float = -2.0,
   underdot_min_dy: float = 0.8,
 ) -> str:
-  """Fold geometrically overprinted ASCII/spacing diacritics (``-``, ``.``, ``´``, ``˙``) into Unicode IAST.
-
-  Many legacy press-proof and journal PDFs (e.g. ``Helvetica``/PageMaker or Springer
-  ``AdvTimes_new``) compose IAST letters by overprinting a raised ``-`` (macron), a
-  lowered ``.`` or ``˙`` (underdot), a raised ``˙`` (overdot ``ṅ``/``ṁ``), or a raised
-  ``´`` (acute) onto the preceding Latin base letter. Given ``(char, (x0, y0, x1, y1))``
-  items in upright visual reading coordinates on a single text line, folds only marks
-  whose horizontal center overlaps the preceding base letter and whose vertical shift
-  matches an overprinted diacritic (leaving normal hyphens and periods untouched).
-  """
+  """Fold geometrically overprinted ASCII/spacing diacritics into Unicode IAST (Rust-backed)."""
   if not chars:
     return ""
-  # Sort left-to-right, placing base letters before overlapping diacritic marks at the same x0.
-  ordered = sorted(
-    chars,
-    key=lambda item: (round(item[1][0], 2), 1 if item[0] in "-.´˙" else 0),
+  from doc_curation._core import pdf_font_decoder_fold_overprinted_latin_diacritics_chars
+  return pdf_font_decoder_fold_overprinted_latin_diacritics_chars(
+    [(str(ch), (float(b[0]), float(b[1]), float(b[2]), float(b[3]))) for ch, b in chars],
+    float(x_pad_left),
+    float(x_pad_right),
+    float(macron_max_dy),
+    float(underdot_min_dy),
   )
-  out: List[List] = []  # [char, (x0, y0, x1, y1)]
-  for ch, bbox in ordered:
-    if ch in "-.´˙" and out:
-      x0, y0, x1, _ = bbox
-      xm = 0.5 * (x0 + x1)
-      matched = False
-      for back in range(len(out) - 1, max(-1, len(out) - 3), -1):
-        prev_ch, (px0, py0, px1, _) = out[back]
-        if prev_ch == " ":
-          continue
-        dy = y0 - py0
-        x_ov = (px0 - x_pad_left <= xm <= px1 + x_pad_right)
-        if ch == "-" and x_ov and dy <= macron_max_dy and prev_ch in _OVERPRINT_MACRON_MAP:
-          out[back][0] = _OVERPRINT_MACRON_MAP[prev_ch]
-          matched = True
-          break
-        if ch in ".˙" and x_ov and dy >= underdot_min_dy and prev_ch in _UNDERDOT_MAP:
-          out[back][0] = _UNDERDOT_MAP[prev_ch]
-          matched = True
-          break
-        if ch == "˙" and x_ov and dy < underdot_min_dy and prev_ch in _OVERPRINT_OVERDOT_MAP:
-          out[back][0] = _OVERPRINT_OVERDOT_MAP[prev_ch]
-          matched = True
-          break
-        if ch == "´" and (x_ov or abs(x0 - px1) < 2.0) and prev_ch in _OVERPRINT_ACUTE_MAP:
-          out[back][0] = _OVERPRINT_ACUTE_MAP[prev_ch]
-          matched = True
-          break
-      if matched:
-        continue
-    out.append([ch, bbox])
-  return "".join(item[0] for item in out)
 
 
 def reattach_walkman_chanakya_overprints(raw_dict: dict) -> int:
@@ -454,38 +416,11 @@ NEO_DEVANAGARI_CHAR_MAP: Dict[int, str] = {
 
 
 def decode_neo_devanagari(text: str) -> str:
-  """Decode NeoNatraj / NeoYogesh / NeoShridhar / NeoNilesh (Symbol-PUA 0xF020..0xF0FF) Devanāgarī."""
+  """Decode NeoNatraj / NeoYogesh / NeoShridhar / NeoNilesh (Symbol-PUA 0xF020..0xF0FF) Devanāgarī (Rust-backed)."""
   if not text:
     return text
-  has_pua = any(0xF020 <= ord(ch) <= 0xF0FF for ch in text)
-  out: List[str] = []
-  for ch in text:
-    cp = ord(ch)
-    if 0xF020 <= cp <= 0xF0FF:
-      out.append(NEO_DEVANAGARI_CHAR_MAP.get(cp - 0xF000, ch))
-    elif not has_pua and 0x20 <= cp <= 0xFF:
-      out.append(NEO_DEVANAGARI_CHAR_MAP.get(cp, ch))
-    else:
-      out.append(ch)
-  s = "".join(out)
-  # Half-consonant + ा (0xE7) -> full consonant (e.g. च्च्+ा -> च्च, श्व्+ा -> श्व, न्न्+ा -> न्न)
-  s = re.sub(r"([\u0915-\u0939])्ा", r"\1", s)
-  # Independent vowel combinations
-  s = s.replace("इ\uE002", "ई")
-  s = s.replace("अाे", "ओ").replace("अाै", "औ").replace("अाें", "ओं").replace("अाैं", "ौं").replace("अा", "आ")
-  s = s.replace("एे", "ऐ").replace("एॅ", "ऍ")
-  # Matra combinations: ा + े/ै/ें/ैं -> ो/ौ/ों/ौं; collapse duplicate ेें/ोें -> ें/ों; fix pre-base nukta ़ड/़ढ -> ड़/ढ़
-  s = s.replace("ाे", "ो").replace("ाै", "ौ").replace("ाें", "ों").replace("ाैं", "ौं").replace("ेें", "ें").replace("ोें", "ों")
-  s = re.sub(r"़([डढ])", r"\1़", s)
-  s = s.replace("््", "्")
-  # Reorder visual short-i (\uE001) right past consonant cluster
-  s = re.sub(r"\uE001((?:[\u0915-\u0939]़?्)*[\u0915-\u0939]़?)", r"\1ि", s)
-  s = s.replace("\uE001", "ि")
-  # Reorder visual repha (\uE002) left before consonant cluster + matras
-  s = re.sub(r"((?:[\u0915-\u0939]़?्)*[\u0915-\u0939]़?[\u093e-\u094c\u0962\u0963]*)\uE002", r"र्\1", s)
-  s = s.replace("\uE002", "र्")
-  s = s.replace("।।", "॥")
-  return s
+  from doc_curation._core import pdf_font_decoder_decode_neo_devanagari
+  return pdf_font_decoder_decode_neo_devanagari(text)
 
 
 SOUTH_ASIA_ROMAN_FONT_FAMILIES = ("southasiaroman",)
@@ -509,22 +444,12 @@ SOUTH_ASIA_ROMAN_CHAR_MAP: Dict[str, str] = {
   "\uf0fd": "Ṭ",
   "μ": "ṃ",
 }
-_SOUTH_ASIA_ROMAN_TRANS = str.maketrans(SOUTH_ASIA_ROMAN_CHAR_MAP)
-
-
 def decode_south_asia_roman(text: str) -> str:
   """Decode ``SouthAsiaRoman`` IAST legacy/subset glyph characters to NFC Unicode."""
   if not text:
     return text
-  return text.translate(_SOUTH_ASIA_ROMAN_TRANS)
-
-
-_CUP_OUP_PUA_TRANS = str.maketrans(
-  {
-    **{chr(0xF730 + i): str(i) for i in range(10)},
-    **{chr(0xF761 + i): chr(ord("a") + i) for i in range(26)},
-  }
-)
+  from doc_curation._core import pdf_font_decoder_decode_south_asia_roman
+  return pdf_font_decoder_decode_south_asia_roman(text)
 
 
 def normalize_cup_oup_diacritics(text: str) -> str:
@@ -533,21 +458,8 @@ def normalize_cup_oup_diacritics(text: str) -> str:
   into NFC Unicode."""
   if not text:
     return text
-  import unicodedata
-
-  s = text.translate(_CUP_OUP_PUA_TRANS)
-  s = re.sub(
-    r"([ıaeiouAEIOU])[¯ˉ]\s*(?=[a-zA-Z\u0100-\u024F\u1E00-\u1EFF]|$|\W)",
-    lambda m: unicodedata.normalize("NFC", ("i" if m.group(1) == "ı" else m.group(1)) + "\u0304"),
-    s,
-  )
-  # Collapse stray spacing after floating acute (e.g. "S´ ra¯ddha" -> "Śrāddha")
-  s = re.sub(
-    r"([sScCnNzZrRlLaeiouAEIOU])´(?:\s+(?=[a-zA-Z\u0100-\u024F\u1E00-\u1EFF]))?",
-    lambda m: unicodedata.normalize("NFC", m.group(1) + "\u0301"),
-    s,
-  )
-  return unicodedata.normalize("NFC", s)
+  from doc_curation._core import pdf_font_decoder_normalize_cup_oup_diacritics
+  return pdf_font_decoder_normalize_cup_oup_diacritics(text)
 
 
 def reattach_latex_floating_accents(raw_dict: dict) -> int:
@@ -771,35 +683,11 @@ def reattach_latex_floating_accents(raw_dict: dict) -> int:
 
 
 def decode_indology_pua_diacritics(text: str) -> str:
-  """Normalize PUA diacritics from Indological PDFs (``TimesExtRoman`` / ``TimesNewRoman``
-  combining underdots ``U+F01F``–``U+F02C`` and ``GandhariUnicode`` PUA ``U+E835``/``U+E807``).
-
-  Handles patterns found in dissertations and catalogues such as Benke (*Śūdrācāraśiromaṇi*)
-  and S. R. Sarma (*Indian Astronomical Instruments*):
-  - ``TimesExtRoman``/Word PUA underdots ``\\uf01f`` (on ``m``/``M``) and ``\\uf023``–``\\uf02c``
-    following IAST base letters ``r/s/n/t/d/h/m/l`` → combining dot below (``U+0323``), NFC-folded.
-  - ``GandhariUnicode`` PUA vocalics ``\\ue835``→``ṛ``, ``\\ue836``→``ṝ``, ``\\ue807``→``ḷ``,
-    ``\\ue808``→``ḹ`` and ``\\uf020``→space.
-  """
+  """Normalize PUA diacritics from Indological PDFs (Rust-backed)."""
   if not text:
     return text
-  import unicodedata
-
-  s = (
-    text.replace("\ue835", "ṛ")
-    .replace("\ue836", "ṝ")
-    .replace("\ue807", "ḷ")
-    .replace("\ue808", "ḹ")
-    .replace("\uf020", " ")
-  )
-  # Combine TimesExtRoman/TimesNewRoman PUA underdots (\uf01f on m/M, \uf023..\uf02c on r/s/n/t/d/h/m/l)
-  s = re.sub(r"([mM])\uf01f", lambda m: unicodedata.normalize("NFC", m.group(1) + "\u0323"), s)
-  s = re.sub(
-    r"([rsntdhmlRSNTDHML])[\uf023-\uf02c]",
-    lambda m: unicodedata.normalize("NFC", m.group(1) + "\u0323"),
-    s,
-  )
-  return unicodedata.normalize("NFC", s)
+  from doc_curation._core import pdf_font_decoder_decode_indology_pua_diacritics
+  return pdf_font_decoder_decode_indology_pua_diacritics(text)
 
 
 def extract_rawdict_with_gap_spaces(raw_dict: dict, *, gap_ratio: float = 0.14) -> str:
@@ -1084,49 +972,9 @@ def merge_same_y_lines(
   y_tolerance: float = 3.0,
 ) -> List[ExtractedLine]:
   """Merge :class:`ExtractedLine` items that lie on the same visual text row."""
-  try:
-    from doc_curation._core import pdf_font_decoder_merge_same_y_lines_data
-    out = pdf_font_decoder_merge_same_y_lines_data([_line_to_dict(ln) for ln in lines], y_tolerance)
-    return [_line_from_dict(d) for d in out]
-  except Exception:
-    if not lines:
-      return []
-    rows: List[List[ExtractedLine]] = []
-    for ln in lines:
-      if not ln.text.strip():
-        continue
-      y_mid = 0.5 * (ln.bbox[1] + ln.bbox[3])
-      placed = False
-      for row in rows:
-        ref_y = 0.5 * (row[0].bbox[1] + row[0].bbox[3])
-        if abs(y_mid - ref_y) <= y_tolerance:
-          row.append(ln)
-          placed = True
-          break
-      if not placed:
-        rows.append([ln])
-    rows.sort(key=lambda r: min(x.bbox[1] for x in r))
-    merged: List[ExtractedLine] = []
-    for row in rows:
-      row.sort(key=lambda x: x.bbox[0])
-      spans: List[ExtractedSpan] = []
-      parts: List[str] = []
-      for idx, ln in enumerate(row):
-        if idx > 0:
-          prev = row[idx - 1]
-          gap = ln.bbox[0] - prev.bbox[2]
-          if gap > 1.0 and not parts[-1].endswith(" ") and not ln.text.startswith(" "):
-            parts.append(" ")
-        parts.append(ln.text)
-        spans.extend(ln.spans)
-      bbox = (
-        min(x.bbox[0] for x in row),
-        min(x.bbox[1] for x in row),
-        max(x.bbox[2] for x in row),
-        max(x.bbox[3] for x in row),
-      )
-      merged.append(ExtractedLine(text="".join(parts), bbox=bbox, spans=spans))
-    return merged
+  from doc_curation._core import pdf_font_decoder_merge_same_y_lines_data
+  out = pdf_font_decoder_merge_same_y_lines_data(list(lines), y_tolerance)
+  return [_line_from_dict(d) for d in out]
 
 
 def dedupe_overlapping_spans(
@@ -1135,39 +983,9 @@ def dedupe_overlapping_spans(
   coord_bucket: float = 4.0,
 ) -> List[ExtractedLine]:
   """Remove drop-shadow / double-printed identical spans common on title pages."""
-  try:
-    from doc_curation._core import pdf_font_decoder_dedupe_overlapping_spans_data
-    out = pdf_font_decoder_dedupe_overlapping_spans_data([_line_to_dict(ln) for ln in lines], coord_bucket)
-    return [_line_from_dict(d) for d in out]
-  except Exception:
-    seen = set()
-    out: List[ExtractedLine] = []
-    for ln in lines:
-      kept: List[ExtractedSpan] = []
-      for sp in ln.spans:
-        stripped = sp.text.strip()
-        if stripped:
-          key = (round(sp.bbox[0] / coord_bucket), round(sp.bbox[1] / coord_bucket), stripped)
-          if key in seen:
-            continue
-          seen.add(key)
-        kept.append(sp)
-      if kept:
-        parts: List[str] = []
-        for idx, sp in enumerate(kept):
-          if idx > 0:
-            gap = sp.bbox[0] - kept[idx - 1].bbox[2]
-            if gap > 2.5 and parts and not parts[-1].endswith(" ") and not sp.text.startswith(" "):
-              parts.append(" ")
-          parts.append(sp.text)
-        bbox = (
-          min(s.bbox[0] for s in kept),
-          min(s.bbox[1] for s in kept),
-          max(s.bbox[2] for s in kept),
-          max(s.bbox[3] for s in kept),
-        )
-        out.append(ExtractedLine(text="".join(parts), bbox=bbox, spans=kept))
-    return out
+  from doc_curation._core import pdf_font_decoder_dedupe_overlapping_spans_data
+  out = pdf_font_decoder_dedupe_overlapping_spans_data(list(lines), coord_bucket)
+  return [_line_from_dict(d) for d in out]
 
 
 def merge_orphan_superscript_lines(
@@ -1178,46 +996,9 @@ def merge_orphan_superscript_lines(
   max_y_gap: float = 9.0,
 ) -> List[ExtractedLine]:
   """Merge standalone superscript footnote-number lines into the following body line at ``x0``."""
-  try:
-    from doc_curation._core import pdf_font_decoder_merge_orphan_superscript_lines_data
-    out = pdf_font_decoder_merge_orphan_superscript_lines_data([_line_to_dict(ln) for ln in lines], max_sup_size, min_body_size, max_y_gap)
-    return [_line_from_dict(d) for d in out]
-  except Exception:
-    out: List[ExtractedLine] = []
-    i = 0
-    n = len(lines)
-    while i < n:
-      ln = lines[i]
-      txt = ln.text.strip()
-      if (
-        i + 1 < n
-        and len(ln.spans) == 1
-        and ln.spans[0].size <= max_sup_size
-        and re.fullmatch(r"\d{1,2}", txt)
-        and 0.0 <= (lines[i + 1].bbox[1] - ln.bbox[1]) <= max_y_gap
-        and lines[i + 1].max_size >= min_body_size
-      ):
-        nxt = lines[i + 1]
-        merged_spans = sorted(list(nxt.spans) + [ln.spans[0]], key=lambda s: s.bbox[0])
-        parts: List[str] = []
-        for idx, sp in enumerate(merged_spans):
-          if idx > 0:
-            gap = sp.bbox[0] - merged_spans[idx - 1].bbox[2]
-            if gap > 2.5 and parts and not parts[-1].endswith(" ") and not sp.text.startswith(" "):
-              parts.append(" ")
-          parts.append(sp.text)
-        bbox = (
-          min(s.bbox[0] for s in merged_spans),
-          min(s.bbox[1] for s in merged_spans),
-          max(s.bbox[2] for s in merged_spans),
-          max(s.bbox[3] for s in merged_spans),
-        )
-        out.append(ExtractedLine(text="".join(parts), bbox=bbox, spans=merged_spans))
-        i += 2
-        continue
-      out.append(ln)
-      i += 1
-    return out
+  from doc_curation._core import pdf_font_decoder_merge_orphan_superscript_lines_data
+  out = pdf_font_decoder_merge_orphan_superscript_lines_data(list(lines), max_sup_size, min_body_size, max_y_gap)
+  return [_line_from_dict(d) for d in out]
 
 
 def unwrap_two_up_lines(
@@ -1227,39 +1008,16 @@ def unwrap_two_up_lines(
   y_tolerance: Optional[float] = None,
 ) -> Tuple[List[ExtractedLine], List[ExtractedLine]]:
   """Split lines from a wide 2-up spread at ``split_x`` into left and right pages."""
-  try:
-    from doc_curation._core import pdf_font_decoder_unwrap_two_up_lines_data
-    left, right = pdf_font_decoder_unwrap_two_up_lines_data([_line_to_dict(ln) for ln in lines], float(split_x))
-    left_lines = [_line_from_dict(d) for d in left]
-    right_lines = [_line_from_dict(d) for d in right]
-  except Exception:
-    left_lines = []
-    right_lines = []
-    for ln in lines:
-      if not ln.spans:
-        mid_x = 0.5 * (ln.bbox[0] + ln.bbox[2])
-        if mid_x < split_x:
-          left_lines.append(ln)
-        else:
-          b = ln.bbox
-          right_lines.append(ExtractedLine(text=ln.text, bbox=(b[0] - split_x, b[1], b[2] - split_x, b[3]), spans=[]))
-        continue
-      lsp=[]; rsp=[]
-      for sp in ln.spans:
-        mid_x = 0.5 * (sp.bbox[0] + sp.bbox[2])
-        if mid_x < split_x:
-          lsp.append(sp)
-        else:
-          rsp.append(ExtractedSpan(font=sp.font,size=sp.size,flags=sp.flags,text=sp.text,bbox=(sp.bbox[0]-split_x,sp.bbox[1],sp.bbox[2]-split_x,sp.bbox[3])))
-      if lsp:
-        bbox=(min(s.bbox[0] for s in lsp),min(s.bbox[1] for s in lsp),max(s.bbox[2] for s in lsp),max(s.bbox[3] for s in lsp))
-        left_lines.append(ExtractedLine(text="".join(s.text for s in lsp), bbox=bbox, spans=lsp))
-      if rsp:
-        bbox=(min(s.bbox[0] for s in rsp),min(s.bbox[1] for s in rsp),max(s.bbox[2] for s in rsp),max(s.bbox[3] for s in rsp))
-        right_lines.append(ExtractedLine(text="".join(s.text for s in rsp), bbox=bbox, spans=rsp))
+  from doc_curation._core import pdf_font_decoder_unwrap_two_up_lines_data
+  left, right = pdf_font_decoder_unwrap_two_up_lines_data(list(lines), float(split_x))
+  left_lines = [_line_from_dict(d) for d in left]
+  right_lines = [_line_from_dict(d) for d in right]
   if y_tolerance is not None:
     left_lines = merge_same_y_lines(left_lines, y_tolerance=y_tolerance)
     right_lines = merge_same_y_lines(right_lines, y_tolerance=y_tolerance)
+  else:
+    left_lines.sort(key=lambda ln: (ln.bbox[1], ln.bbox[0]))
+    right_lines.sort(key=lambda ln: (ln.bbox[1], ln.bbox[0]))
   return left_lines, right_lines
 
 def dedupe_fake_bold_lines(
@@ -1349,153 +1107,18 @@ def filter_diagonal_watermark_lines(
   return kept
 
 
-def unwrap_two_up_lines(
-  lines: Sequence[ExtractedLine],
-  split_x: float,
-  *,
-  y_tolerance: Optional[float] = None,
-) -> Tuple[List[ExtractedLine], List[ExtractedLine]]:
-  """Split lines from a wide 2-up spread at ``split_x`` into left and right pages.
-
-  Spans whose horizontal midpoint lies left of ``split_x`` go to the left page;
-  spans at or right of ``split_x`` go to the right page with their ``x`` coordinates
-  shifted by ``-split_x``. Each half is sorted top-to-bottom (and optionally merged
-  by ``y_tolerance`` independently so text never merges across the center gutter).
-  """
-  left_lines: List[ExtractedLine] = []
-  right_lines: List[ExtractedLine] = []
-
-  def _shift_span(sp: ExtractedSpan, dx: float) -> ExtractedSpan:
-    b = sp.bbox
-    return ExtractedSpan(
-      font=sp.font,
-      size=sp.size,
-      flags=sp.flags,
-      text=sp.text,
-      bbox=(b[0] + dx, b[1], b[2] + dx, b[3]),
-    )
-
-  def _bbox_of(sps: Sequence[ExtractedSpan]) -> Tuple[float, float, float, float]:
-    return (
-      min(s.bbox[0] for s in sps),
-      min(s.bbox[1] for s in sps),
-      max(s.bbox[2] for s in sps),
-      max(s.bbox[3] for s in sps),
-    )
-
-  for ln in lines:
-    if not ln.spans:
-      mid_x = 0.5 * (ln.bbox[0] + ln.bbox[2])
-      if mid_x < split_x:
-        left_lines.append(ln)
-      else:
-        b = ln.bbox
-        right_lines.append(
-          ExtractedLine(text=ln.text, bbox=(b[0] - split_x, b[1], b[2] - split_x, b[3]), spans=[])
-        )
-      continue
-    l_sps = [sp for sp in ln.spans if 0.5 * (sp.bbox[0] + sp.bbox[2]) < split_x]
-    r_sps = [_shift_span(sp, -split_x) for sp in ln.spans if 0.5 * (sp.bbox[0] + sp.bbox[2]) >= split_x]
-    if l_sps:
-      left_lines.append(
-        ExtractedLine(text="".join(s.text for s in l_sps), bbox=_bbox_of(l_sps), spans=l_sps)
-      )
-    if r_sps:
-      right_lines.append(
-        ExtractedLine(text="".join(s.text for s in r_sps), bbox=_bbox_of(r_sps), spans=r_sps)
-      )
-
-  if y_tolerance is not None:
-    left_lines = merge_same_y_lines(left_lines, y_tolerance=y_tolerance)
-    right_lines = merge_same_y_lines(right_lines, y_tolerance=y_tolerance)
-  else:
-    left_lines.sort(key=lambda ln: (ln.bbox[1], ln.bbox[0]))
-    right_lines.sort(key=lambda ln: (ln.bbox[1], ln.bbox[0]))
-  return left_lines, right_lines
-
-
-_ANON_PS_FONT_RE = re.compile(r"^TT[0-9A-Fa-f]{2,12}[tToO]00$")
-_EN_STOPWORDS = frozenset({
-  "the", "and", "of", "to", "in", "is", "for", "that", "with", "this", "from", "are",
-  "which", "their", "have", "been", "will", "not", "all", "his", "her", "our", "who",
-  "lord", "sri", "swami", "table", "contents", "introduction", "chapter", "page",
-})
-_SUNTOMMY_HIGH_CHARS = frozenset("ÜÝÞßàáâãäåæèêëìíîïðñòóôõö÷øùûüÿ£ª«¬¡‚ƒ„…†‡ˆ‰Š‹Œ˜™š›œŸ")
-_SUNTOMMY_DISJOINT = frozenset("£ª¬‚ƒˆ‰Š‹˜™œŸèêîïðñòóõù")
-_TSCII_HIGH_CHARS = frozenset("¡¢£¤¥¦§¨ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþ‚ƒ„…†‡ˆ‰Š‹Œ")
-_TSCII_DISJOINT = frozenset("¢¦§¨¸º¾ÀÁÂÃÄÅÇÉìý")
-_SANSKRIT99_MARKERS = frozenset("ï»›ù&<>àáÉÊÌÍÎÏÑÓÔÖ×ØÙÚÛÜÝÞß")
-_MYLAI_SRI_PULLI_RE = re.compile(r"[kctpmnrlyvsz]f(?:\b|[^a-z])")
-_MYLAI_SRI_GLYPHS = frozenset("^\\[]{}@`")
-
-
 def is_anonymous_ps_font(font_name: str) -> bool:
   """Return True for anonymous Windows PostScript-driver font names like ``TTE1328A90t00`` / ``TT295t00``."""
-  base = strip_subset_prefix(font_name)
-  return bool(_ANON_PS_FONT_RE.fullmatch(base))
+  from doc_curation._core import pdf_font_decoder_is_anonymous_ps_font
+  return pdf_font_decoder_is_anonymous_ps_font(font_name)
 
 
 def detect_anonymous_legacy_font(sample_text: str) -> Optional[str]:
-  """Infer the legacy Indic encoding of an anonymous PostScript ``TT*`` font from its text sample.
-
-  Returns one of ``"sanskrit99"``, ``"mylai_sri"``, ``"tscii"``, ``"suntommy"``, or ``None``
-  when the sample is plain English/ASCII or ambiguous. Conservative thresholds prevent false
-  positives on ordinary English fonts emitted as ``TTE*t00``.
-  """
+  """Infer the legacy Indic encoding of an anonymous PostScript ``TT*`` font (Rust-backed)."""
   if not sample_text:
     return None
-  non_ws = [c for c in sample_text if not c.isspace()]
-  n = len(non_ws)
-  if n < 6:
-    return None
-  # Never re-decode text that already contains Indic Unicode scripts or control-byte corruption.
-  if any(0x0900 <= ord(c) <= 0x0D7F for c in non_ws):
-    return None
-  ctl_ratio = sum(1 for c in non_ws if ord(c) < 0x20 or (0x80 <= ord(c) <= 0x9F)) / n
-  if ctl_ratio > 0.03:
-    return None
-
-  # Check high-byte Tamil encodings first (SunTommy/STMZH vs TSCII 1.7)
-  high_chars = [c for c in non_ws if ord(c) >= 0xA0 or c in "‚ƒ„…†‡ˆ‰Š‹Œ˜™š›œŸ"]
-  high_ratio = len(high_chars) / n
-  if high_ratio >= 0.35:
-    st_hits = sum(1 for c in non_ws if c in _SUNTOMMY_HIGH_CHARS)
-    st_disjoint = sum(1 for c in non_ws if c in _SUNTOMMY_DISJOINT)
-    ts_hits = sum(1 for c in non_ws if c in _TSCII_HIGH_CHARS)
-    ts_disjoint = sum(1 for c in non_ws if c in _TSCII_DISJOINT)
-    if st_disjoint > ts_disjoint and st_disjoint >= 2 and st_hits / n >= 0.35:
-      return "suntommy"
-    if ts_disjoint > st_disjoint and ts_disjoint >= 2 and ts_hits / n >= 0.35:
-      return "tscii"
-
-  # Reject ordinary English prose before testing 7-bit/hybrid ASCII encodings
-  words = [w.lower() for w in re.findall(r"[A-Za-z]{2,}", sample_text)]
-  if len(words) >= 4:
-    en_ratio = sum(1 for w in words if w in _EN_STOPWORDS) / len(words)
-    if en_ratio >= 0.12:
-      return None
-
-  # Sanskrit99 signature: characteristic Latin-1/punctuation conjuncts & visarga/anusvara patterns
-  s99_char_hits = sum(1 for c in non_ws if c in _SANSKRIT99_MARKERS)
-  s99_lex = (
-    ("ïI" in sample_text)
-    or ("nm>" in sample_text)
-    or ("Aae<" in sample_text)
-    or bool(re.search(r"[a-zA-Z][mtn]!", sample_text))
-    or bool(re.search(r"[a-zA-Z]R[a-zA-Z>]", sample_text))
-  )
-  if s99_lex and (s99_char_hits >= 2 or "ïI" in sample_text or "nm>" in sample_text):
-    return "sanskrit99"
-
-  # Mylai-Sri 7-bit Tamil signature: consonant+f pulli clusters + Tamil glyph chars
-  pulli_hits = len(_MYLAI_SRI_PULLI_RE.findall(sample_text))
-  mylai_glyph_hits = sum(1 for c in non_ws if c in _MYLAI_SRI_GLYPHS)
-  if (pulli_hits >= 2 and mylai_glyph_hits >= 1) or (
-    "tiR" in sample_text and (pulli_hits >= 1 or mylai_glyph_hits >= 1)
-  ):
-    return "mylai_sri"
-
-  return None
+  from doc_curation._core import pdf_font_decoder_detect_anonymous_legacy_font
+  return pdf_font_decoder_detect_anonymous_legacy_font(sample_text)
 
 
 class PdfFontExtractor:
@@ -1707,7 +1330,7 @@ class PdfFontExtractor:
   def _resolve_anonymous_font_family(self, font_name: str, fallback_sample: str = "") -> Optional[str]:
     """Lazily infer the legacy encoding family of an anonymous PostScript ``TT*`` font."""
     base = strip_subset_prefix(font_name)
-    if not _ANON_PS_FONT_RE.fullmatch(base):
+    if not is_anonymous_ps_font(base):
       return None
     if self._anon_font_families is None:
       detected: Dict[str, Optional[str]] = {}
@@ -1726,7 +1349,7 @@ class PdfFontExtractor:
                 for line in block.get("lines", []):
                   for sp in line.get("spans", []):
                     bf = strip_subset_prefix(sp.get("font", ""))
-                    if not _ANON_PS_FONT_RE.fullmatch(bf):
+                    if not is_anonymous_ps_font(bf):
                       continue
                     if sample_lens.get(bf, 0) >= 600:
                       continue
@@ -2234,75 +1857,23 @@ _WIN1252_EXTRA: Dict[int, str] = {
 
 
 def _decode_utf16be_hex(hex_str: str) -> str:
-  raw = bytes.fromhex(hex_str)
-  if len(raw) % 2 == 1:
-    raw = b"\x00" + raw
-  return raw.decode("utf-16-be", errors="replace")
+  from doc_curation._core import pdf_font_decoder_decode_utf16be_hex
+  return pdf_font_decoder_decode_utf16be_hex(hex_str)
 
 
 def _parse_tounicode_cmap(tu_str: str) -> Dict[int, str]:
-  mp: Dict[int, str] = {}
-  for blk in re.findall(r"beginbfchar(.*?)endbfchar", tu_str, re.S):
-    for src, dst in re.findall(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", blk):
-      mp[int(src, 16)] = _decode_utf16be_hex(dst)
-  for blk in re.findall(r"beginbfrange(.*?)endbfrange", tu_str, re.S):
-    # Array form: <lo> <hi> [<d0> <d1> ...]
-    for lo_s, hi_s, arr_s in re.findall(
-      r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*\[(.*?)\]", blk, re.S
-    ):
-      lo, hi = int(lo_s, 16), int(hi_s, 16)
-      dsts = re.findall(r"<([0-9A-Fa-f]+)>", arr_s)
-      for idx, dst_hex in enumerate(dsts):
-        if lo + idx <= hi:
-          mp[lo + idx] = _decode_utf16be_hex(dst_hex)
-    # Strip array-form ranges before scanning scalar-form ranges
-    blk_scalar = re.sub(
-      r"<[0-9A-Fa-f]+>\s*<[0-9A-Fa-f]+>\s*\[.*?\]", "", blk, flags=re.S
-    )
-    # Scalar range form: <lo> <hi> <dst> (increments the last UTF-16 code unit)
-    for lo_s, hi_s, dst_s in re.findall(
-      r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>", blk_scalar
-    ):
-      lo, hi = int(lo_s, 16), int(hi_s, 16)
-      prefix_str = _decode_utf16be_hex(dst_s[:-4]) if len(dst_s) > 4 else ""
-      last_u = int(dst_s[-4:], 16)
-      for c in range(lo, hi + 1):
-        cp = last_u + (c - lo)
-        if 0 <= cp <= 0x10FFFF:
-          mp[c] = prefix_str + chr(cp)
-  return mp
+  from doc_curation._core import pdf_font_decoder_parse_tounicode_cmap
+  return dict(pdf_font_decoder_parse_tounicode_cmap(tu_str))
 
 
 def _parse_encoding_differences(enc_obj_str: str) -> Dict[int, str]:
-  code_to_diff: Dict[int, str] = {}
-  m = re.search(r"/Differences\s*\[(.*?)\]", enc_obj_str, re.S)
-  if not m:
-    return code_to_diff
-  cur = 0
-  for tok in re.findall(r"\d+|/[A-Za-z0-9_.\-]+", m.group(1)):
-    if tok.startswith("/"):
-      code_to_diff[cur] = tok[1:]
-      cur += 1
-    else:
-      cur = int(tok)
-  return code_to_diff
+  from doc_curation._core import pdf_font_decoder_parse_encoding_differences
+  return dict(pdf_font_decoder_parse_encoding_differences(enc_obj_str))
 
 
 def _decode_adobe_uni_glyph_name(dn: str) -> Optional[str]:
-  """Decode Adobe Type1 ``/Differences`` glyph names like ``uni0917094D0927``, ``uni093F.710``,
-  ``uni0935094D.alt``, and post-base reph ligatures (``uni0930094D``, ``uni093F0930094D.950``,
-  ``uni09470930094D``, ``uni0930094D0902``) into visual Devanāgarī tokens."""
-  base = dn.split(".", 1)[0]
-  if not re.fullmatch(r"uni(?:[0-9A-Fa-f]{4})+", base):
-    return None
-  chars = "".join(chr(int(h, 16)) for h in re.findall(r"[0-9A-Fa-f]{4}", base[3:]))
-  if chars == "र्":
-    return _REPH_SENTINEL
-  if chars == "र्ं":
-    return _REPH_SENTINEL + "ं"
-  if len(chars) >= 3 and chars.endswith("र्") and chars[0] in "\u093e\u093f\u0940\u0947\u0948\u094b\u094c":
-    return chars[:-2] + _REPH_SENTINEL
-  return chars
+  from doc_curation._core import pdf_font_decoder_decode_adobe_uni_glyph_name
+  return pdf_font_decoder_decode_adobe_uni_glyph_name(dn)
 
 
 @dataclass

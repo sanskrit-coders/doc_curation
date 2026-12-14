@@ -125,6 +125,124 @@ fn rec_fill_vp_accents_from_padapatha(py: Python<'_>, vp_body: &str, items: &Bou
 #[pyfunction]
 fn rec_find_js_include_spans(markdown_text: &str) -> Vec<(usize, usize)> { rec::find_js_include_spans(markdown_text) }
 
+#[pyfunction]
+fn rec_extract_vp_pieces(py: Python<'_>, vp_work: &str) -> PyResult<Vec<PyObject>> {
+    let pieces = rec::extract_vp_pieces(vp_work);
+    let mut out = Vec::with_capacity(pieces.len());
+    let byte_to_char = |b: usize| vp_work[..b].chars().count();
+    for pc in pieces {
+        let d = PyDict::new(py);
+        d.set_item("start", byte_to_char(pc.start))?;
+        d.set_item("end", byte_to_char(pc.end))?;
+        d.set_item("old", &pc.old)?;
+        d.set_item("new", &pc.new)?;
+        d.set_item("is_sug", pc.is_sug)?;
+        d.set_item("bold", pc.bold)?;
+        d.set_item("keys", &pc.keys)?;
+        d.set_item("old_mks", &pc.old_mks)?;
+        d.set_item("new_mks", &pc.new_mks)?;
+        let av_set = pyo3::types::PySet::new(py, pc.avagraha_after.iter())?;
+        d.set_item("avagraha_after", av_set)?;
+        d.set_item("ends_semi", pc.ends_semi)?;
+        d.set_item("prev_yan_onset", pc.prev_yan_onset.as_deref())?;
+        d.set_item("prev_ends_semi", pc.prev_ends_semi)?;
+        out.push(d.into());
+    }
+    Ok(out)
+}
+
+#[pyfunction]
+#[pyo3(signature = (vp_work, pp_keys, pp_meta, member_starts=None))]
+fn rec_map_pp_to_vp_syllables(
+    vp_work: &str,
+    pp_keys: Vec<(String, String)>,
+    pp_meta: Vec<(usize, usize)>,
+    member_starts: Option<Vec<usize>>,
+) -> Vec<Vec<Vec<Vec<usize>>>> {
+    let vp_pieces = rec::extract_vp_pieces(vp_work);
+    let mut vp_keys: Vec<(String, String)> = Vec::new();
+    let mut vp_meta: Vec<(usize, usize)> = Vec::new();
+    for (pi, pc) in vp_pieces.iter().enumerate() {
+        for (vsi, kv) in pc.keys.iter().enumerate() {
+            vp_keys.push(kv.clone());
+            vp_meta.push((pi, vsi));
+        }
+    }
+    let mstarts: HashSet<usize> = member_starts.unwrap_or_default().into_iter().collect();
+    rec::map_pp_to_vp_syllables(vp_work, &vp_pieces, &pp_keys, &pp_meta, &vp_keys, &vp_meta, &mstarts)
+}
+
+#[pyfunction]
+fn rec_flatten_pp_syllables(items: &Bound<'_, PyAny>) -> PyResult<(Vec<(String, String)>, Vec<(usize, usize)>, Vec<String>, Vec<String>)> {
+    let items = items_from_py(items)?;
+    Ok(rec::flatten_pp_syllables(&items))
+}
+
+#[pyfunction]
+fn rec_pp_member_starts(items: &Bound<'_, PyAny>) -> PyResult<Vec<usize>> {
+    let items = items_from_py(items)?;
+    Ok(rec::pp_member_starts(&items).into_iter().collect())
+}
+
+#[pyfunction]
+#[pyo3(signature = (pp_refs, pp_keys, pc, vsi, s1, s2, next_starts_av, allow_8_2_6_ekadesha_svarita=false, prefer_8_2_6_svarita=false, is_padadi_s2=true, extra_prev=None))]
+fn rec_merged_valid_marks(
+    pp_refs: Vec<String>,
+    pp_keys: Vec<(String, String)>,
+    pc: &Bound<'_, PyDict>,
+    vsi: usize,
+    s1: usize,
+    s2: usize,
+    next_starts_av: bool,
+    allow_8_2_6_ekadesha_svarita: bool,
+    prefer_8_2_6_svarita: bool,
+    is_padadi_s2: bool,
+    extra_prev: Option<Vec<usize>>,
+) -> PyResult<(Vec<String>, String)> {
+    let keys: Vec<(String, String)> = pc.get_item("keys")?.ok_or_else(|| to_pyerr("missing keys"))?.extract()?;
+    let old: String = pc.get_item("old")?.map(|v| v.extract().unwrap_or_default()).unwrap_or_default();
+    let new: String = pc.get_item("new")?.map(|v| v.extract().unwrap_or_default()).unwrap_or_default();
+    let avagraha_after: HashSet<usize> = match pc.get_item("avagraha_after")? {
+        Some(v) => v.try_iter()?.map(|x| x?.extract::<usize>()).collect::<PyResult<HashSet<usize>>>()?,
+        None => HashSet::new(),
+    };
+    let prev_yan_onset: Option<String> = match pc.get_item("prev_yan_onset")? {
+        Some(v) if !v.is_none() => Some(v.extract()?),
+        _ => None,
+    };
+    let prev_ends_semi: bool = pc.get_item("prev_ends_semi")?.map(|v| v.extract().unwrap_or(false)).unwrap_or(false);
+    let vp_pc = rec::VpPiece {
+        start: 0,
+        end: 0,
+        old,
+        new,
+        is_sug: false,
+        bold: false,
+        keys,
+        old_mks: Vec::new(),
+        new_mks: Vec::new(),
+        avagraha_after,
+        ends_semi: false,
+        prev_yan_onset,
+        prev_ends_semi,
+    };
+    let extra = extra_prev.unwrap_or_default();
+    let (set, pref) = rec::merged_valid_marks(
+        &pp_refs,
+        &pp_keys,
+        &vp_pc,
+        vsi,
+        s1,
+        s2,
+        next_starts_av,
+        allow_8_2_6_ekadesha_svarita,
+        prefer_8_2_6_svarita,
+        is_padadi_s2,
+        &extra,
+    );
+    Ok((set.into_iter().collect(), pref))
+}
+
 // ---- validator ----
 
 fn issue_to_py(py: Python<'_>, iss: &val::AccentValidationIssue) -> PyResult<PyObject> {
@@ -201,19 +319,9 @@ fn val_find_tinanta_sutra_on_non_tinanta(pp_lines: Vec<String>, nominal_homograp
 #[pyfunction]
 fn val_find_missing_aa_upasarga_splits(pp_lines: Vec<String>) -> Vec<String> { val::find_missing_aa_upasarga_splits(&pp_lines) }
 #[pyfunction]
-#[pyo3(signature = (pp_lines, mula_clean="", python_checker=None))]
-fn val_find_fake_sandhi_svara_arrows(pp_lines: Vec<String>, mula_clean: &str, python_checker: Option<PyObject>) -> PyResult<Vec<String>> {
-    if let Some(cb) = python_checker {
-        let checker = |lines: &[String], mula: &str| -> Vec<String> {
-            Python::with_gil(|py| {
-                let py_lines = lines.to_vec();
-                cb.call1(py, (py_lines, mula)).and_then(|v| v.extract::<Vec<String>>(py)).unwrap_or_default()
-            })
-        };
-        Ok(val::find_fake_sandhi_svara_arrows(&pp_lines, mula_clean, Some(&checker)))
-    } else {
-        Ok(val::find_fake_sandhi_svara_arrows(&pp_lines, mula_clean, None))
-    }
+#[pyo3(signature = (pp_lines, mula_clean=""))]
+fn val_find_fake_sandhi_svara_arrows(pp_lines: Vec<String>, mula_clean: &str) -> Vec<String> {
+    val::find_fake_sandhi_svara_arrows(&pp_lines, mula_clean)
 }
 #[pyfunction]
 fn val_find_uncounted_corpus_tags(pp_lines: Vec<String>) -> Vec<String> { val::find_uncounted_corpus_tags(&pp_lines) }
@@ -229,50 +337,44 @@ fn val_find_missing_commentator_attributions(pp_lines: Vec<String>, available_co
 fn val_find_vp_integrity_issues(vp_body: &str) -> Vec<String> { val::find_vp_integrity_issues(vp_body) }
 
 #[pyfunction]
-#[pyo3(signature = (header, pp_body, mula_body="", vp_body="", *, verified_prakrtibhava_pairs=None, check_hiatus=true, check_zero_accent=true, check_unresolved_arrows=true, check_upasarga_tinanta=true, forbid_compound_upasarga_tinanta=false, forbid_zero_abbreviation=true, forbid_dubious_sources=true, forbid_uncounted_corpus_tags=true, forbid_rubberstamp_provenance=true, check_nighata_arrows=true, check_gati_kta=true, check_homographs=true, check_fake_sandhi_arrows=true, vidyut_simplex_checker=None, nominal_homograph_checker=None, fake_sandhi_checker=None))]
-fn val_validate_padapatha_block(py: Python<'_>, header: &str, pp_body: &str, mula_body: &str, vp_body: &str, verified_prakrtibhava_pairs: Option<Vec<(String,String)>>, check_hiatus: bool, check_zero_accent: bool, check_unresolved_arrows: bool, check_upasarga_tinanta: bool, forbid_compound_upasarga_tinanta: bool, forbid_zero_abbreviation: bool, forbid_dubious_sources: bool, forbid_uncounted_corpus_tags: bool, forbid_rubberstamp_provenance: bool, check_nighata_arrows: bool, check_gati_kta: bool, check_homographs: bool, check_fake_sandhi_arrows: bool, vidyut_simplex_checker: Option<PyObject>, nominal_homograph_checker: Option<PyObject>, fake_sandhi_checker: Option<PyObject>) -> PyResult<Vec<PyObject>> {
+#[pyo3(signature = (header, pp_body, mula_body="", vp_body="", *, verified_prakrtibhava_pairs=None, check_hiatus=true, check_zero_accent=true, check_unresolved_arrows=true, check_upasarga_tinanta=true, forbid_compound_upasarga_tinanta=false, forbid_zero_abbreviation=true, forbid_dubious_sources=true, forbid_uncounted_corpus_tags=true, forbid_rubberstamp_provenance=true, check_nighata_arrows=true, check_gati_kta=true, check_homographs=true, check_fake_sandhi_arrows=true, vidyut_simplex_checker=None, nominal_homograph_checker=None))]
+fn val_validate_padapatha_block(py: Python<'_>, header: &str, pp_body: &str, mula_body: &str, vp_body: &str, verified_prakrtibhava_pairs: Option<Vec<(String,String)>>, check_hiatus: bool, check_zero_accent: bool, check_unresolved_arrows: bool, check_upasarga_tinanta: bool, forbid_compound_upasarga_tinanta: bool, forbid_zero_abbreviation: bool, forbid_dubious_sources: bool, forbid_uncounted_corpus_tags: bool, forbid_rubberstamp_provenance: bool, check_nighata_arrows: bool, check_gati_kta: bool, check_homographs: bool, check_fake_sandhi_arrows: bool, vidyut_simplex_checker: Option<PyObject>, nominal_homograph_checker: Option<PyObject>) -> PyResult<Vec<PyObject>> {
     let vpairs: Option<HashSet<(String,String)>> = verified_prakrtibhava_pairs.map(|v| v.into_iter().collect());
     let vcb = vidyut_simplex_checker;
     let ncb = nominal_homograph_checker;
-    let fcb = fake_sandhi_checker;
-    let issues = if vcb.is_some() || ncb.is_some() || fcb.is_some() {
+    let issues = if vcb.is_some() || ncb.is_some() {
         let v_checker = |bare: &str| -> bool {
             if let Some(ref cb) = vcb { Python::with_gil(|py| cb.call1(py, (bare,)).and_then(|v| v.extract::<bool>(py)).unwrap_or(false)) } else { false }
         };
         let n_checker = |bare: &str, r: &str, prov: &str, prev: &str| -> bool {
             if let Some(ref cb) = ncb { Python::with_gil(|py| cb.call1(py, (bare,r,prov,prev)).and_then(|v| v.extract::<bool>(py)).unwrap_or(false)) } else { false }
         };
-        let f_checker = |lines: &[String], mula: &str| -> Vec<String> {
-            if let Some(ref cb) = fcb { Python::with_gil(|py| { let py_lines = pyo3::types::PyList::new_bound(py, lines.iter().map(|x| x.as_str())); cb.call1(py, (py_lines, mula)).and_then(|v| v.extract::<Vec<String>>(py)).unwrap_or_default() }) } else { val::find_fake_sandhi_svara_arrows(lines, mula, None) }
-        };
-        val::validate_padapatha_block(header, pp_body, mula_body, vp_body, vpairs.as_ref(), check_hiatus, check_zero_accent, check_unresolved_arrows, check_upasarga_tinanta, forbid_compound_upasarga_tinanta, forbid_zero_abbreviation, forbid_dubious_sources, forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance, check_nighata_arrows, check_gati_kta, check_homographs, check_fake_sandhi_arrows, if vcb.is_some(){Some(&v_checker as &dyn Fn(&str)->bool)} else {None}, if ncb.is_some(){Some(&n_checker as &dyn Fn(&str,&str,&str,&str)->bool)} else {None}, if fcb.is_some(){Some(&f_checker as &dyn Fn(&[String], &str)->Vec<String>)} else {None})
+        val::validate_padapatha_block(header, pp_body, mula_body, vp_body, vpairs.as_ref(), check_hiatus, check_zero_accent, check_unresolved_arrows, check_upasarga_tinanta, forbid_compound_upasarga_tinanta, forbid_zero_abbreviation, forbid_dubious_sources, forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance, check_nighata_arrows, check_gati_kta, check_homographs, check_fake_sandhi_arrows, if vcb.is_some(){Some(&v_checker as &dyn Fn(&str)->bool)} else {None}, if ncb.is_some(){Some(&n_checker as &dyn Fn(&str,&str,&str,&str)->bool)} else {None})
     } else {
-        val::validate_padapatha_block(header, pp_body, mula_body, vp_body, vpairs.as_ref(), check_hiatus, check_zero_accent, check_unresolved_arrows, check_upasarga_tinanta, forbid_compound_upasarga_tinanta, forbid_zero_abbreviation, forbid_dubious_sources, forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance, check_nighata_arrows, check_gati_kta, check_homographs, check_fake_sandhi_arrows, None, None, None)
+        val::validate_padapatha_block(header, pp_body, mula_body, vp_body, vpairs.as_ref(), check_hiatus, check_zero_accent, check_unresolved_arrows, check_upasarga_tinanta, forbid_compound_upasarga_tinanta, forbid_zero_abbreviation, forbid_dubious_sources, forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance, check_nighata_arrows, check_gati_kta, check_homographs, check_fake_sandhi_arrows, None, None)
     };
     issues.iter().map(|i| issue_to_py(py, i)).collect()
 }
 
 #[pyfunction]
-#[pyo3(signature = (markdown_text, *, verified_prakrtibhava_pairs=None, check_html_balance=true, check_hiatus=true, check_vp=true, forbid_compound_upasarga_tinanta=None, forbid_zero_abbreviation=None, forbid_uncounted_corpus_tags=None, forbid_rubberstamp_provenance=true, check_fake_sandhi_arrows=None, vidyut_simplex_checker=None, nominal_homograph_checker=None, fake_sandhi_checker=None))]
-fn val_validate_accented_markdown(py: Python<'_>, markdown_text: &str, verified_prakrtibhava_pairs: Option<Vec<(String,String)>>, check_html_balance: bool, check_hiatus: bool, check_vp: bool, forbid_compound_upasarga_tinanta: Option<bool>, forbid_zero_abbreviation: Option<bool>, forbid_uncounted_corpus_tags: Option<bool>, forbid_rubberstamp_provenance: bool, check_fake_sandhi_arrows: Option<bool>, vidyut_simplex_checker: Option<PyObject>, nominal_homograph_checker: Option<PyObject>, fake_sandhi_checker: Option<PyObject>) -> PyResult<Vec<PyObject>> {
+#[pyo3(signature = (markdown_text, *, verified_prakrtibhava_pairs=None, check_html_balance=true, check_hiatus=true, check_vp=true, forbid_compound_upasarga_tinanta=None, forbid_zero_abbreviation=None, forbid_uncounted_corpus_tags=None, forbid_rubberstamp_provenance=true, check_fake_sandhi_arrows=None, vidyut_simplex_checker=None, nominal_homograph_checker=None))]
+fn val_validate_accented_markdown(py: Python<'_>, markdown_text: &str, verified_prakrtibhava_pairs: Option<Vec<(String,String)>>, check_html_balance: bool, check_hiatus: bool, check_vp: bool, forbid_compound_upasarga_tinanta: Option<bool>, forbid_zero_abbreviation: Option<bool>, forbid_uncounted_corpus_tags: Option<bool>, forbid_rubberstamp_provenance: bool, check_fake_sandhi_arrows: Option<bool>, vidyut_simplex_checker: Option<PyObject>, nominal_homograph_checker: Option<PyObject>) -> PyResult<Vec<PyObject>> {
     let vpairs: Option<HashSet<(String,String)>> = verified_prakrtibhava_pairs.map(|v| v.into_iter().collect());
-    let vcb = vidyut_simplex_checker; let ncb = nominal_homograph_checker; let fcb = fake_sandhi_checker;
+    let vcb = vidyut_simplex_checker; let ncb = nominal_homograph_checker;
     let v_checker = |bare: &str| -> bool { if let Some(ref cb)=vcb { Python::with_gil(|py| cb.call1(py,(bare,)).and_then(|v| v.extract::<bool>(py)).unwrap_or(false)) } else { false } };
     let n_checker = |bare: &str, r: &str, prov: &str, prev: &str| -> bool { if let Some(ref cb)=ncb { Python::with_gil(|py| cb.call1(py,(bare,r,prov,prev)).and_then(|v| v.extract::<bool>(py)).unwrap_or(false)) } else { false } };
-    let f_checker = |lines: &[String], mula: &str| -> Vec<String> { if let Some(ref cb)=fcb { Python::with_gil(|py| { let py_lines = lines.to_vec(); cb.call1(py,(py_lines,mula)).and_then(|v| v.extract::<Vec<String>>(py)).unwrap_or_default() }) } else { val::find_fake_sandhi_svara_arrows(lines, mula, None) } };
-    let issues = val::validate_accented_markdown(markdown_text, vpairs.as_ref(), check_html_balance, check_hiatus, check_vp, forbid_compound_upasarga_tinanta, forbid_zero_abbreviation, forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance, check_fake_sandhi_arrows, if vcb.is_some(){Some(&v_checker as &dyn Fn(&str)->bool)} else {None}, if ncb.is_some(){Some(&n_checker as &dyn Fn(&str,&str,&str,&str)->bool)} else {None}, if fcb.is_some(){Some(&f_checker as &dyn Fn(&[String],&str)->Vec<String>)} else {None});
+    let issues = val::validate_accented_markdown(markdown_text, vpairs.as_ref(), check_html_balance, check_hiatus, check_vp, forbid_compound_upasarga_tinanta, forbid_zero_abbreviation, forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance, check_fake_sandhi_arrows, if vcb.is_some(){Some(&v_checker as &dyn Fn(&str)->bool)} else {None}, if ncb.is_some(){Some(&n_checker as &dyn Fn(&str,&str,&str,&str)->bool)} else {None});
     issues.iter().map(|i| issue_to_py(py, i)).collect()
 }
 
 #[pyfunction]
-#[pyo3(signature = (vprastuti_text, tiikaa_text, *, verified_prakrtibhava_pairs=None, check_html_balance=true, check_hiatus=true, forbid_zero_abbreviation=None, forbid_uncounted_corpus_tags=true, forbid_rubberstamp_provenance=true, check_fake_sandhi_arrows=None, vidyut_simplex_checker=None, nominal_homograph_checker=None, fake_sandhi_checker=None))]
-fn val_validate_paired_vp_and_tk(py: Python<'_>, vprastuti_text: &str, tiikaa_text: &str, verified_prakrtibhava_pairs: Option<Vec<(String,String)>>, check_html_balance: bool, check_hiatus: bool, forbid_zero_abbreviation: Option<bool>, forbid_uncounted_corpus_tags: bool, forbid_rubberstamp_provenance: bool, check_fake_sandhi_arrows: Option<bool>, vidyut_simplex_checker: Option<PyObject>, nominal_homograph_checker: Option<PyObject>, fake_sandhi_checker: Option<PyObject>) -> PyResult<Vec<PyObject>> {
+#[pyo3(signature = (vprastuti_text, tiikaa_text, *, verified_prakrtibhava_pairs=None, check_html_balance=true, check_hiatus=true, forbid_zero_abbreviation=None, forbid_uncounted_corpus_tags=true, forbid_rubberstamp_provenance=true, check_fake_sandhi_arrows=None, vidyut_simplex_checker=None, nominal_homograph_checker=None))]
+fn val_validate_paired_vp_and_tk(py: Python<'_>, vprastuti_text: &str, tiikaa_text: &str, verified_prakrtibhava_pairs: Option<Vec<(String,String)>>, check_html_balance: bool, check_hiatus: bool, forbid_zero_abbreviation: Option<bool>, forbid_uncounted_corpus_tags: bool, forbid_rubberstamp_provenance: bool, check_fake_sandhi_arrows: Option<bool>, vidyut_simplex_checker: Option<PyObject>, nominal_homograph_checker: Option<PyObject>) -> PyResult<Vec<PyObject>> {
     let vpairs: Option<HashSet<(String,String)>> = verified_prakrtibhava_pairs.map(|v| v.into_iter().collect());
-    let vcb = vidyut_simplex_checker; let ncb = nominal_homograph_checker; let fcb = fake_sandhi_checker;
+    let vcb = vidyut_simplex_checker; let ncb = nominal_homograph_checker;
     let v_checker = |bare: &str| -> bool { if let Some(ref cb)=vcb { Python::with_gil(|py| cb.call1(py,(bare,)).and_then(|v| v.extract::<bool>(py)).unwrap_or(false)) } else { false } };
     let n_checker = |bare: &str, r: &str, prov: &str, prev: &str| -> bool { if let Some(ref cb)=ncb { Python::with_gil(|py| cb.call1(py,(bare,r,prov,prev)).and_then(|v| v.extract::<bool>(py)).unwrap_or(false)) } else { false } };
-    let f_checker = |lines: &[String], mula: &str| -> Vec<String> { if let Some(ref cb)=fcb { Python::with_gil(|py| { let py_lines = lines.to_vec(); cb.call1(py,(py_lines,mula)).and_then(|v| v.extract::<Vec<String>>(py)).unwrap_or_default() }) } else { val::find_fake_sandhi_svara_arrows(lines, mula, None) } };
-    let issues = val::validate_paired_vp_and_tk(vprastuti_text, tiikaa_text, vpairs.as_ref(), check_html_balance, check_hiatus, forbid_zero_abbreviation, forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance, check_fake_sandhi_arrows, if vcb.is_some(){Some(&v_checker as &dyn Fn(&str)->bool)} else {None}, if ncb.is_some(){Some(&n_checker as &dyn Fn(&str,&str,&str,&str)->bool)} else {None}, if fcb.is_some(){Some(&f_checker as &dyn Fn(&[String],&str)->Vec<String>)} else {None});
+    let issues = val::validate_paired_vp_and_tk(vprastuti_text, tiikaa_text, vpairs.as_ref(), check_html_balance, check_hiatus, forbid_zero_abbreviation, forbid_uncounted_corpus_tags, forbid_rubberstamp_provenance, check_fake_sandhi_arrows, if vcb.is_some(){Some(&v_checker as &dyn Fn(&str)->bool)} else {None}, if ncb.is_some(){Some(&n_checker as &dyn Fn(&str,&str,&str,&str)->bool)} else {None});
     issues.iter().map(|i| issue_to_py(py, i)).collect()
 }
 
@@ -297,6 +399,11 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(rec_reconcile_vp_suggestions, m)?)?;
     m.add_function(wrap_pyfunction!(rec_fill_vp_accents_from_padapatha, m)?)?;
     m.add_function(wrap_pyfunction!(rec_find_js_include_spans, m)?)?;
+    m.add_function(wrap_pyfunction!(rec_extract_vp_pieces, m)?)?;
+    m.add_function(wrap_pyfunction!(rec_map_pp_to_vp_syllables, m)?)?;
+    m.add_function(wrap_pyfunction!(rec_flatten_pp_syllables, m)?)?;
+    m.add_function(wrap_pyfunction!(rec_pp_member_starts, m)?)?;
+    m.add_function(wrap_pyfunction!(rec_merged_valid_marks, m)?)?;
     // validator
     m.add_function(wrap_pyfunction!(val_check_padapatha_header, m)?)?;
     m.add_function(wrap_pyfunction!(val_find_virama_matra_glitches, m)?)?;

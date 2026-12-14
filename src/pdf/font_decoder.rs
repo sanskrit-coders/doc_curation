@@ -1,5 +1,8 @@
 use fancy_regex::Regex as FRegex;
+use regex::Regex;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
+use unicode_normalization::UnicodeNormalization;
 
 fn re_ordinal_space() -> &'static FRegex {
   static RE: OnceLock<FRegex> = OnceLock::new();
@@ -468,6 +471,277 @@ pub fn decode_known_font_span(font_name: &str, text: &str, flags: i32) -> Option
     }
   }
   None
+}
+
+fn neo_devanagari_char(code: u32) -> Option<&'static str> {
+  Some(match code {
+    0x20 => " ", 0x21 => "!", 0x22 => "\"", 0x23 => "#", 0x24 => "$", 0x25 => "%", 0x26 => "&", 0x27 => "'",
+    0x28 => "(", 0x29 => ")", 0x2A => "*", 0x2B => "+", 0x2C => ",", 0x2D => "-", 0x2E => ".", 0x2F => "/",
+    0x30 => "०", 0x31 => "१", 0x32 => "२", 0x33 => "३", 0x34 => "४", 0x35 => "५", 0x36 => "६", 0x37 => "७", 0x38 => "८", 0x39 => "९",
+    0x3A => "ः", 0x3B => ";", 0x3C => "‘", 0x3D => "=", 0x3E => "’", 0x3F => "?", 0x40 => "।",
+    0x44 => "ऽ", 0x45 => "अ", 0x46 => "इ", 0x47 => "उ", 0x48 => "ऊ", 0x4A => "ऋ", 0x4B => "ऌ", 0x4C => "ए",
+    0x4D => "क्", 0x4E => "क", 0x4F => "क्त", 0x50 => "ख्", 0x51 => "ख", 0x52 => "स्न्",
+    0x53 => "ग्", 0x54 => "ग", 0x55 => "घ्", 0x56 => "घ", 0x57 => "ङ",
+    0x58 => "च्", 0x59 => "च", 0x5A => "छ", 0x5B => "ज्", 0x5C => "ज", 0x5D => "इ", 0x5E => "झ",
+    0x60 => "ञ्", 0x61 => "ञ", 0x62 => "ट", 0x63 => "ट्ट", 0x65 => "ठ", 0x67 => "ड", 0x68 => "ड्ड", 0x69 => "ड्ढ", 0x6A => "ढ",
+    0x6C => "ण्", 0x6D => "ण", 0x6E => "त्", 0x6F => "त", 0x70 => "ळ", 0x71 => "क्ष", 0x72 => "ज्ञ", 0x73 => "थ", 0x74 => "द",
+    0x75 => "\u{E001}", 0x77 => "ृ", 0x78 => "ॄ", 0x79 => "ी", 0x7A => "े", 0x7B => "ै",
+    0x7C => "\u{E002}", 0x7D => "ँ", 0x7E => "्र",
+    0x80 => "च्च्", 0x81 => "क्व", 0x82 => "ङ्ग", 0x83 => "ङ्ग्र", 0x84 => "ङ्घ्र", 0x85 => "ङ्क्त",
+    0x86 => "ध्", 0x87 => "ध", 0x88 => "ङ्ख्य", 0x8B => "न्", 0x8C => "न", 0x8E => "त्र्य",
+    0x91 => "न्न्", 0x92 => "्न", 0x93 => "द्ब्र", 0x94 => "्क", 0x95 => "्ग", 0x96 => "्म",
+    0x98 => "ङ्ख", 0x99 => "ङ्घ", 0x9A => "श्ल", 0x9B => "प्", 0x9C => "प", 0x9D => "द्ग्र", 0x9E => "्व", 0x9F => "प्र",
+    0xA0 => " ", 0xA2 => "फ", 0xA3 => "ब्", 0xA4 => "ब", 0xA5 => "भ्", 0xA6 => "ज्ज्", 0xA7 => "भ", 0xA8 => "ल्ल",
+    0xA9 => "म्", 0xAA => "म", 0xAB => "य्", 0xAC => "ङ्क्ष", 0xAE => "य", 0xAF => "ञ्च्",
+    0xB0 => "्य", 0xB1 => "ञ्ज्", 0xB2 => "क्क", 0xB3 => "श्च्", 0xB5 => "द्द्व", 0xB7 => "द्द्र", 0xB8 => "ळ्",
+    0xBA => "र", 0xBB => "रु", 0xBD => "्", 0xBE => "श्व्", 0xBF => "रू",
+    0xC0 => "्र", 0xC1 => "ल्", 0xC2 => "ल", 0xC3 => "व्", 0xC4 => "व", 0xC5 => "श्", 0xC6 => "श", 0xC7 => "श्", 0xC8 => "श्र",
+    0xC9 => "ष्", 0xCA => "ष", 0xCB => "स्", 0xCC => "स", 0xCD => "स्त्र्", 0xCE => "स्न्", 0xCF => "स्र्",
+    0xD0 => "दृ", 0xD1 => "ह्", 0xD2 => "ह", 0xD3 => "हृ", 0xD4 => "ह्ण", 0xD5 => "ह्न", 0xD6 => "ह्म",
+    0xD8 => "ह्य", 0xD9 => "ह्र", 0xDA => "ह्ल", 0xDB => "ह्व", 0xDC => "त्त्", 0xDE => "त्र", 0xDF => "क्ष्",
+    0xE0 => "त्र्", 0xE1 => "थ्", 0xE2 => "्", 0xE3 => "", 0xE4 => "़", 0xE5 => "ँ", 0xE6 => "ं", 0xE7 => "ा",
+    0xE8 => "द्ग", 0xE9 => "द्घ", 0xEA => "द्ब", 0xEB => "ीं", 0xEC => "ु", 0xED => "ु", 0xEE => "ू", 0xEF => "ू",
+    0xF0 => "त्त", 0xF1 => "द्द", 0xF2 => "द्ध", 0xF4 => "द्भ", 0xF5 => "ें", 0xF6 => "द्म", 0xF8 => "ैं", 0xF9 => "द्य",
+    0xFA => "\u{E002}ं", 0xFB => "द्व", 0xFC => "द्र", 0xFE => "",
+    _ => return None,
+  })
+}
+
+pub fn decode_neo_devanagari(text: &str) -> String {
+  if text.is_empty() { return String::new(); }
+  let has_pua = text.chars().any(|c| (0xF020..=0xF0FF).contains(&(c as u32)));
+  let mut s = String::with_capacity(text.len());
+  for ch in text.chars() {
+    let cp = ch as u32;
+    if (0xF020..=0xF0FF).contains(&cp) {
+      if let Some(rep) = neo_devanagari_char(cp - 0xF000) { s.push_str(rep); } else { s.push(ch); }
+    } else if !has_pua && (0x20..=0xFF).contains(&cp) {
+      if let Some(rep) = neo_devanagari_char(cp) { s.push_str(rep); } else { s.push(ch); }
+    } else {
+      s.push(ch);
+    }
+  }
+  s = Regex::new(r"([\u{0915}-\u{0939}])्ा").unwrap().replace_all(&s, "$1").to_string();
+  s = s
+    .replace("इ\u{E002}", "ई")
+    .replace("अाे", "ओ")
+    .replace("अाै", "औ")
+    .replace("अाें", "ओं")
+    .replace("अाैं", "ौं")
+    .replace("अा", "आ")
+    .replace("एे", "ऐ")
+    .replace("एॅ", "ऍ")
+    .replace("ाे", "ो")
+    .replace("ाै", "ौ")
+    .replace("ाें", "ों")
+    .replace("ाैं", "ौं")
+    .replace("ेें", "ें")
+    .replace("ोें", "ों");
+  s = Regex::new(r"़([डढ])").unwrap().replace_all(&s, "$1़").to_string();
+  s = s.replace("््", "्");
+  s = Regex::new(r"\u{E001}((?:[\u{0915}-\u{0939}]़?्)*[\u{0915}-\u{0939}]़?)").unwrap().replace_all(&s, "${1}ि").to_string();
+  s = s.replace('\u{E001}', "ि");
+  s = Regex::new(r"((?:[\u{0915}-\u{0939}]़?्)*[\u{0915}-\u{0939}]़?[\u{093e}-\u{094c}\u{0962}\u{0963}]*)\u{E002}").unwrap().replace_all(&s, "र्$1").to_string();
+  s = s.replace('\u{E002}', "र्");
+  s.replace("।।", "॥")
+}
+
+pub fn decode_indology_pua_diacritics(text: &str) -> String {
+  if text.is_empty() { return String::new(); }
+  let mut s = text
+    .replace('\u{e835}', "ṛ")
+    .replace('\u{e836}', "ṝ")
+    .replace('\u{e807}', "ḷ")
+    .replace('\u{e808}', "ḹ")
+    .replace('\u{f020}', " ");
+  s = Regex::new(r"([mM])\u{f01f}").unwrap().replace_all(&s, |caps: &regex::Captures| {
+    format!("{}\u{0323}", &caps[1]).nfc().collect::<String>()
+  }).to_string();
+  s = Regex::new(r"([rsntdhmlRSNTDHML])[\u{f023}-\u{f02c}]").unwrap().replace_all(&s, |caps: &regex::Captures| {
+    format!("{}\u{0323}", &caps[1]).nfc().collect::<String>()
+  }).to_string();
+  s.nfc().collect()
+}
+
+pub fn is_anonymous_ps_font(font_name: &str) -> bool {
+  static RE: OnceLock<Regex> = OnceLock::new();
+  let re = RE.get_or_init(|| Regex::new(r"^TT[0-9A-Fa-f]{2,12}[tToO]00$").unwrap());
+  let base = font_converter::strip_subset_prefix(font_name);
+  re.is_match(base)
+}
+
+pub fn detect_anonymous_legacy_font(sample_text: &str) -> Option<&'static str> {
+  if sample_text.is_empty() { return None; }
+  let non_ws: Vec<char> = sample_text.chars().filter(|c| !c.is_whitespace()).collect();
+  let n = non_ws.len();
+  if n < 6 { return None; }
+  if non_ws.iter().any(|&c| ('\u{0900}'..='\u{0D7F}').contains(&c)) {
+    return None;
+  }
+  let ctl_cnt = non_ws.iter().filter(|&&c| (c as u32) < 0x20 || (0x80..=0x9F).contains(&(c as u32))).count();
+  if (ctl_cnt as f64) / (n as f64) > 0.03 { return None; }
+
+  let suntommy_high: HashSet<char> = "ÜÝÞßàáâãäåæèêëìíîïðñòóôõö÷øùûüÿ£ª«¬¡‚ƒ„…†‡ˆ‰Š‹Œ˜™š›œŸ".chars().collect();
+  let suntommy_disjoint: HashSet<char> = "£ª¬‚ƒˆ‰Š‹˜™œŸèêîïðñòóõù".chars().collect();
+  let tscii_high: HashSet<char> = "¡¢£¤¥¦§¨ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþ‚ƒ„…†‡ˆ‰Š‹Œ".chars().collect();
+  let tscii_disjoint: HashSet<char> = "¢¦§¨¸º¾ÀÁÂÃÄÅÇÉìý".chars().collect();
+  let sanskrit99_markers: HashSet<char> = "ï»›ù&<>àáÉÊÌÍÎÏÑÓÔÖ×ØÙÚÛÜÝÞß".chars().collect();
+  let mylai_glyphs: HashSet<char> = "^\\[]{}@`".chars().collect();
+  let extra_high: HashSet<char> = "‚ƒ„…†‡ˆ‰Š‹Œ˜™š›œŸ".chars().collect();
+
+  let high_cnt = non_ws.iter().filter(|&&c| (c as u32) >= 0xA0 || extra_high.contains(&c)).count();
+  if (high_cnt as f64) / (n as f64) >= 0.35 {
+    let st_hits = non_ws.iter().filter(|c| suntommy_high.contains(c)).count();
+    let st_dis = non_ws.iter().filter(|c| suntommy_disjoint.contains(c)).count();
+    let ts_hits = non_ws.iter().filter(|c| tscii_high.contains(c)).count();
+    let ts_dis = non_ws.iter().filter(|c| tscii_disjoint.contains(c)).count();
+    if st_dis > ts_dis && st_dis >= 2 && (st_hits as f64) / (n as f64) >= 0.35 {
+      return Some("suntommy");
+    }
+    if ts_dis > st_dis && ts_dis >= 2 && (ts_hits as f64) / (n as f64) >= 0.35 {
+      return Some("tscii");
+    }
+  }
+
+  let en_stop: HashSet<&str> = [
+    "the","and","of","to","in","is","for","that","with","this","from","are",
+    "which","their","have","been","will","not","all","his","her","our","who",
+    "lord","sri","swami","table","contents","introduction","chapter","page",
+  ].into_iter().collect();
+  let words: Vec<String> = Regex::new(r"[A-Za-z]{2,}").unwrap().find_iter(sample_text).map(|m| m.as_str().to_lowercase()).collect();
+  if words.len() >= 4 {
+    let en_cnt = words.iter().filter(|w| en_stop.contains(w.as_str())).count();
+    if (en_cnt as f64) / (words.len() as f64) >= 0.12 {
+      return None;
+    }
+  }
+
+  let s99_char_hits = non_ws.iter().filter(|c| sanskrit99_markers.contains(c)).count();
+  let s99_lex = sample_text.contains("ïI")
+    || sample_text.contains("nm>")
+    || sample_text.contains("Aae<")
+    || Regex::new(r"[a-zA-Z][mtn]!").unwrap().is_match(sample_text)
+    || Regex::new(r"[a-zA-Z]R[a-zA-Z>]").unwrap().is_match(sample_text);
+  if s99_lex && (s99_char_hits >= 2 || sample_text.contains("ïI") || sample_text.contains("nm>")) {
+    return Some("sanskrit99");
+  }
+
+  let pulli_hits = FRegex::new(r"[kctpmnrlyvsz]f(?:\b|[^a-z])").unwrap().find_iter(sample_text).filter_map(|r| r.ok()).count();
+  let mylai_hits = non_ws.iter().filter(|c| mylai_glyphs.contains(c)).count();
+  if (pulli_hits >= 2 && mylai_hits >= 1) || (sample_text.contains("tiR") && (pulli_hits >= 1 || mylai_hits >= 1)) {
+    return Some("mylai_sri");
+  }
+  None
+}
+
+pub fn decode_utf16be_hex(hex_str: &str) -> String {
+  let clean: String = hex_str.chars().filter(|c| !c.is_whitespace()).collect();
+  let padded = if clean.len() % 2 == 1 { format!("0{clean}") } else { clean };
+  let bytes: Vec<u8> = (0..padded.len())
+    .step_by(2)
+    .filter_map(|i| u8::from_str_radix(&padded[i..i + 2], 16).ok())
+    .collect();
+  let units: Vec<u16> = bytes
+    .chunks_exact(2)
+    .map(|ch| u16::from_be_bytes([ch[0], ch[1]]))
+    .collect();
+  String::from_utf16_lossy(&units)
+}
+
+pub fn parse_tounicode_cmap(tu_str: &str) -> HashMap<u32, String> {
+  let mut mp = HashMap::new();
+  let bfchar_re = Regex::new(r"(?s)beginbfchar(.*?)endbfchar").unwrap();
+  let pair_re = Regex::new(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>").unwrap();
+  for cap in bfchar_re.captures_iter(tu_str) {
+    let blk = &cap[1];
+    for p in pair_re.captures_iter(blk) {
+      if let Ok(src) = u32::from_str_radix(&p[1], 16) {
+        mp.insert(src, decode_utf16be_hex(&p[2]));
+      }
+    }
+  }
+  let bfrange_re = Regex::new(r"(?s)beginbfrange(.*?)endbfrange").unwrap();
+  let arr_re = Regex::new(r"(?s)<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*\[(.*?)\]").unwrap();
+  let hex_re = Regex::new(r"<([0-9A-Fa-f]+)>").unwrap();
+  let scalar_re = Regex::new(r"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>").unwrap();
+  for cap in bfrange_re.captures_iter(tu_str) {
+    let blk = &cap[1];
+    for ac in arr_re.captures_iter(blk) {
+      if let (Ok(lo), Ok(hi)) = (u32::from_str_radix(&ac[1], 16), u32::from_str_radix(&ac[2], 16)) {
+        for (idx, hc) in hex_re.captures_iter(&ac[3]).enumerate() {
+          let code = lo + idx as u32;
+          if code <= hi {
+            mp.insert(code, decode_utf16be_hex(&hc[1]));
+          }
+        }
+      }
+    }
+    let blk_scalar = arr_re.replace_all(blk, "");
+    for sc in scalar_re.captures_iter(&blk_scalar) {
+      if let (Ok(lo), Ok(hi)) = (u32::from_str_radix(&sc[1], 16), u32::from_str_radix(&sc[2], 16)) {
+        let dst_s = &sc[3];
+        if dst_s.len() >= 4 {
+          let split = dst_s.len() - 4;
+          let prefix_str = if split > 0 { decode_utf16be_hex(&dst_s[..split]) } else { String::new() };
+          if let Ok(last_u) = u32::from_str_radix(&dst_s[split..], 16) {
+            for c in lo..=hi {
+              let cp = last_u + (c - lo);
+              if let Some(ch) = char::from_u32(cp) {
+                mp.insert(c, format!("{prefix_str}{ch}"));
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  mp
+}
+
+pub fn parse_encoding_differences(enc_obj_str: &str) -> HashMap<u32, String> {
+  let mut code_to_diff = HashMap::new();
+  let re = Regex::new(r"(?s)/Differences\s*\[(.*?)\]").unwrap();
+  let Some(cap) = re.captures(enc_obj_str) else { return code_to_diff; };
+  let tok_re = Regex::new(r"\d+|/[A-Za-z0-9_.\-]+").unwrap();
+  let mut cur: u32 = 0;
+  for m in tok_re.find_iter(&cap[1]) {
+    let tok = m.as_str();
+    if let Some(name) = tok.strip_prefix('/') {
+      code_to_diff.insert(cur, name.to_string());
+      cur += 1;
+    } else if let Ok(v) = tok.parse::<u32>() {
+      cur = v;
+    }
+  }
+  code_to_diff
+}
+
+pub fn decode_adobe_uni_glyph_name(dn: &str) -> Option<String> {
+  let base = dn.split('.').next().unwrap_or("");
+  let full_re = Regex::new(r"^uni(?:[0-9A-Fa-f]{4})+$").unwrap();
+  if !full_re.is_match(base) {
+    return None;
+  }
+  let hex_part = &base[3..];
+  let mut chars = String::new();
+  for i in (0..hex_part.len()).step_by(4) {
+    let cp = u32::from_str_radix(&hex_part[i..i + 4], 16).ok()?;
+    chars.push(char::from_u32(cp)?);
+  }
+  if chars == "र्" {
+    return Some("\u{E000}".to_string());
+  }
+  if chars == "र्ं" {
+    return Some("\u{E000}ं".to_string());
+  }
+  if chars.chars().count() >= 3 && chars.ends_with("र्") {
+    let first = chars.chars().next().unwrap();
+    if matches!(first, '\u{093e}'|'\u{093f}'|'\u{0940}'|'\u{0947}'|'\u{0948}'|'\u{094b}'|'\u{094c}') {
+      let stem = chars.strip_suffix("र्").unwrap_or(&chars);
+      return Some(format!("{stem}\u{E000}"));
+    }
+  }
+  Some(chars)
 }
 
 #[cfg(test)]

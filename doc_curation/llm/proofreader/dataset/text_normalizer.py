@@ -6,6 +6,7 @@ import random
 import tomllib
 import regex
 
+from doc_curation import _core
 from doc_curation.llm.proofreader.guards import canonical_sandhi_skeleton
 from md_curation.content_processor.details import common as details_common
 
@@ -17,10 +18,7 @@ ANY_ACCENT_RE = regex.compile(r"[\u0951-\u0954\u1cd0-\u1cff]")
 
 def extract_detail_title_body_pairs(text: str) -> list[tuple[str, str]]:
   """Return ``(title, body_raw)`` pairs from balanced leaf ``<details>`` blocks."""
-  return [
-    (b.title, b.body_raw)
-    for b in details_common.parse_details(text or "", leaves_only=True)
-  ]
+  return _core.tn_extract_detail_title_body_pairs(text or "")
 
 _INDEP_TO_MATRA = {
   "अ": "", "आ": "ा", "इ": "ि", "ई": "ी", "उ": "ु", "ऊ": "ू",
@@ -48,68 +46,13 @@ def msg_record(system: str, user: str, assistant: str, task_type: str) -> dict:
 
 
 def clean_prastuti_target(text: str) -> str:
-  """Strip ``+++(...)+++`` editorial glosses and normalize legacy ``--`` to ``–``."""
-  t = ANNO_PLUS_RE.sub("", text)
-  t = regex.sub(
-    r"([\u0915-\u0939])([\u093e-\u094c])?[-–—]+\s*\+([\u0905-\u0914])",
-    lambda m: (
-      m.group(1) + _A_VOWEL_MERGER[m.group(3)]
-      if (m.group(2) or "") in ("", "ा") and m.group(3) in _A_VOWEL_MERGER
-      else m.group(1) + (m.group(2) or "") + m.group(3)
-    ),
-    t,
-  )
-  t = regex.sub(r"(?<=\S)[-–—]+\s+[-–—]+(?=\S)", "–", t)
-  t = regex.sub(r"(?<=\S)--(?=\S)", "–", t)
-  lines = []
-  for line in t.splitlines():
-    soft = line.endswith("  ")
-    cleaned = regex.sub(r"[ \t]{2,}", " ", line.strip())
-    lines.append((cleaned + ("  " if soft else "")) if cleaned else "")
-  return regex.sub(r"\n{3,}", "\n\n", "\n".join(lines).strip())
+  """Strip ``+++(...)+++`` editorial glosses and normalize legacy ``--`` to ``–`` (Rust-backed)."""
+  return _core.tn_clean_prastuti_target(text)
 
 
 def _fuse_across_newline_seam(left_word: str, right_word: str) -> str | None:
-  """Deterministically apply external sandhi (dīrgha/guṇa/vṛddhi/yaṇ/visarga)
-  across a clause newline when reconstructing raw pre-split source text."""
-  if not left_word or not right_word:
-    return None
-  r0 = right_word[0]
-  last = left_word[-1]
-
-  # 1. Visarga sandhi before sibilants / dentals / palatals / cerebrals / अ
-  if last == "ः":
-    base = left_word[:-1]
-    if r0 in ("त", "थ", "स"):
-      return base + "स्" + right_word
-    if r0 in ("च", "छ", "श"):
-      return base + "श्" + right_word
-    if r0 in ("ट", "ठ", "ष"):
-      return base + "ष्" + right_word
-    if base and ("\u0915" <= base[-1] <= "\u0939") and r0 == "अ":
-      return base + "ोऽ" + right_word[1:]
-    if base and not ("\u0915" <= base[-1] <= "\u0939") and r0 in "अआइईउऊएऐओऔगघजझदधबभमयरलव":
-      if r0 in _INDEP_TO_MATRA:
-        return base + "र" + _INDEP_TO_MATRA[r0] + right_word[1:]
-      return base + "र्" + right_word
-
-  # 2. Vowel sandhi (dīrgha / guṇa / vṛddhi / yaṇ) when right begins with independent vowel
-  if r0 in _INDEP_TO_MATRA:
-    if last in ("", "ा") or ("\u0915" <= last <= "\u0939"):
-      stem = left_word[:-1] if last == "ा" else left_word
-      if ("\u0915" <= last <= "\u0939") or last == "ा":
-        rep = _A_VOWEL_MERGER.get(r0)
-        if rep:
-          return stem + rep + right_word[1:]
-    if last in ("ि", "ी") and r0 in ("इ", "ई"):
-      return left_word[:-1] + "ी" + right_word[1:]
-    if last in ("ु", "ू") and r0 in ("उ", "ऊ"):
-      return left_word[:-1] + "ू" + right_word[1:]
-    if last in ("ि", "ी") and r0 not in ("इ", "ई"):
-      return left_word[:-1] + "्य" + _INDEP_TO_MATRA[r0] + right_word[1:]
-    if last in ("ु", "ू") and r0 not in ("उ", "ऊ"):
-      return left_word[:-1] + "्व" + _INDEP_TO_MATRA[r0] + right_word[1:]
-  return None
+  """Deterministically apply external sandhi across a clause newline (Rust-backed)."""
+  return _core.tn_fuse_across_newline_seam(left_word, right_word)
 
 
 def collapse_prose_soft_breaks(text: str, *, fuse_newline_sandhi_prob: float = 0.0, rng: random.Random | None = None) -> str:
@@ -138,21 +81,15 @@ def collapse_prose_soft_breaks(text: str, *, fuse_newline_sandhi_prob: float = 0
 
 
 def is_verse_block(text: str) -> bool:
-  lines = [l.strip() for l in text.strip().splitlines() if l.strip()]
-  return 2 <= len(lines) <= 6 and "॥" in lines[-1] and any(l.endswith("।") for l in lines[:-1])
+  return _core.tn_is_verse_block(text)
 
 
 def has_meaningful_prose_clause_breaks(text: str) -> bool:
-  if is_verse_block(text):
-    return False
-  lines = [l.strip() for l in text.strip().splitlines() if l.strip() and not l.strip().startswith(">")]
-  return len(lines) >= 2 and any(not l.endswith(("।", "॥", ":", "-")) for l in lines[:-1])
+  return _core.tn_has_meaningful_prose_clause_breaks(text)
 
 
 def skeleton_old_side(text: str) -> str:
-  old_only = SUG_SPAN_RE.sub(lambda m: m.group(1), text)
-  old_only = regex.sub(r"\[\[(?:P\d+[a-zA-Z]?|\?\?)\]\]", "", old_only)
-  return canonical_sandhi_skeleton(old_only)
+  return _core.tn_skeleton_old_side(text)
 
 
 def unsplit_sanskrit_to_raw(

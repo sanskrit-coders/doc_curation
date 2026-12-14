@@ -106,23 +106,8 @@ def clean_mula_text(raw_mula: str) -> str:
 
 def normalize_taittiriya_orthography(text: str) -> str:
   """Normalize Taittirīya saṁhitā orthography while preserving exact syllable count & accents."""
-  s = text
-  # Jihvāmūlīya & Upadhmānīya -> visarga (keep any following accent mark intact)
-  s = s.replace("ᳵ", "ः").replace("ᳶ", "ः").replace("ꣳ", "ं")
-  # Taittirīya nasalized glides for final -म् before homorganic glide (`सं॒ज्ञानव्ँ॑ वि॒ज्ञानं॑`, `पत्नीसय्ंयाज`, `क्षय्यल्ँ᳓ लोक᳓म्`)
-  # Match BOTH candrabindu (`ँ`) and anusvāra (`ं`), and BOTH classical (`\u0951\u0952`) and US (`\u1cd3\u1cd9`) accent marks!
-  s = re.sub(r"([वयल])्[ँं]([\u0951\u0952\u1cd3\u1cd9]*)", r"ं\2", s)
-  # Spaced पा॰ ८.३.७ nasal + sibilant (`आतपँ॒ स्तप॑न्` -> `आतपं॒स्तप॑न्`)
-  s = re.sub(r"ँ([\u0951\u0952\u1cd3\u1cd9]*)\s+(?=स्[तथ]|श्[चछ]|ष्[टठ])", r"ं\1", s)
-  # Remaining candrabindu -> anusvāra (preserve syllable count; non-syllabic)
-  s = s.replace("ँ", "ं")
-  # Degeminate Taittirīya orthographic doublings (`र्द्ध` -> `र्ध`, `क्ष॒त्त्र` -> `क्ष॒त्र`, `पु॒त्त्र` -> `पु॒त्र`, etc.)
-  s = re.sub(r"र्([क-ह])्\1", r"र्\1", s)
-  s = _TAITTIRIYA_TTR_RE.sub(r"\1\2त्र", s)
-  # Known Taittirīya print whitespace typos inside a single compound (`सं वत्सर` -> `संवत्सर`)
-  s = re.sub(r"(?<![\u0900-\u097f])सं([\u0951\u0952\u1cd3\u1cd9]*)\s+वत्सर", r"सं\1वत्सर", s)
-  s = re.sub(r"\s+", " ", s).strip()
-  return s
+  from doc_curation import _core
+  return _core.taittiriya_normalize_orthography(text)
 
 
 def _detect_post_udatta_classical_svarita_indices(mula_clean_classical: str) -> set[int]:

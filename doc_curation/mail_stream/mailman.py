@@ -35,29 +35,8 @@ months = ["January", "February", "March", "April", "May", "June", "July", "Augus
 
 
 def extract_year_month_numeric(url):
-  # Regex to match a 4-digit year followed by a hyphen and a month name
-  match = regex.search(r'/?(\d{4})-([a-zA-Z]+)/', url)
-
-  if match:
-    year = match.group(1)
-    month_name = match.group(2)
-
-    try:
-      # Convert the month name to a 2-digit MM format
-      month_obj = datetime.datetime.strptime(month_name, "%B")
-      month_numeric = month_obj.strftime("%m")
-      return f"{year}/{month_numeric}"
-    except ValueError:
-      # Handle cases where the string isn't a valid full month name
-      # (e.g., trying %b if it uses short forms like 'Sep')
-      try:
-        month_obj = datetime.datetime.strptime(month_name, "%b")
-        month_numeric = month_obj.strftime("%m")
-        return f"{year}/{month_numeric}"
-      except ValueError:
-        return None
-
-  return None
+  from doc_curation import _core
+  return _core.mailman_extract_year_month_numeric(url)
 
 
 

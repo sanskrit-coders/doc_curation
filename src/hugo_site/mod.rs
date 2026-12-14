@@ -1,6 +1,7 @@
 //! Port of `doc_curation.hugo_site`.
 
 pub mod audit;
+pub mod catalog_tsv;
 
 pub const VISHVASA_DIR: &str = "~/gitland/vishvAsa";
 pub const SITE_BASE: &str = "https://vishvasa.github.io/";

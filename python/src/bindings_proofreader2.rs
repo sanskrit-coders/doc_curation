@@ -2,7 +2,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList, PyTuple};
 use std::collections::HashMap;
 
-use doc_curation::llm::proofreader::{block_splitter, cross_recension, interleave_helper, block_auditor, accent_helper};
+use doc_curation::llm::proofreader::{block_splitter, cross_recension, interleave_helper, block_auditor, accent_helper, text_normalizer};
 
 // ---- block_splitter ----
 #[pyfunction]
@@ -16,6 +16,67 @@ fn bs_akshara_count(text: &str) -> usize { block_splitter::akshara_count(text) }
 
 #[pyfunction]
 fn bs_split_into_danda_segments(text: &str) -> Vec<String> { block_splitter::split_into_danda_segments(text) }
+
+#[pyfunction]
+fn bs_is_prose_formula_seg(seg: &str) -> bool { block_splitter::is_prose_formula_seg(seg) }
+
+#[pyfunction]
+fn bs_is_prose_yajus_pair(seg_a: &str, seg_b: &str) -> bool { block_splitter::is_prose_yajus_pair(seg_a, seg_b) }
+
+#[pyfunction]
+fn bs_is_metrical_pair(seg_a: &str, seg_b: &str) -> bool { block_splitter::is_metrical_pair_core(seg_a, seg_b) }
+
+#[pyfunction]
+fn bs_re_is_metrical(seg_a: &str, seg_b: &str) -> bool { block_splitter::re_is_metrical(seg_a, seg_b) }
+
+#[pyfunction]
+fn bs_verse_chain_length(segments: Vec<String>, start: usize) -> usize { block_splitter::verse_chain_length(&segments, start) }
+
+#[pyfunction]
+fn bs_split_structural_lines(chunk: &str) -> Vec<(String, String)> { block_splitter::split_structural_lines(chunk) }
+
+#[pyfunction]
+#[pyo3(signature = (segments, hyphenated_segs=None, allow_metrical_merge=true))]
+fn bs_group_units_merges(
+    segments: Vec<String>,
+    hyphenated_segs: Option<Vec<Option<String>>>,
+    allow_metrical_merge: bool,
+) -> (Vec<bool>, Vec<bool>) {
+    block_splitter::group_units_merges(&segments, hyphenated_segs.as_deref(), allow_metrical_merge)
+}
+
+#[pyfunction]
+#[pyo3(signature = (content, *, wrap_sarvash_tikah=true, open_closed_vp=true, strip_pages_from_vp=true, extra_headings=None, speaker_re=None, colophon_re=None, mangala_re=None))]
+fn bs_wrap_bare_verse_gaps_to_clusters(
+    py: Python<'_>,
+    content: &str,
+    wrap_sarvash_tikah: bool,
+    open_closed_vp: bool,
+    strip_pages_from_vp: bool,
+    extra_headings: Option<Vec<String>>,
+    speaker_re: Option<String>,
+    colophon_re: Option<String>,
+    mangala_re: Option<String>,
+) -> PyResult<PyObject> {
+    let mut opts = block_splitter::BareVerseOptions::default();
+    opts.wrap_sarvash_tikah = wrap_sarvash_tikah;
+    opts.open_closed_vp = open_closed_vp;
+    opts.strip_pages_from_vp = strip_pages_from_vp;
+    if let Some(eh) = extra_headings { opts.extra_headings = eh; }
+    if let Some(sr) = speaker_re { opts.speaker_re = sr; }
+    if let Some(cr) = colophon_re { opts.colophon_re = cr; }
+    if let Some(mr) = mangala_re { opts.mangala_re = mr; }
+    let (out, stats) = block_splitter::wrap_bare_verse_gaps_to_clusters(content, &opts);
+    let d = PyDict::new(py);
+    d.set_item("vp_opened", stats.vp_opened)?;
+    d.set_item("bare_wrapped", stats.bare_wrapped)?;
+    d.set_item("balanced", stats.balanced)?;
+    d.set_item("vp_closed", stats.vp_closed)?;
+    d.set_item("consec_sarvash_tikah", stats.consec_sarvash_tikah)?;
+    d.set_item("remaining_bare_danda_lines", stats.remaining_bare_danda_lines)?;
+    let tup = PyTuple::new(py, vec![out.into_pyobject(py)?.into_any().unbind(), d.into_any().unbind()])?;
+    Ok(tup.into_any().unbind())
+}
 
 // ---- cross_recension ----
 #[pyfunction]
@@ -79,6 +140,60 @@ fn cr_word_boundary_norm_starts(py: Python<'_>, raw: &str, pos_map: Vec<usize>) 
     let d = PyDict::new(py);
     for (k,v) in m { d.set_item(k, v)?; }
     Ok(d.into_any().unbind())
+}
+
+fn cand_entries_from_py(items: &Bound<'_, PyList>) -> PyResult<Vec<cross_recension::CandEntry>> {
+    let mut out = Vec::with_capacity(items.len());
+    for item in items.iter() {
+        let d = item.downcast::<PyDict>()?;
+        let mula_norm: String = d.get_item("mula_norm")?.map(|v| v.extract()).transpose()?.unwrap_or_default();
+        let mahidhara: String = d.get_item("mahidhara")?.map(|v| v.extract()).transpose()?.unwrap_or_default();
+        out.push(cross_recension::CandEntry { mula_norm, mahidhara });
+    }
+    Ok(out)
+}
+
+#[pyfunction]
+fn cr_canonical_split_chunks(mula_text: &str, raw_offsets: Vec<usize>) -> Vec<String> {
+    cross_recension::canonical_split_chunks(mula_text, &raw_offsets)
+}
+
+#[pyfunction]
+fn cr_select_candidate_madhyandina_chapters(kanva_mulas: Vec<String>, madhyandina_by_chapter: HashMap<i64, Vec<String>>, fallback_num: i64) -> Vec<i64> {
+    let mut pairs: Vec<(i64, Vec<String>)> = madhyandina_by_chapter.into_iter().collect();
+    pairs.sort_by_key(|(mn, _)| *mn);
+    cross_recension::select_candidate_madhyandina_chapters(&kanva_mulas, &pairs, fallback_num)
+}
+
+#[pyfunction]
+fn cr_best_aligned_similarity(k_norm: &str, m_norm: &str) -> f64 {
+    cross_recension::best_aligned_similarity(k_norm, m_norm)
+}
+
+#[pyfunction]
+#[pyo3(signature = (k_norm, cand_entries, cursor, min_similarity=0.85))]
+fn cr_find_best_cand_index(k_norm: &str, cand_entries: &Bound<'_, PyList>, cursor: usize, min_similarity: f64) -> PyResult<(isize, f64)> {
+    let cands = cand_entries_from_py(cand_entries)?;
+    Ok(cross_recension::find_best_cand_index(k_norm, &cands, cursor, min_similarity))
+}
+
+#[pyfunction]
+#[pyo3(signature = (mula_txt, cand_entries, anchor_idx, min_similarity=0.85))]
+fn cr_detect_split_offsets_for_block(mula_txt: &str, cand_entries: &Bound<'_, PyList>, anchor_idx: isize, min_similarity: f64) -> PyResult<Vec<usize>> {
+    let cands = cand_entries_from_py(cand_entries)?;
+    Ok(cross_recension::detect_split_offsets_for_block(mula_txt, &cands, anchor_idx, min_similarity))
+}
+
+#[pyfunction]
+#[pyo3(signature = (refined_mulas, cand_entries, min_similarity=0.85))]
+fn cr_align_refined_blocks(refined_mulas: Vec<String>, cand_entries: &Bound<'_, PyList>, min_similarity: f64) -> PyResult<Vec<Option<usize>>> {
+    let cands = cand_entries_from_py(cand_entries)?;
+    Ok(cross_recension::align_refined_blocks(&refined_mulas, &cands, min_similarity))
+}
+
+#[pyfunction]
+fn cr_format_cluster(pre: &str, avatarika: Vec<String>, viniyoga: Vec<String>, vp: &str, mula: &str, tika: Vec<String>, post: &str) -> String {
+    cross_recension::format_cluster(pre, &avatarika, &viniyoga, vp, mula, &tika, post)
 }
 
 // ---- interleave_helper ----
@@ -265,12 +380,34 @@ fn ah_format_padapatha_user_prompt(mula_text: &str, us_proj: &str, commentary_te
 #[pyfunction]
 fn ah_clear_dict_cache() { accent_helper::clear_dict_cache(); }
 
+// ---- text_normalizer ----
+#[pyfunction]
+fn tn_extract_detail_title_body_pairs(text: &str) -> Vec<(String, String)> { text_normalizer::extract_detail_title_body_pairs(text) }
+#[pyfunction]
+fn tn_clean_prastuti_target(text: &str) -> String { text_normalizer::clean_prastuti_target(text) }
+#[pyfunction]
+fn tn_fuse_across_newline_seam(left_word: &str, right_word: &str) -> Option<String> { text_normalizer::fuse_across_newline_seam(left_word, right_word) }
+#[pyfunction]
+fn tn_is_verse_block(text: &str) -> bool { text_normalizer::is_verse_block(text) }
+#[pyfunction]
+fn tn_has_meaningful_prose_clause_breaks(text: &str) -> bool { text_normalizer::has_meaningful_prose_clause_breaks(text) }
+#[pyfunction]
+fn tn_skeleton_old_side(text: &str) -> String { text_normalizer::skeleton_old_side(text) }
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // block_splitter
     m.add_function(wrap_pyfunction!(bs_is_genuine_iti, m)?)?;
     m.add_function(wrap_pyfunction!(bs_is_speaker_line, m)?)?;
     m.add_function(wrap_pyfunction!(bs_akshara_count, m)?)?;
     m.add_function(wrap_pyfunction!(bs_split_into_danda_segments, m)?)?;
+    m.add_function(wrap_pyfunction!(bs_is_prose_formula_seg, m)?)?;
+    m.add_function(wrap_pyfunction!(bs_is_prose_yajus_pair, m)?)?;
+    m.add_function(wrap_pyfunction!(bs_is_metrical_pair, m)?)?;
+    m.add_function(wrap_pyfunction!(bs_re_is_metrical, m)?)?;
+    m.add_function(wrap_pyfunction!(bs_verse_chain_length, m)?)?;
+    m.add_function(wrap_pyfunction!(bs_split_structural_lines, m)?)?;
+    m.add_function(wrap_pyfunction!(bs_group_units_merges, m)?)?;
+    m.add_function(wrap_pyfunction!(bs_wrap_bare_verse_gaps_to_clusters, m)?)?;
     // cross_recension
     m.add_function(wrap_pyfunction!(cr_norm_surface_with_map, m)?)?;
     m.add_function(wrap_pyfunction!(cr_clean_m_norm, m)?)?;
@@ -280,6 +417,13 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(cr_segment_mahidhara_commentary, m)?)?;
     m.add_function(wrap_pyfunction!(cr_find_viniyoga_split_offsets, m)?)?;
     m.add_function(wrap_pyfunction!(cr_word_boundary_norm_starts, m)?)?;
+    m.add_function(wrap_pyfunction!(cr_canonical_split_chunks, m)?)?;
+    m.add_function(wrap_pyfunction!(cr_select_candidate_madhyandina_chapters, m)?)?;
+    m.add_function(wrap_pyfunction!(cr_best_aligned_similarity, m)?)?;
+    m.add_function(wrap_pyfunction!(cr_find_best_cand_index, m)?)?;
+    m.add_function(wrap_pyfunction!(cr_detect_split_offsets_for_block, m)?)?;
+    m.add_function(wrap_pyfunction!(cr_align_refined_blocks, m)?)?;
+    m.add_function(wrap_pyfunction!(cr_format_cluster, m)?)?;
     // interleave_helper
     m.add_function(wrap_pyfunction!(ih_split_quote_safe_segments, m)?)?;
     m.add_function(wrap_pyfunction!(ih_sanitize_details_footnotes, m)?)?;
@@ -303,5 +447,12 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(ah_retrieve_accent_candidates_from_members, m)?)?;
     m.add_function(wrap_pyfunction!(ah_format_padapatha_user_prompt, m)?)?;
     m.add_function(wrap_pyfunction!(ah_clear_dict_cache, m)?)?;
+    // text_normalizer
+    m.add_function(wrap_pyfunction!(tn_extract_detail_title_body_pairs, m)?)?;
+    m.add_function(wrap_pyfunction!(tn_clean_prastuti_target, m)?)?;
+    m.add_function(wrap_pyfunction!(tn_fuse_across_newline_seam, m)?)?;
+    m.add_function(wrap_pyfunction!(tn_is_verse_block, m)?)?;
+    m.add_function(wrap_pyfunction!(tn_has_meaningful_prose_clause_breaks, m)?)?;
+    m.add_function(wrap_pyfunction!(tn_skeleton_old_side, m)?)?;
     Ok(())
 }

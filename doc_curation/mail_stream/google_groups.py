@@ -165,36 +165,16 @@ def dump_messages_by_subject(messages, subject, dest_dir, url, dry_run=False):
 
 
 def get_thread_id_from_url(url):
-  return regex.sub(r"[?#].*$", "", url.rstrip("/")).rsplit("/", 1)[-1]
+  from doc_curation import _core
+  return _core.google_groups_get_thread_id_from_url(url)
 
 
 def scan_archive(dest_dir):
   """(thread_id -> archived message count, list of archived message dates)."""
-  counts = {}
-  dates = []
-  if not os.path.isdir(dest_dir):
-    return (counts, dates)
-  for root, _, files in os.walk(dest_dir):
-    for file_name in files:
-      if not file_name.endswith(".md"):
-        continue
-      try:
-        with open(os.path.join(root, file_name)) as handle:
-          content = handle.read()
-      except OSError:
-        continue
-      # Only the first link: the header line. Quoted bodies may link elsewhere.
-      source_match = regex.search(r"\[Source\]\((https://groups\.google\.com[^)]+)\)", content)
-      if source_match is not None:
-        thread_id = get_thread_id_from_url(source_match.group(1))
-        counts[thread_id] = counts.get(thread_id, 0) + 1
-      date_match = regex.search(r"\[\[[^\]]*?(\d{4}-\d{2}-\d{2}), \d{2}:\d{2}:\d{2}", content)
-      if date_match is not None:
-        try:
-          dates.append(datetime.datetime.strptime(date_match.group(1), "%Y-%m-%d").date())
-        except ValueError:
-          pass
-  return (counts, dates)
+  from doc_curation import _core
+  res = _core.google_groups_scan_archive(str(dest_dir))
+  dates = [datetime.date.fromisoformat(d) for d in res["dates"]]
+  return (dict(res["counts"]), dates)
 
 
 def get_archived_message_counts(dest_dir):
@@ -212,11 +192,11 @@ MARKER_FILE_NAME = ".groups_scrape_state.json"
 
 def find_oldest_gap(dates, gap_days=14):
   """Oldest (start, end) span without archived messages; None if dates are dense."""
-  unique_dates = sorted(set(dates))
-  for (start, end) in zip(unique_dates, unique_dates[1:]):
-    if (end - start).days > gap_days:
-      return (start, end)
-  return None
+  from doc_curation import _core
+  res = _core.google_groups_find_oldest_gap([d.isoformat() for d in dates], int(gap_days))
+  if res is None:
+    return None
+  return (datetime.date.fromisoformat(res[0]), datetime.date.fromisoformat(res[1]))
 
 
 def load_completion_marker(dest_dir):
@@ -279,27 +259,6 @@ def cutoff_for_run(dates, marker, gap_days=14, overlap_days=7, stale_days=30, to
   return min(candidates)
 
 
-_MONTHS_PATTERN = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
-_DATE_TOKEN_PATTERN = r"\b%s\.?\s+\d{1,2}(?:,?\s+\d{4})?\b|\b\d{1,2}/\d{1,2}/\d{2,4}\b" % _MONTHS_PATTERN
-
-
-def _parse_date_token(token, today):
-  for fmt in ("%b %d, %Y", "%B %d, %Y", "%m/%d/%Y", "%m/%d/%y"):
-    try:
-      return datetime.datetime.strptime(token, fmt).date()
-    except ValueError:
-      pass
-  for fmt in ("%b %d", "%B %d"):
-    try:
-      parsed = datetime.datetime.strptime(token, fmt).date().replace(year=today.year)
-      if parsed > today:
-        parsed = parsed.replace(year=today.year - 1)
-      return parsed
-    except ValueError:
-      pass
-  return None
-
-
 def parse_listed_activity_date(row_soup, now=None):
   """Last-activity date shown in a listing row, or None if unparseable.
 
@@ -307,15 +266,14 @@ def parse_listed_activity_date(row_soup, now=None):
   contain dates too); implausible readings (before 2000, after today) are
   rejected, so traps like author "Junaid 7" or "3/4/40" never match.
   """
+  from doc_curation import _core
   if now is None:
     now = datetime.datetime.now()
-  today = now.date()
-  best = None
-  for match in regex.finditer(_DATE_TOKEN_PATTERN, row_soup.get_text(separator="\n")):
-    parsed = _parse_date_token(match.group(0), today)
-    if parsed is not None and datetime.date(2000, 1, 1) <= parsed <= today:
-      best = parsed
-  return best
+  iso = _core.google_groups_parse_listed_activity_date_from_text(
+    row_soup.get_text(separator="\n"),
+    now.date().isoformat(),
+  )
+  return datetime.date.fromisoformat(iso) if iso is not None else None
 
 
 def parse_listed_message_count(row_soup):
@@ -410,11 +368,11 @@ def is_next_page_disabled(next_button):
   Only an explicit truthy value counts: some markup renders aria-disabled="false"
   on enabled buttons, which a plain `is not None` check misreads as disabled.
   """
-  for attr in ("aria-disabled", "disabled"):
-    value = next_button.get_attribute(attr)
-    if value is not None and str(value).strip().lower() not in ("", "false", "0"):
-      return True
-  return False
+  from doc_curation import _core
+  return _core.google_groups_is_next_page_disabled_attr(
+    next_button.get_attribute("aria-disabled"),
+    next_button.get_attribute("disabled"),
+  )
 
 
 def scrape_threads_backwards(url, dest_dir, dumper=dump_messages_to_files, browser=base_browser, dry_run=False, page_timeout=20, start_url=None, shard=None):

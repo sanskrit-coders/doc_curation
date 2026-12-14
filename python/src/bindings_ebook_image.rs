@@ -71,18 +71,6 @@ fn ebook_booklet_get_page_transform_values(
   (m[0], m[1], m[2], m[3], m[4], m[5])
 }
 
-// ---- ebook.pdf_book.removewatermark ----
-
-#[pyfunction]
-fn ebook_removewatermark_get_outfilename(infilename: &str) -> String {
-  ebook::pdf_book::removewatermark::get_outfilename(infilename)
-}
-
-#[pyfunction]
-fn ebook_removewatermark_remove_watermark_objects_bytes(input: &[u8], needle: &[u8]) -> PyResult<Vec<u8>> {
-  ebook::pdf_book::removewatermark::remove_watermark_objects_bytes(input, needle).map_err(to_pyerr)
-}
-
 // ---- image.coordinate_geometry ----
 
 #[pyfunction]
@@ -96,30 +84,6 @@ fn image_coordinate_geometry_equispaced_points_on_circumference(
 #[pyfunction]
 fn image_coordinate_geometry_point_further_than(p1: (f64, f64), p2: (f64, f64), t: f64) -> (f64, f64) {
   image::coordinate_geometry::point_further_than(p1, p2, t)
-}
-
-// ---- image.svg_helper ----
-
-#[pyfunction]
-#[pyo3(signature = (num_points, radius=1.0, start_angle=0.0, center=(500.0, 500.0)))]
-fn image_svg_mark_equispaced_points_on_circumference(
-  num_points: usize, radius: f64, start_angle: f64, center: (f64, f64),
-) -> Vec<String> {
-  image::svg_helper::mark_equispaced_points_on_circumference(num_points, radius, start_angle, center)
-}
-
-#[pyfunction]
-#[pyo3(signature = (p1, p2, center, end_thickness_factor=0.25))]
-fn image_svg_get_quadratic_beizier_petal(p1: (f64, f64), p2: (f64, f64), center: (f64, f64), end_thickness_factor: f64) -> String {
-  image::svg_helper::get_quadratic_beizier_petal(p1, p2, center, end_thickness_factor)
-}
-
-#[pyfunction]
-#[pyo3(signature = (inner_radius, outer_radius, num_petals, start_angle=0.0, center=(500.0, 500.0), end_thickness_factor=0.25))]
-fn image_svg_mandala_petals(
-  inner_radius: f64, outer_radius: f64, num_petals: usize, start_angle: f64, center: (f64, f64), end_thickness_factor: f64,
-) -> Vec<String> {
-  image::svg_helper::mandala_petals(inner_radius, outer_radius, num_petals, start_angle, center, end_thickness_factor)
 }
 
 // ---- image.tikz ----
@@ -144,13 +108,8 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(ebook_latex_headings_to_sections, m)?)?;
   m.add_function(wrap_pyfunction!(ebook_latex_from_md, m)?)?;
   m.add_function(wrap_pyfunction!(ebook_booklet_get_page_transform_values, m)?)?;
-  m.add_function(wrap_pyfunction!(ebook_removewatermark_get_outfilename, m)?)?;
-  m.add_function(wrap_pyfunction!(ebook_removewatermark_remove_watermark_objects_bytes, m)?)?;
   m.add_function(wrap_pyfunction!(image_coordinate_geometry_equispaced_points_on_circumference, m)?)?;
   m.add_function(wrap_pyfunction!(image_coordinate_geometry_point_further_than, m)?)?;
-  m.add_function(wrap_pyfunction!(image_svg_mark_equispaced_points_on_circumference, m)?)?;
-  m.add_function(wrap_pyfunction!(image_svg_get_quadratic_beizier_petal, m)?)?;
-  m.add_function(wrap_pyfunction!(image_svg_mandala_petals, m)?)?;
   m.add_function(wrap_pyfunction!(image_tikz_tikz2tex, m)?)?;
   m.add_function(wrap_pyfunction!(image_tikz_latex_doc_template, m)?)?;
   Ok(())

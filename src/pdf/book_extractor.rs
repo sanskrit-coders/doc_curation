@@ -70,8 +70,10 @@ pub fn fix_missing_visarga_space(line: &str) -> String {
     out.push(ch);
     if ch == 'ः' && i + 1 < chars.len() && is_deva_letter(chars[i + 1]) {
       let before: String = chars[..=i].iter().collect();
-      if before.rfind("[[").unwrap_or(usize::MAX) > before.rfind("]]").unwrap_or(usize::MAX) && before.rfind("[[").is_some() {
-        continue;
+      if let Some(open_pos) = before.rfind("[[") {
+        if before.rfind("]]").map_or(true, |close_pos| open_pos > close_pos) {
+          continue;
+        }
       }
       if VISARGA_COMPOUND_PREFIXES.iter().any(|p| before.ends_with(p)) {
         continue;

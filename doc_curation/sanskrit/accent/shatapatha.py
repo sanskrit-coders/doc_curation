@@ -32,10 +32,7 @@ import functools
 import os
 import re
 
-try:
-  from doc_curation import _core as _core_mod
-except Exception:
-  _core_mod = None
+from doc_curation import _core as _core_mod
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -125,107 +122,30 @@ class SbAuditReport:
 
 def strip_weber_footnotes(text: str) -> str:
   """Remove Markdown footnote definitions and inline ``[^wbr_N]`` refs from ``मूलम् - Weber``."""
-  if _core_mod is not None and hasattr(_core_mod, 'sb_strip_weber_footnotes'):
-    return _core_mod.sb_strip_weber_footnotes(text)
-  s = re.sub(r"(?m)^\[\^[^\]]+\]:.*$", "", text)
-  s = re.sub(r"\[\^[^\]]+\]", "", s)
-  return s.strip()
+  return _core_mod.sb_strip_weber_footnotes(text)
+
 
 def strip_shri_pratika(text: str) -> str:
   """Remove recitation-linkage pratīka parentheticals like ``(न्न᳘)`` or ``(न्ते᳘ ऽथ)`` from Śrīdharādi."""
-  if _core_mod is not None and hasattr(_core_mod, 'sb_strip_shri_pratika'):
-    return _core_mod.sb_strip_shri_pratika(text)
-  s = re.sub(r"(?m)^\[\^[^\]]+\]:.*$", "", text)
-  s = re.sub(r"\[\^[^\]]+\]", "", s)
-  s = re.sub(r"\[\[!+\]\]", "", s)
-  s = re.sub(r"\(\s*[\u0900-\u097f\u1cd0-\u1cff\u0951-\u0957\sऽ]{1,14}\)\s*", "", s)
-  return s.strip()
+  return _core_mod.sb_strip_shri_pratika(text)
+
 
 def normalize_kanva_mula_for_sb(text: str) -> str:
   """Normalize Kāṇva ``svarupa.org`` print quirks while preserving ``᳘``/``॑`` accents for ŚB audit."""
-  if _core_mod is not None and hasattr(_core_mod, 'sb_normalize_kanva_mula_for_sb'):
-    return _core_mod.sb_normalize_kanva_mula_for_sb(text)
-  s = text.replace("\u200c", "").replace("\u200d", "").replace("`", "")
-  s = re.sub(r"(?<=[\u0900-\u097f\u1cd0-\u1cff\ua8f3])[-–]\s+", "", s)
-  s = re.sub(r"(?<=[\u0900-\u097f\u1cd0-\u1cff\ua8f3]):", "ः", s)
-  return s
+  return _core_mod.sb_normalize_kanva_mula_for_sb(text)
+
 
 def normalize_sb_orthography(text: str) -> str:
   """Clean Mādhyandina and Kāṇva print quirks from unaccented or ŚB-accented text for ``विश्वास-प्रस्तुतिः``."""
-  if _core_mod is not None and hasattr(_core_mod, 'sb_normalize_sb_orthography'):
-    return _core_mod.sb_normalize_sb_orthography(text)
-  s = normalize_kanva_mula_for_sb(strip_shri_pratika(text))
-  s = accent.strip_accents(s)
-  s = s.replace("᳟", "").replace("᳭", "").replace("ᳮ", "")
-  s = re.sub(r"ᳫ[ंँ]?", "ं", s)
-  s = re.sub(r"ं{2,}", "ं", s.replace("\ua8f3", "ं"))
-  s = re.sub(r"ऽ(?=[अआइईउऊऋॠएऐओऔ])", "", s)
-  for src, dst in (
-    ("स्स्फ", "स्फ"),("व्व्र", "व्र"),("व्वै", "वै"),("व्वा", "वा"),("व्वे", "वे"),("व्वो", "वो"),
-    ("व्वि", "वि"),("व्वी", "वी"),("व्वृ", "वृ"),("व्वद", "वद"),("व्वज्र", "वज्र"),("व्वर्", "वर्"),
-    ("र्व्व", "र्व"),("र्द्ध", "र्ध"),("र्म्म", "र्म"),("र्न्न", "र्न"),("र्य्य", "र्य"),("र्त्त", "र्त"),
-    ("र्द्दी", "र्दी"),("र्द्द", "र्द"),("क्लृ", "कॢ"),
-  ):
-    s = s.replace(src, dst)
-  s = re.sub(r" {2,}", " ", s)
-  return s.strip()
+  return _core_mod.sb_normalize_sb_orthography(text)
 
+
+@functools.lru_cache(maxsize=65536)
 def _extract_sb_syllables_cached(text: str, source: str = "weber") -> tuple[SbSyllable, ...]:
-  clean = strip_weber_footnotes(text) if source == "weber" else normalize_kanva_mula_for_sb(strip_shri_pratika(text))
-  # Normalize Devanagari letters while keeping ŚB marks intact.
-  lets = SCHEME.split_vyanjanas_and_svaras(clean)
-  syls: list[SbSyllable] = []
-  onset = ""
-  i = 0
-  n = len(lets)
-  while i < n:
-    lt = lets[i]
-    if not lt:
-      i += 1
-      continue
-    if lt[0] in DEVANAGARI_VOWELS:
-      raw_parts = [lt]
-      has_g = WEBER_SVARITA_ANTE in lt
-      has_h = (SB_UDATTA_DROP in lt) or (SB_END_DROP in lt)
-      j = i + 1
-      # Attach any following yogavāhas / Mādhyandina anunāsika (and their doubled marks) to this syllable.
-      while j < n and lets[j] and (lets[j][0] in _YOGAVAAHAS or lets[j][0] in (SB_UDATTA_DROP, SB_END_DROP, WEBER_SVARITA_ANTE)):
-        raw_parts.append(lets[j])
-        if WEBER_SVARITA_ANTE in lets[j]:
-          has_g = True
-        if SB_UDATTA_DROP in lets[j] or SB_END_DROP in lets[j]:
-          has_h = True
-        j += 1
-      # Check if a danda pause follows before the next vowel (scanning past trailing coda consonants like -म्॥).
-      k = j
-      before_pause = False
-      while k < n and lets[k] and lets[k][0] not in DEVANAGARI_VOWELS:
-        if any(p in lets[k] for p in _PAUSES):
-          before_pause = True
-          break
-        k += 1
-      v0 = accent.strip_accents(lt)[0]
-      vf = _VOWEL_FAMILY.get(v0, "a")
-      c_norm = "".join(_STOP_NORM.get(c, c) for c in onset)
-      c_norm = re.sub(r"(.)\1+", r"\1", c_norm)
-      raw_joined = "".join(raw_parts)
-      if SB_END_DROP * 2 in raw_joined:
-        # In Weber, double `᳟᳟` before `॥` is the pause-boundary representation of `ॗ` (`G`),
-        # signaling an immediately following पा॰ ८.२.६ independent svarita after the pratīka `॥`.
-        has_g = True
-      if source == "weber":
-        mk = "G" if has_g else ("H" if has_h else "")
-      else:
-        mk = "H" if (has_h or has_g) else ""
-      syls.append(SbSyllable(key=(c_norm, vf), mark=mk, before_pause=before_pause, raw=raw_joined))
-      onset = ""
-      i = j
-    else:
-      cons = re.sub(r"[^\u0915-\u0939]", "", lt)
-      if cons:
-        onset += cons
-      i += 1
-  return tuple(syls)
+  return tuple(
+    SbSyllable(key=tuple(d["key"]), mark=d["mark"], before_pause=d["before_pause"], raw=d["raw"])
+    for d in _core_mod.sb_extract_sb_syllables(text, source)
+  )
 
 
 def extract_sb_syllables(text: str, *, source: str = "weber") -> list[SbSyllable]:
@@ -239,24 +159,8 @@ def us_marks_to_sb_marks(
   style: str = "weber",
   next_first_mark: str | None = None,
 ) -> list[str]:
-  """Deterministically project US syllable marks (``'U'``/``'S'``/``''``) to ŚB marks.
-
-  Follows the exact 9-cell pitch-drop rule in ``svara-chihnAni.md`` (शतपथब्राह्मणे ऽङ्कनम्):
-  - If the next syllable is ``'S'`` (independent svarita): ``'G'`` (``ॗ``) in Weber, ``'H'`` (``᳘``) in Śrīdharādi.
-  - Else if the current syllable is ``'U'`` and the next is ``''`` (anudātta) or end-of-utterance: ``'H'`` (``᳘``/``᳟``).
-  - Otherwise (including ``U`` followed by ``U``, or ``A``/``S`` followed by ``U``/``A``): ``''``.
-  """
-  n = len(us_marks)
-  out: list[str] = []
-  for i, cur in enumerate(us_marks):
-    nxt = us_marks[i + 1] if i + 1 < n else next_first_mark
-    if nxt == "S":
-      out.append("G" if style == "weber" else "H")
-    elif cur == "U" and (nxt == "" or nxt is None):
-      out.append("H")
-    else:
-      out.append("")
-  return out
+  """Deterministically project US syllable marks (``'U'``/``'S'``/``''``) to ŚB marks."""
+  return list(_core_mod.sb_us_marks_to_sb_marks(list(us_marks), style, next_first_mark))
 
 
 def _align_key_sequences(
@@ -651,16 +555,9 @@ def audit_padapatha_against_sb(
 
 def format_padapatha_block(items: Sequence[PadapathaItem]) -> str:
   """Render a list of ``PadapathaItem`` objects into a ``<details><summary>पद-पाठः ...</summary>`` block."""
-  n_vyat = sum(1 for it in items if it.vyat)
-  hdr = format_padapatha_summary(n_vyat, len(items))
-  lines: list[str] = []
-  for it in items:
-    if it.vyat:
-      lines.append(f"- {it.ar} → **{it.ref}** ({it.prov})")
-    else:
-      lines.append(f"- {it.ref} ({it.prov})")
-  body = "\n".join(lines)
-  return f"<details><summary>{hdr}</summary>\n\n{body}\n</details>"
+  return _core_mod.sb_format_padapatha_block(
+    [(it.ar, it.ref, it.prov, bool(it.vyat), bool(it.solid)) for it in items]
+  )
 
 
 @dataclasses.dataclass(frozen=True)

@@ -25,9 +25,14 @@ pub fn bare_no_marks(text: &str) -> String {
     Regex::new(r"[\u0951-\u0957\u1cd0-\u1cf4\u1cf7-\u1cff]").unwrap().replace_all(text, "").into_owned()
 }
 
+fn re_norm_match_key() -> &'static FRegex {
+    static R: OnceLock<FRegex> = OnceLock::new();
+    R.get_or_init(|| FRegex::new(r"[ंँ](?=[क-ह]|$)").unwrap())
+}
+
 pub fn norm_match_key(text: &str) -> String {
     let s = bare_no_marks(text).replace('ऽ', "");
-    Regex::new(r"[ंँ](?=[क-ह]|$)").unwrap().replace_all(&s, "म्").into_owned()
+    re_norm_match_key().replace_all(&s, "म्").into_owned()
 }
 
 pub fn strip_syl1_svarita(word: &str) -> String {

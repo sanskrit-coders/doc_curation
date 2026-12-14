@@ -69,6 +69,11 @@ pub fn fast_syllable_count(word: &str) -> usize {
 }
 
 pub fn fast_apply_us_marks(tok: &str, marks: &[String]) -> String {
+    if tok.contains("्ं") || tok.contains("्ः") || tok.contains("्ँ") {
+        if let Ok(s) = apply_marks_to_token(tok, marks) {
+            return s;
+        }
+    }
     let chars: Vec<char> = tok.chars().collect();
     let spans = fast_scan_deva_syllables(tok);
     if spans.is_empty() { return tok.to_string(); }

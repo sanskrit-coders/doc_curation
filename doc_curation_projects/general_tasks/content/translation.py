@@ -3,7 +3,7 @@ from doc_curation.llm import opencode
 from md_curation import library
 from md_curation.content_processor import details as details_helper
 from md_curation.file import MdFile
-from doc_curation.utils import text_utils
+from md_curation.utils import text_utils
 
 
 def translate_sentences(base_dir, source_language="es", dest_language="en"):

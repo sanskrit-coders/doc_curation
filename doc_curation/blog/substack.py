@@ -10,7 +10,7 @@ from dateutil import parser
 from curation_utils import scraping
 from curation_utils.file_helper import get_storage_name
 from doc_curation import blog
-from doc_curation.utils import text_utils
+from md_curation.utils import text_utils
 from md_curation import library
 from md_curation.file import MdFile
 
@@ -35,9 +35,8 @@ def free_article_filter(anchor):
 
 
 def get_publication_root(url):
-  from urllib.parse import urlsplit
-  parts = urlsplit(url)
-  return "%s://%s" % (parts.scheme or "https", parts.netloc)
+  from doc_curation import _core
+  return _core.substack_get_publication_root(url)
 
 
 def get_archive_posts(url, limit=25, max_retries=6):
@@ -105,14 +104,8 @@ def get_post_dates(url):
 
 
 def get_slug_from_url(url):
-  from urllib.parse import urlsplit
-  path_parts = [part for part in urlsplit(url).path.split("/") if part != ""]
-  # Some saved URLs point at the comments page of a post.
-  while len(path_parts) > 0 and path_parts[-1] in ("comments", "comment"):
-    path_parts = path_parts[:-1]
-  if not path_parts:
-    return None
-  return path_parts[-1]
+  from doc_curation import _core
+  return _core.substack_get_slug_from_url(url)
 
 
 def get_posts_by_slug(url):
@@ -127,11 +120,8 @@ def get_posts_by_slug(url):
 
 def strip_date_prefix(file_name):
   """Strip any leading YYYY-MM-DD_ or (for bogus dates like 1-01-01) Y-M-D_ prefix."""
-  while True:
-    date_prefix_match = re.match(r"^\d{1,4}-\d\d-\d\d_(.*)$", file_name)
-    if date_prefix_match is None:
-      return file_name
-    file_name = date_prefix_match.group(1)
+  from doc_curation import _core
+  return _core.substack_strip_date_prefix(file_name)
 
 
 def _target_path(dir_path, post_date, file_name):
@@ -141,7 +131,8 @@ def _target_path(dir_path, post_date, file_name):
 
 
 def _normalize_title(title):
-  return re.sub(r"[^a-z0-9 ]+", "", (title or "").lower()).strip()
+  from doc_curation import _core
+  return _core.substack_normalize_title(title or "")
 
 
 def resolve_slug(slug, posts, title=None):

@@ -3,4 +3,3 @@
 
 pub mod booklet_maker;
 pub mod latex;
-pub mod removewatermark;

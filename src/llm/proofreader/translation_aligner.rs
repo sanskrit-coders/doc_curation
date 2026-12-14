@@ -356,7 +356,7 @@ pub fn local_translation_generate_fn(prompt_text: &str) -> String {
 pub fn parse_translation_matcher_prompt(prompt_text:&str) -> Option<(usize, Vec<String>, Vec<String>, Vec<String>)> {
     if !prompt_text.contains("CORE TEXTS:\n") || !prompt_text.contains("TRANSLATION WORDS") { return None; }
     let core_sec = prompt_text.split("CORE TEXTS:\n").nth(1)?.split("\n\nTRANSLATION WORDS").next()?;
-    let core_re = re_f(r"(?m)^(?:core\[(\d+)\]:|\[(\d+)\])\s*(?:✓\s*|\{[^}\n]*\}\s*)?(.*)$");
+    let core_re = re_f(r"(?m)^(?:core\[(\d+)\]:|\[(\d+)\])[ \t]*(?:✓[ \t]*|\{[^}\n]*\}[ \t]*)?(.*)$");
     let mut core_matches: Vec<(usize,String)> = Vec::new();
     for cap in core_re.captures_iter(core_sec) {
         if let Ok(cap)=cap { let idx: usize = cap.get(1).or_else(|| cap.get(2)).unwrap().as_str().parse().ok()?; let txt = cap.get(3).unwrap().as_str().trim().to_string(); core_matches.push((idx,txt)); }
@@ -378,7 +378,7 @@ pub fn parse_translation_matcher_prompt(prompt_text:&str) -> Option<(usize, Vec<
     let mut upcoming: Vec<String> = Vec::new();
     if after_tw.contains("UPCOMING CORES") {
         let up_sec = after_tw.split("UPCOMING CORES").nth(1).unwrap_or("").split("\n\n").next().unwrap_or("");
-        let up_re = re_f(r"(?m)^(?:core\[\d+\]:|\[\d+\])\s*(.*)$");
+        let up_re = re_f(r"(?m)^(?:core\[\d+\]:|\[\d+\])[ \t]*(.*)$");
         for cap in up_re.captures_iter(up_sec) { if let Ok(cap)=cap { upcoming.push(cap.get(1).unwrap().as_str().trim().to_string()); } }
     }
     Some((c_start, cores, en_words, upcoming))

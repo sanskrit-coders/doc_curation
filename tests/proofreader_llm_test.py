@@ -834,4 +834,72 @@ def test_block_splitter_purana_regressions():
   assert "मुनयः शंसितात्मन" in mulas_siva[2] and "१,१।२च्द्।" in mulas_siva[2]
 
 
+def test_translation_classifier_rust_parity():
+  from doc_curation.translation.classifier import classify_paragraph, score_paragraph
+
+  assert classify_paragraph("यह एक अच्छी पुस्तक है ।") == "hindi"
+  assert classify_paragraph("गोविन्दः अमृतम् इत्युक्तम् ।") == "sanskrit"
+  assert classify_paragraph("अथ त-\nथा हि") == "sanskrit"
+  assert classify_paragraph("को") == "unknown"
+  assert classify_paragraph("है") == "hindi"
+  h, s = score_paragraph("अस्य अर्थः स्पष्टः है")
+  assert h == 1 and s >= 3
+
+
+def test_block_splitter_empty_mula_guard_and_inline_anno():
+  from doc_curation.llm.proofreader.block_splitter import text_to_vipra_mula_blocks
+
+  # Standalone annotation-only text must not emit an empty <summary>मूलम्</summary> block
+  raw = "+++(only editorial note)+++\n\nधर्मः परमो जयति ॥\n"
+  out = text_to_vipra_mula_blocks(raw, use_local_hyphenator=False, clause_newlines=True)
+  assert "<details><summary>मूलम्</summary>\n\n</details>" not in out
+  assert "धर्मः परमो जयति ॥" in out
+
+
+def test_translation_matcher_ignores_bracket_markers_and_aligner_tabs(tmp_path):
+  from doc_curation import _core
+  from doc_curation.llm.translation_matcher import _has_bare_devanagari, insert_translation_details
+
+  # [[...]] page/note markers with Devanagari inside must not block matching as bare Devanagari
+  assert not _has_bare_devanagari("[[पृष्ठम् १२]]\n\n<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nरामः।\n</details>")
+
+  # Align prompt parser handles tab/space runs around headers
+  prompt = (
+    "CORE TEXTS:\n"
+    "core[0]:\tरामः गच्छति।\n"
+    "core[1]:   सीता पश्यति।\n\n"
+    "TRANSLATION WORDS:\n"
+    "Rama goes. Sita sees.\n"
+  )
+  parsed = _core.parse_translation_matcher_prompt(prompt)
+  assert parsed["c_start"] == 0
+  assert parsed["cores"] == ["रामः गच्छति।", "सीता पश्यति।"]
+  assert parsed["en_words"] == ["Rama", "goes.", "Sita", "sees."]
+  assert parsed["upcoming_cores"] == []
+
+  md = tmp_path / "01.md"
+  tr = tmp_path / "tr.md"
+  md.write_text(
+    "+++\ntitle = \"01\"\n+++\n"
+    "[[पृष्ठम् १२]]\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nरामः वनं गच्छति।\n</details>\n\n"
+    "<details><summary>मूलम्</summary>\n\nरामः वनं गच्छति।\n</details>\n\n"
+    "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nसीता वनं पश्यति।\n</details>\n\n"
+    "<details><summary>मूलम्</summary>\n\nसीता वनं पश्यति।\n</details>\n",
+    encoding="utf-8",
+  )
+  tr.write_text("+++\ntitle = \"tr\"\n+++\nRama goes to the forest. Sita sees the forest.\n", encoding="utf-8")
+
+  def _gen(p):
+    return '{"starts": {"0": 0, "1": 5}, "skip": [], "next_en": 9}'
+
+  res = insert_translation_details(str(md), str(tr), generate_fn=_gen)
+  assert res["status"] == "done"
+  updated = md.read_text(encoding="utf-8")
+  assert updated.count("<summary>Translation</summary>") == 2
+  assert "Rama goes to the forest." in updated
+  assert "Sita sees the forest." in updated
+
+
+
 

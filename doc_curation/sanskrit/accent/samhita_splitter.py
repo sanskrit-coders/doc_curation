@@ -30,10 +30,7 @@ from md_curation.content_processor.details.common import (
 from md_curation.content_processor.include import seeker as include_seeker
 from doc_curation.sanskrit.accent.reconciler import US_SVARITA, US_UDATTA
 from doc_curation.sanskrit.fixer import normalize_mAdhyandina
-try:
-    from doc_curation import _core
-except Exception:
-    _core = None
+from doc_curation import _core
 
 CONS_DEVA = frozenset("कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसहळ")
 VOW_INDEP = frozenset("अआइईउऊऋॠऌॡएऐओऔ")
@@ -139,26 +136,22 @@ class SamhitaSplitIssue:
 
 def strip_vedic_accents(text: str) -> str:
   """Strip Vedic accent marks while preserving base Devanagari, virāma, anusvāra, and visarga."""
-  if _core: return _core.samhita_strip_vedic_accents(text)
-  return ALL_VEDIC_ACCENTS_RE.sub("", text)
+  return _core.samhita_strip_vedic_accents(text)
 
 
 def normalize_pada_geminates(word: str) -> str:
   """Collapse Dayānanda-style doubled consonant after repha (e.g. ``कर्म्मणे`` -> ``कर्मणे``)."""
-  if _core: return _core.samhita_normalize_pada_geminates(word)
-  return re.sub(r"र्([क-ह])्\1", r"र्\1", word)
+  return _core.samhita_normalize_pada_geminates(word)
 
 
 def strip_danda_number(text: str) -> str:
   """Strip trailing daṇḍas and Devanagari/ASCII verse numbers from a clause."""
-  if _core: return _core.samhita_strip_danda_number(text)
-  return re.sub(r"[।॥]+\s*[०-९0-9]*\s*[।॥]*\s*$", "", text.strip()).strip()
+  return _core.samhita_strip_danda_number(text)
 
 
 def split_aksharas(text: str) -> list[str]:
   """Split Devanagari text into orthographic akṣaras without breaking conjuncts."""
-  if _core: return list(_core.samhita_split_aksharas(text))
-  return [m.group(0) for m in _AKSHARA_RE.finditer(text)]
+  return list(_core.samhita_split_aksharas(text))
 
 
 def is_akshara_start(text: str, idx: int) -> bool:
@@ -178,15 +171,7 @@ def is_akshara_start(text: str, idx: int) -> bool:
 
 def normalize_devanagari_for_alignment(text: str) -> str:
   """Fold Devanagari text to accent-stripped, lowercase Latin keys for fuzzy alignment."""
-  if _core: return _core.samhita_normalize_devanagari_for_alignment(text)
-  cleaned = STRIP_COMBINING_RE.sub("", text)
-  cleaned = cleaned.replace("ऽ", "").replace("॥", "").replace("।", "")
-  cleaned = re.sub(r"[०-९0-9]+", "", cleaned)
-  iast = transliterate(cleaned, sanscript.DEVANAGARI, sanscript.IAST)
-  nfkd = unicodedata.normalize("NFKD", iast)
-  folded = "".join(c for c in nfkd if not unicodedata.combining(c))
-  folded = folded.replace("~", "m")
-  return re.sub(r"\s+", "", folded.lower())
+  return _core.samhita_normalize_devanagari_for_alignment(text)
 
 
 def syllable_char_spans(word: str) -> list[tuple[int, int, str, str]]:
@@ -238,32 +223,7 @@ def dependent_to_us_preserving(
   skip_pattern: str = r"\+\+\+\((.+?)\)\+\+\+",
 ) -> str:
   """Convert dependent Vedic accents (``॒``/``॑``/``᳡``) to US notation while keeping existing ``᳓``/``᳙``."""
-  if _core: return _core.samhita_dependent_to_us_preserving(text, pauses, skip_pattern)
-  if US_UDATTA in text or US_SVARITA in text:
-    syl_orig = [acc for _, _, _, acc in syllable_char_spans(text)]
-    tmp = text.replace(US_SVARITA, "᳖").replace(US_UDATTA, "")
-    if not any(x in tmp for x in CLASSICAL_VEDIC_ACCENTS):
-      return text
-    us = accent.to_US_accents(tmp, pauses=pauses, skip_pattern=skip_pattern)
-    us_syls = syllable_char_spans(us)
-    if len(us_syls) != len(syl_orig):
-      return us
-    out: list[str] = []
-    prev = 0
-    for (s0, e, _, _), orig_acc in zip(us_syls, syl_orig):
-      out.append(us[prev:s0])
-      seg = us[s0:e]
-      if US_SVARITA in orig_acc and US_SVARITA not in seg:
-        seg = seg.replace(US_UDATTA, "") + US_SVARITA
-      elif US_UDATTA in orig_acc and US_UDATTA not in seg:
-        seg = seg.replace(US_SVARITA, "") + US_UDATTA
-      out.append(seg)
-      prev = e
-    out.append(us[prev:])
-    return "".join(out)
-  if any(x in text for x in CLASSICAL_VEDIC_ACCENTS):
-    return accent.to_US_accents(text, pauses=pauses, skip_pattern=skip_pattern)
-  return text
+  return _core.samhita_dependent_to_us_preserving(text, pauses, skip_pattern)
 
 
 def us_to_dependent_word(words_us: Sequence[str], take_idx: int) -> str:
@@ -361,21 +321,17 @@ def _coalesce_avagraha_to_match(cand_word: str, pre_ref: str) -> str:
 
 def is_pada_gloss_quote(unit: str) -> bool:
   """Return True if daṇḍa-unit is an ``Xिति`` analytical quotation longer than bare ``इति``."""
-  if _core: return bool(_core.samhita_is_pada_gloss_quote(unit))
-  bare = re.sub(r"[।\s]+$", "", STRIP_COMBINING_RE.sub("", unit))
-  return len(bare) > 3 and re.search(r"[िइ]ति$", bare) is not None
+  return bool(_core.samhita_is_pada_gloss_quote(unit))
 
 
 def extract_padapatha_words(pada_inner: str, *, keep_avagraha: bool = False) -> list[str]:
   """Extract sequential words from Dayānanda-style padapāṭha, resolving ``इति`` analyses."""
-  if _core: return list(_core.samhita_extract_padapatha_words(pada_inner, keep_avagraha))
-  return []
+  return list(_core.samhita_extract_padapatha_words(pada_inner, keep_avagraha))
 
 
 def parse_pada_groups(pada_inner: str) -> list[str]:
   """Split padapāṭha text into daṇḍa-bounded groups, keeping ``Xिति`` gloss pairs intact."""
-  if _core: return list(_core.samhita_parse_pada_groups(pada_inner))
-  return []
+  return list(_core.samhita_parse_pada_groups(pada_inner))
 
 
 def extract_iast_words(iast_text: str) -> list[tuple[str, str]]:
@@ -385,16 +341,13 @@ def extract_iast_words(iast_text: str) -> list[tuple[str, str]]:
 
 def banded_monotonic_align(source_norm: str, target_norm: str, band: int = 32) -> list[int] | None:
   """Compute monotonic banded global alignment mapping prefix lengths of ``target_norm`` to ``source_norm``."""
-  if _core:
-    res = _core.samhita_banded_monotonic_align(source_norm, target_norm, band)
-    return list(res) if res is not None else None
-  return None
+  res = _core.samhita_banded_monotonic_align(source_norm, target_norm, band)
+  return list(res) if res is not None else None
 
 
 def resolve_pausa_word_end(word_vp: str, word_pada_base: str) -> str:
   """Restore pausa ending on a left block-boundary token given its accent-free padapāṭha form."""
-  if _core: return _core.samhita_resolve_pausa_word_end(word_vp, word_pada_base)
-  return word_vp
+  return _core.samhita_resolve_pausa_word_end(word_vp, word_pada_base)
 
 
 def build_cut_lookup(
@@ -1046,14 +999,8 @@ def render_interleaved_samhita_section(
 
 def count_inline_sandhi(vps: Sequence[str]) -> dict[str, int]:
   """Count intra-block sandhi violations (``म्+C``, coronal halant+``C``, and vowel hiatus)."""
-  if _core:
-    ma, ta, hi = _core.samhita_count_inline_sandhi(list(vps))
-    return {"ma_hal": ma, "ta_hal": ta, "hiatus": hi}
-  return {
-    "ma_hal": sum(len(INLINE_MA_HAL_RE.findall(vp)) for vp in vps),
-    "ta_hal": sum(len(INLINE_TA_HAL_RE.findall(vp)) for vp in vps),
-    "hiatus": sum(len(INLINE_HIATUS_RE.findall(vp)) for vp in vps),
-  }
+  ma, ta, hi = _core.samhita_count_inline_sandhi(list(vps))
+  return {"ma_hal": ma, "ta_hal": ta, "hiatus": hi}
 
 
 def _check_non_pausa_halant(word_bare: str) -> bool:
@@ -1822,50 +1769,5 @@ def normalize_mAdhyandina_markdown(
   return "".join(out_parts)
 
 
-# --- Rust-backed overrides (ported core) ---
-try:
-  from doc_curation import _core as _accent_core
-  if hasattr(_accent_core, 'samhita_strip_vedic_accents'):
-    def strip_vedic_accents(text: str) -> str:
-      return _accent_core.samhita_strip_vedic_accents(text)
-  if hasattr(_accent_core, 'samhita_normalize_pada_geminates'):
-    def normalize_pada_geminates(word: str) -> str:
-      return _accent_core.samhita_normalize_pada_geminates(word)
-  if hasattr(_accent_core, 'samhita_strip_danda_number'):
-    def strip_danda_number(text: str) -> str:
-      return _accent_core.samhita_strip_danda_number(text)
-  if hasattr(_accent_core, 'samhita_split_aksharas'):
-    def split_aksharas(text: str) -> list[str]:
-      return list(_accent_core.samhita_split_aksharas(text))
-  if hasattr(_accent_core, 'samhita_normalize_devanagari_for_alignment'):
-    def normalize_devanagari_for_alignment(text: str) -> str:
-      return _accent_core.samhita_normalize_devanagari_for_alignment(text)
-  if hasattr(_accent_core, 'samhita_dependent_to_us_preserving'):
-    def dependent_to_us_preserving(text: str, pauses: str = r"[।॥,;]+", skip_pattern: str = r"\+\+\+\((.+?)\)\+\+\+") -> str:
-      return _accent_core.samhita_dependent_to_us_preserving(text, pauses, skip_pattern)
-  if hasattr(_accent_core, 'samhita_resolve_pausa_word_end'):
-    def resolve_pausa_word_end(word_vp: str, word_pada_base: str) -> str:
-      return _accent_core.samhita_resolve_pausa_word_end(word_vp, word_pada_base)
-  if hasattr(_accent_core, 'samhita_is_pada_gloss_quote'):
-    def is_pada_gloss_quote(unit: str) -> bool:
-      return bool(_accent_core.samhita_is_pada_gloss_quote(unit))
-  if hasattr(_accent_core, 'samhita_extract_padapatha_words'):
-    def extract_padapatha_words(pada_inner: str, *, keep_avagraha: bool = False) -> list[str]:
-      return list(_accent_core.samhita_extract_padapatha_words(pada_inner, keep_avagraha))
-  if hasattr(_accent_core, 'samhita_parse_pada_groups'):
-    def parse_pada_groups(pada_inner: str) -> list[str]:
-      return list(_accent_core.samhita_parse_pada_groups(pada_inner))
-  if hasattr(_accent_core, 'samhita_count_inline_sandhi'):
-    def count_inline_sandhi(vps):
-      ma, ta, hi = _accent_core.samhita_count_inline_sandhi(list(vps))
-      return {"ma_hal": ma, "ta_hal": ta, "hiatus": hi}
-
-  if hasattr(_accent_core, 'samhita_banded_monotonic_align'):
-    def banded_monotonic_align(source_norm: str, target_norm: str, band: int = 32):
-      return _accent_core.samhita_banded_monotonic_align(source_norm, target_norm, band)
-  if hasattr(_accent_core, 'samhita_trace_align_chars'):
-    def _trace_align_chars(text: str):
-      return _accent_core.samhita_trace_align_chars(text)
-except Exception:
-  # Fall back to Python definitions above if Rust core unavailable.
-  pass
+def _trace_align_chars(text: str):
+  return _core.samhita_trace_align_chars(text)

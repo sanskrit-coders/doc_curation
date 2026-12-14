@@ -7,29 +7,9 @@ use pyo3::types::{PyDict, PyList};
 
 use doc_curation::blog;
 use doc_curation::mail_stream;
-use doc_curation::scraping;
 
 fn to_pyerr(msg: impl std::fmt::Display) -> PyErr {
     PyValueError::new_err(msg.to_string())
-}
-
-// ---- scraping.html_scraper.css ----
-
-#[pyfunction]
-#[pyo3(signature = (css_dict, filter_keys=None))]
-fn group_equivalent_classes(py: Python<'_>, css_dict: &Bound<'_, PyDict>, filter_keys: Option<Vec<String>>) -> PyResult<PyObject> {
-    let val = pythonize_dict(css_dict)?;
-    let map = match val {
-        serde_json::Value::Object(m) => m,
-        _ => return Err(to_pyerr("css_dict must be a dict")),
-    };
-    let keys = filter_keys.as_ref().map(|v| v.as_slice());
-    let grouped = scraping::html_scraper::css::group_equivalent_classes(&map, keys);
-    let out = PyDict::new(py);
-    for (k, v) in grouped {
-        out.set_item(k, v)?;
-    }
-    Ok(out.into())
 }
 
 fn pythonize_dict(dict: &Bound<'_, PyDict>) -> PyResult<serde_json::Value> {
@@ -275,8 +255,6 @@ fn google_groups_parse_listed_activity_date_from_text(text: &str, today_iso: &st
 }
 
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    // scraping
-    m.add_function(wrap_pyfunction!(group_equivalent_classes, m)?)?;
     // blog
     m.add_function(wrap_pyfunction!(rss_get_rss_url, m)?)?;
     m.add_function(wrap_pyfunction!(rss_normalize_url, m)?)?;

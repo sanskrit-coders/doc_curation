@@ -11,6 +11,7 @@ from md_curation import content_processor as md_content_processor
 from md_curation.content_processor import details as details_helper
 from md_curation.file import MdFile
 
+from doc_curation import _core
 from .backend import LlmBackend
 from .text_chunker import _as_file_path, _dump_md_file_atomic, _provider_tag, TAG_PATTERN
 
@@ -49,26 +50,10 @@ def _progress_has(metadata, key):
 
 
 def _parse_batches_ledger(value):
-  """Parse an llm_batches_done ledger into [(start, end), ...] or None.
-
-  Requires well-formed contiguous ranges starting at 1.
-  """
+  """Parse an llm_batches_done ledger into [(start, end), ...] or None."""
   if not isinstance(value, (list, tuple)) or not value:
     return None
-  ranges = []
-  for entry in value:
-    m = regex.fullmatch(r"(\d+)-(\d+)", str(entry).strip())
-    if not m:
-      return None
-    start, end = int(m.group(1)), int(m.group(2))
-    if start < 1 or end < start:
-      return None
-    if not ranges and start != 1:
-      return None
-    if ranges and start != ranges[-1][1] + 1:
-      return None
-    ranges.append((start, end))
-  return ranges
+  return _core.llm_parse_batches_ledger([str(e) for e in value])
 
 
 def _make_detail_split_marker(index, tag="Llm"):
@@ -89,29 +74,8 @@ def _without_details_progress(metadata):
 
 
 def _split_detail_batch(processed_batch, expected):
-  """Split processed batch text back into {index: text} via split markers.
-
-  Raises RuntimeError listing expected vs found markers on any mismatch
-  (dropped/altered/duplicated markers, or leading junk before the first
-  marker).
-  """
-  found = DETAIL_SPLIT_MARKER_RE.split(processed_batch)
-  # split() yields ['', '0001', text1, '0002', text2, ...] when the batch
-  # starts with a marker as constructed above.
-  expected = list(expected)
-  outputs = {}
-  ok = found[0].strip() == "" and len(found) == 1 + 2 * len(expected)
-  if ok:
-    for num_str, text in zip(found[1::2], found[2::2]):
-      outputs[int(num_str)] = text.strip()
-    ok = sorted(outputs) == expected
-  if not ok:
-    found_markers = [int(n) for n in found[1::2]]
-    raise RuntimeError(
-      f"Marker mismatch (expected details {expected}, found markers {found_markers}, "
-      f"output chars {len(processed_batch)})"
-    )
-  return outputs
+  """Split processed batch text back into {index: text} via split markers (Rust-backed)."""
+  return _core.llm_split_detail_batch(processed_batch, list(expected))
 
 
 def _generate_text(backend, system_prompt, user_text, model_id, empty_retries=2):

@@ -6,6 +6,7 @@
 //! the mantra-level orchestrator) remains Python-primary in the shell; this
 //! module exposes portable, testable primitives.
 
+use fancy_regex::Regex as FRegex;
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -61,25 +62,14 @@ pub fn strip_all_accents(s: &str) -> String {
     all_accents_re().replace_all(s, "").to_string()
 }
 
+fn re_virama_trail_acc() -> &'static FRegex {
+    static R: OnceLock<FRegex> = OnceLock::new();
+    R.get_or_init(|| FRegex::new(r"((?:[क-ह]्)+)([\u{0951}\u{0952}]+)(?=$|[\s\-ऽ।॥])").unwrap())
+}
+
 pub fn fix_virama_trailing_accents(s: &str) -> String {
-    // Move accent marks that ended up after virama to before virama: e.g. "्᳓" -> "᳓्" not desired;
-    // Python version fixes cases like consonant+virama+accent -> consonant+accent+virama.
-    let chars: Vec<char> = s.chars().collect();
-    let mut out: Vec<char> = Vec::with_capacity(chars.len());
-    let mut i = 0;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '्' && i + 1 < chars.len() && (chars[i + 1] == US_UDATTA || chars[i + 1] == US_SVARITA || chars[i + 1] == CL_SVARITA || chars[i + 1] == CL_ANUDATTA) {
-            // swap: accent then virama
-            out.push(chars[i + 1]);
-            out.push('्');
-            i += 2;
-            continue;
-        }
-        out.push(c);
-        i += 1;
-    }
-    out.into_iter().collect()
+    // Move classical accent marks placed after a virāma-consonant (`यमान्॑`) onto the preceding vowel (`यमा॑न्`).
+    re_virama_trail_acc().replace_all(s, "$2$1").into_owned()
 }
 
 /// Strip IAST combining acute/grave accents but preserve `ś/Ś` (distinct from `s/S`).
@@ -97,14 +87,14 @@ pub fn strip_iast_accents_preserving_sh(s: &str) -> String {
         }
         out.push(ch);
     }
-    // NFD-style accented precomposed chars may remain in some inputs; handle common ones.
-    out.chars().map(|c| match c {
+    let res: String = out.chars().map(|c| match c {
         'á' => 'a', 'ā' => 'ā', 'í' => 'i', 'ī' => 'ī', 'ú' => 'u', 'ū' => 'ū',
         'é' => 'e', 'ó' => 'o', 'ŕ' => 'ṛ', 'ḿ' => 'm', 'ń' => 'n', 'ĺ' => 'l',
         'Á' => 'A', 'Í' => 'I', 'Ú' => 'U', 'É' => 'E', 'Ó' => 'O',
         // keep ś Ś ṣ ṛ ṭ ḍ ṅ ñ ḥ ṃ etc. as-is
         _ => c,
-    }).collect()
+    }).collect();
+    res.replace("r̥̄", "ṝ").replace("r̥", "ṛ").replace("l̥", "ḷ")
 }
 
 pub fn single_udatta_idx(marks: &[String]) -> Option<usize> {
@@ -132,45 +122,19 @@ pub fn single_svarita_idx(marks: &[String]) -> Option<usize> {
 /// Apply US accent marks (sequence of ""/"U"/"S" per syllable token) to a hyphenated bare form.
 /// Mirrors Python `_apply_us_marks_to_hyph`.
 pub fn apply_us_marks_to_hyph(hyph_bare: &str, marks: &[String]) -> String {
-    // Split into syllable-ish tokens aligned to marks: we walk the string and attach marks
-    // after the vowel of each syllable.
-    let chars: Vec<char> = hyph_bare.chars().collect();
-    let mut out = String::new();
-    let mut mi: usize = 0;
-    let mut i: usize = 0;
-    let mut pending_mark: Option<char> = None;
-    while i < chars.len() {
-        let c = chars[i];
-        out.push(c);
-        let is_vowel = matches!(c, 'अ'|'आ'|'इ'|'ई'|'उ'|'ऊ'|'ऋ'|'ॠ'|'ऌ'|'ॡ'|'ए'|'ऐ'|'ओ'|'औ'
-            | 'ा'|'ि'|'ी'|'ु'|'ू'|'ृ'|'ॄ'|'ॢ'|'ॣ'|'े'|'ै'|'ो'|'ौ'|'ॉ');
-        // Determine if this char is a vowel nucleus end: vowel char, or consonant with implicit 'a' (not followed by virama/matra)
-        let is_consonant = ('\u{0915}'..='\u{0939}').contains(&c) || c == 'ळ';
-        let next = chars.get(i + 1).copied();
-        let next_is_matra = next.map(|n| matches!(n, 'ा'|'ि'|'ी'|'ु'|'ू'|'ृ'|'ॄ'|'ॢ'|'ॣ'|'े'|'ै'|'ो'|'ौ'|'ॉ'|'्'|'\u{093C}')).unwrap_or(false);
-        let next_is_virama = next == Some('्');
-        let syllable_end = if is_vowel {
-            // vowel sign or independent vowel: end of syllable unless next is accent mark (we don't expect)
-            true
-        } else if is_consonant && !next_is_virama && !next_is_matra {
-            // inherent-a consonant
-            true
-        } else {
-            false
-        };
-        if syllable_end {
-            if mi < marks.len() {
-                let m = &marks[mi];
-                if m.contains('U') { out.push(US_UDATTA); }
-                else if m.contains('S') { out.push(US_SVARITA); }
-                mi += 1;
-            }
-            let _ = pending_mark;
-        }
-        i += 1;
+    if marks.is_empty() || marks.iter().all(|m| m.is_empty()) {
+        return hyph_bare.to_string();
     }
-    // If marks remain and we never placed them, append nothing (best-effort).
-    out
+    let mut rendered: Vec<String> = Vec::new();
+    let mut idx = 0usize;
+    for p in hyph_bare.split('-').filter(|p| !p.is_empty()) {
+        let k = crate::sanskrit::accent::shatapatha_solver::fast_syllable_count(p);
+        let end = (idx + k).min(marks.len());
+        let sub = if idx < marks.len() { &marks[idx..end] } else { &[] };
+        idx += k;
+        rendered.push(crate::sanskrit::accent::shatapatha_solver::fast_apply_us_marks(p, sub));
+    }
+    rendered.join("-")
 }
 
 pub fn is_deva_consonant(c: char) -> bool { ('\u{0915}'..='\u{0939}').contains(&c) || c == 'ळ' }
@@ -183,7 +147,7 @@ mod tests {
     #[test]
     fn test_strip_iast_accents_preserving_sh() {
         assert_eq!(strip_iast_accents_preserving_sh("śútudri"), "śutudri");
-        assert_eq!(strip_iast_accents_preserving_sh("śr̥ṇuhí"), "śr̥ṇuhi");
+        assert_eq!(strip_iast_accents_preserving_sh("śr̥ṇuhí"), "śṛṇuhi");
         assert_eq!(strip_iast_accents_preserving_sh("agním"), "agnim");
         // precomposed Ś stays
         assert_eq!(strip_iast_accents_preserving_sh("Śākala"), "Śākala");
@@ -198,5 +162,7 @@ mod tests {
     fn test_apply_us_marks() {
         let marks = vec!["U".to_string(), "".to_string()];
         assert_eq!(apply_us_marks_to_hyph("अग्नि", &marks), "अ᳓ग्नि");
+        let hmarks = vec!["".to_string(), "".to_string(), "".to_string(), "U".to_string()];
+        assert_eq!(apply_us_marks_to_hyph("सम्-धुवानाः", &hmarks), "सम्-धुवानाः᳓");
     }
 }

@@ -208,56 +208,17 @@ def clean_drive_ocr_markdown(
   watermark_substrings: Sequence[str] = (),
   strip_bold_italic: bool = True,
 ) -> str:
-  """Clean Google Drive ``text/markdown`` OCR export into clean plain/Markdown text.
-
-  Strips embedded base64 ``[imageN]: <data:image/...>`` definitions and inline image tags,
-  removes spurious OCR bold/italic jitter (``**`` / ``__``) and backslash-escaped punctuation,
-  strips stray non-``<details>`` HTML tags and watermark substrings, and optionally
-  transliterates Tamil (via ``aksharamukha``) or Telugu (via ``indic_transliteration``) to
-  Devanāgarī.
-  """
+  """Clean Google Drive ``text/markdown`` OCR export into clean plain/Markdown text (Rust-backed)."""
   if not text:
     return ""
-  # Pure cleanup delegated to Rust core (transliteration remains Python glue).
-  try:
-    from doc_curation._core import pdf_drive_ocr_clean_drive_ocr_markdown_pure
-    text = pdf_drive_ocr_clean_drive_ocr_markdown_pure(text, list(watermark_substrings), strip_bold_italic)
-  except Exception:
-    text = _DATA_IMAGE_DEF_RE.sub("", text)
-    text = _DATA_IMAGE_REF_RE.sub("", text)
-    text = _DATA_IMAGE_INLINE_RE.sub("", text)
-    if strip_bold_italic:
-      text = text.replace("**", "").replace("__", "")
-    text = _DRIVE_MD_ESCAPE_RE.sub(r"\1", text)
-    text = _STRAY_HTML_TAG_RE.sub("", text)
-    for wm in watermark_substrings:
-      if wm:
-        text = re.sub(re.escape(wm), "", text, flags=re.I)
-    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x0c", "\n\n")
-    lines = [ln.rstrip() for ln in text.splitlines()]
-    text = "\n".join(lines)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    text = text.strip()
-
-  if transliterate_tamil and any("\u0b80" <= c <= "\u0bff" for c in text):
-    from aksharamukha import transliterate as aksh_trans
-
-    text = _TAMIL_RUN_RE.sub(
-      lambda m: aksh_trans.process("Tamil", "Devanagari", m.group(0)).replace("\u200c", "").replace("\u200d", ""),
-      text,
-    )
-  if transliterate_telugu and any("\u0c00" <= c <= "\u0c7f" for c in text):
-    from indic_transliteration import sanscript
-
-    text = _TELUGU_RUN_RE.sub(
-      lambda m: sanscript.transliterate(m.group(0), sanscript.TELUGU, sanscript.DEVANAGARI),
-      text,
-    )
-
-  lines = [ln.rstrip() for ln in text.splitlines()]
-  text = "\n".join(lines)
-  text = re.sub(r"\n{3,}", "\n\n", text)
-  return text.strip()
+  from doc_curation._core import pdf_drive_ocr_clean_drive_ocr_markdown
+  return pdf_drive_ocr_clean_drive_ocr_markdown(
+    text,
+    bool(transliterate_tamil),
+    bool(transliterate_telugu),
+    list(watermark_substrings),
+    bool(strip_bold_italic),
+  )
 
 
 def _batch_ocr_worker(

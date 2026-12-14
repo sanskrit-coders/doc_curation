@@ -1,16 +1,7 @@
 """Concurrency-safe local TSV catalog store backing pdf-lib/map.tsv.
 
-Replaces Google Sheets / Apps Script with a fast, version-controlled, single-line-per-row
-TSV file (`vishvAsa.github.io/content/interests/private/pdf-lib/map.tsv`).
-
-Concurrency guarantees across simultaneous local sessions:
-- Every mutating operation acquires an exclusive OS advisory lock (`fcntl.flock(LOCK_EX)`)
-  on a sibling lockfile (`map.tsv.lock`) before reading.
-- Inside the lock, the latest file on disk is read, merged/updated in memory, sorted
-  deterministically by `source_path`, written to a unique temp file with `fsync()`, and
-  swapped into place via atomic `os.replace()`.
-- Every cell is sanitized to strip tabs/newlines (multi-URL cells are space-joined),
-  so every catalog record is strictly one physical line for clean Git diffs and merges.
+Pure TSV parsing, normalization, sorting, and row operations delegate to Rust
+(``doc_curation._core``); file locking and atomic replacement stay in Python.
 """
 from __future__ import annotations
 
@@ -22,7 +13,7 @@ import threading
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 
-from doc_curation.hugo_site.catalog import get_catalog_source_path
+from doc_curation import _core
 
 PDF_LIB_DIR = Path(os.path.expanduser(
     "~/gitland/vishvAsa/vishvAsa.github.io/content/interests/private/pdf-lib"
@@ -38,22 +29,11 @@ def default_tsv_path(fallback: str | os.PathLike[str] = DEFAULT_TSV_PATH) -> Pat
 
 
 def _clean_cell(val: Any, *, multi_url: bool = False) -> str:
-    s = "" if val is None else str(val)
-    if multi_url:
-        parts = [p.strip() for p in s.replace("\t", " ").split() if p.strip()]
-        return " ".join(parts)
-    return " ".join(s.replace("\t", " ").splitlines()).strip()
+    return _core.catalog_clean_cell("" if val is None else str(val), multi_url)
 
 
-def _normalize_row(row: Mapping[str, Any], *, default_pending: str = "") -> dict[str, str]:
-    sp = get_catalog_source_path(_clean_cell(row.get("source_path", "")))
-    return {
-        "source_path": sp,
-        "archive_urls": _clean_cell(row.get("archive_urls", ""), multi_url=True),
-        "site_path": _clean_cell(row.get("site_path", ""), multi_url=True),
-        "map_source": _clean_cell(row.get("map_source", "")),
-        "Pending": _clean_cell(row.get("Pending", default_pending)),
-    }
+def _str_row(row: Mapping[str, Any]) -> dict[str, str]:
+    return {str(k): ("" if v is None else str(v)) for k, v in row.items()}
 
 
 @contextlib.contextmanager
@@ -69,45 +49,12 @@ def _exclusive_lock(tsv_path: Path) -> Iterator[None]:
             fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
 
 
-def _parse_tsv_unlocked(tsv_path: Path) -> tuple[list[str], list[dict[str, Any]]]:
-    if not tsv_path.exists():
-        return list(HEADER), []
-    text = tsv_path.read_text(encoding="utf-8")
-    lines = text.splitlines()
-    if not lines:
-        return list(HEADER), []
-    hdr = lines[0].split("\t")
-    rows: list[dict[str, Any]] = []
-    for row_num, line in enumerate(lines[1:], start=2):
-        if not line.strip():
-            continue
-        cols = line.split("\t")
-        rec: dict[str, Any] = {
-            col: (cols[i] if i < len(cols) else "")
-            for i, col in enumerate(hdr)
-        }
-        rec["__row"] = row_num
-        rows.append(rec)
-    return hdr, rows
+def _read_text_unlocked(tsv_path: Path) -> str:
+    return tsv_path.read_text(encoding="utf-8") if tsv_path.exists() else ""
 
 
-def _write_tsv_atomic_unlocked(tsv_path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
-    """Sort rows deterministically by ``source_path`` and atomically replace ``tsv_path``."""
+def _write_payload_atomic_unlocked(tsv_path: Path, payload: str) -> None:
     tsv_path.parent.mkdir(parents=True, exist_ok=True)
-    sorted_rows = sorted(
-        rows,
-        key=lambda r: (str(r.get("source_path", "")), str(r.get("Pending", "")), str(r.get("site_path", ""))),
-    )
-    out_lines = ["\t".join(HEADER)]
-    for r in sorted_rows:
-        out_lines.append("\t".join([
-            _clean_cell(r.get("source_path", "")),
-            _clean_cell(r.get("archive_urls", ""), multi_url=True),
-            _clean_cell(r.get("site_path", ""), multi_url=True),
-            _clean_cell(r.get("map_source", "")),
-            _clean_cell(r.get("Pending", "")),
-        ]))
-    payload = "\n".join(out_lines) + "\n"
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{tsv_path.name}.{os.getpid()}.{threading.get_ident()}.",
         suffix=".tmp",
@@ -131,7 +78,7 @@ def _write_tsv_atomic_unlocked(tsv_path: Path, rows: Sequence[Mapping[str, Any]]
 def read_tsv(tsv_path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
     """Read ``map.tsv`` and return ``{ok, header, rows}`` matching the legacy sheet contract."""
     path = Path(tsv_path) if tsv_path is not None else default_tsv_path()
-    hdr, rows = _parse_tsv_unlocked(path)
+    hdr, rows = _core.catalog_parse_tsv_text(_read_text_unlocked(path))
     return {"ok": True, "header": hdr, "rows": rows, "path": str(path)}
 
 
@@ -143,14 +90,12 @@ def write_tsv(
 ) -> dict[str, Any]:
     """Overwrite ``map.tsv`` atomically under an exclusive lock."""
     path = Path(tsv_path) if tsv_path is not None else default_tsv_path()
-    normed = [
-        _normalize_row(r) if normalize_source_paths else {col: _clean_cell(r.get(col, ""), multi_url=col in ("archive_urls", "site_path")) for col in HEADER}
-        for r in rows
-        if _clean_cell(r.get("source_path", "")) or _clean_cell(r.get("archive_urls", "")) or _clean_cell(r.get("site_path", ""))
-    ]
+    payload, count = _core.catalog_prepare_write_tsv(
+        [_str_row(r) for r in rows], normalize_source_paths
+    )
     with _exclusive_lock(path):
-        _write_tsv_atomic_unlocked(path, normed)
-    return {"ok": True, "rows": len(normed), "path": str(path)}
+        _write_payload_atomic_unlocked(path, payload)
+    return {"ok": True, "rows": count, "path": str(path)}
 
 
 def append_rows(
@@ -162,26 +107,17 @@ def append_rows(
 ) -> dict[str, Any]:
     """Concurrency-safe append of new rows to ``map.tsv`` (skips existing ``source_path`` keys)."""
     path = Path(tsv_path) if tsv_path is not None else default_tsv_path()
-    incoming = [_normalize_row(r, default_pending=pending) for r in rows]
+    incoming = [_str_row(r) for r in rows]
     with _exclusive_lock(path):
-        _, cur_rows = _parse_tsv_unlocked(path)
-        existing = {str(r.get("source_path", "")) for r in cur_rows}
-        to_add: list[dict[str, str]] = []
-        skipped = 0
-        for r in incoming:
-            sp = r["source_path"]
-            if not sp or sp in existing:
-                skipped += 1
-                continue
-            existing.add(sp)
-            to_add.append(r)
-        if not dry_run and to_add:
-            _write_tsv_atomic_unlocked(path, cur_rows + to_add)
-        total_rows = len(cur_rows) + len(to_add)
+        payload, added, skipped, total_rows = _core.catalog_append_rows_pure(
+            _read_text_unlocked(path), incoming, pending
+        )
+        if not dry_run and payload is not None:
+            _write_payload_atomic_unlocked(path, payload)
     return {
         "ok": True,
         "action": "appendRowsTsv",
-        "added": len(to_add),
+        "added": added,
         "skipped": skipped,
         "sheetRows": total_rows + 1,
         "dry_run": dry_run,
@@ -197,24 +133,15 @@ def update_site_paths(
 ) -> dict[str, Any]:
     """Update ``site_path`` in-place for existing ``source_path`` rows under an exclusive lock."""
     path = Path(tsv_path) if tsv_path is not None else default_tsv_path()
-    norm_updates = {get_catalog_source_path(k): _clean_cell(v, multi_url=True) for k, v in updates.items()}
-    if not norm_updates:
+    if not updates:
         return {"ok": True, "updated": 0, "missing": [], "dry_run": dry_run}
+    str_updates = {str(k): str(v) for k, v in updates.items()}
     with _exclusive_lock(path):
-        _, cur_rows = _parse_tsv_unlocked(path)
-        seen: set[str] = set()
-        updated = 0
-        for r in cur_rows:
-            sp = str(r.get("source_path", ""))
-            if sp in norm_updates:
-                seen.add(sp)
-                new_url = norm_updates[sp]
-                if str(r.get("site_path", "")) != new_url:
-                    r["site_path"] = new_url
-                    updated += 1
-        missing = sorted(sp for sp in norm_updates if sp not in seen)
-        if not dry_run and updated:
-            _write_tsv_atomic_unlocked(path, cur_rows)
+        payload, updated, missing = _core.catalog_update_site_paths_pure(
+            _read_text_unlocked(path), str_updates
+        )
+        if not dry_run and payload is not None:
+            _write_payload_atomic_unlocked(path, payload)
     return {"ok": True, "updated": updated, "missing": missing, "dry_run": dry_run, "path": str(path)}
 
 
@@ -228,16 +155,13 @@ def update_map_sources(
     path = Path(tsv_path) if tsv_path is not None else default_tsv_path()
     if not replacements:
         return {"ok": True, "updated": 0, "dry_run": dry_run}
+    str_reps = {str(k): str(v) for k, v in replacements.items()}
     with _exclusive_lock(path):
-        _, cur_rows = _parse_tsv_unlocked(path)
-        updated = 0
-        for r in cur_rows:
-            ms = str(r.get("map_source", ""))
-            if ms in replacements and replacements[ms] != ms:
-                r["map_source"] = _clean_cell(replacements[ms])
-                updated += 1
-        if not dry_run and updated:
-            _write_tsv_atomic_unlocked(path, cur_rows)
+        payload, updated = _core.catalog_update_map_sources_pure(
+            _read_text_unlocked(path), str_reps
+        )
+        if not dry_run and payload is not None:
+            _write_payload_atomic_unlocked(path, payload)
     return {"ok": True, "updated": updated, "dry_run": dry_run, "path": str(path)}
 
 
@@ -249,15 +173,15 @@ def delete_rows_by_source_path(
 ) -> dict[str, Any]:
     """Delete rows matching ``source_paths`` under an exclusive lock."""
     path = Path(tsv_path) if tsv_path is not None else default_tsv_path()
-    targets = {get_catalog_source_path(sp) for sp in source_paths}
-    if not targets:
+    sp_list = [str(sp) for sp in source_paths]
+    if not sp_list:
         return {"ok": True, "deleted": 0, "dry_run": dry_run}
     with _exclusive_lock(path):
-        _, cur_rows = _parse_tsv_unlocked(path)
-        kept = [r for r in cur_rows if str(r.get("source_path", "")) not in targets]
-        deleted = len(cur_rows) - len(kept)
-        if not dry_run and deleted:
-            _write_tsv_atomic_unlocked(path, kept)
+        payload, deleted = _core.catalog_delete_rows_pure(
+            _read_text_unlocked(path), sp_list
+        )
+        if not dry_run and payload is not None:
+            _write_payload_atomic_unlocked(path, payload)
     return {"ok": True, "deleted": deleted, "dry_run": dry_run, "path": str(path)}
 
 
@@ -269,12 +193,7 @@ def clear_pending(
     """Clear the ``Pending`` column on all rows under an exclusive lock."""
     path = Path(tsv_path) if tsv_path is not None else default_tsv_path()
     with _exclusive_lock(path):
-        _, cur_rows = _parse_tsv_unlocked(path)
-        cleared = 0
-        for r in cur_rows:
-            if str(r.get("Pending", "")).strip():
-                r["Pending"] = ""
-                cleared += 1
-        if not dry_run and cleared:
-            _write_tsv_atomic_unlocked(path, cur_rows)
+        payload, cleared = _core.catalog_clear_pending_pure(_read_text_unlocked(path))
+        if not dry_run and payload is not None:
+            _write_payload_atomic_unlocked(path, payload)
     return {"ok": True, "cleared": cleared, "dry_run": dry_run, "path": str(path)}

@@ -7,7 +7,7 @@ from md_curation.library import arrangement
 from md_curation.file import MdFile
 from md_curation.content_processor import details as details_helper
 from urllib.parse import urljoin
-from doc_curation.utils import text_utils
+from md_curation.utils import text_utils
 
 def path_maker(url):
   # Example: https://vedicscriptures.in/atharvaveda/3/4/0/6

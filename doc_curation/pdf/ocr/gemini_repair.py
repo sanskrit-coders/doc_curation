@@ -40,16 +40,8 @@ class RepairPageTarget:
 
 
 def _roman_to_int(roman: str) -> int | None:
-  s = (roman or "").strip().lower()
-  if not s or any(ch not in _ROMAN_VALS for ch in s):
-    return None
-  total = 0
-  prev = 0
-  for ch in reversed(s):
-    val = _ROMAN_VALS[ch]
-    total += -val if val < prev else val
-    prev = val
-  return total
+  from doc_curation._core import pdf_ocr_gemini_roman_to_int
+  return pdf_ocr_gemini_roman_to_int(roman)
 
 
 def resolve_pdf_page(
@@ -60,47 +52,14 @@ def resolve_pdf_page(
   page_map: Mapping[str, int] | None = None,
 ) -> int | None:
   """Map a ``P...`` marker ID (e.g. ``'P142'`` or ``'Pxxiv'``) to a 1-based PDF page."""
-  try:
-    from doc_curation._core import pdf_ocr_gemini_resolve_pdf_page
-    return pdf_ocr_gemini_resolve_pdf_page(page_id, int(arabic_offset), int(roman_offset), dict(page_map) if page_map else None)
-  except Exception:
-    if page_map and page_id in page_map:
-      return int(page_map[page_id])
-    core = page_id[1:] if page_id.startswith("P") else page_id
-    if core.isdigit():
-      return int(core) + arabic_offset
-    rnum = _roman_to_int(core)
-    if rnum is not None:
-      return rnum + roman_offset
-    return None
+  from doc_curation._core import pdf_ocr_gemini_resolve_pdf_page
+  return pdf_ocr_gemini_resolve_pdf_page(page_id, int(arabic_offset), int(roman_offset), dict(page_map) if page_map else None)
 
 
 def is_garbled_devanagari_paragraph(para: str) -> bool:
   """Heuristic detector for OCR-corrupted paragraphs in Devanāgarī / Maṇipravāḷa Markdown."""
-  try:
-    from doc_curation._core import pdf_ocr_gemini_is_garbled_devanagari_paragraph
-    return bool(pdf_ocr_gemini_is_garbled_devanagari_paragraph(para))
-  except Exception:
-    if regex.match(r"^\[\^[^\]\n]+\]:", para.strip()):
-      return False
-    lines = [regex.sub(r"^\s*(?:\d+[.)]\s*)?>\s*", "", ln.lstrip("#")) for ln in para.splitlines()]
-    s = "\n".join(lines)
-    s = regex.sub(r"\[\[[^\]]+\]\]|\[\^[^\]]+\]|\+\+\+\([^)]*\)\+\+\+", "", s)
-    if not regex.search(r"\p{Devanagari}", s):
-      return False
-    s2 = regex.sub(r"\b\d+(?:[-.]\d+)*(?:म्|ल्|क्कुम्|क्कु|वदु)?\b", "", s)
-    s2 = regex.sub(r"(?:^|[\s(])(?:i{1,3}|iv|v|vi{0,3})[.)]", " ", s2)
-    s2 = regex.sub(r"\bACE\b", "", s2)
-    s2 = s2.replace("\\-", "-").replace("\\[", "[").replace("\\]", "]")
-    return bool(
-      regex.search(r"[A-Za-z$@#~`_]", s2)
-      or regex.search(r"\p{Devanagari}\d|\d\p{Devanagari}", s2)
-      or regex.search(
-        r"[^\s\p{Devanagari}\p{Kannada}\p{Latin}\d।॥,.;:!?\"'’‘“”\-–—()\[\]{}/*+&%=]",
-        s2,
-      )
-      or regex.search(r"(?:^|[\s,])[:](?!-)|\[:", s2)
-    )
+  from doc_curation._core import pdf_ocr_gemini_is_garbled_devanagari_paragraph
+  return bool(pdf_ocr_gemini_is_garbled_devanagari_paragraph(para))
 
 
 def extract_page_slices(
@@ -115,19 +74,8 @@ def extract_page_slices(
   - ``"start"``: ``[[P142]]`` sits at the top of printed page 142, so page 142's
     text follows ``[[P142]]``.
   """
-  try:
-    from doc_curation._core import pdf_ocr_gemini_extract_page_slices
-    return [tuple(x) for x in pdf_ocr_gemini_extract_page_slices(md_text, page_marker_position)]
-  except Exception:
-    if page_marker_position not in ("end", "start"):
-      raise ValueError(f"page_marker_position must be 'end' or 'start', got {page_marker_position!r}")
-    parts = _PAGE_MARKER_RE.split(md_text)
-    slices: list[tuple[str, str]] = []
-    for i in range(1, len(parts), 2):
-      pid = parts[i][2:-2]
-      slice_txt = parts[i - 1] if page_marker_position == "end" else parts[i + 1]
-      slices.append((pid, slice_txt))
-    return slices
+  from doc_curation._core import pdf_ocr_gemini_extract_page_slices
+  return [tuple(x) for x in pdf_ocr_gemini_extract_page_slices(md_text, page_marker_position)]
 
 
 def find_garbled_page_targets(
@@ -141,24 +89,20 @@ def find_garbled_page_targets(
   predicate: Callable[[str], bool] = is_garbled_devanagari_paragraph,
 ) -> list[RepairPageTarget]:
   """Collect page targets whose slices contain paragraphs matching ``predicate``."""
-  # Use Rust fast path only for the default predicate.
   if predicate is is_garbled_devanagari_paragraph:
-    try:
-      from doc_curation._core import pdf_ocr_gemini_find_garbled_page_targets
-      rows = pdf_ocr_gemini_find_garbled_page_targets(
-        md_text,
-        int(arabic_offset),
-        int(roman_offset),
-        dict(page_map) if page_map else None,
-        list(skip_page_ids),
-        page_marker_position,
-      )
-      return [
-        RepairPageTarget(page_id=pid, pdf_page=pdf_no, paragraphs=tuple(paras), garbled_indices=tuple(bad_idxs))
-        for (pid, pdf_no, paras, bad_idxs) in rows
-      ]
-    except Exception:
-      pass
+    from doc_curation._core import pdf_ocr_gemini_find_garbled_page_targets
+    rows = pdf_ocr_gemini_find_garbled_page_targets(
+      md_text,
+      int(arabic_offset),
+      int(roman_offset),
+      dict(page_map) if page_map else None,
+      list(skip_page_ids),
+      page_marker_position,
+    )
+    return [
+      RepairPageTarget(page_id=pid, pdf_page=pdf_no, paragraphs=tuple(paras), garbled_indices=tuple(bad_idxs))
+      for (pid, pdf_no, paras, bad_idxs) in rows
+    ]
   skip = set(skip_page_ids)
   targets: list[RepairPageTarget] = []
   for pid, slice_txt in extract_page_slices(md_text, page_marker_position=page_marker_position):
@@ -189,19 +133,12 @@ def find_garbled_page_targets(
 
 def build_repair_prompt(target: RepairPageTarget, *, extra_rules: str = "") -> str:
   """Build an indexed JSON repair prompt for one ``RepairPageTarget``."""
-  numbered = "\n\n".join(f"[{idx}] {target.paragraphs[idx]}" for idx in target.garbled_indices)
-  extra = f"\n{extra_rules.strip()}" if extra_rules.strip() else ""
-  return (
-    f"You are repairing OCR-corrupted paragraphs from printed page {target.page_id.lstrip('P')} "
-    f"by comparing them against the attached scan image.\n"
-    f"For EACH listed index, compare against the scan image and produce the corrected text:\n"
-    f"- Restore every mangled/missing word, quote, or phrase in clean script.\n"
-    f"- Fix garbled ASCII/digits/symbols, misread glyphs, and duplicated or dropped words against the image.\n"
-    f"- Preserve existing editorial/footnote markers (`[[...]]`, `[^...]`, `+++(...)+++`) if valid; "
-    f"remove stray OCR noise.\n"
-    f"- Return a JSON object mapping each string index key (e.g. \"{target.garbled_indices[0]}\") "
-    f"to its corrected paragraph string.{extra}\n\n"
-    f"Paragraphs to repair:\n{numbered}"
+  from doc_curation._core import pdf_ocr_gemini_build_repair_prompt
+  return pdf_ocr_gemini_build_repair_prompt(
+    target.page_id,
+    list(target.paragraphs),
+    [int(i) for i in target.garbled_indices],
+    extra_rules,
   )
 
 
@@ -426,37 +363,16 @@ def apply_gemini_repairs_to_markdown(
   normalize_devanagari_colon_visarga: bool = True,
 ) -> tuple[str, int]:
   """Merge indexed paragraph repairs back into ``md_text``, returning ``(new_text, merged_pages)``."""
-  if not transliterate_remaining_tamil:
-    try:
-      from doc_curation._core import pdf_ocr_gemini_apply_repairs_to_markdown
-      norm: dict[str, dict[str, str]] = {}
-      for pid, rec in repairs_by_pid.items():
-        repairs = rec.get("repairs", rec) if isinstance(rec, Mapping) else {}
-        if isinstance(repairs, Mapping) and repairs:
-          norm[str(pid)] = {str(k): str(v) for k, v in repairs.items()}
-      return pdf_ocr_gemini_apply_repairs_to_markdown(md_text, norm, page_marker_position, bool(normalize_devanagari_colon_visarga))
-    except Exception:
-      pass
-  if page_marker_position not in ("end", "start"):
-    raise ValueError(f"page_marker_position must be 'end' or 'start', got {page_marker_position!r}")
-  parts = _PAGE_MARKER_RE.split(md_text)
-  merged_pages = 0
-  for i in range(1, len(parts), 2):
-    pid = parts[i][2:-2]
-    rec = repairs_by_pid.get(pid)
-    if not rec:
-      continue
+  from doc_curation._core import pdf_ocr_gemini_apply_repairs_to_markdown
+
+  norm: dict[str, dict[str, str]] = {}
+  for pid, rec in repairs_by_pid.items():
     repairs = rec.get("repairs", rec) if isinstance(rec, Mapping) else {}
     if not isinstance(repairs, Mapping) or not repairs:
       continue
-    slice_idx = i - 1 if page_marker_position == "end" else i + 1
-    paras = parts[slice_idx].split("\n\n")
-    changed = False
-    for k_str, new_para in repairs.items():
-      p_idx = int(k_str)
-      if not (0 <= p_idx < len(paras)):
-        continue
-      cleaned = str(new_para).strip()
+    pid_map: dict[str, str] = {}
+    for k, v in repairs.items():
+      cleaned = str(v)
       if transliterate_remaining_tamil and regex.search(r"\p{Tamil}", cleaned):
         from indic_transliteration import aksharamukha_helper
 
@@ -466,27 +382,15 @@ def apply_gemini_repairs_to_markdown(
           cleaned,
         )
         cleaned = aksharamukha_helper.manipravaalify(cleaned)
-      if normalize_devanagari_colon_visarga:
-        cleaned = regex.sub(r"(?<=[क-हअ-औा-ौ]):(?![-\s]*[—=]|-)", "ः", cleaned)
-      cleaned = cleaned.replace("|", "।")
-      paras[p_idx] = cleaned
-      changed = True
-    if changed:
-      # Preserve leading/trailing separation around [[P...]] markers
-      joined = "\n\n".join(paras)
-      if page_marker_position == "end" and parts[slice_idx].endswith(" "):
-        joined = joined.rstrip() + " "
-      elif page_marker_position == "end" and parts[slice_idx].endswith("\n\n"):
-        joined = joined.rstrip() + "\n\n"
-      if page_marker_position == "start" and parts[slice_idx].startswith("\n\n"):
-        joined = "\n\n" + joined.lstrip("\n")
-      parts[slice_idx] = joined
-      merged_pages += 1
-
-  out = "".join(parts)
-  out = regex.sub(r"(\S)(\[\[P[0-9ivxlcdm]+\]\])", r"\1 \2", out)
-  out = regex.sub(r"\n{3,}", "\n\n", out).strip() + "\n"
-  return out, merged_pages
+      pid_map[str(k)] = cleaned
+    if pid_map:
+      norm[str(pid)] = pid_map
+  return pdf_ocr_gemini_apply_repairs_to_markdown(
+    md_text,
+    norm,
+    page_marker_position,
+    bool(normalize_devanagari_colon_visarga),
+  )
 
 
 def repair_markdown_file(

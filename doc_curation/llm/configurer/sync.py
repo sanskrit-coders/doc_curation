@@ -1,78 +1,64 @@
-"""Regenerate the per-harness agent files from the canonical OpenCode definitions."""
+"""Regenerate the per-harness agent files from the canonical OpenCode definitions (Rust-backed)."""
 
 from __future__ import annotations
 
 import argparse
-from functools import partial
 from pathlib import Path
 from typing import Callable
 
-from doc_curation.llm.configurer import adapters
+from doc_curation import _core
 from doc_curation.llm.configurer.common import (
+  CANONICAL_AGENTS_DIR,
   CANONICAL_COMMANDS,
   ConfigurerError,
   DATA_DIR,
-  command_sources,
-  load_command,
   mirror_files,
-  sync_agents,
   user_config_dir,
-  write_text,
 )
 
 
+def _sync_harness(harness: str, dest_dir: Path, dry_run: bool = False) -> list[str]:
+  try:
+    return list(
+      _core.cfg_sync_agents_harness(
+        str(CANONICAL_AGENTS_DIR), str(dest_dir), harness, str(Path.home()), dry_run=dry_run
+      )
+    )
+  except ValueError as e:
+    raise ConfigurerError(str(e)) from e
+
+
 def _sync_antigravity(dry_run: bool = False) -> list[str]:
-  return sync_agents(
-    DATA_DIR / "antigravity" / "agents",
-    partial(adapters.to_antigravity, home=Path.home()),
-    dry_run=dry_run,
-  )
+  return _sync_harness("antigravity", DATA_DIR / "antigravity" / "agents", dry_run=dry_run)
 
 
 def _sync_copilot(dry_run: bool = False) -> list[str]:
-  return sync_agents(
-    DATA_DIR / "copilot" / "agents", adapters.to_copilot, suffix=".agent.md", dry_run=dry_run
-  )
+  return _sync_harness("copilot", DATA_DIR / "copilot" / "agents", dry_run=dry_run)
 
 
 def _sync_kilo(dry_run: bool = False) -> list[str]:
-  return sync_agents(DATA_DIR / "kilo" / "agents", adapters.to_kilo, dry_run=dry_run)
+  return _sync_harness("kilo", DATA_DIR / "kilo" / "agents", dry_run=dry_run)
 
 
 def _sync_vibe(dry_run: bool = False) -> list[str]:
-  return sync_agents(
-    DATA_DIR / "vibe" / "agents", adapters.to_vibe, suffix=".toml", dry_run=dry_run
-  )
+  return _sync_harness("vibe", DATA_DIR / "vibe" / "agents", dry_run=dry_run)
 
 
 def _sync_gemini_commands(dry_run: bool = False) -> list[str]:
   """Convert canonical commands to TOML for Gemini CLI."""
-  dest_dir = DATA_DIR / "antigravity" / "commands"
-  written: list[str] = []
-  for source in command_sources():
-    cmd = load_command(source)
-    destination = dest_dir / f"{cmd.name}.toml"
-    write_text(destination, adapters.command_to_toml(cmd.name, cmd.description, cmd.body), dry_run=dry_run)
-    written.append(destination.name)
-
-  if dest_dir.is_dir():
-    for stale in dest_dir.glob("*.toml"):
-      if stale.name in written or not stale.is_file():
-        continue
-      if not dry_run:
-        stale.unlink()
-  return written
+  try:
+    return list(
+      _core.cfg_sync_gemini_commands(
+        str(CANONICAL_COMMANDS), str(DATA_DIR / "antigravity" / "commands"), dry_run=dry_run
+      )
+    )
+  except ValueError as e:
+    raise ConfigurerError(str(e)) from e
 
 
 def _sync_muse(dry_run: bool = False) -> list[str]:
-  """Convert for Muse, then copy into ``~/.config/muse/agents/`` as real files.
-
-  Muse rejects a symlinked Agent Definition source root ("Agent Definition source
-  root is a symlink or reparse point") and then silently offers only its built-in
-  agents, so this one destination cannot be a symlink.
-  """
-  written = sync_agents(DATA_DIR / "muse" / "agents", adapters.to_muse, dry_run=dry_run)
-
+  """Convert for Muse, then copy into ``~/.config/muse/agents/`` as real files."""
+  written = _sync_harness("muse", DATA_DIR / "muse" / "agents", dry_run=dry_run)
   destination = user_config_dir() / "muse" / "agents"
   if destination.is_symlink():
     raise ConfigurerError(
@@ -85,7 +71,6 @@ def _sync_muse(dry_run: bool = False) -> list[str]:
 
 MUSE_AGENTS = user_config_dir() / "muse" / "agents"
 
-# harness: (syncer, generated directory in data/, extra directory to mirror into)
 SYNCERS: dict[str, tuple[Callable[..., list[str]], Path, Path | None]] = {
   "antigravity": (_sync_antigravity, DATA_DIR / "antigravity" / "agents", None),
   "copilot": (_sync_copilot, DATA_DIR / "copilot" / "agents", None),

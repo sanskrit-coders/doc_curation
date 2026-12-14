@@ -195,18 +195,320 @@ pub fn find_viniyoga_split_offsets(mula_text: &str, segmented_mah: &[MahSeg]) ->
         if idx>0 && segmented_mah[idx-1].role=="viniyoga" && !kat_sutra_re().is_match(&item.text).unwrap_or(false) { continue; }
         let pratikas = extract_quote_pratikas(&item.text);
         let mut best_norm_off: Option<usize> = None;
+        let m_norm_chars: Vec<char> = m_norm.chars().collect();
         'outer: for pr in &pratikas {
-            let take_n = pr.chars().count().min(10);
-            let probe: String = pr.chars().take(take_n).collect();
+            let pr_chars: Vec<char> = pr.chars().take(10).collect();
+            let take_n = pr_chars.len();
             for (&n_off, &raw_off) in boundary_map.iter() {
                 if (n_off as isize) <= last_norm_pos { continue; }
-                if m_norm[n_off..].starts_with(&probe) { best_norm_off = Some(n_off); anchors.push((idx, raw_off)); break 'outer; }
+                if n_off + take_n <= m_norm_chars.len() && m_norm_chars[n_off..n_off + take_n] == pr_chars[..] {
+                    best_norm_off = Some(n_off);
+                    anchors.push((idx, raw_off));
+                    break 'outer;
+                }
             }
             if best_norm_off.is_some() { break; }
         }
         if let Some(n_off) = best_norm_off { last_norm_pos = n_off as isize + 3; }
     }
     anchors
+}
+
+#[derive(Clone, Debug)]
+pub struct CandEntry {
+    pub mula_norm: String,
+    pub mahidhara: String,
+}
+
+pub fn canonical_split_chunks(mula_text: &str, raw_offsets: &[usize]) -> Vec<String> {
+    let chars: Vec<char> = mula_text.chars().collect();
+    let n_len = chars.len();
+    let mut sorted_offs: Vec<usize> = raw_offsets.to_vec();
+    sorted_offs.sort_unstable();
+    sorted_offs.dedup();
+
+    let mut clean_offs: Vec<usize> = vec![0];
+    let non_deva_re = re_f(r"[^अ-ह]");
+    for off in sorted_offs {
+        let prev = *clean_offs.last().unwrap();
+        if off <= prev || off >= n_len { continue; }
+        let left: String = chars[prev..off].iter().collect::<String>().trim().to_string();
+        let right: String = chars[off..].iter().collect::<String>().trim().to_string();
+        let left_s = sanscript::accent::strip_accents(&left);
+        let left_lets = non_deva_re.replace_all(&left_s, "");
+        let right_stripped = strip_trail_num_re().replace(&right, "").to_string();
+        let right_s = sanscript::accent::strip_accents(&right_stripped);
+        let right_lets = non_deva_re.replace_all(&right_s, "");
+        if left_lets.chars().count() >= 6 && right_lets.chars().count() >= 6 {
+            clean_offs.push(off);
+        }
+    }
+    if clean_offs.len() <= 1 {
+        return vec![mula_text.to_string()];
+    }
+    let mut parts: Vec<String> = Vec::with_capacity(clean_offs.len());
+    for k in 0..clean_offs.len() - 1 {
+        parts.push(chars[clean_offs[k]..clean_offs[k + 1]].iter().collect::<String>().trim().to_string());
+    }
+    parts.push(chars[*clean_offs.last().unwrap()..].iter().collect::<String>().trim().to_string());
+
+    let orig_nw: String = mula_text.chars().filter(|c| !c.is_whitespace()).collect();
+    let joined_nw: String = parts.iter().flat_map(|p| p.chars()).filter(|c| !c.is_whitespace()).collect();
+    if orig_nw == joined_nw {
+        parts
+    } else {
+        vec![mula_text.to_string()]
+    }
+}
+
+pub fn select_candidate_madhyandina_chapters(
+    kanva_mulas: &[String],
+    madhyandina_norms_by_chapter: &[(i64, Vec<String>)],
+    fallback_num: i64,
+) -> Vec<i64> {
+    let k_full = clean_m_norm(&kanva_mulas.join(""));
+    let mut hits: Vec<(usize, i64)> = Vec::new();
+    let mut has_fallback = false;
+    for (mn, norms) in madhyandina_norms_by_chapter {
+        if *mn == fallback_num { has_fallback = true; }
+        let mut h = 0usize;
+        for mnorm in norms {
+            let char_n = mnorm.chars().count();
+            if char_n >= 15 {
+                let prefix: String = mnorm.chars().take(15).collect();
+                if k_full.contains(&prefix) { h += 1; }
+            }
+        }
+        if h > 0 { hits.push((h, *mn)); }
+    }
+    if hits.is_empty() {
+        return if has_fallback { vec![fallback_num] } else { Vec::new() };
+    }
+    let top_h = hits.iter().map(|&(h, _)| h).max().unwrap_or(0);
+    let thresh = std::cmp::max(5, top_h / 4);
+    let mut chosen: Vec<i64> = hits.iter().filter(|&&(h, _)| h >= thresh).map(|&(_, mn)| mn).collect();
+    chosen.sort_unstable();
+    if chosen.is_empty() {
+        if let Some(&(_, mn)) = hits.iter().max() {
+            chosen.push(mn);
+        }
+    }
+    chosen
+}
+
+fn longest_common_block(a: &[char], a_lo: usize, a_hi: usize, b: &[char], b_lo: usize, b_hi: usize) -> (usize, usize, usize) {
+    let mut best_i = a_lo;
+    let mut best_j = b_lo;
+    let mut best_size = 0usize;
+    let len_b = b_hi - b_lo;
+    let mut prev = vec![0usize; len_b + 1];
+    let mut curr = vec![0usize; len_b + 1];
+    for i in a_lo..a_hi {
+        curr.fill(0);
+        for (jb, j) in (b_lo..b_hi).enumerate() {
+            if a[i] == b[j] {
+                let k = prev[jb] + 1;
+                curr[jb + 1] = k;
+                if k > best_size {
+                    best_size = k;
+                    best_i = i + 1 - k;
+                    best_j = j + 1 - k;
+                }
+            }
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    (best_i, best_j, best_size)
+}
+
+fn collect_matching_blocks(a: &[char], b: &[char]) -> Vec<(usize, usize, usize)> {
+    let mut queue: Vec<(usize, usize, usize, usize)> = vec![(0, a.len(), 0, b.len())];
+    let mut blocks: Vec<(usize, usize, usize)> = Vec::new();
+    while let Some((alo, ahi, blo, bhi)) = queue.pop() {
+        let (i, j, k) = longest_common_block(a, alo, ahi, b, blo, bhi);
+        if k > 0 {
+            blocks.push((i, j, k));
+            if alo < i && blo < j {
+                queue.push((alo, i, blo, j));
+            }
+            if i + k < ahi && j + k < bhi {
+                queue.push((i + k, ahi, j + k, bhi));
+            }
+        }
+    }
+    blocks.sort_unstable();
+    blocks
+}
+
+fn seq_ratio(a: &[char], b: &[char]) -> f64 {
+    let total = a.len() + b.len();
+    if total == 0 { return 1.0; }
+    let matches: usize = collect_matching_blocks(a, b).iter().map(|&(_, _, k)| k).sum();
+    (2.0 * matches as f64) / (total as f64)
+}
+
+pub fn best_aligned_similarity(k_norm: &str, m_norm: &str) -> f64 {
+    if k_norm.is_empty() || m_norm.is_empty() { return 0.0; }
+    if m_norm.contains(k_norm) { return 1.0; }
+    let a: Vec<char> = k_norm.chars().collect();
+    let b: Vec<char> = m_norm.chars().collect();
+    let blocks = collect_matching_blocks(&a, &b);
+    if blocks.is_empty() { return 0.0; }
+    let matches: usize = blocks.iter().map(|&(_, _, k)| k).sum();
+    let total = a.len() + b.len();
+    let full_ratio = (2.0 * matches as f64) / (total as f64);
+    let b_start = blocks.first().unwrap().1;
+    let last = blocks.last().unwrap();
+    let b_end = last.1 + last.2;
+    let span_len = b_end - b_start;
+    if (span_len as f64) < (a.len() as f64) * 0.65 {
+        return full_ratio;
+    }
+    seq_ratio(&a, &b[b_start..b_end])
+}
+
+pub fn find_best_cand_index(k_norm: &str, cand_entries: &[CandEntry], cursor: usize, min_similarity: f64) -> (isize, f64) {
+    if k_norm.is_empty() || cand_entries.is_empty() { return (-1, 0.0); }
+    let lo = cursor.saturating_sub(2);
+    let hi = (cursor + 8).min(cand_entries.len());
+    let mut best_i: isize = -1;
+    let mut best_s: f64 = 0.0;
+    for idx in lo..hi {
+        let sc = best_aligned_similarity(k_norm, &cand_entries[idx].mula_norm);
+        if sc > best_s { best_s = sc; best_i = idx as isize; }
+    }
+    if best_s >= min_similarity {
+        return (best_i, best_s);
+    }
+    for (idx, e) in cand_entries.iter().enumerate() {
+        let sc = best_aligned_similarity(k_norm, &e.mula_norm);
+        if sc > best_s { best_s = sc; best_i = idx as isize; }
+    }
+    (best_i, best_s)
+}
+
+pub fn detect_split_offsets_for_block(
+    mula_txt: &str,
+    cand_entries: &[CandEntry],
+    anchor_idx: isize,
+    min_similarity: f64,
+) -> Vec<usize> {
+    let stripped = strip_trail_num_re().replace(mula_txt, "").to_string();
+    let (k_norm, pos_map) = norm_surface_with_map(&stripped);
+    let k_chars: Vec<char> = k_norm.chars().collect();
+    if k_chars.len() < 16 || anchor_idx < 0 || (anchor_idx as usize) >= cand_entries.len() {
+        return Vec::new();
+    }
+    let aidx = anchor_idx as usize;
+    let boundary_map = word_boundary_norm_starts(mula_txt, &pos_map);
+    let m_cur = &cand_entries[aidx];
+    let cur_sim = best_aligned_similarity(&k_norm, &m_cur.mula_norm);
+    if cur_sim < min_similarity && aidx + 1 < cand_entries.len() {
+        let m_nxt = &cand_entries[aidx + 1];
+        let mut best_off: Option<usize> = None;
+        let mut best_score: f64 = 0.0;
+        for (&n_off, &raw_off) in &boundary_map {
+            if n_off < 6 || k_chars.len().saturating_sub(n_off) < 6 { continue; }
+            let left: String = k_chars[..n_off].iter().collect();
+            let right: String = k_chars[n_off..].iter().collect();
+            let s1 = best_aligned_similarity(&left, &m_cur.mula_norm);
+            let s2 = best_aligned_similarity(&right, &m_nxt.mula_norm);
+            if s1 >= min_similarity && s2 >= min_similarity && (s1 + s2) > best_score {
+                best_score = s1 + s2;
+                best_off = Some(raw_off);
+            }
+        }
+        if let Some(off) = best_off {
+            return vec![off];
+        }
+    }
+    if cur_sim >= min_similarity {
+        let segs = segment_mahidhara_commentary(&m_cur.mahidhara);
+        let anchors = find_viniyoga_split_offsets(mula_txt, &segs);
+        let distinct_offs: Vec<usize> = anchors.into_iter().map(|(_, o)| o).filter(|&o| o > 0).collect();
+        if !distinct_offs.is_empty() {
+            return distinct_offs;
+        }
+    }
+    Vec::new()
+}
+
+pub fn align_refined_blocks(refined_mulas: &[String], cand_entries: &[CandEntry], min_similarity: f64) -> Vec<Option<usize>> {
+    let mut matches: Vec<Option<usize>> = Vec::with_capacity(refined_mulas.len());
+    let mut m_cursor = 0usize;
+    for mu in refined_mulas {
+        let kn = clean_m_norm(&strip_trail_num_re().replace(mu, ""));
+        let kn_len = kn.chars().count();
+        if kn_len < 8 {
+            matches.push(None);
+            continue;
+        }
+        let (best_i, best_s) = if kn_len < 12 {
+            let end = cand_entries.len().min(m_cursor + 3);
+            let mut bi: isize = -1;
+            let mut bs: f64 = 0.0;
+            for i in m_cursor..end {
+                let sc = best_aligned_similarity(&kn, &cand_entries[i].mula_norm);
+                if sc > bs { bs = sc; bi = i as isize; }
+            }
+            (bi, bs)
+        } else {
+            find_best_cand_index(&kn, cand_entries, m_cursor, min_similarity)
+        };
+        if best_i >= 0 && best_s >= min_similarity {
+            let ui = best_i as usize;
+            matches.push(Some(ui));
+            m_cursor = ui;
+        } else {
+            matches.push(None);
+        }
+    }
+    matches
+}
+
+pub fn format_cluster(
+    pre: &str,
+    avatarika: &[String],
+    viniyoga: &[String],
+    vp: &str,
+    mula: &str,
+    tika: &[String],
+    post: &str,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if !pre.trim().is_empty() {
+        parts.push(pre.trim().to_string());
+    }
+    if !avatarika.is_empty() {
+        parts.push(format!(
+            "<details><summary>महीधरः - अवतारिका</summary>\n\n{}\n</details>",
+            join_prose_segments(avatarika)
+        ));
+    }
+    if !viniyoga.is_empty() {
+        parts.push(format!(
+            "<details><summary>महीधरः - विनियोगः</summary>\n\n{}\n</details>",
+            join_prose_segments(viniyoga)
+        ));
+    }
+    parts.push(format!(
+        "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n{}\n</details>",
+        vp.trim()
+    ));
+    parts.push(format!(
+        "<details><summary>मूलम्</summary>\n\n{}\n</details>",
+        mula.trim()
+    ));
+    if !post.trim().is_empty() {
+        parts.push(post.trim().to_string());
+    }
+    if !tika.is_empty() {
+        parts.push(format!(
+            "<details><summary>महीधरः - टीका</summary>\n\n{}\n</details>",
+            join_prose_segments(tika)
+        ));
+    }
+    parts.join("\n\n")
 }
 
 #[cfg(test)]

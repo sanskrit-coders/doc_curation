@@ -17,7 +17,7 @@ from curation_utils.file_helper import get_storage_name
 from doc_curation.ebook import pandoc_helper
 from md_curation import library
 from doc_curation.scraping.html_scraper import souper
-from doc_curation.utils import text_utils
+from md_curation.utils import text_utils
 from md_curation.file import MdFile
 from doc_curation.scraping.html_scraper.souper import get_tags_matching_first_css
 from curation_utils import scraping
@@ -85,35 +85,21 @@ def get_post_html(url, entry_css_list=None, browser=None):
 def is_valid_article_date(date_obj):
   if date_obj is None:
     return False
-  current_year = datetime.datetime.now().year
-  return 1995 <= date_obj.year <= current_year + 1
+  from doc_curation import _core
+  return _core.blog_is_valid_article_date_year(date_obj.year, datetime.datetime.now().year)
 
 
 def extract_date_with_regex(text):
-  # Pattern 1: Month Day, Year (e.g., "May 24, 2026", "Feb 07, 2026", "October 5, 2025")
-  # Matches month name (or abbreviation), day (1-2 digits), and year (4 digits)
-  pattern_month_day_year = r'\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-zA-Z]*\.?\s+\d{1,2},?\s+\d{4}\b'
-
-  # Pattern 2: Day Month Year (e.g., "24 May 2026", "07 February 2026")
-  pattern_day_month_year = r'\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-zA-Z]*\.?\s+\d{4}\b'
-
-  # Pattern 3: Standard ISO/YMD Date (e.g., "2026-05-24", "2026/02/07")
-  pattern_iso = r'\b\d{4}[-/]\d{1,2}[-/]\d{1,2}\b'
-
-  # Combine patterns
-  combined_pattern = f'({pattern_month_day_year})|({pattern_day_month_year})|({pattern_iso})'
-
-  match = re.search(combined_pattern, text, re.IGNORECASE)
-  if match:
-    matched_str = match.group(0)
-    try:
-      # Parse only the extracted substring with fuzzy=False to prevent noise pollution
-      d = parser.parse(matched_str, fuzzy=False)
-      if is_valid_article_date(d):
-        return d
-    except Exception:
-      pass
-  return None
+  from doc_curation import _core
+  ymd = _core.blog_extract_date_with_regex(text)
+  if ymd is None:
+    return None
+  y, m, d = ymd
+  try:
+    candidate = datetime.datetime(y, m, d)
+  except ValueError:
+    return None
+  return candidate if is_valid_article_date(candidate) else None
 
 
 def get_post_metadata(soup):
@@ -258,17 +244,8 @@ def file_name_from_url(url, max_title_length=None):
 
 
 def fix_special_markup(content):
-  # V![\_4](https://s0.wp.com/latex.php?latex=_4&bg=ffffff&fg=333333&s=0&c=20201002)
-  content = regex.sub(r"!\[\\(_\d)\]\(.+?\)", r"\1", content)
-  
-  
-  ## Medium.com stuff
-  content = regex.sub(r"!\[\]\(data:image/svg\+xml;.+", r"", content)
-  content = regex.sub(r"\[\]\(https://medium\.com/m/signin.+", r"", content)
-  content = regex.sub(r".+resize:fill.+", r"", content)
-  content = re.sub(r"##\s*Get\s+.*?stories.*?Remember\s+me\s+for\s+faster\s+sign\s+in", "", content, flags=re.DOTALL | re.IGNORECASE)
-  content = re.sub(r"\n+.*?source=post_page---(?:author|read_next)_recirc[\s\S]*$", "\n", content, flags=re.DOTALL | re.IGNORECASE)
-  return content
+  from doc_curation import _core
+  return _core.blog_fix_special_markup(content)
 
 
 def scrape_post_markdown(url, dir_path, max_title_length=50, dry_run=False, entry_css_list=None, browser=None, date_override=None, title_override=None, undated=False):

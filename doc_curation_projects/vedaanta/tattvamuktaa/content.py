@@ -2,7 +2,7 @@ import os
 
 from md_curation.library import metadata_helper, arrangement
 from md_curation.content_processor import details as details_helper
-from doc_curation.utils import patterns
+from md_curation.utils import patterns
 import regex
 from md_curation import library, content_processor
 from md_curation.file import MdFile

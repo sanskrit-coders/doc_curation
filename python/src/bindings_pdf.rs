@@ -18,6 +18,23 @@ fn pdf_drive_ocr_clean_drive_ocr_markdown_pure(
 }
 
 #[pyfunction]
+fn pdf_drive_ocr_clean_drive_ocr_markdown(
+  text: &str,
+  transliterate_tamil: bool,
+  transliterate_telugu: bool,
+  watermark_substrings: Vec<String>,
+  strip_bold_italic: bool,
+) -> String {
+  pdf::drive_ocr::clean_drive_ocr_markdown(
+    text,
+    transliterate_tamil,
+    transliterate_telugu,
+    &watermark_substrings,
+    strip_bold_italic,
+  )
+}
+
+#[pyfunction]
 fn pdf_drive_viewonly_extract_file_id(share_url_or_id: &str) -> PyResult<String> {
   pdf::drive_viewonly::extract_file_id(share_url_or_id).map_err(to_pyerr)
 }
@@ -212,6 +229,46 @@ fn pdf_font_decoder_decode_south_asia_roman(text: &str) -> String {
   pdf::font_decoder::decode_south_asia_roman(text)
 }
 
+#[pyfunction]
+fn pdf_font_decoder_decode_neo_devanagari(text: &str) -> String {
+  pdf::font_decoder::decode_neo_devanagari(text)
+}
+
+#[pyfunction]
+fn pdf_font_decoder_decode_indology_pua_diacritics(text: &str) -> String {
+  pdf::font_decoder::decode_indology_pua_diacritics(text)
+}
+
+#[pyfunction]
+fn pdf_font_decoder_is_anonymous_ps_font(font_name: &str) -> bool {
+  pdf::font_decoder::is_anonymous_ps_font(font_name)
+}
+
+#[pyfunction]
+fn pdf_font_decoder_detect_anonymous_legacy_font(sample_text: &str) -> Option<&'static str> {
+  pdf::font_decoder::detect_anonymous_legacy_font(sample_text)
+}
+
+#[pyfunction]
+fn pdf_font_decoder_decode_utf16be_hex(hex_str: &str) -> String {
+  pdf::font_decoder::decode_utf16be_hex(hex_str)
+}
+
+#[pyfunction]
+fn pdf_font_decoder_parse_tounicode_cmap(tu_str: &str) -> std::collections::HashMap<u32, String> {
+  pdf::font_decoder::parse_tounicode_cmap(tu_str)
+}
+
+#[pyfunction]
+fn pdf_font_decoder_parse_encoding_differences(enc_obj_str: &str) -> std::collections::HashMap<u32, String> {
+  pdf::font_decoder::parse_encoding_differences(enc_obj_str)
+}
+
+#[pyfunction]
+fn pdf_font_decoder_decode_adobe_uni_glyph_name(dn: &str) -> Option<String> {
+  pdf::font_decoder::decode_adobe_uni_glyph_name(dn)
+}
+
 // ---- gemini_repair ----
 
 #[pyfunction]
@@ -282,8 +339,130 @@ fn pdf_ocr_chitrapathak_unwrap_page(text: &str) -> String {
   pdf::ocr::chitrapathak_ocr::unwrap_chitrapathak_page(text)
 }
 
+// ---- vedic_accent_cv ----
+
+#[pyfunction]
+fn pdf_ocr_vacv_clean_drive_markdown(raw: &str) -> String {
+  pdf::ocr::vedic_accent_cv::clean_drive_markdown(raw)
+}
+
+fn vacv_token_to_py(py: Python<'_>, t: &pdf::ocr::vedic_accent_cv::Token) -> PyResult<PyObject> {
+  let d = PyDict::new(py);
+  d.set_item("text", &t.text)?;
+  d.set_item("kind", &t.kind)?;
+  d.set_item("space_before", t.space_before)?;
+  d.set_item("pred_w", t.pred_w)?;
+  d.set_item("split_ok", t.split_ok)?;
+  Ok(d.into_any().unbind())
+}
+
+fn vacv_tokens_from_py(items: &Bound<'_, PyList>) -> PyResult<Vec<pdf::ocr::vedic_accent_cv::Token>> {
+  let mut out = Vec::with_capacity(items.len());
+  for it in items.iter() {
+    let d = it.downcast::<PyDict>()?;
+    out.push(pdf::ocr::vedic_accent_cv::Token {
+      text: d.get_item("text")?.unwrap().extract()?,
+      kind: d.get_item("kind")?.unwrap().extract()?,
+      space_before: d.get_item("space_before")?.unwrap().extract()?,
+      pred_w: d.get_item("pred_w")?.unwrap().extract()?,
+      split_ok: d.get_item("split_ok")?.map(|v| v.extract()).transpose()?.unwrap_or(false),
+    });
+  }
+  Ok(out)
+}
+
+fn vacv_units_from_py(items: &Bound<'_, PyList>) -> PyResult<Vec<pdf::ocr::vedic_accent_cv::VisualUnit>> {
+  let mut out = Vec::with_capacity(items.len());
+  for it in items.iter() {
+    let d = it.downcast::<PyDict>()?;
+    let mut accent_marks = Vec::new();
+    if let Some(accs) = d.get_item("accents")? {
+      for acc in accs.try_iter()? {
+        let tup = acc?.downcast::<PyTuple>()?.clone();
+        let mt: String = tup.get_item(0)?.extract()?;
+        accent_marks.push(mt);
+      }
+    }
+    out.push(pdf::ocr::vedic_accent_cv::VisualUnit {
+      line: d.get_item("line")?.unwrap().extract()?,
+      x0: d.get_item("x0")?.unwrap().extract()?,
+      x1: d.get_item("x1")?.unwrap().extract()?,
+      w: d.get_item("w")?.unwrap().extract()?,
+      gap_before: d.get_item("gap_before")?.unwrap().extract()?,
+      space_before: d.get_item("space_before")?.unwrap().extract()?,
+      line_start: d.get_item("line_start")?.unwrap().extract()?,
+      is_d1: d.get_item("is_d1")?.unwrap().extract()?,
+      is_d2: d.get_item("is_d2")?.unwrap().extract()?,
+      accent_marks,
+    });
+  }
+  Ok(out)
+}
+
+#[pyfunction]
+fn pdf_ocr_vacv_tokenize_telugu_aksaras(py: Python<'_>, text: &str) -> PyResult<PyObject> {
+  let toks = pdf::ocr::vedic_accent_cv::tokenize_telugu_aksaras(text);
+  let out = PyList::empty(py);
+  for t in &toks {
+    out.append(vacv_token_to_py(py, t)?)?;
+  }
+  Ok(out.into_any().unbind())
+}
+
+#[pyfunction]
+fn pdf_ocr_vacv_align_tokens_to_units(
+  tokens: &Bound<'_, PyList>,
+  units: &Bound<'_, PyList>,
+) -> PyResult<(f64, Vec<(usize, usize, usize, usize, String)>)> {
+  let toks = vacv_tokens_from_py(tokens)?;
+  let us = vacv_units_from_py(units)?;
+  pdf::ocr::vedic_accent_cv::align_tokens_to_units(&toks, &us).map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e))
+}
+
+#[pyfunction]
+#[pyo3(signature = (tokens, units, ops, n_lines, replace_dirgha_svarita=true))]
+fn pdf_ocr_vacv_render_accented_lines(
+  py: Python<'_>,
+  tokens: &Bound<'_, PyList>,
+  units: &Bound<'_, PyList>,
+  ops: Vec<(usize, usize, usize, usize, String)>,
+  n_lines: usize,
+  replace_dirgha_svarita: bool,
+) -> PyResult<PyObject> {
+  let toks = vacv_tokens_from_py(tokens)?;
+  let us = vacv_units_from_py(units)?;
+  let res = pdf::ocr::vedic_accent_cv::render_accented_lines(&toks, &us, &ops, n_lines, replace_dirgha_svarita);
+
+  let out_lines = PyList::empty(py);
+  for (ln, te, deva) in res.out_lines {
+    let d = PyDict::new(py);
+    d.set_item("line", ln)?;
+    d.set_item("te", te)?;
+    d.set_item("deva", deva)?;
+    out_lines.append(d)?;
+  }
+  let flags = PyList::empty(py);
+  for (ln, rs) in res.flags {
+    let d = PyDict::new(py);
+    d.set_item("line", ln)?;
+    d.set_item("reasons", rs)?;
+    flags.append(d)?;
+  }
+  let tup = PyTuple::new(
+    py,
+    vec![
+      out_lines.into_any().unbind(),
+      res.skipped_token_indices.into_pyobject(py)?.into_any().unbind(),
+      res.skipped_unit_indices.into_pyobject(py)?.into_any().unbind(),
+      flags.into_any().unbind(),
+    ],
+  )?;
+  Ok(tup.into_any().unbind())
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(pdf_drive_ocr_clean_drive_ocr_markdown_pure, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_drive_ocr_clean_drive_ocr_markdown, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_drive_viewonly_extract_file_id, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_compressor_is_likely_monochrome_from_stats, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_detector_detect_double_page_layout, m)?)?;
@@ -305,6 +484,14 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(pdf_font_decoder_fold_overprinted_latin_diacritics_chars, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_font_decoder_normalize_cup_oup_diacritics, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_font_decoder_decode_south_asia_roman, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_font_decoder_decode_neo_devanagari, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_font_decoder_decode_indology_pua_diacritics, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_font_decoder_is_anonymous_ps_font, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_font_decoder_detect_anonymous_legacy_font, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_font_decoder_decode_utf16be_hex, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_font_decoder_parse_tounicode_cmap, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_font_decoder_parse_encoding_differences, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_font_decoder_decode_adobe_uni_glyph_name, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_font_decoder_decode_known_font_span, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_ocr_gemini_roman_to_int, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_ocr_gemini_resolve_pdf_page, m)?)?;
@@ -315,6 +502,10 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(pdf_ocr_gemini_apply_repairs_to_markdown, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_ocr_chitrapathak_parse_pages_arg, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_ocr_chitrapathak_unwrap_page, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_ocr_vacv_clean_drive_markdown, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_ocr_vacv_tokenize_telugu_aksaras, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_ocr_vacv_align_tokens_to_units, m)?)?;
+  m.add_function(wrap_pyfunction!(pdf_ocr_vacv_render_accented_lines, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_font_decoder_merge_same_y_lines_data, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_font_decoder_dedupe_overlapping_spans_data, m)?)?;
   m.add_function(wrap_pyfunction!(pdf_font_decoder_merge_orphan_superscript_lines_data, m)?)?;

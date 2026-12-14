@@ -216,6 +216,9 @@ def fix_missing_visarga_space(
 ) -> str:
   """Insert a space after visarga ``ः`` when immediately followed by a Devanagari letter
   and not part of a known visarga-retaining compound prefix (or inside ``[[...]]``)."""
+  if compound_prefixes is VISARGA_COMPOUND_PREFIXES or tuple(compound_prefixes) == VISARGA_COMPOUND_PREFIXES:
+    from doc_curation import _core
+    return _core.pdf_book_extractor_fix_missing_visarga_space(line)
   out: List[str] = []
   n = len(line)
   for i, ch in enumerate(line):
@@ -232,9 +235,8 @@ def fix_missing_visarga_space(
 
 def escape_markdown_asterisks(line: str) -> str:
   """Escape bare literal asterisks ``*`` (editor highlight markers) as ``\\*``."""
-  if "*" not in line:
-    return line
-  return line.replace("*", r"\*")
+  from doc_curation import _core
+  return _core.pdf_book_extractor_escape_markdown_asterisks(line)
 
 
 def normalize_devanagari_verse_line(
@@ -249,47 +251,26 @@ def normalize_devanagari_verse_line(
 
   Returns ``(cleaned_line, is_numbered_verse_end)``.
   """
-  s = re.sub(r"[ \t]+", " ", text.strip())
-  if not s or s == "]" or re.fullmatch(r"\*{5,}", s):
-    return "", False
-  if normalize_eyelash_ra and "\u0931" in s:
-    s = s.replace("\u0931", "र")
-  if escape_asterisks:
-    s = escape_markdown_asterisks(s)
-  if add_visarga_spaces:
-    s = fix_missing_visarga_space(s)
-  if normalize_verse_numbers:
-    m_half = _TRAILING_HALF_VERSE_RE.search(s)
-    if m_half:
-      num_deva = m_half.group(2).translate(ASCII_DIGITS).translate(DEVANAGARI_DIGITS)
-      prefix = s[: m_half.start()].rstrip()
-      return f"{prefix} ॥ {num_deva}½ ॥", True
-    m = _TRAILING_VERSE_NUM_RE.search(s)
-    if m:
-      num_deva = m.group(2).translate(ASCII_DIGITS).translate(DEVANAGARI_DIGITS)
-      prefix = s[: m.start()].rstrip()
-      return f"{prefix} ॥ {num_deva} ॥", True
-    m2 = _TRAILING_BARE_NUM_RE.search(s)
-    if m2 and not any(k in s for k in _TITLE_NUM_GUARD_KEYWORDS):
-      num_deva = m2.group(1).translate(ASCII_DIGITS).translate(DEVANAGARI_DIGITS)
-      prefix = s[: m2.start()].rstrip().rstrip("।॥").rstrip()
-      return f"{prefix} ॥ {num_deva} ॥", True
-  return s, False
+  from doc_curation import _core
+  return _core.pdf_book_extractor_normalize_devanagari_verse_line(
+    text,
+    normalize_eyelash_ra=normalize_eyelash_ra,
+    escape_asterisks=escape_asterisks,
+    add_visarga_spaces=add_visarga_spaces,
+    normalize_verse_numbers=normalize_verse_numbers,
+  )
 
 
 def is_speaker_line(line: str, max_len: int = 48) -> bool:
   """Return True if ``line`` is a short Sanskrit speaker label (e.g. ``श्रीनारायण उवाच-``)."""
-  s = line.strip()
-  return (
-    len(s) < max_len
-    and "।" not in s[:-1]
-    and bool(_SPEAKER_RE.search(s))
-  )
+  from doc_curation import _core
+  return _core.pdf_book_extractor_is_speaker_line(line, max_len=max_len)
 
 
 def is_colophon_line(line: str) -> bool:
   """Return True if ``line`` looks like a Sanskrit chapter/part colophon."""
-  return bool(_COLOPHON_RE.search(line.strip()))
+  from doc_curation import _core
+  return _core.pdf_book_extractor_is_colophon_line(line)
 
 
 def extract_body_and_folio_lines(
@@ -458,50 +439,13 @@ def fix_devanagari_kerning_splits(text: str) -> str:
   return re.sub(r"(?<!किमू)रू\s+प", "रूप", text)
 
 
-_FN_DEF_LINE_RE = re.compile(r"^\[\^(\d+)\]:")
-_FN_CALL_INLINE_RE = re.compile(r"\[\^(\d+)\](?!:)")
-
-
 def relocate_early_footnote_defs(md_text: str) -> Tuple[str, int]:
   """Ensure every ``[^k]:`` definition block appears after the block containing ``[^k]``.
 
   Returns ``(updated_markdown, moved_count)``.
   """
-  m_fm = re.match(r"(\+\+\+\n.*?\n\+\+\+\n+)", md_text, re.S)
-  fm = m_fm.group(1) if m_fm else ""
-  body = md_text[len(fm):]
-
-  blocks = [b for b in re.split(r"\n\n+", body.strip()) if b.strip()]
-  call_block_idx: Dict[str, int] = {}
-  for idx, blk in enumerate(blocks):
-    if _FN_DEF_LINE_RE.match(blk):
-      continue
-    for fid in _FN_CALL_INLINE_RE.findall(blk):
-      call_block_idx.setdefault(fid, idx)
-
-  early_defs: Dict[int, List[str]] = {}
-  kept: List[Tuple[int, str]] = []
-  moved = 0
-  for idx, blk in enumerate(blocks):
-    m = _FN_DEF_LINE_RE.match(blk)
-    if m:
-      c_idx = call_block_idx.get(m.group(1))
-      if c_idx is not None and idx < c_idx:
-        early_defs.setdefault(c_idx, []).append(blk)
-        moved += 1
-        continue
-    kept.append((idx, blk))
-
-  if moved == 0:
-    return md_text, 0
-
-  out_blocks: List[str] = []
-  for orig_idx, blk in kept:
-    out_blocks.append(blk)
-    if orig_idx in early_defs:
-      out_blocks.extend(early_defs[orig_idx])
-
-  return fm + "\n\n".join(out_blocks) + "\n", moved
+  from doc_curation import _core
+  return _core.pdf_book_extractor_relocate_early_footnote_defs(md_text)
 
 
 def join_split_ordinal_suffixes(text: str) -> str:
@@ -509,9 +453,8 @@ def join_split_ordinal_suffixes(text: str) -> str:
 
   Example: ``"19\\n\\nth\\n\\ncentury"`` -> ``"19th century"``.
   """
-  out = re.sub(r"(\d+)\n\n(st|nd|rd|th)\n\n", r"\1\2 ", text)
-  out = re.sub(r"(\d+)\n\n(st|nd|rd|th)([,.;:)])", r"\1\2\3", out)
-  return out
+  from doc_curation import _core
+  return _core.pdf_book_extractor_join_split_ordinal_suffixes(text)
 
 
 def detect_font_size_footnote_start(

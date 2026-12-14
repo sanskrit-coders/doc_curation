@@ -8,6 +8,7 @@ from tqdm import tqdm
 
 from md_curation.file import MdFile
 
+from doc_curation import _core
 from .backend import LlmBackend
 
 
@@ -25,10 +26,8 @@ TEXT_CONTINUE_MARKER_RE = regex.compile(
 def _provider_tag(backend):
   """Marker tag for a backend: ``Provider/model`` (space-free, marker-safe)."""
   provider = getattr(backend, "PROVIDER_TAG", None) or type(backend).__name__
-  provider = regex.sub(r"[^A-Za-z0-9_.+-]", "", str(provider))
-  model = str(getattr(backend, "model", "") or "").split("/")[-1]
-  model = regex.sub(r"[^A-Za-z0-9_.+-]", "", model)
-  return f"{provider}/{model}" if model else (provider or "Llm")
+  model = str(getattr(backend, "model", "") or "")
+  return _core.llm_provider_tag(str(provider), model)
 
 
 def _make_continue_marker(done, total, tag="Llm"):
@@ -36,16 +35,8 @@ def _make_continue_marker(done, total, tag="Llm"):
 
 
 def _split_resume_body(body):
-  """Split a checkpointed body into (done_text, todo_text, done, total).
-
-  Returns None when no continuation marker is present.
-  """
-  m = TEXT_CONTINUE_MARKER_RE.search(body)
-  if not m:
-    return None
-  done = int(m.group(1)) if m.group(1) is not None else 0
-  total = int(m.group(2)) if m.group(2) is not None else None
-  return body[:m.start()].strip(), body[m.end():].strip(), done, total
+  """Split a checkpointed body into (done_text, todo_text, done, total)."""
+  return _core.llm_split_resume_body(body)
 
 
 def _read_done_prefix(file_in):
@@ -60,69 +51,13 @@ def _read_done_prefix(file_in):
 
 
 def _split_oversized_para(para, max_chunk_chars):
-  """Split a single para exceeding max_chunk_chars at sentence/word bounds.
-
-  Prefers the latest sentence boundary in each window (danda | . ! ? |
-  newline | space) so chunks stay as large as possible while ending
-  cleanly; hard-splits only when no boundary exists.
-  """
-  chunks = []
-  start = 0
-  n = len(para)
-  min_cut = max(1, int(max_chunk_chars * 0.3))
-  while start < n:
-    if n - start <= max_chunk_chars:
-      tail = para[start:].strip()
-      if tail:
-        chunks.append(tail)
-      break
-    window = para[start:start + max_chunk_chars]
-    matches = list(regex.finditer(r"[।॥]+|[.!?…]+|\n+|\s+", window))
-    viable = [m for m in matches if m.end() >= min_cut]
-    cut = viable[-1].end() if viable else max_chunk_chars
-    piece = para[start:start + cut].strip()
-    if piece:
-      chunks.append(piece)
-    # Guarantee progress even if strip() emptied a whitespace-only piece.
-    start += max(cut, 1)
-  return chunks
+  """Split a single para exceeding max_chunk_chars at sentence/word bounds."""
+  return _core.llm_split_oversized_para(para, max_chunk_chars)
 
 
 def _split_text_into_chunks(text, max_chunk_chars=12000):
-  """Split text into chunks of ~max_chunk_chars.
-
-  Primary split on blank lines (\\n\\n+); oversized paras fall back to
-  sentence boundaries (। ॥ . ! ? newline) then word boundaries.
-  Returns chunks in order; concatenated (with whitespace normalized)
-  they cover the full input.
-  """
-  text = text.strip()
-  if not text:
-    return []
-  paras = [p for p in regex.split(r"\n\s*\n+", text) if p.strip() != ""]
-  chunks = []
-  current = []
-  current_len = 0
-  for para in paras:
-    para = para.strip()
-    if not para:
-      continue
-    if len(para) > max_chunk_chars:
-      if current:
-        chunks.append("\n\n".join(current))
-        current = []
-        current_len = 0
-      chunks.extend(_split_oversized_para(para, max_chunk_chars))
-    elif current and current_len + 2 + len(para) > max_chunk_chars:
-      chunks.append("\n\n".join(current))
-      current = [para]
-      current_len = len(para)
-    else:
-      current.append(para)
-      current_len += (2 if current_len else 0) + len(para)
-  if current:
-    chunks.append("\n\n".join(current))
-  return [c for c in (c.strip() for c in chunks) if c]
+  """Split text into chunks of ~max_chunk_chars (Rust-backed)."""
+  return _core.llm_split_text_into_chunks(text, max_chunk_chars)
 
 
 def _as_file_path(file_in):

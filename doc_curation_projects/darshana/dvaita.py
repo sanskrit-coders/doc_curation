@@ -6,9 +6,9 @@ from md_curation.file import MdFile
 from md_curation.library import arrangement
 from doc_curation.scraping.misc_sites import dvaita
 
-from doc_curation.utils import patterns
+from md_curation.utils import patterns
 from doc_curation import sanskrit as sanskrit_helper
-from doc_curation.utils import text_utils
+from md_curation.utils import text_utils
 
 
 def misc():

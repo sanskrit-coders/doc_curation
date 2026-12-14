@@ -75,7 +75,6 @@ jobs:
           assert (pkg_dir / rel).is_file(), f'Missing wheel asset: {rel}'
         skip = {
           'doc_curation.mail_stream.google_groups',
-          'doc_curation.scraping.misc_sites.pandanus',
           'doc_curation.scraping.misc_sites.satsangadhaaraa',
           'doc_curation.scraping.wikisource.item_dumpers',
         }

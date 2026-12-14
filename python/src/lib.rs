@@ -6,6 +6,7 @@ mod bindings_accent_pure;
 mod bindings_auditor;
 mod bindings_ebook_image;
 mod bindings_hyphenator;
+mod bindings_llm;
 mod bindings_mahabhashya;
 mod bindings_misc_core;
 mod bindings_misc_sites;
@@ -43,5 +44,6 @@ fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
   bindings_misc_sites::register(m)?;
   bindings_pdf::register(m)?;
   bindings_mahabhashya::register(m)?;
+  bindings_llm::register(m)?;
   Ok(())
 }

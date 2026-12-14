@@ -65,14 +65,11 @@ class DriveViewOnlyError(RuntimeError):
 
 def extract_file_id(share_url_or_id):
     """Return the Drive file id from a share URL or a bare id."""
-    text = share_url_or_id.strip()
-    for pattern in ID_IN_URL_RES:
-        match = pattern.search(text)
-        if match:
-            return match.group(1)
-    if BARE_ID_RE.match(text):
-        return text
-    raise DriveViewOnlyError(f"Could not find a Drive file id in: {share_url_or_id!r}")
+    from doc_curation import _core
+    try:
+        return _core.pdf_drive_viewonly_extract_file_id(share_url_or_id)
+    except ValueError as exc:
+        raise DriveViewOnlyError(str(exc)) from exc
 
 
 def _strip_json_prefix(text, what):

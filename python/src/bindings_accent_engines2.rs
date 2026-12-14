@@ -1,7 +1,7 @@
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-use doc_curation::sanskrit::accent::{samhita_splitter, svarita_repair};
+use doc_curation::sanskrit::accent::{samhita_splitter, svarita_repair, taittiriya_padapatha};
 
 fn to_pyerr_msg(msg: impl std::fmt::Display) -> pyo3::PyErr {
     pyo3::exceptions::PyValueError::new_err(msg.to_string())
@@ -104,6 +104,13 @@ fn svarita_set_udatta_on_syllable(word: &str, target_idx: usize) -> String { sva
 #[pyfunction]
 fn svarita_classical_pada_syllables_udatta(pp_word: &str) -> Vec<usize> { svarita_repair::classical_pada_syllables_udatta(pp_word) }
 
+// ---- taittiriya_padapatha ----
+
+#[pyfunction]
+fn taittiriya_normalize_orthography(text: &str) -> String {
+    taittiriya_padapatha::normalize_taittiriya_orthography(text)
+}
+
 
 
 #[pyfunction]
@@ -143,5 +150,6 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(svarita_strip_syl1_svarita, m)?)?;
     m.add_function(wrap_pyfunction!(svarita_set_udatta_on_syllable, m)?)?;
     m.add_function(wrap_pyfunction!(svarita_classical_pada_syllables_udatta, m)?)?;
+    m.add_function(wrap_pyfunction!(taittiriya_normalize_orthography, m)?)?;
     Ok(())
 }

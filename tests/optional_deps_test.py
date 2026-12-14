@@ -59,7 +59,6 @@ CI_TEST_ONLY_DEPS = {"lxml", "scipy", "chandas"}
 # (tested via factory mocks in mail_stream_dumper_test / google_groups_test).
 LEGACY_BROWSER_LAUNCHERS = {
   "doc_curation.mail_stream.google_groups",
-  "doc_curation.scraping.misc_sites.pandanus",
   "doc_curation.scraping.misc_sites.satsangadhaaraa",
   "doc_curation.scraping.wikisource.item_dumpers",
 }
@@ -109,8 +108,6 @@ sys.meta_path.insert(0, _Blocker())
 def _discover_doc_curation_modules(repo_root: Path) -> list[str]:
   modules = []
   for py in sorted((repo_root / "doc_curation").rglob("*.py")):
-    if "contrib" in py.parts or py.name.startswith("svg-"):
-      continue
     rel = py.relative_to(repo_root)
     parts = list(rel.with_suffix("").parts)
     if parts[-1] == "__init__":
