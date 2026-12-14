@@ -534,7 +534,7 @@ fn same_onset(c1: &str, c2: &str) -> bool {
     same_onset_pairs().contains(&(s1.as_str(), s2.as_str()))
 }
 
-fn no_punct_between(vp_work: &str, a_end: usize, b_start: usize) -> bool {
+pub(crate) fn no_punct_between(vp_work: &str, a_end: usize, b_start: usize) -> bool {
     let gap = &vp_work[a_end.min(vp_work.len())..b_start.min(vp_work.len())];
     // remove +++...+++ editorial notes
     let re_note = Regex::new(r"(?s)\+\+\+.*?\+\+\+").unwrap();
@@ -765,7 +765,7 @@ fn get_opcodes(a: &[(String,String)], b: &[(String,String)]) -> Vec<Op> {
     merged
 }
 
-fn pp_member_starts(items: &[PadapathaItem]) -> HashSet<usize> {
+pub fn pp_member_starts(items: &[PadapathaItem]) -> HashSet<usize> {
     let mut starts: HashSet<usize> = HashSet::new();
     let mut idx: usize = 0;
     for it in items {
@@ -866,7 +866,7 @@ fn refine_opcodes(mut ops: Vec<Op>, pp_keys: &[(String,String)], pp_meta: &[(usi
     refined
 }
 
-fn merged_valid_marks(pp_refs: &[String], pp_keys: &[(String,String)], pc: &VpPiece, vsi: usize, s1: usize, s2: usize, next_starts_av: bool, allow_8_2_6_ekadesha_svarita: bool, prefer_8_2_6_svarita: bool, is_pAdAdi_s2: bool, extra_prev: &[usize]) -> (HashSet<String>, String) {
+pub(crate) fn merged_valid_marks(pp_refs: &[String], pp_keys: &[(String,String)], pc: &VpPiece, vsi: usize, s1: usize, s2: usize, next_starts_av: bool, allow_8_2_6_ekadesha_svarita: bool, prefer_8_2_6_svarita: bool, is_pAdAdi_s2: bool, extra_prev: &[usize]) -> (HashSet<String>, String) {
     let mut r1 = pp_refs[s1].clone();
     let r2 = pp_refs[s2].clone();
     if !extra_prev.is_empty() {
@@ -910,7 +910,7 @@ fn merged_valid_marks(pp_refs: &[String], pp_keys: &[(String,String)], pc: &VpPi
     ( [String::new()].into_iter().collect(), String::new() )
 }
 
-fn skip_elided_avagraha_lead(pc: &VpPiece, it: &PadapathaItem, si: usize, vsi: usize) -> bool {
+pub(crate) fn skip_elided_avagraha_lead(pc: &VpPiece, it: &PadapathaItem, si: usize, vsi: usize) -> bool {
     let old = &pc.old;
     if !(vsi==0 && old.starts_with('ऽ') && si==0) { return false; }
     let chars: Vec<char> = old.chars().collect();
@@ -918,7 +918,7 @@ fn skip_elided_avagraha_lead(pc: &VpPiece, it: &PadapathaItem, si: usize, vsi: u
     true
 }
 
-fn map_pp_to_vp_syllables(vp_work: &str, vp_pieces: &[VpPiece], pp_keys: &[(String,String)], pp_meta: &[(usize,usize)], vp_keys: &[(String,String)], vp_meta: &[(usize,usize)], member_starts: &HashSet<usize>) -> Vec<Vec<Vec<Vec<usize>>>> {
+pub fn map_pp_to_vp_syllables(vp_work: &str, vp_pieces: &[VpPiece], pp_keys: &[(String,String)], pp_meta: &[(usize,usize)], vp_keys: &[(String,String)], vp_meta: &[(usize,usize)], member_starts: &HashSet<usize>) -> Vec<Vec<Vec<Vec<usize>>>> {
     let ops = refine_opcodes(get_opcodes(pp_keys, vp_keys), pp_keys, pp_meta, vp_keys);
     let mut pp_to_vp: HashMap<usize, usize> = HashMap::new();
     let mut merged_pp_pairs: Vec<Vec<usize>> = Vec::new(); // last element is vs index, preceding are pp indices

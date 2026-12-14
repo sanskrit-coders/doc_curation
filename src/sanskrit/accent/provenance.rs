@@ -249,7 +249,7 @@ fn pragrhya_o_words() -> &'static HashSet<&'static str> {
     S.get_or_init(|| ["अथो","उतो","मो","नो","आहो","उताहो","ओ","भो","अहो"].into_iter().collect())
 }
 
-fn padapatha_internal_sandhi_pairs() -> &'static Vec<(FRegex, String)> {
+pub fn padapatha_internal_sandhi_pairs() -> &'static Vec<(FRegex, String)> {
     static V: OnceLock<Vec<(FRegex, String)>> = OnceLock::new();
     V.get_or_init(|| vec![
         (FRegex::new(r"प्(?=[भधदगघजझब])").unwrap(), "द्".to_string()),
