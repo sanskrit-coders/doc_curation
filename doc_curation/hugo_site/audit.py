@@ -16,6 +16,7 @@ from doc_curation._core import (
     audit_duplicate_pramana_urls as _audit_duplicate_pramana_urls,
     audit_find_vishvasa_duplicates_batch as _find_vishvasa_duplicates_batch,
     audit_find_vishvasa_duplicates as _find_vishvasa_duplicates,
+    audit_find_vishvasa_content_duplicates_batch as _find_vishvasa_content_duplicates_batch,
     audit_catalog_sync as _audit_catalog_sync,
     audit_catalog_site_paths as _audit_catalog_site_paths,
 )
@@ -143,6 +144,47 @@ def find_vishvasa_duplicates(
     return [tuple(x) for x in res]
 
 
+def find_vishvasa_content_duplicates_batch(
+    queries: Sequence[str],
+    vishvasa_dir: str | os.PathLike[str] = VISHVASA_DIR,
+    *,
+    repos: Sequence[str] | None = None,
+    min_token_len: int = 5,
+    max_query_tokens: int = 48,
+    limit: int = 20,
+) -> list[list[tuple[str, str, str, int, int]]]:
+    """Content-aware cross-repo duplicate finder (multi-script + body sampling)."""
+    res = _find_vishvasa_content_duplicates_batch(
+        [str(q) for q in queries],
+        str(vishvasa_dir),
+        list(repos) if repos is not None else None,
+        int(min_token_len),
+        int(max_query_tokens),
+        int(limit),
+    )
+    return [[tuple(x) for x in group] for group in res]
+
+
+def find_vishvasa_content_duplicates(
+    query: str,
+    vishvasa_dir: str | os.PathLike[str] = VISHVASA_DIR,
+    *,
+    repos: Sequence[str] | None = None,
+    min_token_len: int = 5,
+    max_query_tokens: int = 48,
+    limit: int = 20,
+) -> list[tuple[str, str, str, int, int]]:
+    batch = find_vishvasa_content_duplicates_batch(
+        [query],
+        vishvasa_dir,
+        repos=repos,
+        min_token_len=min_token_len,
+        max_query_tokens=max_query_tokens,
+        limit=limit,
+    )
+    return batch[0] if batch else []
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         description="Audit Hugo content directories for URL collisions, frontmatter/details integrity, duplicate Pramāṇa citations, and map.tsv catalog drift."
@@ -157,8 +199,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     ap.add_argument("--collision-threshold", type=int, default=4, help="Minimum vv-pdfs count across >=2 directories to flag a collision cluster (default: 4).")
     ap.add_argument("--find-dup", default=None, help="Search ALL vishvAsa/*/content repos (paths + titles, Devanāgarī/IAST/HK normalized) for existing conversions matching this query.")
+    ap.add_argument("--find-content-dup", default=None, help="Search vishvAsa/*/content repos across paths, titles, AND sampled body text (multi-script normalized) for existing conversions matching this query.")
     ap.add_argument("--vishvasa-dir", default=VISHVASA_DIR)
-    ap.add_argument("--repos", nargs="*", default=None, help="Limit --pramana-dups to specific repo names.")
+    ap.add_argument("--repos", nargs="*", default=None, help="Limit --pramana-dups / --find-content-dup to specific repo names.")
     args = ap.parse_args(argv)
 
     if args.find_dup:
@@ -166,6 +209,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Found {len(dups)} cross-repo match(es) for {args.find_dup!r}:")
         for rel, title, url in dups:
             print(f"  {rel} | title={title!r} | {url}")
+        return 0
+    if args.find_content_dup:
+        dups = find_vishvasa_content_duplicates(args.find_content_dup, args.vishvasa_dir, repos=args.repos)
+        print(f"Found {len(dups)} content match(es) for query ({len(args.find_content_dup)} chars):")
+        for rel, title, url, score, total in dups:
+            print(f"  [score={score}/{total}] {rel} | title={title!r} | {url}")
         return 0
 
     report = audit_markdown_tree(args.dirs) if args.dirs else AuditReport()

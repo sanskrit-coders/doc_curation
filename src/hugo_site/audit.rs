@@ -40,33 +40,143 @@ fn is_hidden(path: &Path, root: &Path) -> bool {
   rel.components().any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
 }
 
-pub fn norm_sanskrit_skeleton(text: &str) -> String {
-  let mut s = text.to_string();
-  let has_deva = s.chars().any(|ch| ('\u{0900}'..='\u{097F}').contains(&ch));
-  if has_deva {
-    s = sanscript::transliterate(&s, sanscript::Scheme::Devanagari, sanscript::Scheme::Iast);
+fn re_iy() -> &'static Regex {
+  static R: OnceLock<Regex> = OnceLock::new();
+  R.get_or_init(|| Regex::new(r"[iy]+").unwrap())
+}
+fn re_non_alnum() -> &'static Regex {
+  static R: OnceLock<Regex> = OnceLock::new();
+  R.get_or_init(|| Regex::new(r"[^a-z0-9]+").unwrap())
+}
+fn re_non_alnum_keep_space() -> &'static Regex {
+  static R: OnceLock<Regex> = OnceLock::new();
+  R.get_or_init(|| Regex::new(r"[^a-z0-9 ]+").unwrap())
+}
+
+static INDIC_SCRIPT_RANGES: &[(&str, u32, u32)] = &[
+  ("devanagari", 0x0900, 0x097F),
+  ("bengali", 0x0980, 0x09FF),
+  ("gurmukhi", 0x0A00, 0x0A7F),
+  ("gujarati", 0x0A80, 0x0AFF),
+  ("oriya", 0x0B00, 0x0B7F),
+  ("tamil", 0x0B80, 0x0BFF),
+  ("telugu", 0x0C00, 0x0C7F),
+  ("kannada", 0x0C80, 0x0CFF),
+  ("malayalam", 0x0D00, 0x0D7F),
+  ("grantha", 0x11300, 0x1137F),
+];
+
+fn transliterate_indic_to_iast(text: &str) -> String {
+  let mut present: Vec<&'static str> = Vec::new();
+  for ch in text.chars() {
+    let cp = ch as u32;
+    if cp < 0x0900 { continue; }
+    for &(scheme, lo, hi) in INDIC_SCRIPT_RANGES {
+      if cp >= lo && cp <= hi && !present.contains(&scheme) {
+        present.push(scheme);
+        break;
+      }
+    }
+    if present.len() == INDIC_SCRIPT_RANGES.len() { break; }
   }
+  let mut s = text.to_string();
+  for scheme in present {
+    if let Some(tr) = sanscript::transliterate_named(&s, scheme, "iast") {
+      s = tr;
+    }
+  }
+  s
+}
+
+fn fold_sanskrit_iast(text: &str, keep_spaces: bool) -> String {
+  let s = transliterate_indic_to_iast(text);
   use unicode_normalization::UnicodeNormalization;
-  let nfkd: String = s.nfkd().collect();
-  let mut out: String = nfkd.chars().filter(|c| unicode_normalization::char::canonical_combining_class(*c) == 0).collect();
-  out = out.to_lowercase();
-  for (src, dst) in [
-    ("sh","s"),("ch","c"),("kh","k"),("gh","g"),("th","t"),("dh","d"),("ph","p"),("bh","b"),
-    ("jn","gn"),("zh","l"),("au","u"),("ai","i"),("x","ks"),("v","w"),
-  ] { out = out.replace(src, dst); }
-  let re_iy = Regex::new(r"[iy]+").unwrap();
-  out = re_iy.replace_all(&out, "i").to_string();
-  let re_non = Regex::new(r"[^a-z0-9]+").unwrap();
-  re_non.replace_all(&out, "").to_string()
+  let mut folded = String::with_capacity(s.len());
+  for c in s.nfkd() {
+    if unicode_normalization::char::canonical_combining_class(c) == 0 {
+      for lc in c.to_lowercase() {
+        folded.push(lc);
+      }
+    }
+  }
+  // Single-pass digraph/vowel folding.
+  let bytes = folded.as_bytes();
+  let mut out = String::with_capacity(bytes.len());
+  let mut i = 0;
+  while i < bytes.len() {
+    if i + 1 < bytes.len() {
+      let pair = &bytes[i..i + 2];
+      let repl = match pair {
+        b"sh" => Some('s'),
+        b"ch" => Some('c'),
+        b"kh" => Some('k'),
+        b"gh" => Some('g'),
+        b"th" => Some('t'),
+        b"dh" => Some('d'),
+        b"ph" => Some('p'),
+        b"bh" => Some('b'),
+        b"au" => Some('u'),
+        b"ai" => Some('i'),
+        b"zh" => Some('l'),
+        _ => None,
+      };
+      if let Some(ch) = repl {
+        out.push(ch);
+        i += 2;
+        continue;
+      }
+      if pair == b"jn" {
+        out.push_str("gn");
+        i += 2;
+        continue;
+      }
+    }
+    let b = bytes[i];
+    if b == b'x' {
+      out.push_str("ks");
+      i += 1;
+    } else if b == b'v' {
+      out.push('w');
+      i += 1;
+    } else if !bytes[i].is_ascii() {
+      // Advance over full UTF-8 char; emit separator on whitespace/punctuation when tokenizing.
+      let ch = folded[i..].chars().next().unwrap();
+      if keep_spaces && !ch.is_alphanumeric() {
+        out.push(' ');
+      }
+      i += ch.len_utf8();
+    } else if keep_spaces && !b.is_ascii_alphanumeric() {
+      out.push(' ');
+      i += 1;
+    } else {
+      out.push(b as char);
+      i += 1;
+    }
+  }
+  let out = re_iy().replace_all(&out, "i");
+  if keep_spaces {
+    re_non_alnum_keep_space().replace_all(&out, " ").to_string()
+  } else {
+    re_non_alnum().replace_all(&out, "").to_string()
+  }
+}
+
+pub fn norm_sanskrit_skeleton(text: &str) -> String {
+  fold_sanskrit_iast(text, false)
 }
 
 pub fn tokenize_dup_query(query_parts: &[String], min_token_len: usize) -> Vec<String> {
+  const MAX_TOKENS: usize = 128;
   let mut tokens: Vec<String> = Vec::new();
+  let mut seen: HashSet<String> = HashSet::new();
   for item in query_parts {
-    for part in item.split(|c: char| [' ','/','_','.',',',';',':','-','(',')','[',']'].contains(&c)) {
-      let sk = norm_sanskrit_skeleton(part);
-      if sk.chars().count() >= min_token_len && !tokens.contains(&sk) {
-        tokens.push(sk);
+    let folded = fold_sanskrit_iast(item, true);
+    for sk in folded.split_whitespace() {
+      if sk.chars().count() >= min_token_len && seen.insert(sk.to_string()) {
+        tokens.push(sk.to_string());
+        if tokens.len() >= MAX_TOKENS {
+          return tokens;
+        }
       }
     }
   }
@@ -301,6 +411,252 @@ pub fn find_vishvasa_duplicates(query_parts: &[String], vishvasa_dir: &str, min_
   batch.into_iter().next().unwrap_or_default()
 }
 
+fn is_content_stopword(sk: &str) -> bool {
+  matches!(
+    sk,
+    "the" | "and" | "for" | "wit" | "from" | "tat" | "tis" | "wic" | "haw" | "has"
+      | "are" | "was" | "were" | "ben" | "into" | "onto" | "upon" | "abut"
+      | "page" | "pages" | "wolume" | "editi" | "edition" | "printed" | "sanskrit"
+      | "englis" | "indi" | "hindi" | "tamil" | "telugu" | "kannada" | "utor" | "author"
+      | "title" | "pres" | "press" | "publisd" | "published" | "librari" | "arciw"
+      | "uniwersiti" | "sri" | "ata" | "tatra" | "iata" | "tata" | "ewam" | "bawati"
+      | "siat" | "iti" | "nasti" | "asti" | "details" | "sumari" | "tp" | "tps"
+      | "wiswasa" | "gitub" | "content" | "indeks" | "surce" | "buk" | "series"
+      | "trust" | "public" | "digitized" | "egangotri" | "colection" | "colektion"
+  )
+}
+
+struct ContentQueryFeatures {
+  tokens: Vec<String>,
+  bigrams: Vec<String>,
+}
+
+fn extract_content_query_features(
+  query: &str,
+  min_token_len: usize,
+  max_query_tokens: usize,
+) -> ContentQueryFeatures {
+  let folded = fold_sanskrit_iast(query, true);
+  let mut seq: Vec<String> = Vec::new();
+  for w in folded.split_whitespace() {
+    if w.chars().count() >= min_token_len && !is_content_stopword(w) {
+      seq.push(w.to_string());
+    }
+  }
+  if seq.is_empty() {
+    return ContentQueryFeatures { tokens: Vec::new(), bigrams: Vec::new() };
+  }
+  // Collect distinctive bigrams from adjacent non-stopword tokens across start/middle/end.
+  let mut bigram_seen: HashSet<String> = HashSet::new();
+  let mut bigrams: Vec<String> = Vec::new();
+  for pair in seq.windows(2) {
+    let bg = format!("{}{}", pair[0], pair[1]);
+    if bg.len() >= 10 && bigram_seen.insert(bg.clone()) {
+      bigrams.push(bg);
+      if bigrams.len() >= 24 {
+        break;
+      }
+    }
+  }
+  // Deduplicate tokens while preferring distinctive (>=7 chars or digits) and sampling across length.
+  let mut unique_seen: HashSet<String> = HashSet::new();
+  let mut all_unique: Vec<String> = Vec::new();
+  for t in &seq {
+    if unique_seen.insert(t.clone()) {
+      all_unique.push(t.clone());
+    }
+  }
+  if all_unique.len() <= max_query_tokens {
+    return ContentQueryFeatures { tokens: all_unique, bigrams };
+  }
+  // Keep top distinctive tokens (long or numeric), preserving even coverage via stride sampling.
+  let mut distinctive: Vec<String> = all_unique
+    .iter()
+    .filter(|t| t.len() >= 7 || t.chars().any(|c| c.is_ascii_digit()))
+    .cloned()
+    .collect();
+  if distinctive.len() < max_query_tokens {
+    for t in &all_unique {
+      if t.len() < 7 && !t.chars().any(|c| c.is_ascii_digit()) {
+        distinctive.push(t.clone());
+        if distinctive.len() >= max_query_tokens * 2 {
+          break;
+        }
+      }
+    }
+  }
+  if distinctive.len() > max_query_tokens {
+    let step = distinctive.len() as f64 / max_query_tokens as f64;
+    let mut sampled: Vec<String> = Vec::with_capacity(max_query_tokens);
+    for i in 0..max_query_tokens {
+      let idx = ((i as f64) * step) as usize;
+      if let Some(tok) = distinctive.get(idx) {
+        sampled.push(tok.clone());
+      }
+    }
+    distinctive = sampled;
+  }
+  ContentQueryFeatures { tokens: distinctive, bigrams }
+}
+
+fn read_sampled_markdown(path: &Path) -> String {
+  use std::io::{Read, Seek, SeekFrom};
+  let Ok(mut f) = fs::File::open(path) else {
+    return String::new();
+  };
+  let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+  if len <= 48 * 1024 {
+    let mut buf = Vec::with_capacity(len as usize);
+    let _ = f.read_to_end(&mut buf);
+    return String::from_utf8_lossy(&buf).into_owned();
+  }
+  let mut out = String::new();
+  let mut head = vec![0u8; 16 * 1024];
+  if let Ok(n) = f.read(&mut head) {
+    out.push_str(&String::from_utf8_lossy(&head[..n]));
+  }
+  out.push('\n');
+  let mid_pos = len / 2;
+  if f.seek(SeekFrom::Start(mid_pos)).is_ok() {
+    let mut mid = vec![0u8; 8 * 1024];
+    if let Ok(n) = f.read(&mut mid) {
+      out.push_str(&String::from_utf8_lossy(&mid[..n]));
+    }
+  }
+  out.push('\n');
+  let tail_pos = len.saturating_sub(8 * 1024);
+  if f.seek(SeekFrom::Start(tail_pos)).is_ok() {
+    let mut tail = vec![0u8; 8 * 1024];
+    if let Ok(n) = f.read(&mut tail) {
+      out.push_str(&String::from_utf8_lossy(&tail[..n]));
+    }
+  }
+  out
+}
+
+/// Content-aware cross-repo duplicate/conversion finder for `vishvAsa/*/content`.
+/// Normalizes Devanagari, Telugu, Kannada, Tamil, Malayalam, Bengali, Gujarati,
+/// Oriya, Grantha, IAST, and HK text into phonetic skeletons across path, title,
+/// and sampled body (head + middle + tail) of every non-hidden `.md` file.
+/// Returns `(rel_path, title, site_url, score, total_query_tokens)` per query.
+pub fn find_vishvasa_content_duplicates_batch(
+  queries: &[String],
+  vishvasa_dir: &str,
+  repos: Option<&[String]>,
+  min_token_len: usize,
+  max_query_tokens: usize,
+  limit: usize,
+) -> Vec<Vec<(String, String, String, usize, usize)>> {
+  let features: Vec<ContentQueryFeatures> = queries
+    .iter()
+    .map(|q| extract_content_query_features(q, min_token_len, max_query_tokens))
+    .collect();
+  if features.iter().all(|f| f.tokens.is_empty()) {
+    return vec![Vec::new(); queries.len()];
+  }
+
+  let root = PathBuf::from(expanduser(vishvasa_dir));
+  let skip_dir_names: HashSet<&str> =
+    [".git", "node_modules", "themes", ".hugo_build_lock", "images"].into_iter().collect();
+
+  let content_dirs: Vec<PathBuf> = if let Some(rs) = repos {
+    rs.iter().map(|r| root.join(r).join("content")).filter(|p| p.is_dir()).collect()
+  } else {
+    let mut v: Vec<PathBuf> = fs::read_dir(&root)
+      .ok()
+      .into_iter()
+      .flat_map(|rd| rd.flatten())
+      .map(|e| e.path().join("content"))
+      .filter(|p| p.is_dir())
+      .collect();
+    v.sort();
+    v
+  };
+
+  let mut results: Vec<Vec<(usize, usize, usize, String, String, String)>> =
+    vec![Vec::new(); queries.len()];
+
+  for cdir in content_dirs {
+    let parent_name = cdir
+      .parent()
+      .and_then(|p| p.file_name())
+      .and_then(|s| s.to_str())
+      .unwrap_or("");
+    if parent_name.starts_with("vishvAsa.github") {
+      continue;
+    }
+    let mut stack = vec![cdir];
+    let mut all_files: Vec<PathBuf> = Vec::new();
+    while let Some(cur) = stack.pop() {
+      let mut kids: Vec<PathBuf> =
+        fs::read_dir(&cur).ok().into_iter().flat_map(|rd| rd.flatten()).map(|e| e.path()).collect();
+      kids.sort();
+      for k in kids {
+        if k.is_dir() {
+          let name = k.file_name().and_then(|s| s.to_str()).unwrap_or("");
+          if skip_dir_names.contains(name) || name.starts_with('.') || name.starts_with("build_") {
+            continue;
+          }
+          stack.push(k);
+        } else if k.is_file() && k.extension().and_then(|s| s.to_str()) == Some("md") {
+          all_files.push(k);
+        }
+      }
+    }
+    all_files.sort();
+    for fpath in all_files {
+      let rel = match fpath.strip_prefix(&root) {
+        Ok(p) => p.to_string_lossy().to_string(),
+        Err(_) => fpath.to_string_lossy().to_string(),
+      };
+      let body = read_sampled_markdown(&fpath);
+      let head: String = body.chars().take(600).collect();
+      let title = fm_title_line_re()
+        .captures(&head)
+        .and_then(|cap| cap.get(1))
+        .map(|m| m.as_str().trim().to_string())
+        .unwrap_or_default();
+      let folded = fold_sanskrit_iast(&format!("{} {} {}", rel, title, body), true);
+      let mut file_tokens: HashSet<&str> = HashSet::new();
+      let mut compact = String::with_capacity(folded.len());
+      for tok in folded.split_whitespace() {
+        file_tokens.insert(tok);
+        compact.push_str(tok);
+      }
+
+      for (qi, feat) in features.iter().enumerate() {
+        if feat.tokens.is_empty() {
+          continue;
+        }
+        let tok_hits = feat.tokens.iter().filter(|t| file_tokens.contains(t.as_str())).count();
+        let min_req = if feat.tokens.len() <= 4 {
+          feat.tokens.len().min(2)
+        } else {
+          (feat.tokens.len() / 4).max(3).min(6)
+        };
+        if tok_hits < min_req {
+          continue;
+        }
+        let bigram_hits = feat.bigrams.iter().filter(|bg| compact.contains(bg.as_str())).count();
+        let score = tok_hits + 2 * bigram_hits;
+        let url = md_to_site_path(&rel, SITE_BASE);
+        results[qi].push((score, tok_hits, rel.len(), rel.clone(), title.clone(), url));
+      }
+    }
+  }
+
+  results
+    .into_iter()
+    .enumerate()
+    .map(|(qi, mut hits)| {
+      hits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3)));
+      hits.truncate(limit);
+      let total = features[qi].tokens.len();
+      hits.into_iter().map(|(sc, _, _, rel, title, url)| (rel, title, url, sc, total)).collect()
+    })
+    .collect()
+}
+
 
 fn read_tsv_rows(tsv_path: &Path) -> Vec<HashMap<String, String>> {
   let txt = fs::read_to_string(tsv_path).unwrap_or_default();
@@ -478,4 +834,62 @@ pub fn audit_catalog_site_paths(vishvasa_dir: &str, tsv_path: Option<&str>, sour
     }
   }
   (multi_url, dead_urls, collisions)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use std::time::Instant;
+
+  #[test]
+  fn norm_skeleton_is_multi_script() {
+    let deva = norm_sanskrit_skeleton("स्तोत्ररत्नावली श्रीनिवास");
+    let telu = norm_sanskrit_skeleton("స్తోత్రరత్నావళి శ్రీనివాస");
+    let kann = norm_sanskrit_skeleton("ಸ್ತೋತ್ರರತ್ನಾವಳಿ ಶ್ರೀನಿವಾಸ");
+    let taml = norm_sanskrit_skeleton("ஸ்தோத்ரரத்னாவளி ஸ்ரீநிவாஸ");
+    let iast = norm_sanskrit_skeleton("stotraratnāvalī śrīnivāsa");
+    assert_eq!(deva, iast);
+    assert_eq!(telu, iast);
+    assert_eq!(kann, iast);
+    assert_eq!(taml, iast);
+  }
+
+  #[test]
+  fn find_content_duplicates_matches_cross_script_body_and_is_fast() {
+    let tmp = std::env::temp_dir().join(format!("doc_curation_audit_test_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let md_dir = tmp.join("AgamaH_vaiShNavaH").join("content").join("vaikhAnasaH");
+    fs::create_dir_all(&md_dir).unwrap();
+    fs::write(
+      md_dir.join("stotra-ratnAvalI.md"),
+      "+++\ntitle = \"स्तोत्ररत्नावळिः\"\n+++\n\nश्री विखनस स्तोत्ररत्नावळिः दीवि श्रीनिवास दीक्षितुलु सॆल् 9949477633 ज्ञानानन्दमयं देवं निर्मल स्पटिकाकृतिम्।\n",
+    )
+    .unwrap();
+    fs::write(
+      md_dir.join("unrelated.md"),
+      "+++\ntitle = \"अन्यत्\"\n+++\n\nअत्र केवलं सामान्यं विवरणम् अस्ति।\n",
+    )
+    .unwrap();
+
+    // Telugu query snippet (matching Devanagari-transliterated .md body + phone number)
+    let tel_query = "శ్రీ విఖనస స్తోత్రరత్నావళిః దీవి శ్రీనివాస దీక్షితులు సెల్ 9949477633 జ్ఞానానందమయం".to_string();
+    // Huge 10k-char query performance guard
+    let big_query = format!("{} {}", tel_query, "अन्यत् सामान्यं वाक्यम् ".repeat(500));
+
+    let t0 = Instant::now();
+    let res = find_vishvasa_content_duplicates_batch(
+      &[tel_query, big_query],
+      tmp.to_str().unwrap(),
+      None,
+      5,
+      48,
+      10,
+    );
+    assert!(t0.elapsed().as_secs_f64() < 5.0);
+    assert!(!res[0].is_empty());
+    assert!(res[0][0].0.ends_with("stotra-ratnAvalI.md"), "got: {:?}", res[0]);
+    assert!(res[0][0].2.ends_with("/AgamaH_vaiShNavaH/vaikhAnasaH/stotra-ratnAvalI/"));
+
+    let _ = fs::remove_dir_all(&tmp);
+  }
 }

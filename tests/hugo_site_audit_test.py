@@ -7,6 +7,8 @@ from doc_curation.hugo_site.audit import (
   audit_markdown_tree,
   find_vishvasa_duplicates,
   find_vishvasa_duplicates_batch,
+  find_vishvasa_content_duplicates,
+  find_vishvasa_content_duplicates_batch,
 )
 
 
@@ -140,3 +142,20 @@ def test_find_vishvasa_duplicates_cross_repo_and_variants(tmp_path):
   assert res[1] and "venkaTesha-tApiny_upaniShat" in res[1][0][0]
   assert res[2] and "vAvadUka-kutUhalam" in res[2][0][0]
   assert find_vishvasa_duplicates("vavaduka kautuhalam", tmp_path) == res[2]
+
+
+def test_find_vishvasa_content_duplicates_cross_script(tmp_path):
+  f = tmp_path / "AgamaH_vaiShNavaH" / "content" / "vaikhAnasaH" / "stotra-ratnAvalI.md"
+  f.parent.mkdir(parents=True, exist_ok=True)
+  f.write_text(
+    '+++\ntitle = "स्तोत्ररत्नावळिः"\n+++\n\n'
+    "श्री विखनस स्तोत्ररत्नावळिः दीवि श्रीनिवास दीक्षितुलु सॆल् 9949477633 ज्ञानानन्दमयं देवं निर्मल स्पटिकाकृतिम्।\n",
+    encoding="utf-8",
+  )
+  tel_q = "శ్రీ విఖనస స్తోత్రరత్నావళిః దీవి శ్రీనివాస దీక్షితులు సెల్ 9949477633 జ్ఞానానందమయం"
+  # Mixed Telugu/Sanskrit + Tamil check
+  tam_q = "ஸ்தோத்ரரத்னாவளி ஸ்ரீநிவாஸ 9949477633 ஜ்ஞாநாநந்தமயம்"
+  res = find_vishvasa_content_duplicates_batch([tel_q, tam_q], tmp_path, repos=["AgamaH_vaiShNavaH"])
+  assert res[0] and res[0][0][0].endswith("stotra-ratnAvalI.md")
+  assert res[1] and res[1][0][0].endswith("stotra-ratnAvalI.md")
+  assert find_vishvasa_content_duplicates(tel_q, tmp_path, repos=["AgamaH_vaiShNavaH"]) == res[0]

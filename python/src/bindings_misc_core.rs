@@ -187,6 +187,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(audit_duplicate_pramana_urls, m)?)?;
   m.add_function(wrap_pyfunction!(audit_find_vishvasa_duplicates_batch, m)?)?;
   m.add_function(wrap_pyfunction!(audit_find_vishvasa_duplicates, m)?)?;
+  m.add_function(wrap_pyfunction!(audit_find_vishvasa_content_duplicates_batch, m)?)?;
   m.add_function(wrap_pyfunction!(audit_catalog_sync, m)?)?;
   m.add_function(wrap_pyfunction!(audit_catalog_site_paths, m)?)?;
   m.add_function(wrap_pyfunction!(md_to_site_path, m)?)?;
@@ -302,6 +303,36 @@ fn audit_find_vishvasa_duplicates(py: Python<'_>, query_parts: Vec<String>, vish
   let res = hs_audit::find_vishvasa_duplicates(&query_parts, vishvasa_dir, min_token_len, limit);
   let out = PyList::empty_bound(py);
   for (rel, title, url) in res { out.append((rel, title, url))?; }
+  Ok(out.into())
+}
+
+#[pyfunction]
+#[pyo3(signature = (queries, vishvasa_dir="~/gitland/vishvAsa", repos=None, min_token_len=5, max_query_tokens=48, limit=20))]
+fn audit_find_vishvasa_content_duplicates_batch(
+  py: Python<'_>,
+  queries: Vec<String>,
+  vishvasa_dir: &str,
+  repos: Option<Vec<String>>,
+  min_token_len: usize,
+  max_query_tokens: usize,
+  limit: usize,
+) -> PyResult<PyObject> {
+  let res = hs_audit::find_vishvasa_content_duplicates_batch(
+    &queries,
+    vishvasa_dir,
+    repos.as_deref(),
+    min_token_len,
+    max_query_tokens,
+    limit,
+  );
+  let out = PyList::empty_bound(py);
+  for group in res {
+    let lst = PyList::empty_bound(py);
+    for (rel, title, url, score, total) in group {
+      lst.append((rel, title, url, score, total))?;
+    }
+    out.append(lst)?;
+  }
   Ok(out.into())
 }
 
