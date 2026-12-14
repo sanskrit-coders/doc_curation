@@ -687,6 +687,11 @@ pub fn find_unexplained_aa_hiatuses(pp_lines: &[String], mula_clean: &str, verif
     let flat_mula = Regex::new(r"\n\s*\n|  +\n").unwrap().replace_all(&flat_mula, " । ");
     let mula_joined_bare = sanscript::accent::strip_accents(&Regex::new(r"\s+").unwrap().replace_all(&flat_mula, " ").trim().to_string());
     let mut hits = Vec::new();
+    let mut mula_slp: Option<String> = None;
+    let va_coalesce_slp: std::collections::HashMap<char, &str> = [
+        ('a', "vA"), ('A', "vA"), ('i', "ve"), ('I', "ve"), ('u', "vo"),
+        ('U', "vo"), ('e', "vE"), ('E', "vE"), ('o', "vO"), ('O', "vO"),
+    ].into_iter().collect();
     let deva_vowels = "अआइईउऊएऐओऔ";
     for pi in 0..(padas.len().saturating_sub(1)) {
         let w1 = &padas[pi]; let w2 = &padas[pi+1];
@@ -704,7 +709,32 @@ pub fn find_unexplained_aa_hiatuses(pp_lines: &[String], mula_clean: &str, verif
         if let Ok(Some(m)) = re.find(&mula_joined_bare) {
             let matched = &mula_joined_bare[m.start()..m.end()];
             if !matched.contains('।') && !matched.contains('॥') && !matched.contains(';') {
-                hits.push((w1.clone(), w2.clone(), matched.to_string()));
+                // Avoid false positives when a separate `वै` + vowel pair
+                // (पा॰ ८.३.१९ -> `वा V`) produces the matched substring while
+                // the queried `वा` + vowel pair itself appears coalesced.
+                let mut skip_hit = false;
+                if w1_c == "वा" {
+                    if mula_slp.is_none() {
+                        mula_slp = Some(crate::sanskrit::accent::sandhi_check::devanagari_to_slp1(&mula_joined_bare));
+                    }
+                    let s2 = crate::sanskrit::accent::sandhi_check::devanagari_to_slp1(&w2_c);
+                    if let Some(fc) = s2.chars().next() {
+                        if let Some(coal) = va_coalesce_slp.get(&fc) {
+                            let tail: String = s2.chars().skip(1).take(3).collect();
+                            let tail = tail.trim_end_matches(|c| "HmMr".contains(c));
+                            let needle = format!("{}{}", coal, tail);
+                            if mula_slp.as_ref().unwrap().contains(&needle) {
+                                let w2_prefix2: String = w2_c.chars().take(2).collect();
+                                if (0..padas.len().saturating_sub(1)).any(|k| padas[k] == "वै" && padas[k + 1].replace('-', "").starts_with(&w2_prefix2)) {
+                                    skip_hit = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if !skip_hit {
+                    hits.push((w1.clone(), w2.clone(), matched.to_string()));
+                }
             }
         }
     }
