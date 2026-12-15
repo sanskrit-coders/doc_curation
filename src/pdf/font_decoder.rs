@@ -430,6 +430,9 @@ pub fn decode_known_font_span(font_name: &str, text: &str, flags: i32) -> Option
   if fc::matches_font_family(font_name, fc::SUNTOMMY_FONT_FAMILIES, &[]) {
     return Some(fc::decode_suntommy_tamil(text));
   }
+  if fc::matches_font_family(font_name, fc::SHREE_TAM_FONT_FAMILIES, &[]) {
+    return Some(fc::decode_shree_tam_tamil(text));
+  }
   if fc::matches_font_family(font_name, fc::MYLAI_SRI_FONT_FAMILIES, &[]) {
     return Some(fc::decode_mylai_sri_tamil(text));
   }

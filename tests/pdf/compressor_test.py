@@ -64,6 +64,38 @@ def test_downsize_pdf_shrinks_high_dpi_png_and_preserves_text(tmp_path):
     info = out_doc[0].get_image_info(xrefs=True)[0]
     assert info["width"] == 1200
     assert info["height"] == 1500
+    assert out_doc.xref_stream_raw(info["xref"])[:2] == b"\xff\xd8"
+    assert out_doc[0].get_pixmap(dpi=72).width > 0
+
+
+def test_repair_mislabeled_dct_streams(tmp_path):
+  import zlib
+  pymupdf = pytest.importorskip("pymupdf")
+  Image = pytest.importorskip("PIL.Image")
+
+  img = Image.new("RGB", (120, 160), (200, 190, 180))
+  buf = io.BytesIO()
+  img.save(buf, format="JPEG", quality=80)
+  jpeg_bytes = buf.getvalue()
+
+  pdf_path = tmp_path / "broken_dct.pdf"
+  d = pymupdf.open()
+  p = d.new_page()
+  p.insert_image(p.rect, stream=jpeg_bytes)
+  xref = p.get_images(full=True)[0][0]
+  # Simulate compress=True bug: zlib-wrap JPEG bytes under /DCTDecode
+  d.update_stream(xref, zlib.compress(jpeg_bytes), compress=False)
+  d.xref_set_key(xref, "Filter", "/DCTDecode")
+  d.save(str(pdf_path))
+  d.close()
+
+  assert compressor.repair_mislabeled_dct_streams(pdf_path, dry_run=True) == 1
+  assert compressor.repair_mislabeled_dct_streams(pdf_path) == 1
+  assert compressor.repair_mislabeled_dct_streams(pdf_path) == 0
+  with pymupdf.open(str(pdf_path)) as out_doc:
+    xref_out = out_doc[0].get_images(full=True)[0][0]
+    assert out_doc.xref_stream_raw(xref_out)[:2] == b"\xff\xd8"
+    assert out_doc[0].get_pixmap(dpi=72).width > 0
 
 
 def test_clean_obsolete_double_pdfs_and_find_dups(tmp_path):

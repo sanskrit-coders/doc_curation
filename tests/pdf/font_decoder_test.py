@@ -1328,6 +1328,7 @@ def test_tm_tt_bamini_vanavil_suntommy_and_anonymous_ps_detection():
   assert ext.decode_span_text(1, "LT-TM-Semparuthi", "$Ãâ ÞthÄ mUË¢ brŒj") == "ஸ்ரீநிதி ஸ்வாமி அருளிச் செய்த"
   assert ext.decode_span_text(1, "SunTommy", "ðô¡èÀ‹ âOò ðKè£óƒèÀ‹") == "பலன்களும் எளிய பரிகாரங்களும்"
   assert ext.decode_span_text(1, "TSCMylai", "Å¢§Ã¡¾¢»¡ÉòÐìÌõ") == "விரோதிஞானத்துக்கும்"
+  assert ext.decode_span_text(1, "ABCDEE+SHREE-TAM-0802", "ö£õ¸ÍhUP® Az¯õ¯®") == "பொருளடக்கம் அத்யாயம்"
 
   # Anonymous PostScript TT* font auto-detection (positive + plain-English negative)
   assert is_anonymous_ps_font("TTE1328A90t00")
@@ -1375,6 +1376,54 @@ def test_extract_promoted_tamil_and_anonymous_ps_pdfs():
   assert "श्रीमते" in am
   assert "यष्टुं तुष्टिर्न ग्रहांस्तानतस्त्वां" in am
   assert "Oh PadhmAsani!" in am
+
+
+SHARANAGATI_218_PDF = "/media/vvasuki/vData/text/granthasangrahaH/AgamaH/vaiShNavaH/shrIvaiShNavaH/sharaNAgati-mImAMsA_22_hi.pdf"
+PARIJATA_698_PDF = "/media/vvasuki/vData/text/granthasangrahaH/kAvyam/shrIvaiShNavakRtam/kumAra-tAtAchAryaH_pArijAta-nATakam_study_en.pdf"
+
+
+@pytest.mark.skipif(
+  not all(os.path.exists(p) for p in (SHARANAGATI_218_PDF, PARIJATA_698_PDF)),
+  reason="Local Granthamala sample PDFs unavailable",
+)
+def test_shree_dev7_218_and_arial_unicode_shree_tam_698():
+  pytest.importorskip("pymupdf")
+  from doc_curation.pdf.font_decoder import PdfContentStreamExtractor
+
+  s218_p13 = PdfFontExtractor(SHARANAGATI_218_PDF).extract_text(start_page=13, end_page=13)
+  assert "गड्ढे" in s218_p13
+  s218_p27 = PdfFontExtractor(SHARANAGATI_218_PDF).extract_text(start_page=27, end_page=27)
+  assert "कर्म," in s218_p27
+  assert "बड़ा" in s218_p27
+  assert "सुनने" in s218_p27
+  assert "देता हूँ" in s218_p27
+  s218_p36 = PdfFontExtractor(SHARANAGATI_218_PDF).extract_text(start_page=36, end_page=36)
+  assert "लड्डू" in s218_p36
+  s218_p253 = PdfFontExtractor(SHARANAGATI_218_PDF).extract_text(start_page=253, end_page=253)
+  assert "इन्फ्लेञ्जा" in s218_p253
+  s218_p388 = PdfFontExtractor(SHARANAGATI_218_PDF).extract_text(start_page=388, end_page=388)
+  assert "ह्रस्व" in s218_p388
+
+  cext = PdfContentStreamExtractor(PARIJATA_698_PDF)
+  pages = {pno: "\n".join(r.text for r in rows) for pno, rows in cext.extract_pages(start_page=3, end_page=4)}
+  assert "நன்றியுரை" in pages[3]
+  assert "பெரிதும்" in pages[3]
+  assert "பொருளடக்கம்" in pages[4]
+  p13 = "\n".join(r.text for _, rows in cext.extract_pages(start_page=13, end_page=13) for r in rows)
+  assert "அஶ்வகோஷரால்" in p13
+  p104 = "\n".join(r.text for _, rows in cext.extract_pages(start_page=104, end_page=104) for r in rows)
+  assert "(ஶிஶுபாலன்)" in p104
+
+
+DIVYA_DESHAM_964_PDF = "/media/vvasuki/vData/text/granthasangrahaH/itihAsaH/india/vaiShNava/shrIvaiShNavam/divya-desham.pdf"
+
+
+@pytest.mark.skipif(not os.path.exists(DIVYA_DESHAM_964_PDF), reason="Local divya-desham.pdf unavailable")
+def test_divya_desham_964_no_latex_diacritic_mangling():
+  pytest.importorskip("pymupdf")
+  txt = PdfFontExtractor(DIVYA_DESHAM_964_PDF).extract_text(start_page=1, end_page=10)
+  assert "திவ்ய தேஸங்களின்" in txt
+  assert not any(c in txt for c in ("\u0308", "\u0304", "\u0301", "Ǽ", "ȭ", "ṏ", "ố"))
 
 
 

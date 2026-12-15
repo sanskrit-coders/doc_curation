@@ -198,7 +198,7 @@ def downsize_pdf(
         skipped_images += 1
         continue
 
-      doc.update_stream(xref, new_jpeg)
+      doc.update_stream(xref, new_jpeg, compress=False)
       doc.xref_set_key(xref, "Filter", "/DCTDecode")
       doc.xref_set_key(xref, "ColorSpace", "/DeviceGray" if target_mode == "L" else "/DeviceRGB")
       doc.xref_set_key(xref, "Width", str(im.width))
@@ -263,6 +263,57 @@ def downsize_pdf(
     "skipped_images": skipped_images,
     "kept_color_images": kept_color_images,
   }
+
+
+def repair_mislabeled_dct_streams(pdf_path: str | os.PathLike[str], *, dry_run: bool = False) -> int:
+  """Unwrap zlib-compressed JPEG streams whose /Filter was set to /DCTDecode."""
+  import zlib
+  import pymupdf
+
+  src = Path(os.path.expanduser(str(pdf_path)))
+  tmp_path = src.with_suffix(".repair_tmp.pdf")
+  doc = pymupdf.open(str(src))
+  fixed = 0
+  seen_xrefs: set[int] = set()
+  try:
+    for page in doc:
+      for im in page.get_images(full=True):
+        xref = im[0]
+        if xref in seen_xrefs:
+          continue
+        seen_xrefs.add(xref)
+        flt = str(doc.xref_get_key(xref, "Filter"))
+        if "DCTDecode" not in flt:
+          continue
+        raw = doc.xref_stream_raw(xref)
+        if raw[:1] == b"\x78":
+          dec = zlib.decompress(raw)
+          if dec[:2] == b"\xff\xd8":
+            if not dry_run:
+              doc.update_stream(xref, dec, compress=False)
+              doc.xref_set_key(xref, "Filter", "/DCTDecode")
+            fixed += 1
+    if fixed and not dry_run:
+      st = src.stat()
+      doc.save(str(tmp_path), garbage=4, deflate=True)
+      doc.close()
+      with pymupdf.open(str(tmp_path)) as check:
+        for pg in check:
+          pg.get_pixmap(dpi=72)
+      os.replace(tmp_path, src)
+      try:
+        os.utime(src, (st.st_atime, st.st_mtime))
+      except OSError:
+        pass
+      return fixed
+  finally:
+    try:
+      doc.close()
+    except Exception:
+      pass
+    if tmp_path.exists():
+      tmp_path.unlink()
+  return fixed
 
 
 def _downsize_worker(kwargs: dict[str, Any]) -> dict[str, Any]:
