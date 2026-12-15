@@ -15,9 +15,9 @@ interactive pages, deploys).
   `data/`, `themes/` + `content/` submodules, `.github/workflows/build.yml`,
   `.gitignore`, `<repo>.iml`.
 - `content` branch (the GitHub **default** branch): site content at root plus
-  `.github/workflows/build.yml` (and `check_pr.yml` where enabled; `index_pages.yml`
-  is obsolete — Pagefind runs inline inside the build job). No `.gitignore` (only
-  `sanskrit` has one, repo-specific — do not copy it).
+  `.github/workflows/build.yml` (and `check_pr.yml` where enabled; Pagefind runs
+  inline inside the build job). No `.gitignore` (only `sanskrit` has one,
+  repo-specific — do not copy it).
 - **Centralized CI workflows** (thin ~18-line callers, `concurrency: { group: gh-pages, cancel-in-progress: false }`, `permissions: { contents: write }`):
   - **All Hugo sites** (`vishvAsa/*`, `sanskrit-coders/*`, `sanskrit/*`, `subhashita/*`, `xetram/*`, `jyotisham/*`, `hindutva/hindutva.github.io`, `become-hindu/become-hindu.github.io`): call `sanskrit-coders/sanskrit-documentation-theme-hugo/.github/workflows/reusable-hugo-site.yml@master` (`check_changed_files: true` on split-branch `master`; `checkout_ref: master` on `content`; optional `hugo_args: '--minify'`, `publish_branch`, `pagefind: false`). Inline Pagefind uses `zramctl --find --size 16G --algorithm zstd` (`pri=100`, `zswap`/disk fallback) + `RAYON_NUM_THREADS=2` + `_RJEM_MALLOC_CONF` so large corpora never thrash disk swap.
   - Exception: `vishvAsa/rahaShTippanyaH` deploys to Bitbucket via its own `.github/workflows/build_bb.yml`.
@@ -38,14 +38,14 @@ interactive pages, deploys).
   - Hydrating interactive widgets on `sdThemeDone` (plus `DOMContentLoaded` if needed).
   - Guarding inline `<script>` DOM wiring with `typeof document !== "undefined"` so Node can unit-test pure functions.
 - **Deferred vs sync `uiLib-bundle.js`**: `head_js.html` loads `uiLib-bundle.js` with `defer` unless `.RawContent` contains `<script` (in which case it loads synchronously so inline scripts calling `module_uiLib` or `module_dir_tree` still work at parse time).
-- **Code-splitting & Bootstrap-lite**: `uiLib-bundle.js` (~58 KB) excludes jQuery/Popper/Bootstrap JS (replaced by delegated `setupBootstrapLite()` supporting only `data-toggle="collapse"` and `data-toggle="dropdown"`) and lazy-loads heavy chunks on demand (`spreadsheets` for `.spreadsheet`, `mdInclude` for `.md` `js_include`s, `sanscript` when transliteration/TTS is active, `mathjaxMacros`). Do not introduce dependencies on jQuery `$`, other Bootstrap JS widgets, or eager imports of heavy parsers into the entry bundle.
+- **Code-splitting & Bootstrap-lite**: `uiLib-bundle.js` (~63 KB) excludes jQuery/Popper/Bootstrap JS (replaced by delegated `setupBootstrapLite()` supporting only `data-toggle="collapse"` and `data-toggle="dropdown"`) and lazy-loads heavy chunks on demand (`spreadsheets` for `.spreadsheet`, `mdInclude` for `.md` `js_include`s, `sanscript` when transliteration/TTS is active, `mathjaxMacros`). Do not introduce dependencies on jQuery `$`, other Bootstrap JS widgets, or eager imports of heavy parsers into the entry bundle.
 - **Fast startup & `index.json`**: Hugo emits `pageVars.pageParams` directly (`hugo-page-vars-to-js.html`), so content prep, includes, TOC, and `sdThemeDone` run immediately without awaiting `index.json`. `index.json` (slimmed to `title`, `relUrl`, `_index.md` `logicalName`, `lastmod`, `practice_weight`) prefetches in `<head>`, caches in Cache API (`sd-theme-index-v1`), and concurrently populates the lazy sidebar (`data-recdir` folders expand on `toggle`) and lazy `#pageDataList` (`#searchInput` focus). Keep `file://` (offline Android) working via XHR fallback (`utils.fetchText`/`fetchJson`).
 - **MathJax & fonts**: Site-wide `js_extras = ["mathjax"]` only loads `tex-svg.js` eagerly if `.RawContent` has `@#`, `$$`, `\(`, or `\[` (or page frontmatter sets `js_extras = ["mathjax"]`), with dynamic load fallback after `js_include`. `static/css/fonts.css` serves `.woff2` (`.ttf` fallback) with `font-display: swap` and per-script `unicode-range`.
 - **Rebuilding theme bundles**: After editing `webpack_src/`, run `npm run build` (`webpack --env production`) inside `webpack_src/` and commit updated `static/webpack_dist/` assets.
 
 ## UI conventions (user tastes)
 
-Apply these on every interactive page (lookup, viewers, diff/review tools) so the whole estate feels like one app. Precedent implementation: jyotisha `hugo-source/static/js/calendar-lookup.js` + `year-viewer.js` and `hugo-source/content/lookup.md` styles.
+Apply these on every interactive page (lookup, viewers, diff/review tools) so the whole estate feels like one app. Precedent implementation: `jyotisham/jyotishar/hugo-source/static/js/calendar-lookup.js` + `year-viewer.js` and `hugo-source/content/lookup.md` styles.
 
 - **Lookup-page pattern language** (class names `cl-*`, page CSS inlines them per page):
   - Preset row first: `cl-presets` + label (`Examples:`) + `cl-preset-btn` buttons (dynamic ones like Today compute at click time).
@@ -89,10 +89,10 @@ Full attribute docs for `<div class="js_include">`, `<div class="spreadsheet">`,
 
 Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere:
 
-1. **Discover all checkouts**: Look across `~/gitland/vishvAsa/*` (31 repos) plus the standalone org repos (`~/gitland/sanskrit-coders/sanskrit-coders.github.io`, `~/gitland/sanskrit/sanskrit.github.io`, `~/gitland/hindutva/hindutva.github.io`, `~/gitland/become-hindu/become-hindu.github.io`, `~/gitland/jyotisham/jyotisham.github.io`, `~/gitland/subhashita/subhAShita.github.io`, `~/gitland/xetram/xetram.github.io`) — verify with a directory scan for `themes/sanskrit-documentation-theme-hugo`.
+1. **Discover all checkouts**: Look across `~/gitland/vishvAsa/*` plus the standalone org repos (`~/gitland/sanskrit-coders/sanskrit-coders.github.io`, `~/gitland/sanskrit-coders/llm-eval`, `~/gitland/sanskrit/sanskrit.github.io`, `~/gitland/hindutva/hindutva.github.io`, `~/gitland/become-hindu/become-hindu.github.io`, `~/gitland/jyotisham/jyotisham.github.io`, `~/gitland/subhashita/subhAShita.github.io`, `~/gitland/xetram/xetram.github.io`) — verify with a directory scan for `themes/sanskrit-documentation-theme-hugo`.
 2. **Pre-flight checks before editing**:
    - Ensure the canonical theme checkout (`notes/themes/sanskrit-documentation-theme-hugo`) is clean, tested (`verify_theme` script), and pushed to `origin/master`.
-   - Fetch `origin` in each site repo and verify `0 0` sync, confirm `git diff --cached --name-only` is empty (do not sweep user-staged work), check each submodule checkout is clean, and inspect `.github/workflows/build*.yml` (both `master` and `content` branches when applicable, watching `hugo-version` compatibility and branch name, e.g. `jyotisham` uses `hugo-source`).
+   - Fetch `origin` in each site repo and verify `0 0` sync, confirm `git diff --cached --name-only` is empty (do not sweep user-staged work), check each submodule checkout is clean, and inspect `.github/workflows/build*.yml` (both `master` and `content` branches when applicable, watching custom branch names/overrides, e.g. `jyotisham` uses `hugo-source`).
 3. **Update, verify, commit, and push**:
    - Inside each site's `themes/sanskrit-documentation-theme-hugo`, fetch `origin master`, switch to `master` if detached, and fast-forward (`git merge --ff-only <target_sha>`).
    - Spot-check `hugo --destination <tmpdir>` builds (especially sites with custom `layouts/` like `rahaShTippanyaH` or special `config*.toml` like `mImAMsA`, `mahAbhAratam`) without clobbering `build_github/`.
@@ -134,9 +134,8 @@ Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere:
 - `js_include` divs accept cross-site absolute paths (precedent:
   `url="/rAmAnujIyam/..."`).
 - When moving content: enumerate every stale URL, verify each target exists
-  at its new location (a move may split targets across repos — e.g.
-  `searchable-text/` stayed on `dyugangaa`), then rewrite specific prefixes
-  before general ones. Fix inbound links in the same commit.
+  at its new location (a move may split targets across repos), then rewrite
+  specific prefixes before general ones. Fix inbound links in the same commit.
 - Functional identifiers (localStorage keys, branding names, mailing-list
   and short links) stay untouched; only site URLs move.
 
