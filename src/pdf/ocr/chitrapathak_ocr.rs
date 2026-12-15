@@ -61,6 +61,8 @@ fn is_mostly_devanagari(s: &str) -> bool {
 fn is_page_structural_line(s: &str) -> bool {
   static ROMAN_RE: OnceLock<Regex> = OnceLock::new();
   static HDR_RE: OnceLock<Regex> = OnceLock::new();
+  static CHARU_HDR_RE: OnceLock<Regex> = OnceLock::new();
+  static SUTRA_HDR_RE: OnceLock<Regex> = OnceLock::new();
   static PAGE_NUM_RE: OnceLock<Regex> = OnceLock::new();
   static ENDS_RE: OnceLock<Regex> = OnceLock::new();
   let sa = strip_latin_diacritics(s);
@@ -71,6 +73,17 @@ fn is_page_structural_line(s: &str) -> bool {
       r"(?i)^(?:LECTURES\s+(?:ON|IN|UN)\s+|PASPAS['’`\s]*A?H?N[IT]?KA|PRATYAHARAHN[IT]KA|VRDDH[YV]AHN[IT]KA)",
     )
     .is_match(&sa)
+    || re_cached(
+      &CHARU_HDR_RE,
+      r"^(?:(?:व्यां?|व्यो|व्यकि|व्य|ध्या|न्या)करण[\s\-]*म[हद]{1,2}ाभा(?:ष्य|ग्य)\S*|(?:प्रथम|द्वितीय|तृतीय|चतुर्थ|यतुर्थ|पञ्चम|पंचम|पचम|पश्चिम|षष्ठ|षष्ट|पष्ठ|पष्ट|पठ|सप्तम|संतम|अष्टम|नवम|मवम|नंवम)\s*(?:आ|मा|शा|भा|ला)?(?:ह्न|ह|द)िक[ंे\.\s]*)$",
+    )
+    .is_match(s)
+    || (s.chars().count() < 120
+      && re_cached(
+        &SUTRA_HDR_RE,
+        r"[।|॥\(]\s*[१-८1-8]\s*[।|॥,\.\-]\s*[१-४1-4]\s*[।|॥,\.\-]\s*[०-९\d]{1,3}",
+      )
+      .is_match(s))
     || (re_cached(&ENDS_RE, r"(?i)(?:ahnik|vrddhy).*ends\.?$").is_match(&sa) && s.chars().count() < 80)
     || (s.chars().count() < 32
       && (s.contains("पस्पशाह्निकम्")
@@ -139,10 +152,6 @@ pub fn unwrap_chitrapathak_page(text: &str) -> String {
             prev.push_str(s);
             joined = true;
           } else if !prev_is_dev && prev.ends_with('.') && prev_raw_len >= 46 && cur_len >= 12 {
-            prev.push(' ');
-            prev.push_str(s);
-            joined = true;
-          } else if prev_is_dev && (prev.ends_with('।') || prev.ends_with('॥')) && prev_raw_len >= 46 && cur_len >= 14 {
             prev.push(' ');
             prev.push_str(s);
             joined = true;
