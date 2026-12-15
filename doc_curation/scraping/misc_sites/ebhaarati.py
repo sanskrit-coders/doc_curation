@@ -1,8 +1,6 @@
 import hashlib
 import time  # noqa: F401  # used in commented code
 
-from selenium.common import WebDriverException
-
 from indic_transliteration import sanscript, detect
 from curation_utils import scraping
 from urllib.parse import urljoin
@@ -48,6 +46,7 @@ def fix_footnotes(content):
 
 
 def get_article(url, browser=None, scroll_pause=5, pages=None):
+  from selenium.common import WebDriverException
   try:
     soup = scraping.scroll_and_get_soup(url=url, browser=browser, scroll_pause=scroll_pause, timeout=1500, element_css="#content")
     # if pages is not None and "End Of Book" not in soup.text:

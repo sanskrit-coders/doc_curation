@@ -1,15 +1,10 @@
 import logging
 import os
 
-from selenium.webdriver.common.by import By
-from selenium.webdriver.remote.remote_connection import LOGGER
-
 from curation_utils import scraping
 from md_curation.file import MdFile
 from md_curation.library import arrangement, metadata_helper
 
-
-LOGGER.setLevel(logging.WARNING)
 from urllib3.connectionpool import log as urllibLogger
 
 urllibLogger.setLevel(logging.WARNING)
@@ -22,6 +17,7 @@ browser = scraping.get_selenium_chrome(headless=False)
 
 
 def dump_text(url, out_path, overwrite=True):
+  from selenium.webdriver.common.by import By
   if overwrite == False and os.path.exists(out_path):
     logging.info("Not overwriting %s to %s", url, out_path)
     return
@@ -41,6 +37,7 @@ def dump_text(url, out_path, overwrite=True):
 
 
 def dump_book(init_url, out_path, overwrite=True):
+  from selenium.webdriver.common.by import By
   logging.info("Dumping %s to %s", init_url, out_path)
   browser.get(init_url)
 

@@ -29,6 +29,7 @@ BLOCKED_TOP_LEVELS = [
   "reportlab",
   "feedparser",
   "trafilatura",
+  "selenium",
   "googleapiclient",
   "google_auth_oauthlib",
   "google.cloud",
@@ -53,7 +54,7 @@ BLOCKED_TOP_LEVELS = [
 ]
 
 # Test-only deps explicitly installed in pythonpackage.yml's pytest step.
-CI_TEST_ONLY_DEPS = {"lxml", "scipy", "chandas"}
+CI_TEST_ONLY_DEPS = {"lxml", "scipy", "chandas", "selenium"}
 
 # Legacy scraper scripts that open a Selenium browser at module import time
 # (tested via factory mocks in mail_stream_dumper_test / google_groups_test).

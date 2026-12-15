@@ -1,20 +1,13 @@
 from urllib.parse import urljoin
 
-from selenium.webdriver.support.ui import WebDriverWait
 import logging
 import os
 from functools import lru_cache
-from selenium import webdriver
-from selenium.common.exceptions import NoSuchElementException, TimeoutException
-from selenium.webdriver.chrome import options
-from selenium.webdriver.common.by import By
-from selenium.webdriver.remote.remote_connection import LOGGER
 import time
 from bs4 import BeautifulSoup
 
 from md_curation.file import MdFile
 
-LOGGER.setLevel(logging.WARNING)
 from urllib3.connectionpool import log as urllibLogger
 
 urllibLogger.setLevel(logging.WARNING)
@@ -26,6 +19,10 @@ logging.basicConfig(
 
 @lru_cache
 def get_browser():
+  from selenium import webdriver
+  from selenium.webdriver.chrome import options
+  from selenium.webdriver.remote.remote_connection import LOGGER
+  LOGGER.setLevel(logging.WARNING)
   opts = options.Options()
   opts.headless = False
   browser = webdriver.Chrome(options=opts)
@@ -40,11 +37,13 @@ def get_soup(browser):
     return BeautifulSoup(elementHTML,'html.parser')
 
 def get_text(browser, text_css_selector):
+  from selenium.webdriver.common.by import By
   text_elements = browser.find_elements(by=By.CSS_SELECTOR, value=text_css_selector)
   texts = [text_element.text for text_element in text_elements]
   return "\n\n".join(texts)
 
 def dump_text_from_element(url, outfile_path, text_css_selector, title_css_selector=None, heading_class=None, skip_existing=True):
+  from selenium.webdriver.common.by import By
   if os.path.exists(outfile_path) and skip_existing:
     logging.info("Skipping dumping: %s to %s", url, outfile_path)
     return
@@ -70,6 +69,8 @@ def dump_text_from_element(url, outfile_path, text_css_selector, title_css_selec
 
 
 def get_title(title_css_selector):
+  from selenium.common.exceptions import NoSuchElementException
+  from selenium.webdriver.common.by import By
   if title_css_selector is None:
     return "UNKNOWN_TITLE"
   try:
@@ -82,6 +83,7 @@ def get_title(title_css_selector):
 
 
 def dump_pages(url, out_path, next_button_css, content_css, page_id_css_selector=None, wait_between_requests=2, skip_existing=True):
+  from selenium.webdriver.common.by import By
   if os.path.exists(out_path) and skip_existing:
     return 
   logging.info("Dumping: %s to %s", url, out_path)
@@ -125,6 +127,9 @@ def click_element(browser, element, post_wait=0):
 
 
 def click_link_by_text(browser, element_text, ordinal=-1, timeout=5, post_wait=0):
+  from selenium.common.exceptions import NoSuchElementException, TimeoutException
+  from selenium.webdriver.common.by import By
+  from selenium.webdriver.support.ui import WebDriverWait
   try:
     WebDriverWait(browser, timeout).until(lambda browser: browser.find_elements(By.LINK_TEXT, element_text))
     subunit_elements = browser.find_elements(By.LINK_TEXT, element_text)

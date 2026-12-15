@@ -5,9 +5,6 @@ import time
 
 import regex
 from bs4 import BeautifulSoup
-from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException, \
-  ElementNotInteractableException
-from selenium.webdriver.common.by import By
 from tqdm import tqdm
 
 from curation_utils import scraping
@@ -18,6 +15,8 @@ def generator():
     yield
 
 def get_book_browser(url):
+  from selenium.common.exceptions import ElementNotInteractableException
+  from selenium.webdriver.common.by import By
   # NOTE to V: Login with FB
   browser = scraping.get_selenium_chrome(headless=False)
   browser.get(url=url)
@@ -36,6 +35,8 @@ def get_book_browser(url):
   return browser
 
 def get_page_content(browser):
+  from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException
+  from selenium.webdriver.common.by import By
   while True:
     try:
       iframe = browser.find_element(By.TAG_NAME, "iframe")
@@ -48,6 +49,8 @@ def get_page_content(browser):
       return content_div.decode_contents().replace("ॺ", "्य")
 
 def dump_book(url, dest_html_path, final_url_check=None):
+  from selenium.common.exceptions import ElementNotInteractableException
+  from selenium.webdriver.common.by import By
   if not dest_html_path.endswith(".html"):
     basename = os.path.basename(url)
     basename = regex.sub("-%28.+", "", basename)

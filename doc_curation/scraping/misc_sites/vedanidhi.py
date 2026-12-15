@@ -2,8 +2,6 @@ import json
 import logging
 import os
 
-from selenium.webdriver.common.by import By
-
 from curation_utils import scraping
 from doc_curation import configuration
 
@@ -21,6 +19,7 @@ site_configuration = configuration.get('vedanidhi', {})
 
 def get_logged_in_browser(headless=True):
     """Sometimes headless browser fails with selenium.common.exceptions.ElementClickInterceptedException: Message: element click intercepted . Then, non-headless browser works fine! Or can try https://stackoverflow.com/questions/48665001/can-not-click-on-a-element-elementclickinterceptedexception-in-splinter-selen """
+    from selenium.webdriver.common.by import By
     browser = scraping.get_selenium_chrome(headless=headless)
     browser.get("https://vaakya.vedanidhi.in/login/")
     username = browser.find_element(By.ID, "username")

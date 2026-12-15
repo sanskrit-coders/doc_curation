@@ -3,10 +3,6 @@ import os
 import time
 import traceback
 
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support import expected_conditions as EC
-from selenium.webdriver.support.select import Select  # noqa: F401  # used in commented code
-
 import doc_curation
 from doc_curation import book_data
 from md_curation import content_processor
@@ -16,10 +12,8 @@ from md_curation.library import arrangement
 from doc_curation.scraping.html_scraper import selenium
 from doc_curation.scraping.html_scraper.selenium import click_link_by_text
 from indic_transliteration import sanscript
-from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException, TimeoutException
 
 from curation_utils import scraping, file_helper
-from selenium.webdriver.support.ui import WebDriverWait
 
 logging.basicConfig(
   level=logging.DEBUG,
@@ -30,6 +24,7 @@ configuration_parankusha = doc_curation.configuration.get('parankusha', {})
 
 
 def get_logged_in_browser(headless=True):
+  from selenium.webdriver.common.by import By
   """Sometimes headless browser fails with selenium.common.exceptions.ElementClickInterceptedException: Message: element click intercepted . Then, non-headless browser works fine! Or can try https://stackoverflow.com/questions/48665001/can-not-click-on-a-element-elementclickinterceptedexception-in-splinter-selen """
   browser = scraping.get_selenium_firefox(headless=headless)
   scraping.get_selenium_url("http://parankusan.cloudapp.net/Integrated/Texts.aspx", browser=browser)
@@ -48,6 +43,8 @@ def get_logged_in_browser(headless=True):
 
 
 def expand_tree_by_text(browser, element_text, timeout=5, mode="expand", take_after=0):
+  from selenium.common.exceptions import NoSuchElementException
+  from selenium.webdriver.common.by import By
   element_text = element_text.strip()
   def _get_subunit_element():
     subunit_elements = browser.find_elements(By.LINK_TEXT, element_text)
@@ -96,6 +93,8 @@ def expand_tree_by_text(browser, element_text, timeout=5, mode="expand", take_af
 
 
 def deduce_text_name(browser, ordinal=None):
+  from selenium.webdriver.common.by import By
+  from selenium.webdriver.support.ui import WebDriverWait
   # Gets the link highlighted by red color in the left panel.
   WebDriverWait(browser,5).until(lambda browser: browser.find_elements(By.CSS_SELECTOR, "td>a.tv_0.tv_3"))
 
@@ -135,6 +134,10 @@ def dump_to_file(browser, out_file_path, comment_mode=None, text_name=None, star
 
 
 def browse_get_text(browser, comment_mode, source_script, start_nodes, timeout=10):
+  from selenium.common.exceptions import StaleElementReferenceException
+  from selenium.webdriver.common.by import By
+  from selenium.webdriver.support import expected_conditions as EC
+  from selenium.webdriver.support.ui import WebDriverWait
   def get_rows():
     return WebDriverWait(browser, timeout).until(
       EC.presence_of_all_elements_located((By.CSS_SELECTOR, '#gvResults tr[valign="top"]'))
@@ -224,6 +227,7 @@ def debrowse_nodes(browser, start_nodes, timeout=3):
 
 
 def get_texts(browser, outdir, start_nodes, ordinal_start=1, comment_mode=None, source_script=sanscript.DEVANAGARI, timeout=10):
+  from selenium.common.exceptions import TimeoutException
   def _dump_text(browser, outdir, ordinal=None, comment_mode=comment_mode, start_nodes=None):
     text_name = deduce_text_name(browser, ordinal)
     try:
@@ -249,6 +253,7 @@ def get_texts(browser, outdir, start_nodes, ordinal_start=1, comment_mode=None, 
 
 
 def get_structured_text(browser, start_nodes, base_dir, unit_info_file, comment_mode=None, source_script=sanscript.DEVANAGARI, detail_title=None, prev_detail_title=None):
+  from selenium.common.exceptions import NoSuchElementException
   def open_path(subunit_path, unit_data):
     logging.debug(list(zip(subunit_path, unit_data["unitNameListInSite"])))
     for (subunit, unitNameInSite) in zip(subunit_path, unit_data["unitNameListInSite"]):

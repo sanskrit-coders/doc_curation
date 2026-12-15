@@ -2,14 +2,11 @@ import logging
 import os
 import time
 
-from selenium.webdriver.remote.remote_connection import LOGGER
-
 from doc_curation import book_data
 from doc_curation.scraping.wikisource.item_dumpers import generic_selenium_dumper
 from doc_curation.scraping.wikisource.url_helper import get_url_suffix, generic_url_maker
 from indic_transliteration import sanscript
 
-LOGGER.setLevel(logging.WARNING)
 from urllib3.connectionpool import log as urllibLogger
 
 urllibLogger.setLevel(logging.WARNING)

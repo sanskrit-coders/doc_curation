@@ -1,7 +1,5 @@
 from curation_utils import scraping
 from urllib.parse import urljoin
-from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import Select
 from doc_curation.ebook import pandoc_helper
 import time
 
@@ -31,6 +29,8 @@ def get_article(url):
 
 # Series id may be had from source of dropdown in https://www.prekshaa.in/archive?field_preksha_series_tid=7830
 def dump_series(dest_path, url="https://www.prekshaa.in/archive", search_fields=None, title=None, dry_run=False):
+  from selenium.webdriver.common.by import By
+  from selenium.webdriver.support.ui import Select
   browser = scraping.get_selenium_chrome()
   def _select_search_field(field):
     if field in search_fields:

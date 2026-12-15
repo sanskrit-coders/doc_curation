@@ -137,11 +137,39 @@ pub fn build_repair_prompt(page_id: &str, paragraphs: &[String], garbled_indices
   )
 }
 
+fn transliterate_remaining_tamil_runs(text: &str) -> String {
+  if !text.chars().any(|c| ('\u{0B80}'..='\u{0BFF}').contains(&c)) {
+    return text.to_string();
+  }
+  let mut out = String::with_capacity(text.len());
+  let mut run = String::new();
+  for ch in text.chars() {
+    if ('\u{0B80}'..='\u{0BFF}').contains(&ch) {
+      run.push(ch);
+    } else {
+      if !run.is_empty() {
+        let tr = sanscript::tamil::transliterate_tamil(&run, "devanagari")
+          .unwrap_or_else(|_| run.clone());
+        out.push_str(&tr);
+        run.clear();
+      }
+      out.push(ch);
+    }
+  }
+  if !run.is_empty() {
+    let tr = sanscript::tamil::transliterate_tamil(&run, "devanagari")
+      .unwrap_or(run);
+    out.push_str(&tr);
+  }
+  sanscript::tamil::manipravaalify(&out)
+}
+
 pub fn apply_gemini_repairs_to_markdown(
   md_text: &str,
   repairs_by_pid: &HashMap<String, HashMap<String, String>>,
   page_marker_position: &str,
   normalize_devanagari_colon_visarga: bool,
+  transliterate_remaining_tamil: bool,
 ) -> Result<(String, usize), String> {
   if page_marker_position != "end" && page_marker_position != "start" {
     return Err(format!("page_marker_position must be 'end' or 'start', got {:?}", page_marker_position));
@@ -174,6 +202,9 @@ pub fn apply_gemini_repairs_to_markdown(
             if let Ok(p_idx) = k_str.parse::<usize>() {
               if p_idx < paras.len() {
                 let mut cleaned = new_para.trim().to_string();
+                if transliterate_remaining_tamil {
+                  cleaned = transliterate_remaining_tamil_runs(&cleaned);
+                }
                 if normalize_devanagari_colon_visarga {
                   // (?<=[क-हअ-औा-ौ]):(?![-\s]*[—=]|-)
                   let colon_re = FRegex::new(r"(?<=[क-हअ-औा-ौ]):(?![-\s]*[—=]|-)").unwrap();
@@ -235,5 +266,18 @@ mod tests {
     let md = "a\n\n[[P1]]\n\nb[[P2]]\n";
     let slices = extract_page_slices(md, "end").unwrap();
     assert_eq!(slices[0].0, "P1");
+  }
+  #[test]
+  fn test_apply_repairs_tamil() {
+    let md = "foo\n\n[[P1]]\n";
+    let mut inner = HashMap::new();
+    inner.insert("0".to_string(), "मुதல் முதல்".to_string());
+    let mut inner2 = HashMap::new();
+    inner2.insert("0".to_string(), "முதல்".to_string());
+    let mut outer = HashMap::new();
+    outer.insert("P1".to_string(), inner2);
+    let (out, cnt) = apply_gemini_repairs_to_markdown(md, &outer, "end", true, true).unwrap();
+    assert_eq!(cnt, 1);
+    assert!(out.contains("मुदल्"), "got: {}", out);
   }
 }

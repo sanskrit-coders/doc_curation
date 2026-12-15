@@ -1,18 +1,14 @@
 import logging
 import os
 
-from selenium.webdriver.common.by import By
-
-from selenium import webdriver
-from selenium.common.exceptions import NoSuchElementException
-from selenium.webdriver.chrome import options
-
 from md_curation.file import MdFile
 
 browser = None
 
 
 def _get_browser():
+  from selenium import webdriver
+  from selenium.webdriver.chrome import options
   global browser
   if browser is None:
     opts = options.Options()
@@ -23,6 +19,8 @@ def _get_browser():
 
 
 def generic_selenium_dumper(title, url, outfile_path, get_collapsible_content=False, dry_run=False):
+  from selenium.common.exceptions import NoSuchElementException
+  from selenium.webdriver.common.by import By
   if os.path.exists(outfile_path):
     logging.info("skipping: %s - it exists already", outfile_path)
     return

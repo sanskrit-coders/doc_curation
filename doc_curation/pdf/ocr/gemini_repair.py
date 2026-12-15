@@ -7,9 +7,8 @@ wrong-script garbage. Only the garbled paragraphs on affected pages are sent for
 indexed JSON repair against the rendered PDF scan page, leaving clean paragraphs
 and ``[[Pnnn]]`` markers untouched.
 
-All heavy/optional dependencies (``pymupdf``, ``PIL``, ``google.genai``,
-``indic_transliteration.aksharamukha_helper``) stay lazily imported inside functions
-so bare ``doc_curation`` imports remain lightweight in CI.
+All heavy/optional dependencies (``pymupdf``, ``PIL``, ``google.genai``) stay lazily
+imported inside functions so bare ``doc_curation`` imports remain lightweight in CI.
 """
 from __future__ import annotations
 
@@ -370,19 +369,7 @@ def apply_gemini_repairs_to_markdown(
     repairs = rec.get("repairs", rec) if isinstance(rec, Mapping) else {}
     if not isinstance(repairs, Mapping) or not repairs:
       continue
-    pid_map: dict[str, str] = {}
-    for k, v in repairs.items():
-      cleaned = str(v)
-      if transliterate_remaining_tamil and regex.search(r"\p{Tamil}", cleaned):
-        from indic_transliteration import aksharamukha_helper
-
-        cleaned = regex.sub(
-          r"[\p{Tamil}]+",
-          lambda m: aksharamukha_helper.transliterate_tamil(m.group(0), dest_script="DEVANAGARI"),
-          cleaned,
-        )
-        cleaned = aksharamukha_helper.manipravaalify(cleaned)
-      pid_map[str(k)] = cleaned
+    pid_map: dict[str, str] = {str(k): str(v) for k, v in repairs.items()}
     if pid_map:
       norm[str(pid)] = pid_map
   return pdf_ocr_gemini_apply_repairs_to_markdown(
@@ -390,6 +377,7 @@ def apply_gemini_repairs_to_markdown(
     norm,
     page_marker_position,
     bool(normalize_devanagari_colon_visarga),
+    bool(transliterate_remaining_tamil),
   )
 
 

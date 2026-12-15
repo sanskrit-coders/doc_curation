@@ -319,14 +319,21 @@ fn pdf_ocr_gemini_build_repair_prompt(page_id: &str, paragraphs: Vec<String>, ga
 }
 
 #[pyfunction]
-#[pyo3(signature = (md_text, repairs_by_pid, page_marker_position="end", normalize_devanagari_colon_visarga=true))]
+#[pyo3(signature = (md_text, repairs_by_pid, page_marker_position="end", normalize_devanagari_colon_visarga=true, transliterate_remaining_tamil=false))]
 fn pdf_ocr_gemini_apply_repairs_to_markdown(
   md_text: &str,
   repairs_by_pid: std::collections::HashMap<String, std::collections::HashMap<String, String>>,
   page_marker_position: &str,
   normalize_devanagari_colon_visarga: bool,
+  transliterate_remaining_tamil: bool,
 ) -> PyResult<(String, usize)> {
-  pdf::ocr::gemini_repair::apply_gemini_repairs_to_markdown(md_text, &repairs_by_pid, page_marker_position, normalize_devanagari_colon_visarga).map_err(to_pyerr)
+  pdf::ocr::gemini_repair::apply_gemini_repairs_to_markdown(
+    md_text,
+    &repairs_by_pid,
+    page_marker_position,
+    normalize_devanagari_colon_visarga,
+    transliterate_remaining_tamil,
+  ).map_err(to_pyerr)
 }
 
 #[pyfunction]

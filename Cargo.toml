@@ -1,6 +1,6 @@
 [package]
 name = "doc_curation"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 authors = ["Sanskrit programmers <sanskrit-programmers@googlegroups.com>"]
 description = "Sanskrit text curation core: accent audit/fix, hyphenation, proofreader transforms, Hugo site catalog, scraping/OCR helpers (Rust core, Python shell)."
@@ -19,7 +19,7 @@ members = ["python"]
 md_curation = "0.1.4"
 curation_utils = "0.2.1"
 sanscript = "0.3.2"
-font_converter = "0.1.2"
+font_converter = "0.1.3"
 regex = "1"
 fancy-regex = "0.14"
 serde = { version = "1", features = ["derive"] }

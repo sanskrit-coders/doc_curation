@@ -30,6 +30,8 @@ from indic_transliteration import sanscript
 
 from md_curation.content_processor.footnote import helper as footnote_helper
 
+from doc_curation import _core
+
 BASE_URL = "https://indike.org/pramana"
 API_BASE_URL = f"{BASE_URL}/api/v1"
 DEFAULT_CACHE_DIR = os.path.expanduser("~/.cache/doc_curation/indike_pramana")
@@ -57,63 +59,37 @@ _NEXT_LINK_RE = re.compile(r"^-\s+\[Next:\s*[^\]]+\]\((https?://[^)\s]+)\)\s*$",
 
 def doc_path_from_url(url_or_path: str) -> str:
   """Extract the canonical Pramāṇa node path (e.g. ``in.niti.dharma.yajnavalkya~en-mt``) from a URL or path."""
-  s = url_or_path.strip().split("?", 1)[0].split("#", 1)[0]
-  if s.startswith("http://") or s.startswith("https://"):
-    parsed = urllib.parse.urlparse(s)
-    s = parsed.path
-  for prefix in ("/pramana/", "pramana/", "/"):
-    if s.startswith(prefix):
-      s = s[len(prefix) :]
-      break
-  return s.strip("/")
+  return _core.indike_doc_path_from_url(url_or_path)
 
 
 def passage_md_url(url_or_path: str) -> str:
   """Normalize a Pramāṇa document path or URL to its ``?format=md`` web URL."""
-  if url_or_path.strip().startswith(("http://", "https://")):
-    base = url_or_path.strip().split("?", 1)[0].split("#", 1)[0]
-  else:
-    base = f"{BASE_URL}/{doc_path_from_url(url_or_path)}"
-  return f"{base}?format=md"
+  return _core.indike_passage_md_url(url_or_path)
 
 
 def api_content_url(doc_path_or_url: str, *, fmt: str = "json") -> str:
   """Return the ``/api/v1/nodes/{path}/content?format={fmt}`` endpoint URL."""
-  path = doc_path_from_url(doc_path_or_url)
-  quoted = urllib.parse.quote(path, safe=".*!~@-_") if path else "%2F"
-  return f"{API_BASE_URL}/nodes/{quoted}/content?format={fmt}"
+  return _core.indike_api_content_url(doc_path_or_url, fmt=fmt)
 
 
 def api_segments_url(doc_path_or_url: str) -> str:
   """Return the paginated ``/api/segments/{path}`` endpoint URL for large Pramāṇa works."""
-  path = doc_path_from_url(doc_path_or_url)
-  quoted = urllib.parse.quote(path, safe=".*!~@-_") if path else "%2F"
-  return f"{BASE_URL}/api/segments/{quoted}"
+  return _core.indike_api_segments_url(doc_path_or_url)
 
 
 def normalize_passage_id(pid: str) -> str:
   """Strip whitespace and CommonMark backslash escapes inside passage IDs (e.g. ``2.1.2\\_2`` -> ``2.1.2_2``)."""
-  return pid.strip().replace(r"\_", "_").replace(r"\[", "[").replace(r"\]", "]")
+  return _core.indike_normalize_passage_id(pid)
 
 
 def clean_indike_en_line(line: str) -> str:
   """Clean CommonMark backslash escapes in an indike.org English translation line."""
-  s = line.rstrip()
-  return s.replace(r"\[", "[").replace(r"\]", "]").replace(r"\*", "*").strip()
+  return _core.indike_clean_indike_en_line(line)
 
 
 def format_indike_en_block(lines: Sequence[str], *, is_english: bool = True) -> str:
   """Join translation lines and expand `` / `` half-verse markers into Markdown hard line breaks."""
-  out_lines: list[str] = []
-  for raw in lines:
-    cleaned = clean_indike_en_line(raw) if is_english else raw.strip()
-    if not cleaned:
-      continue
-    for part in re.split(r"\s+/\s+", cleaned):
-      piece = part.strip()
-      if piece:
-        out_lines.append(piece)
-  return "  \n".join(out_lines)
+  return _core.indike_format_indike_en_block(list(lines), is_english=is_english)
 
 
 def format_translation_details_block(
@@ -122,36 +98,27 @@ def format_translation_details_block(
   summary_title: str = GEMINI_SUMMARY_TITLE,
 ) -> str:
   """Wrap formatted translation text in a standard ``<details><summary>...</summary>`` block."""
-  return f"<details><summary>{summary_title}</summary>\n\n{body_text.strip()}\n</details>"
+  return _core.indike_format_translation_details_block(body_text, summary_title=summary_title)
 
 
 def is_md_truncated(md_text: str) -> bool:
   """Return True when a ``?format=md`` Pramāṇa page was truncated with ``_First K of N passages.``."""
-  return bool(_TRUNCATION_RE.search(md_text or ""))
+  return _core.indike_is_md_truncated(md_text or "")
 
 
 def _extract_contents_entries(md_text: str) -> tuple[list[tuple[str, str]], bool]:
   """Return ``([(label, url), ...], has_part_counts)`` from ``## Contents``."""
-  m_hdr = _CONTENTS_HDR_RE.search(md_text or "")
-  if not m_hdr:
-    return [], False
-  tail = md_text[m_hdr.end() :]
-  section = _CONTENTS_STOP_RE.split(tail, maxsplit=1)[0]
-  entries = [(m.group(1).strip(), m.group(2).strip()) for m in _CONTENTS_LINK_RE.finditer(section)]
-  has_part_counts = bool(_CONTENTS_COUNTED_RE.search(section))
-  return entries, has_part_counts
+  return _core.indike_extract_contents_entries(md_text or "")
 
 
 def extract_contents_links(md_text: str) -> tuple[list[str], bool]:
   """Return ``(child_urls, has_part_counts)`` from a page's ``## Contents`` section."""
-  entries, has_part_counts = _extract_contents_entries(md_text)
-  return [u for _, u in entries], has_part_counts
+  return _core.indike_extract_contents_links(md_text or "")
 
 
 def extract_next_passage_url(md_text: str) -> str | None:
   """Return the ``- [Next: ...](url)`` navigation target on a leaf passage page, if present."""
-  m = _NEXT_LINK_RE.search(md_text or "")
-  return m.group(1).strip() if m else None
+  return _core.indike_extract_next_passage_url(md_text or "")
 
 
 def parse_indike_md_passages(
@@ -166,21 +133,7 @@ def parse_indike_md_passages(
   etc.), truncation notices (``_First K of N passages.``), or leaf navigation links, and drops
   embedded blockquote lines (``> ...``).
   """
-  matches = list(_PASSAGE_HDR_RE.finditer(md_text or ""))
-  out: dict[str, list[str]] = {}
-  for idx, m in enumerate(matches):
-    pid = normalize_passage_id(m.group(1)) if normalize_ids else m.group(1).strip()
-    start = m.end()
-    end = matches[idx + 1].start() if idx + 1 < len(matches) else len(md_text)
-    chunk = _CHUNK_STOP_RE.split(md_text[start:end], maxsplit=1)[0]
-    lines: list[str] = []
-    for raw_ln in chunk.splitlines():
-      stripped = raw_ln.strip()
-      if not stripped or stripped.startswith(">"):
-        continue
-      lines.append(clean_indike_en_line(stripped) if is_english else stripped)
-    out[pid] = lines
-  return out
+  return _core.indike_parse_indike_md_passages(md_text or "", is_english=is_english, normalize_ids=normalize_ids)
 
 
 def parse_doc_json_passages(
@@ -190,43 +143,12 @@ def parse_doc_json_passages(
   include_empty: bool = False,
 ) -> dict[str, list[str]]:
   """Parse ``passages`` from a Pramāṇa ``/content?format=json`` payload into ``loc -> lines``."""
-  if is_english is None:
-    is_english = payload.get("lang") == "en"
-  out: dict[str, list[str]] = {}
-  for entry in payload.get("passages") or []:
-    if not isinstance(entry, dict):
-      continue
-    loc = str(entry.get("loc") or "").strip()
-    raw_text = entry.get("text")
-    if not loc:
-      continue
-    if raw_text is None:
-      if include_empty:
-        out[loc] = []
-      continue
-    lines = [
-      (clean_indike_en_line(ln) if is_english else ln.strip())
-      for ln in str(raw_text).splitlines()
-      if ln.strip()
-    ]
-    if lines or include_empty:
-      out[loc] = lines
-  return out
+  return _core.indike_parse_doc_json_passages(payload, is_english=is_english, include_empty=include_empty)
 
 
 def extract_source_attribution(payload: dict[str, Any]) -> dict[str, str]:
   """Extract concise attribution fields from a Pramāṇa ``/content?format=json`` payload."""
-  sources = payload.get("sources") or []
-  src0 = sources[0] if sources and isinstance(sources[0], dict) else {}
-  return {
-    "path": str(payload.get("path") or ""),
-    "title": str(payload.get("title") or ""),
-    "url": str(payload.get("url") or ""),
-    "edition": str(src0.get("edition") or payload.get("edition") or ""),
-    "license": str(src0.get("license") or payload.get("license") or ""),
-    "licence_class": str(payload.get("licence_class") or ""),
-    "repo": str(src0.get("repo") or ""),
-  }
+  return _core.indike_extract_source_attribution(payload)
 
 
 def fetch_with_retries(
@@ -956,136 +878,22 @@ def group_indike_bilingual_chapters(
 
 
 def _norm_sanskrit_skeleton(text: str) -> str:
-  from indic_transliteration import sanscript
-
-  if re.search(r"[\u0900-\u097f]", text):
-    slp = sanscript.transliterate(text, sanscript.DEVANAGARI, sanscript.SLP1)
-  else:
-    slp = sanscript.transliterate(text.lower().replace("ṁ", "ṃ"), sanscript.IAST, sanscript.SLP1)
-  slp = re.sub(r"[^a-zA-Z]", "", slp).lower()
-  slp = re.sub(r"[mn]", "n", slp)
-  slp = re.sub(r"[szh]", "s", slp)
-  slp = slp.replace("b", "v")
-  return re.sub(r"(.)\1+", r"\1", slp)
+  return _core.indike_norm_sanskrit_skeleton(text or "")
 
 
 def _char_ngrams(s: str, k: int = 4) -> set[str]:
-  if len(s) < k:
-    return {s} if s else set()
-  return {s[idx : idx + k] for idx in range(len(s) - k + 1)}
+  return _core.indike_char_ngrams_sk(s or "", k=k)
 
 
 def align_mula_blocks_to_indike_sa(
   local_mulas: Sequence[str],
   indike_items: Sequence[tuple[str, str, str]],
 ) -> tuple[list[tuple[list[int], list[int]]], list[int], list[int]]:
-  """Monotonically align local ``मूलम्`` blocks against Pramāṇa Sanskrit passages.
-
-  Supports ``1:1``, ``m:1`` (fine local prose/split-verse blocks inside one Pramāṇa
-  passage), ``1:k`` (merged multi-verse local block covering multiple Pramāṇa passages),
-  and clean skips on either side.
-
-  Returns ``(aligned_groups, unmatched_local_indices, unmatched_indike_indices)``.
-  """
-  m_len, n_len = len(local_mulas), len(indike_items)
-  if m_len == 0 or n_len == 0:
-    return [], list(range(m_len)), list(range(n_len))
-
-  l_grams = [_char_ngrams(_norm_sanskrit_skeleton(mu)) for mu in local_mulas]
-  i_grams = [_char_ngrams(_norm_sanskrit_skeleton(sa)) for _, sa, _ in indike_items]
-
-  cov_l = [[0.0] * n_len for _ in range(m_len)]
-  cov_i = [[0.0] * n_len for _ in range(m_len)]
-  f1 = [[0.0] * n_len for _ in range(m_len)]
-  for i in range(m_len):
-    lg = l_grams[i]
-    if not lg:
-      continue
-    for j in range(n_len):
-      ig = i_grams[j]
-      if not ig:
-        continue
-      inter = len(lg & ig)
-      if inter:
-        cl = inter / len(lg)
-        ci = inter / len(ig)
-        cov_l[i][j] = cl
-        cov_i[i][j] = ci
-        f1[i][j] = 2.0 * cl * ci / (cl + ci)
-
-  neg = -1e9
-  dp = [[neg] * (n_len + 1) for _ in range(m_len + 1)]
-  back: list[list[tuple[int, int, str] | None]] = [[None] * (n_len + 1) for _ in range(m_len + 1)]
-  dp[0][0] = 0.0
-
-  for i in range(m_len + 1):
-    for j in range(n_len + 1):
-      cur = dp[i][j]
-      if cur <= neg / 2:
-        continue
-      if i < m_len:
-        v = cur - 0.35
-        if v > dp[i + 1][j]:
-          dp[i + 1][j] = v
-          back[i + 1][j] = (i, j, "skip_L")
-      if j < n_len:
-        v = cur - 0.10
-        if v > dp[i][j + 1]:
-          dp[i][j + 1] = v
-          back[i][j + 1] = (i, j, "skip_I")
-      if i < m_len and j < n_len:
-        if max(cov_l[i][j], cov_i[i][j]) >= 0.25:
-          sc = 2.0 * f1[i][j] + 0.6 * max(cov_l[i][j], cov_i[i][j])
-          v = cur + sc
-          if v > dp[i + 1][j + 1]:
-            dp[i + 1][j + 1] = v
-            back[i + 1][j + 1] = (i, j, "match")
-        if cov_l[i][j] >= 0.30:
-          acc = cov_l[i][j]
-          cov_i_sum = cov_i[i][j]
-          for m_cnt in range(2, min(m_len - i + 1, 96)):
-            cl = cov_l[i + m_cnt - 1][j]
-            if cl < 0.25:
-              break
-            acc += cl
-            cov_i_sum += cov_i[i + m_cnt - 1][j]
-            v = cur + 1.5 * acc + 0.5 * min(1.0, cov_i_sum)
-            if v > dp[i + m_cnt][j + 1]:
-              dp[i + m_cnt][j + 1] = v
-              back[i + m_cnt][j + 1] = (i, j, "match")
-        if cov_i[i][j] >= 0.30:
-          acc = cov_i[i][j]
-          cov_l_sum = cov_l[i][j]
-          for k_cnt in range(2, min(n_len - j + 1, 20)):
-            ci = cov_i[i][j + k_cnt - 1]
-            if ci < 0.25:
-              break
-            acc += ci
-            cov_l_sum += cov_l[i][j + k_cnt - 1]
-            v = cur + 1.5 * acc + 0.5 * min(1.0, cov_l_sum)
-            if v > dp[i + 1][j + k_cnt]:
-              dp[i + 1][j + k_cnt] = v
-              back[i + 1][j + k_cnt] = (i, j, "match")
-
-  groups: list[tuple[list[int], list[int]]] = []
-  unmatched_l: list[int] = []
-  unmatched_i: list[int] = []
-  ci, cj = m_len, n_len
-  while ci > 0 or cj > 0:
-    step = back[ci][cj]
-    assert step is not None
-    pi, pj, op = step
-    if op == "match":
-      groups.append((list(range(pi, ci)), list(range(pj, cj))))
-    elif op == "skip_L":
-      unmatched_l.append(pi)
-    elif op == "skip_I":
-      unmatched_i.append(pj)
-    ci, cj = pi, pj
-  groups.reverse()
-  unmatched_l.reverse()
-  unmatched_i.reverse()
-  return groups, unmatched_l, unmatched_i
+  """Monotonically align local ``मूलम्`` blocks against Pramāṇa Sanskrit passages."""
+  return _core.indike_align_mula_blocks_to_indike_sa(
+    [str(mu or "") for mu in local_mulas],
+    [str(sa or "") for _, sa, _ in indike_items],
+  )
 
 
 def resolve_translations_for_mula_blocks(
@@ -1482,161 +1290,20 @@ class NumberedTranslationEntry:
     return footnote_helper.define_footnotes_near_use(combined, preserve_ids=True).strip()
 
 
-_SUPERSCRIPT_FOOTNOTE_DIGITS_RE = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹\uA8E0-\uA8F1]+")
-
-
 def strip_superscript_digits(text: str) -> str:
   """Remove Unicode superscript footnote numerals (``¹²³``) and stray Vedic combining digits (``꣠-꣱``).
 
   Prevents ``indic_transliteration`` from converting IAST footnote superscripts into stray
   Devanagari combining Vedic numerals inside classical Sanskrit commentaries.
   """
-  return _SUPERSCRIPT_FOOTNOTE_DIGITS_RE.sub("", text or "")
-
-
-_AVAGRAHA_QUOTE_OPEN_PREV = frozenset(" \t\n\r([-—–,“\"‘।॥:;,•")
-_AVAGRAHA_QUOTE_CLOSE_NEXT = frozenset(" \t\n\r.,;!?।॥)]-—–,”\"’:")
-_DEVANAGARI_IND_VOWELS = frozenset("अआइईउऊऋॠऌएऐओऔ")
-_UNPAIRED_OPEN_CERTAIN_PREV = frozenset("—–-।॥:;(•")
-
-
-def _fix_avagraha_quotes_para(para: str) -> str:
-  """Fix quote-corrupted ``ऽ...ऽ`` / ``ऽऽ...ऽऽ`` in a single Devanagari paragraph."""
-  if "ऽ" not in para:
-    return para
-
-  # Step 1: balanced double-avagraha quotes ``ऽऽ...ऽऽ`` -> ``“...”``
-  c = list(para)
-  m = len(c)
-  i = 0
-  dbl_open: int | None = None
-  while i < m - 1:
-    if c[i] == "ऽ" and c[i + 1] == "ऽ":
-      prev = c[i - 1] if i > 0 else " "
-      nxt = c[i + 2] if i + 2 < m else " "
-      if dbl_open is not None and (nxt in _AVAGRAHA_QUOTE_CLOSE_NEXT or i + 2 == m):
-        c[dbl_open] = "“"
-        c[dbl_open + 1] = ""
-        c[i] = "”"
-        c[i + 1] = ""
-        dbl_open = None
-      elif prev in _AVAGRAHA_QUOTE_OPEN_PREV or prev == "्":
-        dbl_open = i
-      i += 2
-    else:
-      i += 1
-  para = "".join(c)
-  if "ऽ" not in para:
-    return para
-
-  # Step 2: balanced single quotes ``ऽ...ऽ`` (and mixed ``‘...ऽ``) -> ``‘...’``
-  c = list(para)
-  m = len(c)
-  pending_open: tuple[int, bool] | None = None  # (index, already_curly)
-  unmatched_opens: list[int] = []
-  unmatched_closes: list[int] = []
-  i = 0
-  while i < m:
-    ch = c[i]
-    if ch == "‘":
-      pending_open = (i, True)
-      i += 1
-      continue
-    if ch == "’":
-      if pending_open is not None and pending_open[1]:
-        pending_open = None
-      i += 1
-      continue
-    if ch != "ऽ":
-      i += 1
-      continue
-
-    prev = c[i - 1] if i > 0 else " "
-    prev2 = c[i - 2] if i > 1 else " "
-    nxt = c[i + 1] if i + 1 < m else " "
-    rest = para[i + 1 : i + 7]
-
-    is_close = (
-      (nxt in _AVAGRAHA_QUOTE_CLOSE_NEXT)
-      or (i + 1 == m)
-      or (pending_open is not None and prev == "-")
-      or (pending_open is not None and re.match(r"(?:इति|इत्य|इत्या)", rest) is not None)
-      or (
-        pending_open is not None
-        and prev in "ेोा"
-        and re.match(r"(?:ति(?:\s|[.,;।॥]|$)|त्य|त्या|दिति|मिति|रिति)", rest) is not None
-      )
-    )
-    # Inside an already-open quote, spaced ``े ऽX`` / ``ो ऽX`` is a real spaced avagraha.
-    is_internal_spaced_avagraha = (
-      pending_open is not None
-      and prev in " \t"
-      and (prev2 in "ेो" or (i >= 4 and para[i - 3 : i - 1] == "**" and para[i - 4] in "ेो"))
-      and nxt not in _DEVANAGARI_IND_VOWELS
-      and nxt not in _AVAGRAHA_QUOTE_CLOSE_NEXT
-    )
-    is_open = (
-      not is_close
-      and not is_internal_spaced_avagraha
-      and nxt not in _AVAGRAHA_QUOTE_CLOSE_NEXT
-      and nxt != "ऽ"
-      and (
-        prev in _AVAGRAHA_QUOTE_OPEN_PREV
-        or prev == "्"
-        or nxt in _DEVANAGARI_IND_VOWELS  # true avagraha never precedes an independent vowel
-      )
-    )
-
-    if is_close:
-      if pending_open is not None:
-        oidx, already_curly = pending_open
-        if not already_curly:
-          c[oidx] = " ‘" if (oidx > 0 and c[oidx - 1] not in _AVAGRAHA_QUOTE_OPEN_PREV) else "‘"
-        c[i] = "’ " if (prev == "-" and nxt not in _AVAGRAHA_QUOTE_CLOSE_NEXT) else "’"
-        pending_open = None
-      else:
-        unmatched_closes.append(i)
-    elif is_open:
-      if pending_open is not None and not pending_open[1]:
-        unmatched_opens.append(pending_open[0])
-      pending_open = (i, False)
-    i += 1
-
-  if pending_open is not None and not pending_open[1]:
-    unmatched_opens.append(pending_open[0])
-
-  # Step 3: clean structurally impossible printer-unpaired quote avagrahas
-  for idx in unmatched_closes:
-    # An avagraha can never appear at word-end before whitespace/punctuation.
-    c[idx] = "’"
-  for idx in unmatched_opens:
-    prev = para[idx - 1] if idx > 0 else " "
-    prev_nonsp = para[:idx].rstrip()[-1:] if idx > 0 else ""
-    nxt = para[idx + 1] if idx + 1 < m else " "
-    # Never touch spaced real avagrahas like "भुकुट्यादयो ऽन्ये" or "**कालो** ऽपि"
-    is_spaced_real_av = (
-      prev in " \t"
-      and prev_nonsp in "ेो*"
-      and nxt not in _DEVANAGARI_IND_VOWELS
-    )
-    if not is_spaced_real_av and (
-      nxt in _DEVANAGARI_IND_VOWELS
-      or prev in _UNPAIRED_OPEN_CERTAIN_PREV
-      or prev_nonsp in _UNPAIRED_OPEN_CERTAIN_PREV
-    ):
-      c[idx] = "‘"
-
-  return "".join(c)
+  return _core.indike_strip_superscript_digits(text or "")
 
 
 def fix_avagraha_quotes_in_devanagari(text: str) -> str:
   """Convert quote-corrupted ``ऽ...ऽ`` / ``ऽऽ...ऽऽ`` (from IAST ``'...'`` via sanscript)
   into curly quotes ``‘...’`` / ``“...”`` while preserving genuine Sanskrit avagrahas.
   """
-  if not text or "ऽ" not in text:
-    return text or ""
-  parts = re.split(r"(\n\n+)", text)
-  return "".join(part if not part.strip() else _fix_avagraha_quotes_para(part) for part in parts)
+  return _core.indike_fix_avagraha_quotes_in_devanagari(text or "")
 
 
 def transliterate_indike_sa_to_devanagari(
@@ -1645,104 +1312,7 @@ def transliterate_indike_sa_to_devanagari(
   strip_prefix_re: str | None = None,
 ) -> str:
   """Convert a Pramāṇa IAST Sanskrit commentary passage cleanly to Devanagari."""
-  from indic_transliteration import sanscript
-
-  raw = strip_superscript_digits((text or "").strip())
-  if not raw:
-    return ""
-  raw = re.sub(r"^(?:※\s*)+", "", raw)
-  if strip_prefix_re:
-    raw = re.sub(strip_prefix_re, "", raw).strip()
-  raw = raw.replace("※", " ")
-
-  out_paras: list[str] = []
-  for para in re.split(r"\n\s*\n", raw):
-    lines_out: list[str] = []
-    for ln in para.splitlines():
-      s = ln.strip()
-      if not s:
-        continue
-      # Preserve already-Devanagari lines; transliterate IAST segments
-      if re.search(r"[\u0900-\u097f]", s) and not re.search(r"[a-zA-Zāīūṛṝḷēōṃḥṅñṭḍṇśṣ]", s):
-        deva = s
-      else:
-        s_norm = re.sub(r"\s*/\s*/\s*", " ॥ ", s)
-        s_norm = re.sub(r"(?<!\S)/(?!\S)|\s+/$", " ।", s_norm)
-        s_norm = s_norm.replace("||", " ॥ ").replace("|", " । ").replace("ṁ", "ṃ")
-        deva = sanscript.transliterate(s_norm, sanscript.IAST, sanscript.DEVANAGARI)
-      deva = strip_superscript_digits(deva)
-      deva = re.sub(r"[ \t]{2,}", " ", deva).strip()
-      deva = re.sub(r"\s+([।॥])", r" \1", deva)
-      if deva:
-        lines_out.append(deva)
-    if lines_out:
-      out_paras.append(_fix_avagraha_quotes_para("  \n".join(lines_out)))
-  return "\n\n".join(out_paras).strip()
-
-
-_EN_ONLY_WORD_RE = re.compile(
-  r"\b(?:"
-  r"[A-Za-z]*[fqwxzFQWXZ][A-Za-z]*"
-  r"|(?:the|and|this|that|chapter|verse|verses|note|notes|see|compare|meaning|"
-  r"translation|commentary|english|literally|page|pages|vol|section|book)"
-  r")\b",
-  re.I,
-)
-_EN_ADJACENT_STOP_RE = re.compile(
-  r"\b(?:in|on|at|to|by|is|be|as|or|an|are|was|were|has|had|have|can|may|"
-  r"not|but|one|two|all|each|such|more|most|some|any|other|into|upon|over|under|"
-  r"here|there|then|than|also|even|only|very|much|many)\b",
-  re.I,
-)
-_EN_ABBREV_DOT_RE = re.compile(
-  r"\b(?:cf|viz|ibid|op|ed|tr|trans|vol|pp?|ch|sec|fig|lit|fn|no|nos)\.",
-  re.I,
-)
-_MD_LINK_OR_IMG_RE = re.compile(r"!?\[([^\]]*)\]\(([^)\s]+(?:\s+\"[^\"]*\")?)\)")
-_IAST_DIACRITIC_RE = re.compile(r"[āīūṛṝḷḹēōṃṁḥṅñṭḍṇśṣĀĪŪṚṜḶḸĒŌṂṀḤṄÑṬḌṆŚṢ]")
-
-
-def _encode_pua_token(idx: int) -> str:
-  return "\ue100" + "".join(chr(0xE110 + int(ch)) for ch in str(idx)) + "\ue101"
-
-
-def _extract_brace_footnotes(text: str, prefix: str) -> tuple[str, list[tuple[str, str]]]:
-  """Convert inline ``footnote{...}`` blocks to ``[^prefix_n]`` references + note tuples."""
-  if "footnote{" not in text:
-    return text, []
-  notes: list[tuple[str, str]] = []
-  out: list[str] = []
-  i = 0
-  n = len(text)
-  idx = 0
-  while i < n:
-    m = re.search(r"[ \t]*footnote\{", text[i:])
-    if not m:
-      out.append(text[i:])
-      break
-    start = i + m.start()
-    brace_open = i + m.end() - 1
-    out.append(text[i:start])
-    depth = 1
-    j = brace_open + 1
-    while j < n and depth > 0:
-      if text[j] == "{":
-        depth += 1
-      elif text[j] == "}":
-        depth -= 1
-      j += 1
-    if depth == 0:
-      idx += 1
-      fid = f"{prefix}_{idx}"
-      body = re.sub(r"\s*\n+\s*", " ", text[brace_open + 1 : j - 1].strip())
-      notes.append((fid, body))
-      out.append(f"[^{fid}]")
-      i = j
-    else:
-      out.append(text[start:])
-      break
-  combined = re.sub(r" +(\[\^[^\]]+\])", r"\1", "".join(out))
-  return combined, notes
+  return _core.indike_transliterate_indike_sa_to_devanagari(text or "", strip_prefix_re=strip_prefix_re)
 
 
 def iast_to_devanagari_preserving_markup(
@@ -1752,146 +1322,13 @@ def iast_to_devanagari_preserving_markup(
   convert_ascii_dandas: bool = True,
   transliterate_footnotes: bool = False,
 ) -> str:
-  """Transliterate Pramāṇa IAST Sanskrit to Devanāgarī while preserving Markdown markup.
-
-  Preserves Markdown links/URLs, footnote refs/defs, inline code spans, HTML tags,
-  ``[[...]]`` markers, superscripts (``¹²³``), word-boundary quotes, and unambiguous
-  inline English phrases, and converts LaTeX-style ``footnote{...}`` blocks into scoped
-  Markdown footnotes defined near use.
-  """
-  from md_curation.content_processor import space_helper
-  from doc_curation.sanskrit import fixer
-
-  if not text:
-    return ""
-  s = text.replace("\r\n", "\n").replace("\r", "\n")
-
-  s, brace_notes = _extract_brace_footnotes(s, footnote_prefix)
-  if transliterate_footnotes and brace_notes:
-    brace_notes = [
-      (
-        fid,
-        iast_to_devanagari_preserving_markup(
-          body,
-          footnote_prefix=f"{fid}_sub",
-          convert_ascii_dandas=convert_ascii_dandas,
-          transliterate_footnotes=False,
-        ),
-      )
-      for fid, body in brace_notes
-    ]
-
-  masks: dict[str, str] = {}
-
-  def _mask_val(val: str) -> str:
-    tok = _encode_pua_token(len(masks))
-    masks[tok] = val
-    return tok
-
-  def _mask_match(m: re.Match[str]) -> str:
-    return _mask_val(m.group(0))
-
-  # 1. Code blocks, inline code, HTML tags, [[...]] markers, Markdown structural prefixes
-  s = re.sub(r"```[\s\S]*?```|~~~[\s\S]*?~~~", _mask_match, s)
-  s = re.sub(r"`[^`\n]+`", _mask_match, s)
-  s = re.sub(r"<[^>]+>", _mask_match, s)
-  s = re.sub(r"\[\[[^\]]+\]\]", _mask_match, s)
-  s = re.sub(r"(?m)^[ \t]*(?:#{1,6}[ \t]+|>[ \t]*|[-*+][ \t]+|\d+[.)][ \t]+)", _mask_match, s)
-
-  # 2. Markdown footnote definitions & references
-  def _mask_fn_def(m: re.Match[str]) -> str:
-    label, body = m.group(1), m.group(2)
-    if not _IAST_DIACRITIC_RE.search(body):
-      return _mask_val(m.group(0))
-    return _mask_val(label) + body
-
-  s = re.sub(r"(?m)^([ \t]*\[\^[^\]]+\]:[ \t]*)(.*)$", _mask_fn_def, s)
-  s = re.sub(r"\[\^[^\]]+\]", _mask_match, s)
-
-  # 3. Markdown links/images & bare URLs
-  def _mask_link(m: re.Match[str]) -> str:
-    full = m.group(0)
-    label = m.group(1)
-    url_part = m.group(2)
-    if not _IAST_DIACRITIC_RE.search(label):
-      return _mask_val(full)
-    bang = "!" if full.startswith("!") else ""
-    return _mask_val(f"{bang}[") + label + _mask_val(f"]({url_part})")
-
-  s = _MD_LINK_OR_IMG_RE.sub(_mask_link, s)
-  s = re.sub(r"https?://[^\s<>\)\]]+", _mask_match, s)
-
-  # 4. Parentheticals that are clearly English & unambiguous inline English words/abbreviations
-  def _mask_en_paren(m: re.Match[str]) -> str:
-    inner = m.group(0)
-    if not _IAST_DIACRITIC_RE.search(inner) and (
-      _EN_ONLY_WORD_RE.search(inner) or _EN_ABBREV_DOT_RE.search(inner)
-    ):
-      return _mask_val(inner)
-    return inner
-
-  s = re.sub(r"\([^()\n]+\)", _mask_en_paren, s)
-  s = _EN_ABBREV_DOT_RE.sub(_mask_match, s)
-  s = _EN_ONLY_WORD_RE.sub(_mask_match, s)
-  # Mask short English function words only when immediately adjacent to a masked English token
-  while True:
-    nxt = re.sub(
-      rf"(\ue101[ \t]+)({_EN_ADJACENT_STOP_RE.pattern})(?=[ \t]+|\b)",
-      lambda m: m.group(1) + _mask_val(m.group(2)),
-      s,
-      flags=re.I,
-    )
-    nxt = re.sub(
-      rf"({_EN_ADJACENT_STOP_RE.pattern})(?=[ \t]+\ue100)",
-      lambda m: _mask_val(m.group(1)),
-      nxt,
-      flags=re.I,
-    )
-    if nxt == s:
-      break
-    s = nxt
-
-  # 5. Superscripts and word-boundary quote marks
-  s = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]+", _mask_match, s)
-  s = s.replace("‘", _mask_val("‘")).replace("“", _mask_val("“")).replace("”", _mask_val("”"))
-  s = re.sub(r'(^|[\s(\["“])([’\'])', lambda m: m.group(1) + _mask_val(m.group(2)), s)
-  s = re.sub(
-    r'[’\'](?=[\s.,;:!?|।॥\)"”\]\ue100-\uefff]|$)',
-    lambda m: _mask_val(m.group(0)),
-    s,
+  """Transliterate Pramāṇa IAST Sanskrit to Devanāgarī while preserving Markdown markup."""
+  return _core.indike_iast_to_devanagari_preserving_markup(
+    text or "",
+    footnote_prefix=footnote_prefix,
+    convert_ascii_dandas=convert_ascii_dandas,
+    transliterate_footnotes=transliterate_footnotes,
   )
-  s = s.replace("’", "'")
-
-  # 6. Normalize IAST/danda markers and transliterate
-  s = s.replace("ṁ", "ṃ")
-  s = re.sub(r"\s*//\s*", " ॥ ", s)
-  s = re.sub(r"(?<!\S)/(?!\S)|\s+/$", " ।", s)
-  s = s.replace("||", " ॥ ").replace("|", " । ")
-
-  dev = sanscript.transliterate(s, sanscript.IAST, sanscript.DEVANAGARI)
-
-  # Restore masks (reverse order handles any nested token cleanly)
-  for tok in reversed(list(masks)):
-    dev = dev.replace(tok, masks[tok])
-
-  if convert_ascii_dandas:
-    dev = re.sub(r"\s*\.\.\s*", " ॥ ", dev)
-    dev = re.sub(r"([\u0900-\u0963\u0971-\u097f][’”\)\]]?)\.(?=\s|$)", r"\1।", dev)
-
-  dev = fixer.fix_misused_devanagari_symbols(dev, fix_ocr=True)
-  if "ऽ" in dev:
-    dev = fix_avagraha_quotes_in_devanagari(dev)
-
-  # Collapse multi-spaces without breaking Markdown '  \n' hard breaks
-  dev = re.sub(r"[ \t]{2,}(?!\n)", " ", dev)
-  dev = re.sub(r"[ \t]+([।॥])", r" \1", dev)
-  dev = space_helper.remove_fake_newlines_safe(dev).strip()
-
-  if brace_notes:
-    defs = "\n\n".join(f"[^{fid}]: {body}" for fid, body in brace_notes)
-    combined = f"{dev}\n\n{defs}" if dev else defs
-    dev = footnote_helper.define_footnotes_near_use(combined, preserve_ids=True).strip()
-  return dev
 
 
 _CH13_34_OPENING_RE = re.compile(
@@ -2067,39 +1504,11 @@ def detect_chapter_verse_offset(
   return 0
 
 
-_MULA_DOTTED_LINE_VNUM_RE = re.compile(
-  r"(?m)(?:^|\s)[०-९0-9]{1,3}\.([०-९0-9]{1,3})\s*$"
-)
-
-
 def extract_mula_verse_numbers(
   local_mulas: Sequence[str],
 ) -> list[tuple[int, int] | None]:
   """Extract ``(start_v, end_v)`` verse numbers from each local ``मूलम्`` block body."""
-  out: list[tuple[int, int] | None] = []
-  for mu in local_mulas:
-    text = mu or ""
-    matches = list(_MULA_VNUM_RE.finditer(text))
-    if matches:
-      first = matches[0]
-      last = matches[-1]
-      a = int(first.group(1).translate(_DEVA_TO_ASCII_DIGITS))
-      b_raw = last.group(2) or last.group(1)
-      b = int(b_raw.translate(_DEVA_TO_ASCII_DIGITS))
-      if b < a:
-        b = a
-      out.append((a, b))
-      continue
-    dotted = list(_MULA_DOTTED_LINE_VNUM_RE.finditer(text))
-    if dotted:
-      a = int(dotted[0].group(1).translate(_DEVA_TO_ASCII_DIGITS))
-      b = int(dotted[-1].group(1).translate(_DEVA_TO_ASCII_DIGITS))
-      if b < a:
-        b = a
-      out.append((a, b))
-      continue
-    out.append(None)
-  return out
+  return _core.indike_extract_mula_verse_numbers([str(mu or "") for mu in local_mulas])
 
 
 def _join_ocr_paragraphs(prev: str, nxt: str) -> str:
@@ -2548,156 +1957,19 @@ def map_commentary_chapters_monotonic(
   min_cos: float = 0.055,
   max_merge: int = 3,
 ) -> tuple[dict[Any, list[tuple[str, str]]], list[tuple[str, Any, float]]]:
-  """Monotonically align Pramāṇa commentary chapter groups to ordered local chapters via IDF 6-gram cosine.
-
-  Allows ``1:1`` matches, ``m:1`` merges of consecutive OCR-split commentary chapters
-  (up to ``max_merge``), and clean skips of noise/frontmatter groups below ``min_cos``.
-  """
-  import math
-
-  g_len = len(commentary_groups)
-  c_len = len(local_chapters)
-  if g_len == 0 or c_len == 0:
-    return {}, []
-
-  local_grams, idf, local_norms = _build_idf_grams([txt for _, txt in local_chapters], k=6)
-  max_df = max(20, int(0.35 * c_len)) if c_len >= 30 else c_len + 1
-  df_counts: collections.Counter[str] = collections.Counter()
-  for gs in local_grams:
-    for g_tok in gs:
-      df_counts[g_tok] += 1
-  idf_sq = {x: w * w for x, w in idf.items() if df_counts[x] <= max_df}
-  postings: dict[str, list[int]] = collections.defaultdict(list)
-  for c_idx, gs in enumerate(local_grams):
-    for g_tok in gs:
-      if g_tok in idf_sq:
-        postings[g_tok].append(c_idx)
-  # Recompute filtered local norms
-  filt_norms = [
-    math.sqrt(sum(idf_sq[x] for x in gs if x in idf_sq)) or 1.0 for gs in local_grams
-  ]
-
-  group_grams = [
-    _char_ngrams(_norm_sanskrit_skeleton(" ".join(t for _, t in entries)), k=6)
-    for _, entries in commentary_groups
-  ]
-
-  def _cos_all(gset: set[str]) -> list[float]:
-    if not gset:
-      return [0.0] * c_len
-    gn_sq = 0.0
-    dots: dict[int, float] = collections.defaultdict(float)
-    for tok in gset:
-      w2 = idf_sq.get(tok)
-      if w2 is None:
-        continue
-      gn_sq += w2
-      for c_idx in postings[tok]:
-        dots[c_idx] += w2
-    if gn_sq <= 0.0:
-      return [0.0] * c_len
-    gn = math.sqrt(gn_sq)
-    row = [0.0] * c_len
-    for c_idx, dot in dots.items():
-      row[c_idx] = dot / (gn * filt_norms[c_idx])
-    return row
-
-  def _cos(gset: set[str], c_idx: int) -> float:
-    if not gset:
-      return 0.0
-    inter = gset & local_grams[c_idx]
-    if not inter:
-      return 0.0
-    gn = math.sqrt(sum(idf_sq.get(x, 0.0) for x in gset)) or 1.0
-    dot = sum(idf_sq.get(x, 0.0) for x in inter)
-    return dot / (gn * filt_norms[c_idx])
-
-  sim = [_cos_all(group_grams[g]) for g in range(g_len)]
-  # Only allow multi-group merges on the top candidate chapters per group (prevents O(G*C*|grams|) blowup)
-  row_top: list[set[int]] = []
-  for g in range(g_len):
-    ranked = sorted(range(c_len), key=lambda c: sim[g][c], reverse=True)
-    row_top.append(set(ranked[:6]))
-
-  neg = -1e9
-  dp = [[neg] * (c_len + 1) for _ in range(g_len + 1)]
-  back: list[list[tuple[int, int, str] | None]] = [[None] * (c_len + 1) for _ in range(g_len + 1)]
-  dp[0][0] = 0.0
-
-  for g in range(g_len + 1):
-    for c in range(c_len + 1):
-      cur = dp[g][c]
-      if cur <= neg / 2:
-        continue
-      # Skip local chapter for free (essential for subset commentaries covering 1 Skandha)
-      if c < c_len and cur > dp[g][c + 1]:
-        dp[g][c + 1] = cur
-        back[g][c + 1] = (g, c, "skip_C")
-      # Skip Pramāṇa group at cost `min_cos` so noise/frontmatter groups are rejected
-      if g < g_len:
-        v = cur - min_cos
-        if v > dp[g + 1][c]:
-          dp[g + 1][c] = v
-          back[g + 1][c] = (g, c, "skip_G")
-      # Match 1..max_merge consecutive Pramāṇa groups to local chapter `c`
-      if g < g_len and c < c_len:
-        sc1 = sim[g][c]
-        if sc1 >= min_cos:
-          v = cur + sc1
-          if v > dp[g + 1][c + 1]:
-            dp[g + 1][c + 1] = v
-            back[g + 1][c + 1] = (g, c, "match")
-        if sc1 >= min_cos * 0.65 and c in row_top[g]:
-          acc_g = set(group_grams[g])
-          for m_cnt in range(2, min(max_merge, g_len - g) + 1):
-            sc_next = sim[g + m_cnt - 1][c]
-            if sc_next < min_cos * 0.55 or c not in row_top[g + m_cnt - 1]:
-              break
-            acc_g |= group_grams[g + m_cnt - 1]
-            sc_comb = _cos(acc_g, c)
-            # Reward slightly better than skipping individual fragments when combined fits well
-            v = cur + sc_comb + 0.15 * sc_next
-            if sc_comb >= min_cos and v > dp[g + m_cnt][c + 1]:
-              dp[g + m_cnt][c + 1] = v
-              back[g + m_cnt][c + 1] = (g, c, "match")
-
+  """Monotonically align Pramāṇa commentary chapter groups to ordered local chapters via IDF 6-gram cosine."""
+  idx_to_key = [k for k, _ in local_chapters]
+  mapped_raw, trace_raw = _core.indike_map_commentary_chapters_monotonic(
+    [(str(gid), [(str(loc), str(txt)) for loc, txt in entries]) for gid, entries in commentary_groups],
+    [(str(i), str(txt)) for i, (_, txt) in enumerate(local_chapters)],
+    min_cos=min_cos,
+    max_merge=max_merge,
+  )
   mapped: dict[Any, list[tuple[str, str]]] = collections.OrderedDict()
-  trace: list[tuple[str, Any, float]] = []
-  cg, cc = g_len, c_len
-  raw_steps: list[tuple[int, int, int]] = []
-  while cg > 0 or cc > 0:
-    step = back[cg][cc]
-    assert step is not None
-    pg, pc, op = step
-    if op == "match":
-      raw_steps.append((pg, cg, pc))
-    cg, cc = pg, pc
-  raw_steps.reverse()
-
-  for pg, cg, pc in raw_steps:
-    local_key = local_chapters[pc][0]
-    merged_entries: list[tuple[str, str]] = []
-    for g_idx in range(pg, cg):
-      gid, entries = commentary_groups[g_idx]
-      merged_entries.extend(entries)
-      trace.append((gid, local_key, round(sim[g_idx][pc], 4)))
-    mapped[local_key] = merged_entries
-
+  for idx_str, entries in mapped_raw:
+    mapped[idx_to_key[int(idx_str)]] = entries
+  trace = [(gid, idx_to_key[int(idx_str)], sc) for gid, idx_str, sc in trace_raw]
   return mapped, trace
-
-
-_COMM_LEAD_SPLIT_RE = re.compile(r"\biti\b|\|\||\|", re.I)
-_COMM_TRAILING_VNUM_RE = re.compile(r"\|\|\s*(\d{1,3})(?:\s*[-–—]\s*\d{1,3})?\s*\|\|")
-
-
-def _commentary_vnum_hint(loc: str, text: str) -> int | None:
-  parts = loc.split(".")
-  if parts and parts[-1].isdigit():
-    return int(parts[-1])
-  m = _COMM_TRAILING_VNUM_RE.search(text)
-  if m:
-    return int(m.group(1))
-  return None
 
 
 def align_sanskrit_commentary_to_mula_blocks(
@@ -2708,127 +1980,14 @@ def align_sanskrit_commentary_to_mula_blocks(
   strip_prefix_re: str | None = None,
   max_per_mula: int = 4,
 ) -> tuple[list[str], dict[str, int]]:
-  """Align Pramāṇa IAST Sanskrit commentary entries to local ``मूलम्`` blocks via pratīka + IDF monotonic DP.
-
-  Combines opening-pratīka overlap (high weight), full-entry IDF 5-gram coverage of the
-  target ``मूलम्`` block, and a gentle verse-number proximity tie-breaker (only active when
-  genuine Sanskrit overlap is present). Returns ``(devanagari_bodies_per_mula, stats)``.
-  """
-  m_len = len(local_mulas)
-  n_len = len(commentary_entries)
-  if m_len == 0 or n_len == 0:
-    return [""] * m_len, {
-      "local_blocks": m_len,
-      "source_entries": n_len,
-      "matched_entries": 0,
-      "unmatched_entries": n_len,
-      "inserted_slots": 0,
-    }
-
-  mula_g5, idf5, _ = _build_idf_grams(local_mulas, k=5)
-  mula_g4, idf4, _ = _build_idf_grams(local_mulas, k=4)
-  mula_w5 = [sum(idf5[g] for g in gs) or 1.0 for gs in mula_g5]
-  mula_vnums = extract_mula_verse_numbers(local_mulas)
-  mula_v = [vr[0] if vr is not None else (i + 1) for i, vr in enumerate(mula_vnums)]
-
-  scores = [[0.0] * n_len for _ in range(m_len)]
-  for j, (loc, raw_txt) in enumerate(commentary_entries):
-    cleaned_raw = re.sub(strip_prefix_re, "", raw_txt).strip() if strip_prefix_re else raw_txt
-    skel = _norm_sanskrit_skeleton(cleaned_raw)
-    if len(skel) < 4:
-      continue
-    # Opening pratīka: text before first `iti` / `|` / `||`, capped to 75 normalized chars
-    lead_raw = _COMM_LEAD_SPLIT_RE.split(cleaned_raw, maxsplit=1)[0]
-    lead_skel = _norm_sanskrit_skeleton(lead_raw)[:75]
-    if len(lead_skel) < 6:
-      lead_skel = skel[:65]
-    lead_g4 = _char_ngrams(lead_skel, k=4)
-    lead_w = sum(idf4.get(g, 0.3) for g in lead_g4) or 1.0
-    full_g5 = _char_ngrams(skel, k=5)
-    v_hint = _commentary_vnum_hint(loc, cleaned_raw)
-
-    for i in range(m_len):
-      inter_lead = lead_g4 & mula_g4[i]
-      lead_cov = sum(idf4[g] for g in inter_lead) / lead_w if inter_lead else 0.0
-      inter_full = full_g5 & mula_g5[i]
-      full_cov = sum(idf5[g] for g in inter_full) / mula_w5[i] if inter_full else 0.0
-      base = 0.55 * lead_cov + 0.45 * full_cov
-      if base >= 0.06 and v_hint is not None:
-        dist = abs(v_hint - mula_v[i])
-        if dist <= 6:
-          base += 0.06 * (1.0 - dist / 6.0)
-      scores[i][j] = base
-
-  neg = -1e9
-  dp = [[neg] * (n_len + 1) for _ in range(m_len + 1)]
-  back: list[list[tuple[int, int, str] | None]] = [[None] * (n_len + 1) for _ in range(m_len + 1)]
-  dp[0][0] = 0.0
-
-  for i in range(m_len + 1):
-    for j in range(n_len + 1):
-      cur = dp[i][j]
-      if cur <= neg / 2:
-        continue
-      # Skip uncommented local verse for free
-      if i < m_len and cur > dp[i + 1][j]:
-        dp[i + 1][j] = cur
-        back[i + 1][j] = (i, j, "skip_L")
-      # Skip unmatched commentary entry at cost `min_score`
-      if j < n_len:
-        v = cur - min_score
-        if v > dp[i][j + 1]:
-          dp[i][j + 1] = v
-          back[i][j + 1] = (i, j, "skip_C")
-      # Match 1..4 consecutive commentary entries onto local verse `i`
-      if i < m_len and j < n_len:
-        sc = scores[i][j]
-        if sc >= min_score:
-          v = cur + sc
-          if v > dp[i + 1][j + 1]:
-            dp[i + 1][j + 1] = v
-            back[i + 1][j + 1] = (i, j, "match")
-          acc = sc
-          for k_cnt in range(2, min(max(1, max_per_mula) + 1, n_len - j + 1)):
-            sc_k = scores[i][j + k_cnt - 1]
-            if sc_k < min_score * 0.70:
-              break
-            acc += sc_k
-            v = cur + acc
-            if v > dp[i + 1][j + k_cnt]:
-              dp[i + 1][j + k_cnt] = v
-              back[i + 1][j + k_cnt] = (i, j, "match")
-
-  assigned: list[list[str]] = [[] for _ in range(m_len)]
-  matched_entries = 0
-  ci, cj = m_len, n_len
-  raw_matches: list[tuple[int, int, int]] = []
-  while ci > 0 or cj > 0:
-    step = back[ci][cj]
-    assert step is not None
-    pi, pj, op = step
-    if op == "match":
-      raw_matches.append((pi, pj, cj))
-    ci, cj = pi, pj
-  raw_matches.reverse()
-
-  for l_idx, j_start, j_end in raw_matches:
-    for j in range(j_start, j_end):
-      deva = transliterate_indike_sa_to_devanagari(
-        commentary_entries[j][1], strip_prefix_re=strip_prefix_re
-      )
-      if deva:
-        assigned[l_idx].append(deva)
-        matched_entries += 1
-
-  out = ["\n\n".join(parts).strip() if parts else "" for parts in assigned]
-  inserted_slots = sum(1 for x in out if x)
-  return out, {
-    "local_blocks": m_len,
-    "source_entries": n_len,
-    "matched_entries": matched_entries,
-    "unmatched_entries": n_len - matched_entries,
-    "inserted_slots": inserted_slots,
-  }
+  """Align Pramāṇa IAST Sanskrit commentary entries to local ``मूलम्`` blocks via pratīka + IDF monotonic DP."""
+  return _core.indike_align_sanskrit_commentary_to_mula_blocks(
+    [str(m or "") for m in local_mulas],
+    [(str(loc), str(txt)) for loc, txt in commentary_entries],
+    min_score=min_score,
+    strip_prefix_re=strip_prefix_re,
+    max_per_mula=max_per_mula,
+  )
 
 
 def insert_commentary_or_translation_blocks(
@@ -3031,37 +2190,8 @@ _SA_SPEAKER_LEAD_RE = re.compile(
 
 
 def normalize_indic_english_tokens(text: str) -> list[str]:
-  """Normalize English + Indological transliteration tokens for cross-edition matching.
-
-  Folds 19th-century orthography (``Puńd́aríkáksha``, ``Pāraçara``, ``Vishńu``, ``Víswabhávana``)
-  and modern IAST/English (``Puṇḍarīkākṣa``, ``Parāśara``, ``Viṣṇu``, ``Viśvabhāvana``) to
-  identical stems.
-  """
-  import unicodedata
-
-  # Strip Markdown footnote refs/defs before tokenizing; map 19th-c. `ç` (= ś) before NFKD
-  s = re.sub(r"\[\^[^\]]+\]", " ", text or "").replace("ç", "s").replace("Ç", "s")
-  s = unicodedata.normalize("NFKD", s)
-  s = "".join(ch for ch in s if not unicodedata.combining(ch)).lower()
-  tokens: list[str] = []
-  for raw in re.findall(r"[a-z]{3,}", s):
-    if raw in _EN_STOPWORDS:
-      continue
-    w = raw
-    # Fold Indological consonant/vowel spelling variants
-    w = w.replace("ksh", "ks").replace("x", "ks").replace("sh", "s").replace("ch", "c")
-    w = w.replace("ee", "i").replace("oo", "u").replace("w", "v").replace("ph", "f")
-    w = w.replace("bh", "b").replace("dh", "d").replace("gh", "g").replace("jh", "j")
-    w = w.replace("kh", "k").replace("th", "t")
-    w = re.sub(r"(.)\1+", r"\1", w)
-    # Light English suffix stripping
-    for suf in ("ingly", "ation", "ment", "ness", "ing", "ied", "ed", "es", "ly", "s"):
-      if len(w) > len(suf) + 3 and w.endswith(suf):
-        w = w[: -len(suf)]
-        break
-    if len(w) >= 3 and w not in _EN_STOPWORDS:
-      tokens.append(w)
-  return tokens
+  """Normalize English + Indological transliteration tokens for cross-edition matching."""
+  return _core.indike_normalize_indic_english_tokens(text or "")
 
 
 def _extract_speaker_stem(text: str, *, is_sanskrit: bool) -> str:
@@ -3677,11 +2807,7 @@ def align_prose_translation_to_verses(
 
 
 def _english_to_sa4grams(text: str) -> set[str]:
-  grams: set[str] = set()
-  for tok in normalize_indic_english_tokens(text):
-    if len(tok) >= 4:
-      grams |= _char_ngrams(tok, k=4)
-  return grams
+  return _core.indike_english_to_sa4grams(text or "")
 
 
 def map_english_chapters_to_sanskrit_monotonic(
@@ -4186,190 +3312,16 @@ def align_sanskrit_commentary_zero_drop(
   dist_pen: float | None = None,
   strip_prefix_re: str | None = None,
 ) -> tuple[list[str], dict[str, int]]:
-  """Zero-drop hybrid exact-ID + monotonic pratīka/IDF Viterbi DP aligner for Sanskrit commentaries.
-
-  Every entry in ``commentary_entries`` is monotonically assigned to a ``मूलम्`` block
-  in ``host_mulas`` (``0`` entries dropped, exact source order preserved). Uses an
-  inverted n-gram index + exact ``O(N * M)`` prefix-max DP with linear distance penalty
-  (using ``numpy`` when available, with a pure-Python fallback).
-  """
-  m_len = len(host_mulas)
-  n_len = len(commentary_entries)
-  if m_len == 0 or n_len == 0:
-    return [""] * m_len, {
-      "local_blocks": m_len,
-      "source_entries": n_len,
-      "exact_id_hits": 0,
-      "scored_entries": 0,
-      "inserted_slots": 0,
-    }
-
-  id_to_idx: dict[str, int] = {}
-  range_prefix_to_idx: dict[str, int] = {}
-  if use_exact_ids and host_ids is not None:
-    for idx, vid in enumerate(host_ids):
-      if not vid:
-        continue
-      id_to_idx.setdefault(vid, idx)
-      if "-" in vid:
-        range_prefix_to_idx.setdefault(vid.split("-")[0], idx)
-
-  mula_g4, idf4, _ = _build_idf_grams(host_mulas, k=4)
-  mula_g5, idf5, _ = _build_idf_grams(host_mulas, k=5)
-  mula_w5 = [sum(idf5[g] for g in gs) or 1.0 for gs in mula_g5]
-
-  inv4: dict[str, list[int]] = {}
-  inv5: dict[str, list[int]] = {}
-  for i in range(m_len):
-    for g in mula_g4[i]:
-      inv4.setdefault(g, []).append(i)
-    for g in mula_g5[i]:
-      inv5.setdefault(g, []).append(i)
-
-  cand_scores: list[dict[int, float]] = []
-  exact_hits = 0
-  for loc, raw_txt in commentary_entries:
-    cs: dict[int, float] = {}
-    if id_to_idx or range_prefix_to_idx:
-      for cand_loc in _zero_drop_id_candidates(loc):
-        if cand_loc in id_to_idx:
-          cs[id_to_idx[cand_loc]] = 5.0
-          exact_hits += 1
-          break
-        if cand_loc in range_prefix_to_idx:
-          cs[range_prefix_to_idx[cand_loc]] = 5.0
-          exact_hits += 1
-          break
-
-    cleaned_raw = re.sub(strip_prefix_re, "", raw_txt).strip() if strip_prefix_re else raw_txt
-    skel = _norm_sanskrit_skeleton(cleaned_raw)
-    if len(skel) >= 4:
-      lead_raw = _COMM_LEAD_SPLIT_RE.split(cleaned_raw, maxsplit=1)[0]
-      lead_skel = _norm_sanskrit_skeleton(lead_raw)[:75]
-      if len(lead_skel) < 6:
-        lead_skel = skel[:65]
-      lead_g4 = _char_ngrams(lead_skel, k=4)
-      lead_w = sum(idf4.get(g, 0.3) for g in lead_g4) or 1.0
-      full_g5 = _char_ngrams(skel, k=5)
-
-      lead_acc: dict[int, float] = {}
-      for g in lead_g4:
-        w = idf4.get(g, 0.0)
-        if w > 0.0:
-          for i in inv4.get(g, ()):
-            lead_acc[i] = lead_acc.get(i, 0.0) + w
-
-      full_acc: dict[int, float] = {}
-      for g in full_g5:
-        w = idf5.get(g, 0.0)
-        if w > 0.0:
-          for i in inv5.get(g, ()):
-            full_acc[i] = full_acc.get(i, 0.0) + w
-
-      for i in set(lead_acc) | set(full_acc):
-        sc = 0.55 * (lead_acc.get(i, 0.0) / lead_w) + 0.45 * (full_acc.get(i, 0.0) / mula_w5[i])
-        if sc >= 0.04:
-          cs[i] = max(cs.get(i, 0.0), sc)
-    cand_scores.append(cs)
-
-  step_pen = dist_pen if dist_pen is not None else (0.00015 if m_len > 50 else 0.0005)
-  try:
-    import numpy as np  # lazy optional import
-
-    dp = np.zeros(m_len, dtype=np.float64)
-    for i, sc in cand_scores[0].items():
-      dp[i] = sc
-    back = np.empty((n_len, m_len), dtype=np.int32)
-    back[0, :] = np.arange(m_len, dtype=np.int32)
-    idx_arr = np.arange(m_len, dtype=np.int32)
-    lin_pen = step_pen * idx_arr
-
-    for j in range(1, n_len):
-      shifted = dp + lin_pen
-      pmax_val = np.maximum.accumulate(shifted)
-      is_new_max = np.empty(m_len, dtype=bool)
-      is_new_max[0] = True
-      is_new_max[1:] = shifted[1:] > pmax_val[:-1]
-      pmax_idx = np.maximum.accumulate(np.where(is_new_max, idx_arr, 0))
-
-      move_val = np.empty(m_len, dtype=np.float64)
-      move_val[0] = -1e18
-      move_val[1:] = pmax_val[:-1] - lin_pen[1:]
-      move_idx = np.empty(m_len, dtype=np.int32)
-      move_idx[0] = 0
-      move_idx[1:] = pmax_idx[:-1]
-
-      stay_val = dp + stay_bonus
-      # Discourage jumping to an unanchored future block (keeps continuation paragraphs on current block)
-      unanchored_move_pen = np.full(m_len, 0.005, dtype=np.float64)
-      for i in cand_scores[j]:
-        unanchored_move_pen[i] = 0.0
-      adj_move_val = move_val - unanchored_move_pen
-      choose_stay = stay_val >= adj_move_val
-      new_dp = np.where(choose_stay, stay_val, adj_move_val)
-      back[j] = np.where(choose_stay, idx_arr, move_idx)
-      for i, sc in cand_scores[j].items():
-        new_dp[i] += sc
-      dp = new_dp
-
-    cur_i = int(np.argmax(dp))
-    path = [0] * n_len
-    for j in range(n_len - 1, -1, -1):
-      path[j] = cur_i
-      cur_i = int(back[j, cur_i])
-  except ImportError:
-    dp_py = [0.0] * m_len
-    for i, sc in cand_scores[0].items():
-      dp_py[i] = sc
-    back_py: list[list[int]] = [list(range(m_len))]
-    for j in range(1, n_len):
-      new_dp_py = [0.0] * m_len
-      b_row = [0] * m_len
-      best_shifted = dp_py[0]
-      best_k = 0
-      new_dp_py[0] = dp_py[0] + stay_bonus + cand_scores[j].get(0, 0.0)
-      b_row[0] = 0
-      for i in range(1, m_len):
-        sc_i = cand_scores[j].get(i, 0.0)
-        move_v = best_shifted - step_pen * i - (0.0 if sc_i > 0.0 else 0.005)
-        stay_v = dp_py[i] + stay_bonus
-        if stay_v >= move_v:
-          new_dp_py[i] = stay_v + sc_i
-          b_row[i] = i
-        else:
-          new_dp_py[i] = move_v + sc_i
-          b_row[i] = best_k
-        sh = dp_py[i] + step_pen * i
-        if sh > best_shifted:
-          best_shifted = sh
-          best_k = i
-      dp_py = new_dp_py
-      back_py.append(b_row)
-    cur_i = max(range(m_len), key=lambda i: dp_py[i])
-    path = [0] * n_len
-    for j in range(n_len - 1, -1, -1):
-      path[j] = cur_i
-      cur_i = back_py[j][cur_i]
-
-  assigned: list[list[str]] = [[] for _ in range(m_len)]
-  scored = 0
-  for j, i in enumerate(path):
-    if cand_scores[j].get(i, 0.0) > 0.0:
-      scored += 1
-    deva = transliterate_indike_sa_to_devanagari(
-      commentary_entries[j][1], strip_prefix_re=strip_prefix_re
-    ).strip()
-    if deva:
-      assigned[i].append(deva)
-
-  out = ["\n\n".join(parts).strip() if parts else "" for parts in assigned]
-  return out, {
-    "local_blocks": m_len,
-    "source_entries": n_len,
-    "exact_id_hits": exact_hits,
-    "scored_entries": scored,
-    "inserted_slots": sum(1 for x in out if x),
-  }
+  """Zero-drop hybrid exact-ID + monotonic pratīka/IDF Viterbi DP aligner for Sanskrit commentaries."""
+  return _core.indike_align_sanskrit_commentary_zero_drop(
+    [str(m or "") for m in host_mulas],
+    [(str(loc), str(txt)) for loc, txt in commentary_entries],
+    host_ids=list(host_ids) if host_ids is not None else None,
+    use_exact_ids=use_exact_ids,
+    stay_bonus=stay_bonus,
+    dist_pen=dist_pen,
+    strip_prefix_re=strip_prefix_re,
+  )
 
 
 def interleave_human_commentary_zero_drop(
@@ -4650,102 +3602,15 @@ def _solve_zero_drop_monotonic_dp(
   unanchored_move_pen: float = 0.005,
   pos_prior_weight: float = 0.0,
 ) -> list[int]:
-  """Exact ``O(N * M)`` zero-drop monotonic prefix-max Viterbi DP (numpy with pure-Python fallback)."""
-  n_len = len(cand_scores)
-  if m_len == 0 or n_len == 0:
-    return []
-  step_pen = dist_pen if dist_pen is not None else (0.00015 if m_len > 50 else 0.0005)
-  try:
-    import numpy as np  # lazy optional import
-
-    idx_arr = np.arange(m_len, dtype=np.int32)
-    lin_pen = step_pen * idx_arr
-    frac_i = idx_arr.astype(np.float64) / max(1, m_len - 1)
-
-    dp = np.zeros(m_len, dtype=np.float64)
-    if pos_prior_weight > 0.0:
-      dp += pos_prior_weight * (1.0 - frac_i)
-    for i, sc in cand_scores[0].items():
-      dp[i] += sc
-    back = np.empty((n_len, m_len), dtype=np.int32)
-    back[0, :] = idx_arr
-
-    for j in range(1, n_len):
-      shifted = dp + lin_pen
-      pmax_val = np.maximum.accumulate(shifted)
-      is_new_max = np.empty(m_len, dtype=bool)
-      is_new_max[0] = True
-      is_new_max[1:] = shifted[1:] > pmax_val[:-1]
-      pmax_idx = np.maximum.accumulate(np.where(is_new_max, idx_arr, 0))
-
-      move_val = np.empty(m_len, dtype=np.float64)
-      move_val[0] = -1e18
-      move_val[1:] = pmax_val[:-1] - lin_pen[1:]
-      move_idx = np.empty(m_len, dtype=np.int32)
-      move_idx[0] = 0
-      move_idx[1:] = pmax_idx[:-1]
-
-      stay_val = dp + stay_bonus
-      unanch = np.full(m_len, unanchored_move_pen, dtype=np.float64)
-      for i in cand_scores[j]:
-        unanch[i] = 0.0
-      adj_move_val = move_val - unanch
-      choose_stay = stay_val >= adj_move_val
-      new_dp = np.where(choose_stay, stay_val, adj_move_val)
-      back[j] = np.where(choose_stay, idx_arr, move_idx)
-      if pos_prior_weight > 0.0:
-        frac_j = j / max(1, n_len - 1)
-        new_dp += pos_prior_weight * (1.0 - np.abs(frac_i - frac_j))
-      for i, sc in cand_scores[j].items():
-        new_dp[i] += sc
-      dp = new_dp
-
-    cur_i = int(np.argmax(dp))
-    path = [0] * n_len
-    for j in range(n_len - 1, -1, -1):
-      path[j] = cur_i
-      cur_i = int(back[j, cur_i])
-    return path
-  except ImportError:
-    dp_py = [0.0] * m_len
-    if pos_prior_weight > 0.0:
-      for i in range(m_len):
-        dp_py[i] += pos_prior_weight * (1.0 - i / max(1, m_len - 1))
-    for i, sc in cand_scores[0].items():
-      dp_py[i] += sc
-    back_py: list[list[int]] = [list(range(m_len))]
-    for j in range(1, n_len):
-      new_dp_py = [0.0] * m_len
-      b_row = [0] * m_len
-      best_shifted = dp_py[0]
-      best_k = 0
-      frac_j = j / max(1, n_len - 1)
-      p0 = pos_prior_weight * (1.0 - frac_j) if pos_prior_weight > 0.0 else 0.0
-      new_dp_py[0] = dp_py[0] + stay_bonus + cand_scores[j].get(0, 0.0) + p0
-      b_row[0] = 0
-      for i in range(1, m_len):
-        sc_i = cand_scores[j].get(i, 0.0)
-        pi = pos_prior_weight * (1.0 - abs(i / max(1, m_len - 1) - frac_j)) if pos_prior_weight > 0.0 else 0.0
-        move_v = best_shifted - step_pen * i - (0.0 if sc_i > 0.0 else unanchored_move_pen)
-        stay_v = dp_py[i] + stay_bonus
-        if stay_v >= move_v:
-          new_dp_py[i] = stay_v + sc_i + pi
-          b_row[i] = i
-        else:
-          new_dp_py[i] = move_v + sc_i + pi
-          b_row[i] = best_k
-        sh = dp_py[i] + step_pen * i
-        if sh > best_shifted:
-          best_shifted = sh
-          best_k = i
-      dp_py = new_dp_py
-      back_py.append(b_row)
-    cur_i = max(range(m_len), key=lambda i: dp_py[i])
-    path = [0] * n_len
-    for j in range(n_len - 1, -1, -1):
-      path[j] = cur_i
-      cur_i = back_py[j][cur_i]
-    return path
+  """Exact ``O(N * M)`` zero-drop monotonic prefix-max Viterbi DP backed by Rust."""
+  return _core.indike_solve_zero_drop_monotonic_dp(
+    list(cand_scores),
+    m_len,
+    stay_bonus=stay_bonus,
+    dist_pen=dist_pen,
+    unanchored_move_pen=unanchored_move_pen,
+    pos_prior_weight=pos_prior_weight,
+  )
 
 
 def align_prose_translation_zero_drop(
@@ -4758,89 +3623,16 @@ def align_prose_translation_zero_drop(
   dist_pen: float | None = None,
   pos_prior_weight: float = 0.06,
 ) -> tuple[list[str], dict[str, int]]:
-  """Zero-drop cross-lingual monotonic DP aligner for Pramāṇa English prose translations.
-
-  Preserves 100% of English passages in exact source order, combining exact-ID matches
-  (when present), cross-lingual Sanskrit 4-gram IDF overlap (``_english_to_sa4grams``),
-  and a gentle proportional position prior for sparsely-anchored English prose.
-  """
-  m_len = len(host_mulas)
-  n_len = len(translation_entries)
-  if m_len == 0 or n_len == 0:
-    return [""] * m_len, {
-      "local_blocks": m_len,
-      "source_entries": n_len,
-      "exact_id_hits": 0,
-      "scored_entries": 0,
-      "inserted_slots": 0,
-    }
-
-  id_to_idx: dict[str, int] = {}
-  if use_exact_ids and host_ids is not None:
-    for idx, vid in enumerate(host_ids):
-      if vid:
-        id_to_idx.setdefault(vid, idx)
-
-  mula_g4, idf4, _ = _build_idf_grams(host_mulas, k=4)
-  mula_w4 = [sum(idf4[g] for g in gs) or 1.0 for gs in mula_g4]
-  inv4: dict[str, list[int]] = {}
-  for i in range(m_len):
-    for g in mula_g4[i]:
-      inv4.setdefault(g, []).append(i)
-
-  cand_scores: list[dict[int, float]] = []
-  formatted_texts: list[str] = []
-  exact_hits = 0
-  for loc, lines in translation_entries:
-    fmt = format_indike_en_block(lines, is_english=True).strip()
-    formatted_texts.append(fmt)
-    cs: dict[int, float] = {}
-    if id_to_idx:
-      for cand_loc in _zero_drop_id_candidates(loc):
-        if cand_loc in id_to_idx:
-          cs[id_to_idx[cand_loc]] = 5.0
-          exact_hits += 1
-          break
-    en_g4 = _english_to_sa4grams(fmt)
-    if en_g4:
-      acc: dict[int, float] = {}
-      en_w = sum(idf4.get(g, 0.3) for g in en_g4) or 1.0
-      for g in en_g4:
-        w = idf4.get(g, 0.0)
-        if w > 0.0:
-          for i in inv4.get(g, ()):
-            acc[i] = acc.get(i, 0.0) + w
-      for i, w_sum in acc.items():
-        sc = 0.5 * (w_sum / en_w) + 0.5 * (w_sum / mula_w4[i])
-        if sc >= 0.03:
-          cs[i] = max(cs.get(i, 0.0), sc)
-    cand_scores.append(cs)
-
-  path = _solve_zero_drop_monotonic_dp(
-    cand_scores,
-    m_len,
+  """Zero-drop cross-lingual monotonic DP aligner for Pramāṇa English prose translations."""
+  return _core.indike_align_prose_translation_zero_drop(
+    [str(m or "") for m in host_mulas],
+    [(str(loc), [str(ln) for ln in lines]) for loc, lines in translation_entries],
+    host_ids=list(host_ids) if host_ids is not None else None,
+    use_exact_ids=use_exact_ids,
     stay_bonus=stay_bonus,
     dist_pen=dist_pen,
-    unanchored_move_pen=0.004,
     pos_prior_weight=pos_prior_weight,
   )
-
-  assigned: list[list[str]] = [[] for _ in range(m_len)]
-  scored = 0
-  for j, i in enumerate(path):
-    if cand_scores[j].get(i, 0.0) > 0.0:
-      scored += 1
-    if formatted_texts[j]:
-      assigned[i].append(formatted_texts[j])
-
-  out = ["\n\n".join(parts).strip() if parts else "" for parts in assigned]
-  return out, {
-    "local_blocks": m_len,
-    "source_entries": n_len,
-    "exact_id_hits": exact_hits,
-    "scored_entries": scored,
-    "inserted_slots": sum(1 for x in out if x),
-  }
 
 
 def interleave_human_prose_zero_drop(

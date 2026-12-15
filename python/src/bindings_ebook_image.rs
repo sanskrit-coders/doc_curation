@@ -86,18 +86,6 @@ fn image_coordinate_geometry_point_further_than(p1: (f64, f64), p2: (f64, f64), 
   image::coordinate_geometry::point_further_than(p1, p2, t)
 }
 
-// ---- image.tikz ----
-
-#[pyfunction]
-fn image_tikz_tikz2tex(tikz: &str) -> String {
-  image::tikz::tikz2tex(tikz)
-}
-
-#[pyfunction]
-fn image_tikz_latex_doc_template() -> &'static str {
-  image::tikz::LATEX_DOC_TEMPLATE
-}
-
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(ebook_epub_merge_chapter_files, m)?)?;
   m.add_function(wrap_pyfunction!(ebook_epub_fix_details_in_epub, m)?)?;
@@ -110,7 +98,5 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
   m.add_function(wrap_pyfunction!(ebook_booklet_get_page_transform_values, m)?)?;
   m.add_function(wrap_pyfunction!(image_coordinate_geometry_equispaced_points_on_circumference, m)?)?;
   m.add_function(wrap_pyfunction!(image_coordinate_geometry_point_further_than, m)?)?;
-  m.add_function(wrap_pyfunction!(image_tikz_tikz2tex, m)?)?;
-  m.add_function(wrap_pyfunction!(image_tikz_latex_doc_template, m)?)?;
   Ok(())
 }
