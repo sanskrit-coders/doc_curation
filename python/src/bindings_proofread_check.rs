@@ -36,6 +36,11 @@ fn find_junk_lines(py: Python<'_>, text: &str) -> PyResult<PyObject> {
 }
 
 #[pyfunction]
+fn find_js_include_edits(py: Python<'_>, text: &str, changed_lines: Vec<usize>) -> PyResult<PyObject> {
+    to_pylist(py, proofread_check::find_js_include_edits(text, &changed_lines))
+}
+
+#[pyfunction]
 fn check_markdown(py: Python<'_>, text: &str) -> PyResult<PyObject> {
     to_pylist(py, proofread_check::check_markdown(text))
 }
@@ -45,6 +50,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(check_page_markers, m)?)?;
     m.add_function(wrap_pyfunction!(find_unresolved_suggestions, m)?)?;
     m.add_function(wrap_pyfunction!(find_junk_lines, m)?)?;
+    m.add_function(wrap_pyfunction!(find_js_include_edits, m)?)?;
     m.add_function(wrap_pyfunction!(check_markdown, m)?)?;
     Ok(())
 }

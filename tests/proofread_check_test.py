@@ -4,6 +4,7 @@ from doc_curation.sanskrit.proofread_check import (
     check_footnotes,
     check_markdown,
     check_page_markers,
+    find_js_include_edits,
     find_junk_lines,
     find_unresolved_suggestions,
 )
@@ -63,6 +64,13 @@ def test_check_markdown_sorted_and_complete():
     assert "dangling_footnote_ref" in ks
 
 
+def test_js_include_edits():
+    text = 'before\n<div class="js_include" url="/a/b.md">\n<div>inner संस्कृत</div>\n</div>\nafter\n'
+    issues = find_js_include_edits(text, [1, 3, 5])
+    assert kinds(issues) == ["js_include_edit"]
+    assert issues[0]["line"] == 3
+
+
 def test_package_level_exports():
     import doc_curation.sanskrit as s
 
@@ -70,6 +78,7 @@ def test_package_level_exports():
         "check_footnotes",
         "check_markdown",
         "check_page_markers",
+        "find_js_include_edits",
         "find_junk_lines",
         "find_unresolved_suggestions",
     ):

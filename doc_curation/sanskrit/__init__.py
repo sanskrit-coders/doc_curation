@@ -232,6 +232,7 @@ from doc_curation.sanskrit.proofread_check import (
   check_footnotes,
   check_markdown,
   check_page_markers,
+  find_js_include_edits,
   find_junk_lines,
   find_unresolved_suggestions,
 )
@@ -322,6 +323,7 @@ __all__ = [
   "extract_sb_syllables",
   "fill_vp_accents_from_padapatha",
   "find_bad_gati_kta_purvapadas",
+  "find_js_include_edits",
   "find_junk_lines",
   "find_unresolved_suggestions",
   "find_fake_sandhi_svara_arrows",

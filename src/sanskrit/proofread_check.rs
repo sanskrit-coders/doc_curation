@@ -191,6 +191,63 @@ pub fn find_junk_lines(text: &str) -> Vec<ProofreadIssue> {
     issues
 }
 
+/// 1-based inclusive `(start_line, end_line)` spans for every `<div class="js_include" ...>...</div>`
+/// block in `text` (delegating span detection to `md_curation`).
+pub fn js_include_line_ranges(text: &str) -> Vec<(usize, usize)> {
+    let spans_char = md_curation::content_processor::details::common::get_js_include_spans(text);
+    if spans_char.is_empty() {
+        return Vec::new();
+    }
+    let mut char_to_byte: Vec<usize> = text.char_indices().map(|(b, _)| b).collect();
+    char_to_byte.push(text.len());
+    let mut line_starts: Vec<usize> = vec![0];
+    for (b, ch) in text.char_indices() {
+        if ch == '\n' {
+            line_starts.push(b + 1);
+        }
+    }
+    let byte_to_line = |byte: usize| -> usize {
+        match line_starts.binary_search(&byte) {
+            Ok(i) => i + 1,
+            Err(i) => i,
+        }
+    };
+    let mut out = Vec::new();
+    for (cs, ce) in spans_char {
+        if ce <= cs {
+            continue;
+        }
+        let bs = *char_to_byte.get(cs).unwrap_or(&text.len());
+        let be_excl = *char_to_byte.get(ce).unwrap_or(&text.len());
+        let be_incl = be_excl.saturating_sub(1).max(bs);
+        out.push((byte_to_line(bs), byte_to_line(be_incl)));
+    }
+    out
+}
+
+/// Flag modified 1-based line numbers that fall inside a `<div class="js_include" ...>...</div>`
+/// block (changes should generally be made in the included file instead).
+pub fn find_js_include_edits(text: &str, changed_lines: &[usize]) -> Vec<ProofreadIssue> {
+    let ranges = js_include_line_ranges(text);
+    if ranges.is_empty() || changed_lines.is_empty() {
+        return Vec::new();
+    }
+    let mut sorted_lines: Vec<usize> = changed_lines.to_vec();
+    sorted_lines.sort_unstable();
+    sorted_lines.dedup();
+    let mut issues = Vec::new();
+    for ln in sorted_lines {
+        if let Some((s, e)) = ranges.iter().find(|&&(s, e)| ln >= s && ln <= e) {
+            issues.push(issue(
+                "js_include_edit",
+                ln,
+                format!("line {ln} edited inside js_include block (lines {s}..{e}); edit the included file instead"),
+            ));
+        }
+    }
+    issues
+}
+
 /// All proofread checks combined, sorted by (line, kind).
 pub fn check_markdown(text: &str) -> Vec<ProofreadIssue> {
     let mut all = Vec::new();
@@ -271,5 +328,15 @@ mod tests {
         sorted.sort();
         assert_eq!(lines, sorted);
         assert!(issues.len() >= 3);
+    }
+
+    #[test]
+    fn js_include_edits_flagged() {
+        let text = "before\n<div class=\"js_include\" url=\"/a/b.md\">\n<div>inner संस्कृत</div>\n</div>\nafter\n";
+        let ranges = js_include_line_ranges(text);
+        assert_eq!(ranges, vec![(2, 4)]);
+        let issues = find_js_include_edits(text, &[1, 3, 5]);
+        assert_eq!(kinds(&issues), vec!["js_include_edit"]);
+        assert_eq!(issues[0].line, 3);
     }
 }

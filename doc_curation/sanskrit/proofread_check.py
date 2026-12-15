@@ -31,6 +31,11 @@ def find_junk_lines(text: str) -> list[dict]:
     return _core.find_junk_lines(text)
 
 
+def find_js_include_edits(text: str, changed_lines: list[int]) -> list[dict]:
+    """Flag 1-based `changed_lines` inside `<div class=\"js_include\" ...>` blocks."""
+    return _core.find_js_include_edits(text, changed_lines)
+
+
 def check_markdown(text: str) -> list[dict]:
     """All proofread checks combined, sorted by (line, kind)."""
     return _core.check_markdown(text)
