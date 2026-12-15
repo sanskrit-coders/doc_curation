@@ -5,7 +5,7 @@ Load the git skill and carry out the requested git task:
 
 $ARGUMENTS
 
-When asked to inspect, push, or pull repositories using the `github_helper` tool in `/home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/` (see git skill for full workflows):
+When asked to inspect, push, or pull repositories using the `~/.cargo/bin/github_helper` tool (`curation_utils` Rust binary; see git skill for full workflows):
 - For `status websites`: use the `status-websites` subcommand (dry-run status across `website_repos` and `~/gitland/vishvAsa/*` with `static/` → `content/` → parent ordering).
 - For `status all`: use the `status-all` subcommand (dry-run status across both `website_repos` and `reg_repos`, including `doc_curation`, `curation_utils`, etc.).
 - For `push website/ all` or `push websites`: use the `push-websites` subcommand.

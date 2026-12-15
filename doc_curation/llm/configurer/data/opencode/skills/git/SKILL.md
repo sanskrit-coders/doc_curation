@@ -19,30 +19,29 @@ Use scoped manual `git` only for single-repo edits.
 
 ## Bulk helper (`github_helper`)
 
-Script: `github_helper` in `/home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/`
-(run with `~/gitland/python_venv/bin/python`, **not** the default `python3`).
+Rust CLI binary: `~/.cargo/bin/github_helper` (built from `/home/vvasuki/gitland/sanskrit-coders/curation_utils/src/bin/github_helper.rs`; library in `src/github_helper.rs`; rebuild/reinstall with `cargo install --path /home/vvasuki/gitland/sanskrit-coders/curation_utils --bins` or `cargo run --release --bin github_helper -- ...`).
 Handles website repos (`website_repos` + `~/gitland/vishvAsa/*` scan) and regular/code repos (`reg_repos`, incl. `doc_curation`, `curation_utils`) plus their initialized `static/` and `content/` submodules in safe dependency order (`static` → `content` → parent).
 
 ```bash
 # Dry-run status across website repos (+ submodules) or all repos:
-~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py status-websites
-~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py status-all
+~/.cargo/bin/github_helper status-websites
+~/.cargo/bin/github_helper status-all
 
 # Preview (no mutations) what push-websites or push-all would commit/rebase/push:
-~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-websites --dry-run
-~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-all --dry-run
+~/.cargo/bin/github_helper push-websites --dry-run
+~/.cargo/bin/github_helper push-all --dry-run
 
 # Commit and push all websites, or all repos (website_repos + reg_repos):
-~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-websites
-~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-all
-~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-websites --repo vedAH_yajuH --repo rAmAnujIyam -m "Update texts"
+~/.cargo/bin/github_helper push-websites
+~/.cargo/bin/github_helper push-all
+~/.cargo/bin/github_helper push-websites --repo vedAH_yajuH --repo rAmAnujIyam -m "Update texts"
 
 # Push huge commit backlogs one commit at a time:
-~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py push-one-by-one /home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content --no-confirm
+~/.cargo/bin/github_helper push-one-by-one /home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content --no-confirm
 
 # Pull latest in every submodule-bearing checkout (with submodules):
-~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py pull-all
-~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py pull-all --sub-dir rAmAnujIyam --sub-dir vedAH_yajuH
+~/.cargo/bin/github_helper pull-all
+~/.cargo/bin/github_helper pull-all --sub-dir rAmAnujIyam --sub-dir vedAH_yajuH
 ```
 
 - **Filtering/scoping**: `push-websites` / `push-all` / `status-*` accept `--group` and `--repo` (repeatable; `--repo` takes a repo name, `group/repo`, or path) plus `--git-base`; `-m/--message` sets the commit message (default is contextual: `Update static files` / `Update content` / `Update <repo>`).
