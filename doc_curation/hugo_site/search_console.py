@@ -55,7 +55,6 @@ STANDALONE_ORG_SITES = (
   "subhashita",
   "xetram",
   "indic-dict",
-  "vyasaonline",
 )
 
 
