@@ -169,6 +169,21 @@ Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere:
 
 See the git skill for all commit/push/pull workflows (`status-websites`, `status-all`, `push-websites`, `push-all`, `push-one-by-one`, `pull-all`, `force-rebuild`, safety behavior). Website specifics: parent commits stage `static/` → `content/` submodule gitlinks first, and `themes/sanskrit-documentation-theme-hugo` is left untouched unless `--include-themes` is passed.
 
+### Auditing & upgrading site GitHub Actions workflows (`github_helper.py`)
+
+Use `audit-workflows` and `upgrade-workflows` in `/home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py` to inspect or bump action versions and `hugo-version` across all site repos (including `static/` and `content/`):
+
+```bash
+# Audit current action uses, Hugo versions, and outdated workflow files:
+~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py audit-workflows --scope websites
+
+# Preview (dry-run) or apply + push action / Hugo version upgrades cleanly (commits --only -- .github/workflows):
+~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py upgrade-workflows --scope websites --hugo-version 0.170.1
+~/gitland/python_venv/bin/python /home/vvasuki/gitland/sanskrit-coders/curation_utils/scripts/github_helper.py upgrade-workflows --scope websites --hugo-version 0.170.1 --push
+```
+
+- Pass `--scope all` to include StarDict and Python/code repos, `--repo <name>` / `--group <org>` to filter, `--replace OLD=NEW` for custom non-comment line replacements, and `--no-default-actions` when bumping only `hugo-version` or custom strings.
+
 ## Shell notes
 
 - Never `&`-background; use `setsid -f` for servers, then kill precisely.
