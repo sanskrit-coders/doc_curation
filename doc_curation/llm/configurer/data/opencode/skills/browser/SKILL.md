@@ -7,8 +7,8 @@ description: All browser work — in-app OpenCode desktop browser (tools.browser
 
 Three surfaces, picked by login needs:
 
-1. **In-app browser** (`tools.browser.*` in OpenCode desktop): unauthenticated/separate profile. Good for reading public pages, screenshots, console/network inspection. Load the harness browser skill before first use.
-2. **Agent-driven Chrome** (`chrome-agent` CDP + Playwright, below): the logged-in surface. Use when a site needs the user's session (Kaggle, Colab, Drive OAuth, MF Central, Ally, Goodreads, GitHub UI edits…) with **no API** available. The user completes sign-in/2FA interactively in the agent Chrome window; the agent never enters, asks for, or stores passwords.
+1. **In-app browser** (`tools.browser.*` in OpenCode desktop): unauthenticated/separate profile. Good for reading public pages, screenshots, console/network inspection, and verifying/reloading local UIs (like `diff_san` servers). Load the harness browser skill before first use, and **always close any tab opened by the agent after use** (`tools.browser.tabs.close({ tabID })` in a `try`/`finally`).
+2. **Agent-driven Chrome** (`chrome-agent` CDP + Playwright, below): the logged-in surface. Use when a site needs the user's session (Kaggle, Colab, Drive OAuth, MF Central, Ally, Goodreads, GitHub UI edits…) with **no API** available. The user completes sign-in/2FA interactively in the agent Chrome window; the agent never enters, asks for, or stores passwords. Close any tab opened by the agent (`page.close()`) once finished unless parked for interactive user sign-in.
 3. **User's own Chrome + Tampermonkey**: customization of the user's main profile (below) — agent stages, user pastes/saves.
 
 ## Agent-driven Chrome — chrome-agent + Playwright (canonical mechanics)
@@ -23,7 +23,7 @@ Three surfaces, picked by login needs:
       page = ctx.new_page()
       page.goto(url, timeout=60000)
   ```
-  Reuse existing pages by URL match before opening new ones; `bring_to_front()` when parking a tab for the user to sign in.
+  Reuse existing pages by URL match before opening new ones; `bring_to_front()` when parking a tab for the user to sign in, and **always close tabs opened by the agent (`page.close()`) after use** once the task/verification completes.
 - **Never** pass `--remote-debugging-port` against `~/.config/google-chrome` (the user's main profile) or interrupt their main browsing windows. Never scrape cookies/passwords from other profiles.
 - Login pattern: open the target login page, tell the user to sign in + complete 2FA/OTP/captcha *in that window* (never relay OTPs/passwords through chat), poll `page.url`/page content until the login flow is left, then verify logged-in state visibly (avatar/username, dashboard URL) before acting. Dismiss session-timeout popups (“Okay”) when they block the form.
 - Downloads: set/observe the browser download dir (`~/Downloads` by default), then file the artifact into its vault location with the consuming skill's naming convention (e.g. money skill: MF Central exports → `trade/mfcentral/`, Ally statements → `trade/ally/YYYY_MM_statement.pdf`).

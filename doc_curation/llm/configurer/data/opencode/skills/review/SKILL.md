@@ -87,7 +87,8 @@ Tools are installed editable in `~/gitland/python_venv/bin/` (web bundles live a
 - **Server lifecycle & hot reload**:
   - All four CLIs reuse an already-running server instance by default; `--restart` kills other running instances of that server first.
   - UI templates and assets reload from disk on browser tab reload (`F5` / Reload button): `pr_review.html`, `local_diff.html`, `edit_core_comm.html`, `diff_viewer.{css,js}`, and the `pada_svara` review GUI `_load_rendered_html()`.
-  - Only Python backend changes outside templates/assets require `--restart`.
+  - Backend changes outside templates/assets require `--restart`.
+  - **Reload yourself**: after editing templates/assets or restarting any `diff_san` server, reload and verify the live UI yourself (e.g. via the in-app browser `tools.browser.*` `open`/`reload`/`evaluate` + `tabs.close`, or `chrome-agent` closing the tab after use) instead of asking the user to reload.
 - **Static docs & `.gitignore` note**: Regenerate GitHub Pages bundles with `--export-static docs/{local_diff,pull_requests}/index.html`. Global `.gitignore` ignores `local_diff` on bare `git`/`rg` commands, so use `rg -u` and `git add -u` when touching `local_diff/` or `docs/local_diff/`.
 
 ## Dyuganga (द्युमत्स्याः) — human-proofreader PR reviews
