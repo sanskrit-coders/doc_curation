@@ -9,49 +9,40 @@ Archive.org work and the source-to-site-page catalog (venv: `~/gitland/python_ve
 
 The canonical catalog is the local Git-tracked TSV at `~/gitland/vishvAsa/vishvAsa.github.io/content/interests/private/pdf-lib/map.tsv` (replacing the legacy Google Sheet / Apps Script Web App).
 
-- Column format, `source_path` key forms and `map_source` provenance values are documented in `~/gitland/sanskrit-coders/doc_curation/doc_curation/hugo_site/catalog/README.md` and `.../pdf-lib/README.md`; do not restate them here.
-- All mutating helpers in `doc_curation.hugo_site.catalog.tsv_store` acquire an exclusive OS lock on `map.tsv.lock` and atomically swap via `os.replace()`, so concurrent sessions cannot clobber each other.
+- Column format, `source_path` key forms and `map_source` provenance values are documented in `~/gitland/sanskrit-coders/doc_curation/src/hugo_site/README.md` and `.../pdf-lib/README.md`; do not restate them here.
+- All mutating subcommands in `~/.cargo/bin/hugo-site catalog` acquire an exclusive OS lock (`flock`) on `map.tsv.lock` and atomically swap via temp-file rename, so concurrent sessions cannot clobber each other.
 
-Use `doc_curation.hugo_site` for site URL mapping (`md_to_site_path()`) and `doc_curation.hugo_site.catalog` for catalog keys, `map.tsv` reads/writes, and bulk PDF matching:
+Use `~/.cargo/bin/hugo-site` (Rust binary built from `~/gitland/sanskrit-coders/doc_curation/src/hugo_site/` + `src/bin/hugo_site.rs`) for site URL mapping (`md-to-site-path`), catalog keys (`catalog source-path`), `map.tsv` reads/writes, and bulk PDF matching:
 
-```python
-from doc_curation.hugo_site import md_to_site_path
-from doc_curation.hugo_site.catalog import get_catalog_source_path, tsv_store
-
-site_path = md_to_site_path("vedAH/content/yajuH/taittirIyam/brAhmaNam/file.md")
-rows = [{
-    "source_path": get_catalog_source_path("/media/vvasuki/vData/text/granthasangrahaH/.../book.pdf"),
-    "archive_urls": "https://archive.org/details/...",
-    "site_path": site_path,
-    "map_source": "LLM-gemini-4-neon",
-}]
-tsv_store.append_rows(rows)  # flock-protected, sorted, 1-line-per-row atomic write to map.tsv
+```bash
+site_path=$(~/.cargo/bin/hugo-site md-to-site-path "vedAH/content/yajuH/taittirIyam/brAhmaNam/file.md")
+src_key=$(~/.cargo/bin/hugo-site catalog source-path "/media/vvasuki/vData/text/granthasangrahaH/.../book.pdf")
+~/.cargo/bin/hugo-site catalog append --rows-json "[{\"source_path\":\"$src_key\",\"archive_urls\":\"https://archive.org/details/...\",\"site_path\":\"$site_path\",\"map_source\":\"LLM-gemini-4-neon\"}]"
 ```
 
 ### Rules
 
-- **Imports:**
-  - `hugo_site` lives at `doc_curation/hugo_site/` (site-level helpers like `md_to_site_path`, `VISHVASA_DIR`, `SITE_BASE`).
-  - Catalog tooling lives at `doc_curation/hugo_site/catalog/` (`get_catalog_source_path`, `tsv_store`, `appscript_client`, `check_sheet`, `vv_pdf_library`, `indike_library`).
-  - Always import via `doc_curation.hugo_site` / `doc_curation.hugo_site.catalog`, not top-level `hugo_site`.
-- **`md_to_site_path` input:** a path relative to `~/gitland/vishvAsa` (or any path containing `/content/`); `_index.md`/`index.md` map to the directory URL.
+- **Tooling:**
+  - Canonical binary: `~/.cargo/bin/hugo-site` (rebuild/reinstall with `cargo install --path ~/gitland/sanskrit-coders/doc_curation --bin hugo-site`).
+  - Library sources live in `~/gitland/sanskrit-coders/doc_curation/src/hugo_site/` (`mod.rs`, `audit.rs`, `catalog_tsv.rs`, `tsv_store.rs`, `indike_library.rs`, `vv_pdf_library.rs`, `repo_ops.rs`, `search_console.rs`, `appscript_client.rs`).
+- **`md-to-site-path` input:** a path relative to `~/gitland/vishvAsa` (or any path containing `/content/`); `_index.md`/`index.md` map to the directory URL.
 - **One row per source book:**
   - Record exactly ONE row per source book, with `site_path` pointing at the book's ROOT page (the directory URL, e.g. `.../goldman/` from that directory's `_index.md`).
   - Never one row per chapter or file, even when a conversion spans many Markdown files.
-- **`source_path` keys:** always build with `get_catalog_source_path()` (forms: `vv-pdfs:<rel-path>` for granthasangrahaH PDFs, `ut-dharma:<slug>`, `muktabodha:<code>`, `indike:<node-path>`).
+- **`source_path` keys:** always build with `hugo-site catalog source-path` (forms: `vv-pdfs:<rel-path>` for granthasangrahaH PDFs, `ut-dharma:<slug>`, `muktabodha:<code>`, `indike:<node-path>`).
 - **`map_source`:**
   - Must name the actual LLM model (`LLM-<model>`), never the harness or pipeline (see the catalog `README.md`).
   - Pass `--map-source LLM-<your-model>` when invoking CLI sync tools.
-- **Direct helpers** in `tsv_store` (also delegated from `appscript_client` when `url=None`): `read_tsv()`, `append_rows()`, `update_site_paths()`, `update_map_sources()`, `delete_rows_by_source_path()`, `clear_pending()`.
+- **Catalog subcommands:** `read`, `append`, `update-site-paths`, `update-map-sources`, `delete-rows`, `clear-pending`, `migrate-pairs`.
 - **Publish:** commit and push `vishvAsa.github.io/content/interests/private/pdf-lib/map.tsv` so the static browser at `https://vishvasa.github.io/interests/private/pdf-lib/browse/` serves updates immediately.
 - **After moving/consolidating pages or interleaving commentaries:** always update `map.tsv` to point at the new live `site_path`.
 
 ### Commands
 
-- **Inspect `map.tsv`:** `~/gitland/python_venv/bin/python -m doc_curation.hugo_site.catalog.check_sheet --tail 5` (or `--q <regex>`).
-- **Bulk scan/sync local `granthasangrahaH` PDFs missing from `map.tsv`:** `doc_curation.hugo_site.catalog.vv_pdf_library` (`get_sheet_entries()`, `find_new_pdf_mappings()`, `sync_new_pdfs_to_sheet(dry_run=True)`).
-- **Bulk scan/sync `indike.org/pramana/` mappings cited in `vishvAsa` `_index.md` files:** `~/gitland/python_venv/bin/python -m doc_curation.hugo_site.catalog.indike_library --update-moved --map-source LLM-<your-model> [--apply]`.
-- **Combined integrity & catalog audit:** `~/gitland/python_venv/bin/python -m doc_curation.hugo_site.audit [dirs...] --pramana-dups --check-catalog --check-catalog-urls`. It verifies:
+- **Inspect `map.tsv`:** `~/.cargo/bin/hugo-site catalog check --tail 5` (or `--q <regex>`).
+- **Bulk scan/sync local `granthasangrahaH` PDFs missing from `map.tsv`:** `~/.cargo/bin/hugo-site catalog vv-pdfs [--apply]`.
+- **Bulk scan/sync `indike.org/pramana/` mappings cited in `vishvAsa` `_index.md` files:** `~/.cargo/bin/hugo-site catalog indike-sync --update-moved --map-source LLM-<your-model> [--apply]`.
+- **Combined integrity & catalog audit:** `~/.cargo/bin/hugo-site audit [dirs...] --pramana-dups --check-catalog --check-catalog-urls`. It verifies:
   - zero Hugo URL collisions;
   - balanced `<details>` tags;
   - zero duplicate Pramāṇa citations across `vishvAsa`;
@@ -79,7 +70,7 @@ the `varada-rAjaH_vyavahAra-nirNayaH/intro.md` works list):
    work survives only embedded (e.g. a mūla inside its own commentary file) —
    search content, not just filenames.
 2. **Canonical catalog:** `map.tsv` (above) via
-   `python -m doc_curation.hugo_site.catalog.check_sheet --q '<regex>'`
+   `~/.cargo/bin/hugo-site catalog check --q '<regex>'`
    (rows are `vv-pdfs:<rel-path>` / `indike:<node>` → archive URL → site path).
 3. **Books Sheet (personal log + legacy map):**
    <https://docs.google.com/spreadsheets/d/1YTU1e2CIeUXqsu06z_pfugpt3lkMeXeZLbLauOtksCQ/edit?gid=1755855185#gid=1755855185>
@@ -127,7 +118,7 @@ When a raw etext dump (e.g. `sanskrit/raw_etexts`, `sanskrit/telugu-texts`, ebhA
   - Kosha OCR dumps → `indic-dict`, not vishvAsa.
 - **Catalog follow-through:**
   - After moves/consolidations, repoint `map.tsv`: `indike_library --update-moved --map-source LLM-<model> --apply`.
-  - Then run `doc_curation.hugo_site.audit [dirs...] --pramana-dups --check-catalog` for duplicate Pramāṇa citations and drifted site paths.
+  - Then run `~/.cargo/bin/hugo-site audit [dirs...] --pramana-dups --check-catalog` for duplicate Pramāṇa citations and drifted site paths.
 - **Commit hygiene:** see the `git` skill and AGENTS.md; additionally:
   - Work sequentially per target repo with `git commit --only` on exact paths.
   - When `content/` is behind `origin/content` or has unrelated dirty state, push via a temp `git worktree` off `origin/content`.
@@ -279,13 +270,18 @@ Whenever adding a new podcast feed or archive.org audio collection, update the G
 
 - Archiving blogs (wordpress, medium, substack, mags etc.) — see `doc_curation_projects/blog/from_html.py`.
 - Archiving mail streams (googlegroups, mailman) — see `doc_curation_projects/mail_stream_dumper.py`.
-- Googlegroups archiving method — API first, scrape only where no API reaches:
-  - No official API reads group message history: Directory/Groups Settings cover membership/settings for Workspace domains only (personal `@googlegroups.com` groups are ineligible; Settings excludes delivery) — evidence in the `comm` skill, Google Groups section.
-  - Gmail API (`curation_utils.google.gmail` `list_threads`/`get_thread_messages`, query `list:<group>.googlegroups.com`) can incrementally archive only mail delivered to your inbox: member + Each/Digest/Abridged subscription, post-join, still in mailbox.
-  - Gmail limits: Digest/Abridged bodies are bundles/summaries, not clean per-message threads; Each-email delivery is the clean case. No Gmail path exists for No-email subscriptions or non-member groups.
-  - Selenium scrape (`doc_curation.mail_stream.google_groups.scrape_threads_backwards`) remains required for full-history backfill (incl. pre-membership), No-email subscriptions, and public non-member groups.
-  - The scraper uses fresh unauthenticated browser profiles on public pages — keep it that way; never inject personal session cookies/profiles into archiving.
 - Mailman lists need no browser: `doc_curation.mail_stream.mailman` scrapes Pipermail month/message pages over plain HTTP.
+
+### Google Groups: API vs. Selenium archiving
+
+- **API first, scrape only where no API reaches.**
+- No official API reads group message history: Directory/Groups Settings cover membership/settings for Workspace domains only (personal `@googlegroups.com` groups are ineligible; Settings excludes delivery) — evidence in the `comm` skill, Google Groups section.
+- **Gmail API incremental archiver** (`doc_curation.mail_stream.gmail_groups`, Rust `curation_utils::google::gmail` + `doc_curation::mail_stream::gmail_groups`):
+  - Run: `~/gitland/python_venv/bin/python -m doc_curation.mail_stream.gmail_groups --group <group> --dest-dir <dir> [--after YYYY/MM/DD] [--dry-run]`
+  - Archives Each-email subscribed groups (managed or not), deduplicates by RFC `message_id` / `gmail_id` + legacy Selenium banners, and emits reconciler-compatible files.
+  - Digest/Abridged bundles are skipped by default (`--include-digests` overrides); No-email subscriptions and non-member groups have no Gmail mail to fetch.
+- **Selenium scrape** (`doc_curation.mail_stream.google_groups.scrape_threads_backwards`) remains required for full-history backfill (incl. pre-membership), No-email subscriptions, and public non-member groups.
+  - Uses fresh unauthenticated browser profiles on public pages — never inject personal session cookies/profiles into archiving.
 
 ## Etext collection updates
 1. Check the UT dharmashAstra library etexts https://sites.utexas.edu/sanskrit/resources/dharmasastra/ for new items.

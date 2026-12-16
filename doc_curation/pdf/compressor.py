@@ -509,7 +509,8 @@ def clean_obsolete_double_pdfs(
   dry_run: bool = True,
 ) -> dict[str, Any]:
   """Remove verified obsolete ``*-double.pdf`` backups and keep ``map.tsv`` consistent."""
-  from doc_curation.hugo_site.catalog import get_catalog_source_path, tsv_store
+  import shutil
+  import subprocess
 
   items = find_obsolete_double_pdfs(root_dir)
   safe_items = [x for x in items if x["safe"]]
@@ -524,31 +525,26 @@ def clean_obsolete_double_pdfs(
   tsv_merged = 0
   if tsv_path is not None:
     tpath = Path(os.path.expanduser(str(tsv_path)))
-    data = tsv_store.read_tsv(tpath)
-    rows = data["rows"]
-    by_sp = {str(r["source_path"]): r for r in rows}
-    to_remove: set[str] = set()
-    for item in safe_items:
-      sp_dbl = get_catalog_source_path(item["double_path"])
-      sp_cnt = get_catalog_source_path(item["counterpart_path"])
-      r_dbl = by_sp.get(sp_dbl)
-      if not r_dbl:
-        continue
-      r_cnt = by_sp.get(sp_cnt)
-      if r_cnt is None:
-        r_dbl["source_path"] = sp_cnt
-        by_sp[sp_cnt] = r_dbl
-        tsv_migrated += 1
+    pairs = [[item["double_path"], item["counterpart_path"]] for item in safe_items]
+    if pairs:
+      repo_root = Path(__file__).resolve().parents[2]
+      exe = shutil.which("hugo-site") or str(Path.home() / ".cargo/bin/hugo-site")
+      if Path(exe).is_file():
+        cmd_prefix = [exe]
+      elif (repo_root / "target/release/hugo-site").is_file():
+        cmd_prefix = [str(repo_root / "target/release/hugo-site")]
       else:
-        r_cnt["archive_urls"] = _merge_url_cells(r_cnt.get("archive_urls", ""), r_dbl.get("archive_urls", ""))
-        r_cnt["site_path"] = _merge_url_cells(r_cnt.get("site_path", ""), r_dbl.get("site_path", ""))
-        if not r_cnt.get("map_source") and r_dbl.get("map_source"):
-          r_cnt["map_source"] = r_dbl["map_source"]
-        to_remove.add(sp_dbl)
-        tsv_merged += 1
-    if not dry_run and (tsv_migrated or tsv_merged):
-      kept_rows = [r for r in rows if str(r["source_path"]) not in to_remove]
-      tsv_store.write_tsv(kept_rows, tsv_path=tpath)
+        cmd_prefix = [
+          "cargo", "run", "--quiet", "--release",
+          "--manifest-path", str(repo_root / "Cargo.toml"),
+          "--bin", "hugo-site", "--",
+        ]
+      cmd = [*cmd_prefix, "catalog", "migrate-pairs", "--tsv", str(tpath), "--pairs-json", "-"]
+      if dry_run:
+        cmd.append("--dry-run")
+      res = json.loads(subprocess.check_output(cmd, input=json.dumps(pairs), text=True))
+      tsv_migrated = int(res.get("migrated", 0))
+      tsv_merged = int(res.get("merged", 0))
 
   removed_count = 0
   removed_bytes = 0

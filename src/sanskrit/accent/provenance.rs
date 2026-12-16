@@ -395,7 +395,7 @@ pub fn word_to_key_and_marks(word: &str) -> Option<(String, Vec<String>)> {
                     let mut chars: Vec<char> = sandhi_joined.chars().collect();
                     let n = chars.len();
                     if n >= 2 { chars.truncate(n-2); }
-                    cand = chars.into_iter().collect::<String>() + "न्" + nxt;
+                    cand = chars.into_iter().collect::<String>() + "न्" + nxt.as_str();
                 } else {
                     for (pat, rep) in padapatha_internal_sandhi_pairs().iter() {
                         let c2 = pat.replace(&cand, rep.as_str()).to_string();
@@ -1319,7 +1319,12 @@ fn annotate_clause(clause: &str, default_ref: &str, is_alt_clause: bool, counter
 
     // Pattern A: WORD (*TAG*, *TAG*) including nested in compound provenance
     let deva_word = "[\\u{0900}-\\u{0963}\\u{0971}-\\u{097F}\\u{1CD0}-\\u{1CFF}\\u{0951}\\u{0952}\\-]+".to_string();
-    let re_nested = Regex::new(&("(".to_string() + &deva_word + r")(\s*\(([^()]*(?:\*(?:" + corpus_tag_pat() + r")\*" + count_opt_pat() + r"[^()]*)+)\))")).unwrap();
+    let re_nested = Regex::new(&format!(
+        r"({})(\s*\(([^()]*(?:\*(?:{})\*{}[^()]*)+)\))",
+        deva_word,
+        corpus_tag_pat(),
+        count_opt_pat()
+    )).unwrap();
     // We'll process by finding matches and replacing from end
     let mut replacements: Vec<(usize,usize,String)> = Vec::new();
     let mut protected: Vec<(usize,usize)> = Vec::new();

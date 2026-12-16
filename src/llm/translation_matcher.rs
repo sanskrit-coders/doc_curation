@@ -569,6 +569,437 @@ pub fn appendix_text(
   text
 }
 
+fn translation_matcher_prompt_template() -> String {
+  let raw = include_str!("../../doc_curation/llm/translation_matcher_prompt.md");
+  let re = Regex::new(r"(?s)\A\s*<!--.*?-->\s*").unwrap();
+  re.replace(raw, "").trim_end_matches('\n').to_string()
+}
+
+pub fn prompt_for_batch(
+  core_batch: &[String],
+  c_start: usize,
+  en_window: &[String],
+  e_start: usize,
+  total_core: usize,
+  total_en: usize,
+  prev_text: Option<&str>,
+  upcoming: Option<&(usize, Vec<String>)>,
+) -> String {
+  let core_lines: String = core_batch
+    .iter()
+    .enumerate()
+    .map(|(i, s)| format!("core[{}]: {s}", c_start + i))
+    .collect::<Vec<_>>()
+    .join("\n");
+  let en_text = en_window.join(" ");
+  let upcoming_block = if let Some((u_start, u_texts)) = upcoming {
+    if !u_texts.is_empty() {
+      let upcoming_lines: String = u_texts
+        .iter()
+        .enumerate()
+        .map(|(i, s)| format!("core[{}]: {s}", u_start + i))
+        .collect::<Vec<_>>()
+        .join("\n");
+      format!(
+        "\nUPCOMING CORES (context only — place NOTHING here, just do not swallow their content into this batch's spans):\n{upcoming_lines}\n"
+      )
+    } else {
+      String::new()
+    }
+  } else {
+    String::new()
+  };
+  let anchor = if let Some(pt) = prev_text {
+    if !pt.is_empty() {
+      format!(
+        "\nThe translation continues from these trailing words (already consumed — do NOT take them again): {pt}\nYour first span must continue AFTER them.\n"
+      )
+    } else {
+      String::new()
+    }
+  } else {
+    String::new()
+  };
+  let c_end = c_start + core_batch.len();
+  let pace = ((c_end * total_en) as f64 / total_core.max(1) as f64).round() as usize;
+  let pacing = format!(
+    "\nPACING: after this batch {c_end} of {total_core} cores will be placed; you should then have consumed roughly {pace} of {total_en} translation words. If your next_en falls far short of that, you are starving later cores — widen spans and skip less. (A tight verse cluster may locally consume less; do not overcorrect for one.)\n"
+  );
+  let tmpl = translation_matcher_prompt_template();
+  tmpl
+    .replace("$total_core_m1", &(total_core.saturating_sub(1)).to_string())
+    .replace("$total_core", &total_core.to_string())
+    .replace("$total_en_m1", &(total_en.saturating_sub(1)).to_string())
+    .replace("$total_en", &total_en.to_string())
+    .replace("$c_start", &c_start.to_string())
+    .replace("$c_last", &(c_end.saturating_sub(1)).to_string())
+    .replace("$e_start", &e_start.to_string())
+    .replace("$e_window_count", &en_window.len().to_string())
+    .replace("$anchor", &anchor)
+    .replace("$pacing", &pacing)
+    .replace("$core_lines", &core_lines)
+    .replace("$en_words", &en_text)
+    .replace("$upcoming", &upcoming_block)
+    .replace("$$", "$")
+}
+
+fn atomic_write(path: &std::path::Path, text: &str) -> Result<(), String> {
+  let tmp = std::path::PathBuf::from(format!("{}.tmp", path.display()));
+  std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
+  std::fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+fn map_batch<F>(
+  batch_texts: &[String],
+  c_start: usize,
+  en_window: &[String],
+  e_offset: usize,
+  total_core: usize,
+  total_en: usize,
+  generate_fn: &mut F,
+  max_retries: usize,
+  prev_text: Option<&str>,
+  upcoming: Option<&(usize, Vec<String>)>,
+) -> Result<(BTreeMap<i64, i64>, Vec<i64>, usize), String>
+where
+  F: FnMut(&str) -> Result<String, String>,
+{
+  let wlen = en_window.len();
+  let c_end = c_start + batch_texts.len();
+  let prompt = prompt_for_batch(
+    batch_texts,
+    c_start,
+    en_window,
+    e_offset,
+    total_core,
+    total_en,
+    prev_text,
+    upcoming,
+  );
+  let mut last_err = String::new();
+  for attempt in 0..=max_retries {
+    let p = if attempt == 0 {
+      prompt.clone()
+    } else {
+      format!("{prompt}\n\nPrevious reply failed validation: {last_err}\nFix and return valid JSON only.")
+    };
+    let reply = generate_fn(&p)?;
+    match parse_mapping(&reply).and_then(|(s, sk, ne)| {
+      validate_batch(&s, &sk, ne, c_start as i64, c_end as i64, wlen as i64, (total_en - e_offset) as i64)
+    }) {
+      Ok((starts, skip, next_en)) => {
+        let shifted: BTreeMap<i64, i64> = starts
+          .into_iter()
+          .map(|(k, v)| (k, v + e_offset as i64))
+          .collect();
+        return Ok((shifted, skip, e_offset + next_en as usize));
+      }
+      Err(e) => last_err = e,
+    }
+  }
+  Err(format!("map_batch failed after {max_retries} retries: {last_err}"))
+}
+
+pub fn seq_match_texts_to_translation<F>(
+  texts: &[String],
+  translation_text: &str,
+  mut generate_fn: F,
+  batch_core_chars: usize,
+  window_en_chars: usize,
+  max_retries: usize,
+) -> Result<Vec<String>, String>
+where
+  F: FnMut(&str) -> Result<String, String>,
+{
+  let n = texts.len();
+  if n == 0 {
+    return Ok(Vec::new());
+  }
+  let en = content_words(translation_text);
+  let m = en.len();
+  let en_lens: Vec<usize> = en.iter().map(|w| w.len() + 1).collect();
+  let mut out = vec![String::new(); n];
+  let mut c_start = 0usize;
+  let mut e = 0usize;
+  while c_start < n {
+    if e >= m {
+      break;
+    }
+    let mut n_sent = 1usize;
+    let mut acc: usize = texts[c_start].chars().count();
+    while c_start + n_sent < n && acc + texts[c_start + n_sent].chars().count() <= batch_core_chars {
+      acc += texts[c_start + n_sent].chars().count();
+      n_sent += 1;
+    }
+    let g1 = c_start + n_sent;
+    let rem_core: usize = texts[c_start..].iter().map(|t| t.chars().count()).sum();
+    let batch_chars: usize = texts[c_start..g1].iter().map(|t| t.chars().count()).sum();
+    let e_end = if g1 == n {
+      m
+    } else {
+      plan_window(batch_chars, rem_core, &en_lens, e, m, window_en_chars)
+    };
+    let prev = if e > 0 {
+      Some(en[e.saturating_sub(25)..e].join(" "))
+    } else {
+      None
+    };
+    let todo_lens: Vec<usize> = texts.iter().map(|t| t.chars().count()).collect();
+    let peek = peek_batch(texts, &todo_lens, g1, n, batch_core_chars);
+    let (norm, skipped, next_en_new) = map_batch(
+      &texts[c_start..g1],
+      c_start,
+      &en[e..e_end],
+      e,
+      n,
+      m,
+      &mut generate_fn,
+      max_retries,
+      prev.as_deref(),
+      peek.as_ref(),
+    )?;
+    let skip_set: BTreeSet<i64> = skipped.into_iter().collect();
+    for k in 0..n_sent {
+      let gi = (c_start + k) as i64;
+      if skip_set.contains(&gi) {
+        continue;
+      }
+      let s = norm[&gi] as usize;
+      let e_next = if k + 1 < n_sent {
+        norm[&(gi + 1)] as usize
+      } else {
+        next_en_new
+      };
+      out[c_start + k] = en[s..e_next].join(" ");
+    }
+    c_start = g1;
+    e = next_en_new;
+  }
+  Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn insert_translation_details<F>(
+  md_path: &std::path::Path,
+  translation_path: &std::path::Path,
+  start_file: Option<&str>,
+  end_file: Option<&str>,
+  end_after: Option<&str>,
+  mut generate_fn: F,
+  batch_core_chars: usize,
+  window_en_chars: usize,
+  max_retries: usize,
+  dry_run: bool,
+  translation_title: &str,
+  notes_title: &str,
+) -> Result<Value, String>
+where
+  F: FnMut(&str) -> Result<String, String>,
+{
+  let mut t_files: Vec<std::path::PathBuf> = if translation_path.is_file() {
+    vec![translation_path.to_path_buf()]
+  } else {
+    let mut fs_list = curation_utils::file_helper::glob_paths(translation_path, "**/*.md")
+      .map_err(|e| e.to_string())?;
+    fs_list.retain(|p| p.file_name().and_then(|s| s.to_str()) != Some("_index.md"));
+    fs_list.sort();
+    fs_list
+  };
+  if let Some(sf) = start_file {
+    if let Some(pos) = t_files
+      .iter()
+      .position(|p| p.file_name().and_then(|s| s.to_str()) == Some(sf))
+    {
+      t_files = t_files.split_off(pos);
+    }
+  }
+  if let Some(ef) = end_file {
+    if let Some(pos) = t_files
+      .iter()
+      .position(|p| p.file_name().and_then(|s| s.to_str()) == Some(ef))
+    {
+      t_files.truncate(pos + 1);
+    }
+  }
+
+  let valid_titles = vec![
+    translation_title.to_string(),
+    notes_title.to_string(),
+    "Translation".to_string(),
+    "Translation - Notes".to_string(),
+  ];
+
+  let cur_raw = std::fs::read_to_string(md_path).map_err(|e| e.to_string())?;
+  let (header, rest) = split_header_rest(&cur_raw);
+  let total_core = mula_entries_with_spans(&rest, &valid_titles).len();
+  let used_files: Vec<String> = t_files
+    .iter()
+    .map(|p| p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string())
+    .collect();
+
+  let mut words_all: Vec<String> = Vec::new();
+  let mut fdefs: HashMap<String, String> = HashMap::new();
+  for tf in &t_files {
+    let raw = std::fs::read_to_string(tf).map_err(|e| e.to_string())?;
+    let (_, body) = split_header_rest(&raw);
+    words_all.extend(content_words(&body));
+    fdefs.extend(footnote_defs_from_text(&body));
+  }
+  let full_m = words_all.len();
+  if let Some(anchor) = end_after {
+    let cut = match_end_anchor(&words_all, anchor)?;
+    words_all.truncate(cut);
+  }
+  let en = words_all;
+  let m = en.len();
+  let en_lens: Vec<usize> = en.iter().map(|w| w.len() + 1).collect();
+
+  let entries = mula_entries_with_spans(&rest, &valid_titles);
+  let mut done_core = 0usize;
+  let mut e = 0usize;
+  let todo_texts: Vec<String> = entries
+    .iter()
+    .filter(|(_, _, _, _, mapped)| !mapped)
+    .map(|(_, _, _, s, _)| s.clone())
+    .collect();
+  done_core = total_core.saturating_sub(todo_texts.len());
+
+  let mut rendered_translations: Vec<(String, bool)> = Vec::new();
+  let mut idx = 0usize;
+  while idx < todo_texts.len() {
+    let mut n_sent = 1usize;
+    let mut acc: usize = todo_texts[idx].chars().count();
+    while idx + n_sent < todo_texts.len()
+      && acc + todo_texts[idx + n_sent].chars().count() <= batch_core_chars
+    {
+      acc += todo_texts[idx + n_sent].chars().count();
+      n_sent += 1;
+    }
+    let g0 = done_core + idx;
+    let g1 = g0 + n_sent;
+    if e >= m {
+      for _ in 0..n_sent {
+        rendered_translations.push((String::new(), true));
+      }
+      idx += n_sent;
+      continue;
+    }
+    let rem_core: usize = todo_texts[idx..].iter().map(|t| t.chars().count()).sum();
+    let batch_chars: usize = todo_texts[idx..idx + n_sent].iter().map(|t| t.chars().count()).sum();
+    let e_end = if g1 == total_core {
+      m
+    } else {
+      plan_window(batch_chars, rem_core, &en_lens, e, m, window_en_chars)
+    };
+    let prev = if e > 0 {
+      Some(en[e.saturating_sub(25)..e].join(" "))
+    } else {
+      None
+    };
+    let todo_lens: Vec<usize> = todo_texts.iter().map(|t| t.chars().count()).collect();
+    let peek = peek_batch(&todo_texts, &todo_lens, idx + n_sent, todo_texts.len(), batch_core_chars)
+      .map(|(s, v)| (done_core + s, v));
+    let (norm, skipped, next_en_new) = map_batch(
+      &todo_texts[idx..idx + n_sent],
+      g0,
+      &en[e..e_end],
+      e,
+      total_core,
+      m,
+      &mut generate_fn,
+      max_retries,
+      prev.as_deref(),
+      peek.as_ref(),
+    )?;
+    let skip_set: BTreeSet<i64> = skipped.into_iter().collect();
+    for k in 0..n_sent {
+      let gi = (g0 + k) as i64;
+      if skip_set.contains(&gi) {
+        rendered_translations.push((String::new(), true));
+      } else {
+        let s = norm[&gi] as usize;
+        let e_next = if k + 1 < n_sent {
+          norm[&(gi + 1)] as usize
+        } else {
+          next_en_new
+        };
+        rendered_translations.push((en[s..e_next].join(" "), false));
+      }
+    }
+    e = next_en_new;
+    idx += n_sent;
+  }
+
+  let cmap = md_curation::charmap::CharMap::new(&rest);
+  let mut out_parts = Vec::new();
+  let mut cursor_c = 0usize;
+  let mut rt_idx = 0usize;
+  let fn_pat = Regex::new(r"\[\^[^\]]+\]").unwrap();
+
+  for (b_start, b_end, tag, _, mapped) in entries {
+    out_parts.push(md_details::common::slice_chars(&rest, &cmap, cursor_c, b_start));
+    if mapped {
+      out_parts.push(tag);
+    } else {
+      let (tr, was_skipped) = &rendered_translations[rt_idx];
+      rt_idx += 1;
+      if *was_skipped {
+        out_parts.push(format!("{TRANSLATION_SKIPPED_TAG}\n\n{tag}"));
+      } else {
+        let mut seen = BTreeSet::new();
+        let mut notes_lines = Vec::new();
+        for mat in fn_pat.find_iter(tr) {
+          let mk = mat.as_str().to_string();
+          if seen.insert(mk.clone()) {
+            if let Some(def) = fdefs.get(&mk) {
+              notes_lines.push(def.clone());
+            }
+          }
+        }
+        let d_tr = md_details::model::Detail::new(Some(translation_title.to_string()), tr.clone())
+          .to_md_html(Some(""))
+          .map_err(|err| err.to_string())?;
+        if notes_lines.is_empty() {
+          out_parts.push(format!("{d_tr}\n\n{tag}"));
+        } else {
+          let d_notes = md_details::model::Detail::new(Some(notes_title.to_string()), notes_lines.join("\n"))
+            .to_md_html(Some(""))
+            .map_err(|err| err.to_string())?;
+          out_parts.push(format!("{d_tr}\n\n{d_notes}\n\n{tag}"));
+        }
+      }
+    }
+    cursor_c = b_end;
+  }
+  out_parts.push(md_details::common::slice_chars(&rest, &cmap, cursor_c, cmap.char_len()));
+  let final_body = out_parts.concat();
+  let scope = end_after.map(|a| format!("translation stream scoped by end_after {a:?} to words [0,{m}) of {full_m}"));
+  let app = appendix_text(
+    total_core,
+    None,
+    &used_files,
+    &final_body,
+    &[],
+    scope.as_deref(),
+    m.saturating_sub(e),
+    translation_title,
+    notes_title,
+  );
+  if !dry_run {
+    atomic_write(md_path, &format!("{header}{final_body}\n\n{app}\n"))?;
+  }
+  let (final_notes, final_empty) = count_translation_blocks(&final_body, translation_title, notes_title);
+  let final_skipped = final_body.matches(TRANSLATION_SKIPPED_TAG).count();
+  Ok(serde_json::json!({
+    "status": "done",
+    "sentences": total_core,
+    "notes": final_notes,
+    "empty": final_empty,
+    "skipped": final_skipped,
+    "files": used_files,
+  }))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

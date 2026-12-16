@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use crate::hugo_site::{md_to_site_path, SITE_BASE, VISHVASA_DIR, expanduser};
+use crate::hugo_site::{md_to_site_path, SITE_BASE, expanduser};
 
 fn toml_fm_re() -> &'static Regex {
   static R: OnceLock<Regex> = OnceLock::new();
@@ -678,14 +678,9 @@ fn read_tsv_rows(tsv_path: &Path) -> Vec<HashMap<String, String>> {
 
 fn indike_catalog_key(node: &str) -> String { format!("indike:{}", node) }
 
-pub fn discover_indike_mappings(vishvasa_dir: &str) -> HashMap<String, (String, String)> {
+pub fn discover_indike_mappings_with_rollups(vishvasa_dir: &str, rollups: &[(&str, &str)]) -> HashMap<String, (String, String)> {
   let root = PathBuf::from(expanduser(vishvasa_dir));
   let mut mappings: HashMap<String, (String, String)> = HashMap::new();
-  let rollups: Vec<(&str, &str)> = vec![
-    ("in.veda.samhita.krsnayajur*kathaka", "vedAH_yajuH/content/kAThakam/kaTha-kapiShTalAH/saMhitA/sarva-prastutiH/_index.md"),
-    ("in.veda.samhita.krsnayajur*maitrayani", "vedAH_yajuH/content/maitrAyaNIyam/saMhitA/sarva-prastutiH/_index.md"),
-    ("in.veda.samhita.krsnayajur*maitrayani*unaccented", "vedAH_yajuH/content/maitrAyaNIyam/saMhitA/sarva-prastutiH/_index.md"),
-  ];
   let rollup_prefixes: Vec<String> = rollups.iter().map(|(n, _)| format!("{}.", n)).collect();
 
   let mut content_dirs: Vec<PathBuf> = fs::read_dir(&root).ok().into_iter().flat_map(|rd| rd.flatten())
@@ -715,7 +710,7 @@ pub fn discover_indike_mappings(vishvasa_dir: &str) -> HashMap<String, (String, 
       }
     }
   }
-  for (node, rel) in rollups {
+  for &(node, rel) in rollups {
     let p = root.join(rel);
     if p.exists() {
       let url = format!("https://indike.org/pramana/{}", node);
@@ -726,12 +721,19 @@ pub fn discover_indike_mappings(vishvasa_dir: &str) -> HashMap<String, (String, 
   mappings
 }
 
+pub fn discover_indike_mappings(vishvasa_dir: &str) -> HashMap<String, (String, String)> {
+  let rollups: Vec<(&str, &str)> = vec![
+    ("in.veda.samhita.krsnayajur*kathaka", "vedAH_yajuH/content/kAThakam/kaTha-kapiShTalAH/saMhitA/sarva-prastutiH/_index.md"),
+    ("in.veda.samhita.krsnayajur*maitrayani", "vedAH_yajuH/content/maitrAyaNIyam/saMhitA/sarva-prastutiH/_index.md"),
+    ("in.veda.samhita.krsnayajur*maitrayani*unaccented", "vedAH_yajuH/content/maitrAyaNIyam/saMhitA/sarva-prastutiH/_index.md"),
+  ];
+  discover_indike_mappings_with_rollups(vishvasa_dir, &rollups)
+}
+
 pub fn audit_catalog_sync(vishvasa_dir: &str, tsv_path: Option<&str>) -> (Vec<HashMap<String, String>>, HashMap<String, (String, String)>) {
   let mappings = discover_indike_mappings(vishvasa_dir);
-  let rows = match tsv_path {
-    Some(p) => read_tsv_rows(Path::new(p)),
-    None => Vec::new(),
-  };
+  let resolved = crate::hugo_site::tsv_store::default_tsv_path(tsv_path.map(Path::new));
+  let rows = read_tsv_rows(&resolved);
   let existing: HashSet<String> = rows.iter().filter_map(|r| r.get("source_path").cloned()).collect();
   let mut new_rows: Vec<HashMap<String, String>> = Vec::new();
   let mut keys: Vec<String> = mappings.keys().cloned().collect();
@@ -794,7 +796,8 @@ fn percent_decode(s: &str) -> String {
 
 pub fn audit_catalog_site_paths(vishvasa_dir: &str, tsv_path: Option<&str>, source_prefix: Option<&str>, collision_threshold: usize) -> (Vec<(String,String)>, Vec<(String,String)>, HashMap<String, Vec<String>>) {
   let root = PathBuf::from(expanduser(vishvasa_dir));
-  let rows = match tsv_path { Some(p) => read_tsv_rows(Path::new(p)), None => Vec::new() };
+  let resolved = crate::hugo_site::tsv_store::default_tsv_path(tsv_path.map(Path::new));
+  let rows = read_tsv_rows(&resolved);
   let mut multi_url: Vec<(String,String)> = Vec::new();
   let mut dead_urls: Vec<(String,String)> = Vec::new();
   let mut by_site_vv: HashMap<String, Vec<String>> = HashMap::new();
@@ -889,6 +892,95 @@ mod tests {
     assert!(!res[0].is_empty());
     assert!(res[0][0].0.ends_with("stotra-ratnAvalI.md"), "got: {:?}", res[0]);
     assert!(res[0][0].2.ends_with("/AgamaH_vaiShNavaH/vaikhAnasaH/stotra-ratnAvalI/"));
+
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn test_audit_hugo_collisions_and_markdown_tree_full() {
+    let tmp = std::env::temp_dir().join(format!("doc_curation_audit_tree_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let good = tmp.join("sec");
+    fs::create_dir_all(&good).unwrap();
+    fs::write(tmp.join("_index.md"), "+++\ntitle = \"+Root\"\n+++\n").unwrap();
+    fs::write(good.join("_index.md"), "+++\ntitle = \"+Sec\"\n+++\n").unwrap();
+    fs::write(
+      good.join("01.md"),
+      "+++\ntitle = \"01\"\n+++\n\n<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nनमः\n</details>\n",
+    )
+    .unwrap();
+    let rep_ok = audit_markdown_tree(&[tmp.to_string_lossy().to_string()], true, true, true);
+    assert!(rep_ok.collisions.is_empty() && rep_ok.missing_index.is_empty() && rep_ok.bad_frontmatter.is_empty() && rep_ok.unbalanced_details.is_empty());
+
+    let sub = good.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("a.md"), "+++\ntitle = \"A\"\n+++\n\n<details><summary>X</summary>\n").unwrap();
+    fs::write(good.join("sub.md"), "+++\ntitle = \"Sub\"\n+++\n").unwrap();
+
+    let rep = audit_markdown_tree(&[tmp.to_string_lossy().to_string()], true, true, true);
+    assert_eq!(
+      rep.collisions,
+      vec![(sub.to_string_lossy().to_string(), good.join("sub.md").to_string_lossy().to_string())]
+    );
+    assert!(rep.missing_index.contains(&sub.to_string_lossy().to_string()));
+    assert!(rep.unbalanced_details.iter().any(|(f, _, _)| f == &sub.join("a.md").to_string_lossy().to_string()));
+
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn test_audit_duplicate_pramana_and_catalog_sync_and_site_paths() {
+    let tmp = std::env::temp_dir().join(format!("doc_curation_audit_cat_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let r1 = tmp.join("vedAH/content/a/_index.md");
+    let r2 = tmp.join("vedAH_yajuH/content/b/_index.md");
+    let child = tmp.join("vedAH_yajuH/content/b/sub/_index.md");
+    for p in [&r1, &r2, &child] {
+      fs::create_dir_all(p.parent().unwrap()).unwrap();
+      fs::write(p, "https://indike.org/pramana/in.vedanga.kalpa.test\n").unwrap();
+    }
+    let dups = audit_duplicate_pramana_urls(tmp.to_str().unwrap(), None);
+    assert_eq!(dups.keys().cloned().collect::<Vec<_>>(), vec!["in.vedanga.kalpa.test"]);
+    assert_eq!(
+      dups["in.vedanga.kalpa.test"],
+      vec![r1.to_string_lossy().to_string(), r2.to_string_lossy().to_string()]
+    );
+
+    let tsv = tmp.join("map.tsv");
+    fs::write(
+      &tsv,
+      "source_path\tarchive_urls\tsite_path\tmap_source\tPending\n\
+       indike:in.vedanga.kalpa.test\thttps://indike.org/pramana/in.vedanga.kalpa.test\thttps://vishvasa.github.io/vedAH/old/\tLLM-gemini-4-neon\t\n",
+    )
+    .unwrap();
+    let (_new_rows, moved) = audit_catalog_sync(tmp.to_str().unwrap(), Some(tsv.to_str().unwrap()));
+    assert!(moved.contains_key("indike:in.vedanga.kalpa.test"));
+
+    fs::create_dir_all(tmp.join("vedAH/content/good")).unwrap();
+    fs::write(tmp.join("vedAH/content/good/_index.md"), "+++\ntitle = \"G\"\n+++\n").unwrap();
+    fs::write(tmp.join("vedAH/content/single.md"), "+++\ntitle = \"S\"\n+++\n").unwrap();
+    fs::write(
+      &tsv,
+      "source_path\tarchive_urls\tsite_path\tmap_source\tPending\n\
+       vv-pdfs:series/book/1.pdf\t\thttps://vishvasa.github.io/vedAH/single/\tLLM-gemini-4-neon\t\n\
+       vv-pdfs:series/book/2.pdf\t\thttps://vishvasa.github.io/vedAH/single/\tLLM-gemini-4-neon\t\n\
+       vv-pdfs:series/book/3.pdf\t\thttps://vishvasa.github.io/vedAH/single/\tLLM-gemini-4-neon\t\n\
+       vv-pdfs:series/book/4.pdf\t\thttps://vishvasa.github.io/vedAH/single/\tLLM-gemini-4-neon\t\n\
+       vv-pdfs:dirA/a.pdf\t\thttps://vishvasa.github.io/vedAH/good/\tLLM-claude\t\n\
+       vv-pdfs:dirB/b.pdf\t\thttps://vishvasa.github.io/vedAH/good/\tLLM-claude\t\n\
+       vv-pdfs:dirC/c.pdf\t\thttps://vishvasa.github.io/vedAH/good/\tLLM-claude\t\n\
+       vv-pdfs:dirD/d.pdf\t\thttps://vishvasa.github.io/vedAH/good/\tLLM-claude\t\n\
+       vv-pdfs:multi.pdf\t\thttps://vishvasa.github.io/vedAH/good/ https://vishvasa.github.io/vedAH/single/\tLLM-claude\t\n\
+       vv-pdfs:dead.pdf\t\thttps://vishvasa.github.io/vedAH/missing/\tLLM-claude\t\n\
+       vv-pdfs:static.pdf\t\thttps://vishvasa.github.io/book-pub/foo/\tLLM-claude\t\n",
+    )
+    .unwrap();
+    let (multi, dead, collisions) =
+      audit_catalog_site_paths(tmp.to_str().unwrap(), Some(tsv.to_str().unwrap()), None, 4);
+    assert_eq!(multi.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(), vec!["vv-pdfs:multi.pdf"]);
+    assert_eq!(dead.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(), vec!["vv-pdfs:dead.pdf"]);
+    assert_eq!(collisions.keys().cloned().collect::<Vec<_>>(), vec!["https://vishvasa.github.io/vedAH/good/"]);
+    assert_eq!(collisions["https://vishvasa.github.io/vedAH/good/"].len(), 4);
 
     let _ = fs::remove_dir_all(&tmp);
   }

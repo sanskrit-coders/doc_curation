@@ -511,6 +511,178 @@ pub fn format_cluster(
     parts.join("\n\n")
 }
 
+pub fn apply_mahidhara_to_kanva_markdown(
+    kanva_md: &str,
+    cand_entries: &[CandEntry],
+    min_similarity: f64,
+    clause_newlines: bool,
+) -> serde_json::Value {
+    let (preamble, clusters, postamble, mula_bodies) = parse_markdown_clusters(kanva_md);
+    if clusters.is_empty() || cand_entries.is_empty() {
+        return serde_json::json!({"markdown": kanva_md, "splits_added": 0, "matched_clusters": 0});
+    }
+
+    let strip_num_re = Regex::new(r"(?:॥\s*[०-९0-9()]+\s*॥?|\([०-९0-9]+\)|[०-९0-9]+)+\s*$").unwrap();
+    let mut refined: Vec<(String, String, String, String)> = Vec::new(); // (pre, vp, mula, post)
+    let mut splits_added = 0usize;
+    let mut m_cursor = 0usize;
+
+    let render_pair = |mula_part: &str| -> (String, String) {
+        let anno_re = Regex::new(r"(?s)\+\+\+\(.*?\)\+\+\+").unwrap();
+        let mula_clean = Regex::new(r"[ \t]{2,}")
+            .unwrap()
+            .replace_all(&anno_re.replace_all(mula_part, ""), " ")
+            .trim()
+            .to_string();
+        let mut vp_txt = mula_part.trim().to_string();
+        if vp_txt.contains(['\u{0951}', '\u{0952}']) {
+            let us_params = sanscript::accent::UsAccentParams {
+                pauses: r"[।॥,;]+".to_string(),
+                ..sanscript::accent::UsAccentParams::default()
+            };
+            vp_txt = sanscript::accent::to_us_accents(&vp_txt, &us_params);
+        }
+        let segs = super::block_splitter::split_into_danda_segments(&vp_txt);
+        let is_verse = segs.len() >= 2
+            && segs[..segs.len() - 1].iter().any(|s| s.trim().ends_with('।'))
+            && Regex::new(r"॥[०-९0-9\s()]*\s*$")
+                .unwrap()
+                .is_match(segs.last().unwrap().trim());
+        vp_txt = crate::sanskrit::hyphenator::hyphene(&vp_txt, clause_newlines && !is_verse);
+        (vp_txt, mula_clean)
+    };
+
+    for (cl, mu) in clusters.iter().zip(mula_bodies.iter()) {
+        let k_norm = clean_m_norm(&strip_num_re.replace(mu, ""));
+        let (best_i, best_s) = find_best_cand_index(&k_norm, cand_entries, m_cursor, min_similarity);
+        let anchor_i = if best_i >= 0 {
+            best_i as usize
+        } else {
+            m_cursor.min(cand_entries.len() - 1)
+        };
+        let split_offs = detect_split_offsets_for_block(mu, cand_entries, anchor_i as isize, min_similarity);
+        let chunks = if !split_offs.is_empty() {
+            canonical_split_chunks(mu, &split_offs)
+        } else {
+            vec![mu.clone()]
+        };
+        let cl_vp = cl.get("vp").map(String::as_str).unwrap_or("");
+        let cl_pre = cl.get("pre").cloned().unwrap_or_default();
+        let cl_post = cl.get("post").cloned().unwrap_or_default();
+        let orig_vp = md_curation::content_processor::details::common::parse_details(
+            cl_vp,
+            Some(r"विश्वास-प्रस्तुतिः.*"),
+            false,
+            false,
+            false,
+            false,
+        )
+        .ok()
+        .and_then(|v| v.into_iter().next())
+        .map(|b| b.body)
+        .unwrap_or_default();
+
+        if chunks.len() > 1 {
+            splits_added += chunks.len() - 1;
+            for (ci, ch) in chunks.iter().enumerate() {
+                let (vp_sub, mu_sub) = render_pair(ch);
+                refined.push((
+                    if ci == 0 { cl_pre.clone() } else { String::new() },
+                    vp_sub,
+                    mu_sub,
+                    if ci + 1 == chunks.len() { cl_post.clone() } else { String::new() },
+                ));
+            }
+        } else {
+            refined.push((cl_pre, orig_vp, mu.trim().to_string(), cl_post));
+        }
+        if best_i >= 0 && best_s >= min_similarity {
+            m_cursor = best_i as usize;
+        }
+    }
+
+    let refined_mulas: Vec<String> = refined.iter().map(|r| r.2.clone()).collect();
+    let matches = align_refined_blocks(&refined_mulas, cand_entries, min_similarity);
+    let mut ava_by_k: Vec<Vec<String>> = vec![Vec::new(); refined.len()];
+    let mut vin_by_k: Vec<Vec<String>> = vec![Vec::new(); refined.len()];
+    let mut tik_by_k: Vec<Vec<String>> = vec![Vec::new(); refined.len()];
+
+    let mut k_i = 0usize;
+    let mut matched_clusters = 0usize;
+    while k_i < refined.len() {
+        let Some(mi) = matches[k_i] else {
+            k_i += 1;
+            continue;
+        };
+        let mut k_end = k_i;
+        while k_end + 1 < refined.len() && matches[k_end + 1] == Some(mi) {
+            k_end += 1;
+        }
+        let run_indices: Vec<usize> = (k_i..=k_end).collect();
+        matched_clusters += run_indices.len();
+        let segs = segment_mahidhara_commentary(&cand_entries[mi].mahidhara);
+        let avas: Vec<String> = segs.iter().filter(|s| s.role == "avatarika").map(|s| s.text.clone()).collect();
+        let non_avas: Vec<&MahSeg> = segs.iter().filter(|s| s.role != "avatarika").collect();
+        ava_by_k[run_indices[0]].extend(avas);
+        if !non_avas.is_empty() {
+            if run_indices.len() == 1 {
+                let k0 = run_indices[0];
+                for s in non_avas {
+                    if s.role == "viniyoga" {
+                        vin_by_k[k0].push(s.text.clone());
+                    } else {
+                        tik_by_k[k0].push(s.text.clone());
+                    }
+                }
+            } else {
+                let run_mulas: Vec<String> = run_indices.iter().map(|&idx| refined[idx].2.clone()).collect();
+                let seg_texts: Vec<String> = non_avas.iter().map(|s| s.text.clone()).collect();
+                let plan = super::interleave_aligner::align_commentary_segments(&run_mulas, &seg_texts, Some(&[]), false);
+                let mut assigned: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
+                for a in &plan.assignments {
+                    assigned.insert(a.seg, a.core);
+                }
+                let mut last_core = 0usize;
+                for (s_idx, item) in non_avas.iter().enumerate() {
+                    let core_rel = *assigned.get(&s_idx).unwrap_or(&last_core);
+                    last_core = core_rel;
+                    let dest_idx = run_indices[core_rel];
+                    if item.role == "viniyoga" {
+                        vin_by_k[dest_idx].push(item.text.clone());
+                    } else {
+                        tik_by_k[dest_idx].push(item.text.clone());
+                    }
+                }
+            }
+        }
+        k_i = k_end + 1;
+    }
+
+    let rendered: Vec<String> = refined
+        .iter()
+        .enumerate()
+        .map(|(idx, (pre, vp, mu, post))| {
+            format_cluster(pre, &ava_by_k[idx], &vin_by_k[idx], vp, mu, &tik_by_k[idx], post)
+        })
+        .collect();
+    let body = rendered.join("\n\n");
+    let pre_part = if preamble.trim().is_empty() {
+        preamble
+    } else {
+        format!("{}\n\n", preamble.trim_end())
+    };
+    let post_part = if postamble.trim().is_empty() {
+        "\n".to_string()
+    } else {
+        format!("\n\n{}", postamble.trim_start())
+    };
+    serde_json::json!({
+        "markdown": format!("{pre_part}{body}{post_part}"),
+        "splits_added": splits_added,
+        "matched_clusters": matched_clusters,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

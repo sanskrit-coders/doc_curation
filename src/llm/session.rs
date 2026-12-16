@@ -800,4 +800,89 @@ mod tests {
     assert_eq!(parse_index_spec_str("-2,9-", 10).unwrap(), vec![1, 2, 9, 10]);
     assert!(parse_index_spec_str("5-2", 10).is_err());
   }
+
+  fn sample_events_jsonl() -> String {
+    let events = vec![
+      serde_json::json!({"seq": 1, "turnId": "user-1111", "type": "MessageDelta",
+        "payload": {"messageId": "m1", "role": "User", "contentDelta": "Build a PR review tool.\nWith diffs."}}),
+      serde_json::json!({"seq": 2, "turnId": "user-1111", "type": "MessageChunk",
+        "payload": {"role": "Runtime", "contentDelta": "Planning architecture."}}),
+      serde_json::json!({"seq": 3, "turnId": "user-1111", "type": "ToolCallUpdated",
+        "payload": {"toolCallId": "tc1", "kind": "read", "title": "Read file", "status": "completed",
+                    "locations": [{"path": "foo.py"}]}}),
+      serde_json::json!({"seq": 4, "turnId": "user-1111", "type": "MessageChunk",
+        "payload": {"role": "Agent", "contentDelta": "Created initial tool."}}),
+      serde_json::json!({"seq": 5, "turnId": "cont-2222", "type": "MessageChunk",
+        "payload": {"role": "Runtime", "contentDelta": "Finishing background check."}}),
+      serde_json::json!({"seq": 6, "turnId": "cont-2222", "type": "MessageChunk",
+        "payload": {"role": "Agent", "contentDelta": "All checks passed."}}),
+      serde_json::json!({"seq": 7, "turnId": serde_json::Value::Null, "type": "FollowUpQueueMutationApplied",
+        "payload": {"mutation": "ITEM_ACCEPTED",
+          "sessionRequest": {"followUpQueueItemId": "fup-3333", "text": "Fix intra-word highlights"}}}),
+      serde_json::json!({"seq": 8, "turnId": serde_json::Value::Null, "type": "FollowUpQueueMutationApplied",
+        "payload": {"mutation": "ITEMS_MERGED",
+          "sessionRequest": {"followUpQueueItemId": "fup-3333",
+            "text": "Fix intra-word highlights for पा०पा॰",
+            "explicitContextItems": [{"title": "shot.png", "body": "/tmp/shot.png"}]}}}),
+      serde_json::json!({"seq": 9, "turnId": "fup-3333", "type": "MessageChunk",
+        "payload": {"role": "Runtime", "contentDelta": "Switching to character granularity."}}),
+      serde_json::json!({"seq": 10, "turnId": "fup-3333", "type": "MessageChunk",
+        "payload": {"role": "Agent", "contentDelta": "Fixed intra-word diffing."}}),
+    ];
+    events.into_iter().map(|v| v.to_string()).collect::<Vec<_>>().join("\n") + "\n"
+  }
+
+  #[test]
+  fn test_followup_recovery_and_filtering() {
+    let tmp = tempfile::tempdir().unwrap();
+    let sess_dir = tmp.path().join("extracted_session");
+    fs::create_dir_all(&sess_dir).unwrap();
+    fs::write(
+      sess_dir.join("manifest.json"),
+      r#"{"title": "Demo Session", "projectPathPrefix": "/proj"}"#,
+    )
+    .unwrap();
+    fs::write(sess_dir.join("events.jsonl"), sample_events_jsonl()).unwrap();
+    let path_str = sess_dir.to_string_lossy().into_owned();
+
+    let ungrouped = airsession_to_transcript(
+      &sess_dir, true, true, true, true, false, None, None, None, None, None,
+    )
+    .unwrap();
+    assert!(ungrouped.contains("## Turn `user-1111`"));
+    assert!(ungrouped.contains("## Turn `cont-2222`"));
+    assert!(ungrouped.contains("## Turn `fup-3333`"));
+    assert!(ungrouped.contains("Fix intra-word highlights for पा०पा॰"));
+    assert!(ungrouped.contains("> Attachment: shot.png - /tmp/shot.png"));
+
+    let grouped = airsession_to_transcript(
+      &sess_dir, true, true, true, true, true, None, None, None, None, None,
+    )
+    .unwrap();
+    assert!(grouped.contains("## Prompt Index"));
+    assert!(grouped.contains("## Prompt 1: Build a PR review tool. With diffs."));
+    assert!(grouped.contains("### Turn `user-1111`"));
+    assert!(grouped.contains("### Turn `cont-2222`"));
+    assert!(grouped.contains("## Prompt 2: Fix intra-word highlights for पा०पा॰"));
+
+    let idx = list_airsession_prompts(&sess_dir, true, None, None, None, 120).unwrap();
+    assert!(idx.contains("Prompt groups shown**: 2/2"));
+
+    let filtered_regex = airsession_to_transcript(
+      &sess_dir, true, false, true, true, true, Some("INTRA-WORD"), None, None, None, None,
+    )
+    .unwrap();
+    assert!(filtered_regex.contains("Prompt 2:"));
+    assert!(!filtered_regex.contains("Prompt 1:"));
+    assert!(filtered_regex.contains("Switching to character granularity."));
+
+    let tids = vec!["cont-".to_string()];
+    let filtered_tid = airsession_to_transcript(
+      &sess_dir, false, false, true, false, false, None, Some(&tids), None, None, None,
+    )
+    .unwrap();
+    assert!(filtered_tid.contains("## Turn `cont-2222`"));
+    assert!(!filtered_tid.contains("## Turn `user-1111`"));
+    assert!(!filtered_tid.contains("All checks passed."));
+  }
 }

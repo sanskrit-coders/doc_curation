@@ -1,7 +1,13 @@
 //! Port of `doc_curation.hugo_site`.
 
+pub mod appscript_client;
 pub mod audit;
 pub mod catalog_tsv;
+pub mod indike_library;
+pub mod repo_ops;
+pub mod search_console;
+pub mod tsv_store;
+pub mod vv_pdf_library;
 
 pub const VISHVASA_DIR: &str = "~/gitland/vishvAsa";
 pub const SITE_BASE: &str = "https://vishvasa.github.io/";
@@ -36,4 +42,37 @@ pub fn md_to_site_path(md_path: &str, site_base: &str) -> String {
     md_path.push('/');
   }
   format!("{}{}", site_base, md_path)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn test_md_to_site_path_regular_and_index_files() {
+    assert_eq!(md_to_site_path("", SITE_BASE), "");
+    assert_eq!(md_to_site_path("   ", SITE_BASE), "");
+    assert_eq!(
+      md_to_site_path(
+        "AgamaH_vaiShNavaH/content/vaikhAnasaH/AgamaH/atri-saMhitA/samUrtArchanAdhikaraNam.md",
+        SITE_BASE
+      ),
+      format!(
+        "{}AgamaH_vaiShNavaH/vaikhAnasaH/AgamaH/atri-saMhitA/samUrtArchanAdhikaraNam/",
+        SITE_BASE
+      )
+    );
+    assert_eq!(
+      md_to_site_path("vedAH/content/yajuH/goldman/_index.md", SITE_BASE),
+      format!("{}vedAH/yajuH/goldman/", SITE_BASE)
+    );
+    assert_eq!(
+      md_to_site_path("vedAH/content/yajuH/goldman/index.md", SITE_BASE),
+      format!("{}vedAH/yajuH/goldman/", SITE_BASE)
+    );
+    assert_eq!(
+      md_to_site_path("/vedAH/yajuH/goldman", "https://example.org/"),
+      "https://example.org/vedAH/yajuH/goldman/"
+    );
+  }
 }

@@ -254,6 +254,82 @@ fn google_groups_parse_listed_activity_date_from_text(text: &str, today_iso: &st
     mail_stream::google_groups::parse_listed_activity_date_from_text(text, today_iso)
 }
 
+// ---- mail_stream.gmail_groups ----
+
+#[pyfunction]
+fn gmail_groups_scan_archive_index(py: Python<'_>, dest_dir: &str) -> PyResult<PyObject> {
+    let idx = mail_stream::gmail_groups::scan_archive_index(&PathBuf::from(dest_dir));
+    let out = PyDict::new(py);
+    let rfc: Vec<String> = idx.rfc_message_ids.into_iter().collect();
+    let gids: Vec<String> = idx.gmail_ids.into_iter().collect();
+    let banners = PyDict::new(py);
+    for (k, v) in idx.legacy_banner_counts {
+        banners.set_item(k, v)?;
+    }
+    out.set_item("rfc_message_ids", rfc)?;
+    out.set_item("gmail_ids", gids)?;
+    out.set_item("legacy_banner_counts", banners)?;
+    Ok(out.into())
+}
+
+#[pyfunction]
+fn gmail_groups_parse_from_header(from_hdr: &str) -> (String, String) {
+    mail_stream::gmail_groups::parse_from_header(from_hdr)
+}
+
+#[pyfunction]
+fn gmail_groups_clean_subject_for_dir(subject: &str) -> String {
+    mail_stream::gmail_groups::clean_subject_for_dir(subject)
+}
+
+#[pyfunction]
+#[pyo3(signature = (dest_dir, messages, thread_subdir, message_file_stems, index_dict, dry_run=false))]
+fn gmail_groups_write_thread(
+    py: Python<'_>,
+    dest_dir: &str,
+    messages: &Bound<'_, PyAny>,
+    thread_subdir: &str,
+    message_file_stems: Vec<String>,
+    index_dict: &Bound<'_, PyDict>,
+    dry_run: bool,
+) -> PyResult<PyObject> {
+    let msgs_json = py_to_json(messages)?;
+    let msgs: Vec<mail_stream::gmail_groups::GmailArchiveMessage> =
+        serde_json::from_value(msgs_json).map_err(to_pyerr)?;
+    let mut index = mail_stream::gmail_groups::ArchiveIndex::default();
+    if let Some(v) = index_dict.get_item("rfc_message_ids")? {
+        index.rfc_message_ids = v.extract::<Vec<String>>()?.into_iter().collect();
+    }
+    if let Some(v) = index_dict.get_item("gmail_ids")? {
+        index.gmail_ids = v.extract::<Vec<String>>()?.into_iter().collect();
+    }
+    if let Some(v) = index_dict.get_item("legacy_banner_counts")? {
+        index.legacy_banner_counts = v.extract::<BTreeMap<String, usize>>()?;
+    }
+    let report = mail_stream::gmail_groups::write_gmail_thread(
+        &PathBuf::from(dest_dir),
+        &msgs,
+        thread_subdir,
+        &message_file_stems,
+        &mut index,
+        dry_run,
+    )
+    .map_err(to_pyerr)?;
+    // Update caller's index dict in place so multi-thread runs stay deduplicated.
+    index_dict.set_item("rfc_message_ids", index.rfc_message_ids.into_iter().collect::<Vec<_>>())?;
+    index_dict.set_item("gmail_ids", index.gmail_ids.into_iter().collect::<Vec<_>>())?;
+    let banners = PyDict::new(py);
+    for (k, v) in index.legacy_banner_counts {
+        banners.set_item(k, v)?;
+    }
+    index_dict.set_item("legacy_banner_counts", banners)?;
+    let out = PyDict::new(py);
+    out.set_item("written", report.written)?;
+    out.set_item("skipped", report.skipped)?;
+    out.set_item("paths", report.paths)?;
+    Ok(out.into())
+}
+
 pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // blog
     m.add_function(wrap_pyfunction!(rss_get_rss_url, m)?)?;
@@ -283,5 +359,9 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(google_groups_find_oldest_gap, m)?)?;
     m.add_function(wrap_pyfunction!(google_groups_is_next_page_disabled_attr, m)?)?;
     m.add_function(wrap_pyfunction!(google_groups_parse_listed_activity_date_from_text, m)?)?;
+    m.add_function(wrap_pyfunction!(gmail_groups_scan_archive_index, m)?)?;
+    m.add_function(wrap_pyfunction!(gmail_groups_parse_from_header, m)?)?;
+    m.add_function(wrap_pyfunction!(gmail_groups_clean_subject_for_dir, m)?)?;
+    m.add_function(wrap_pyfunction!(gmail_groups_write_thread, m)?)?;
     Ok(())
 }

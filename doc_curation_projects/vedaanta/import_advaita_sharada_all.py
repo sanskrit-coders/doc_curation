@@ -23,8 +23,8 @@ from bs4 import BeautifulSoup
 from indic_transliteration import sanscript
 
 from curation_utils import file_helper
-from doc_curation.hugo_site import md_to_site_path
-from doc_curation.hugo_site.catalog import get_catalog_source_path, tsv_store
+import shutil
+import subprocess
 from md_curation.content_processor.details import common as details_common
 from md_curation.library import arrangement
 from doc_curation.scraping.misc_sites.advaita_shaaradaa import (
@@ -569,13 +569,15 @@ def sync_advaita_sharada_catalog() -> None:
     full = os.path.join(VISHVASA, rel)
     assert os.path.exists(full), f"Missing target on disk for {slug}: {full}"
 
-  existing = {r["source_path"]: r for r in tsv_store.read_tsv()["rows"]}
+  hugo_site = shutil.which("hugo-site") or os.path.expanduser("~/.cargo/bin/hugo-site")
+  existing_data = json.loads(subprocess.check_output([hugo_site, "catalog", "read"], text=True))
+  existing = {r["source_path"]: r for r in existing_data["rows"]}
   to_append = []
   to_update = {}
   for slug, url, rel in mappings:
-    sp = get_catalog_source_path(url)
+    sp = subprocess.check_output([hugo_site, "catalog", "source-path", url], text=True).strip()
     assert sp == f"advaitasharada:{slug}", f"Unexpected key {sp}"
-    site_path = md_to_site_path(rel)
+    site_path = subprocess.check_output([hugo_site, "md-to-site-path", rel], text=True).strip()
     if sp in existing:
       if existing[sp].get("site_path") != site_path:
         to_update[sp] = site_path
@@ -588,10 +590,10 @@ def sync_advaita_sharada_catalog() -> None:
       })
 
   if to_append:
-    res = tsv_store.append_rows(to_append)
+    res = subprocess.check_output([hugo_site, "catalog", "append", "--rows-json", "-"], input=json.dumps(to_append), text=True)
     print("  Appended:", res)
   if to_update:
-    res = tsv_store.update_site_paths(to_update, map_source=MAP_SOURCE)
+    res = subprocess.check_output([hugo_site, "catalog", "update-site-paths", "--updates-json", "-"], input=json.dumps(to_update), text=True)
     print("  Updated:", res)
   print(f"  All 52 Advaita Sharada works verified on disk and synced in map.tsv (added={len(to_append)}, updated={len(to_update)})!")
 

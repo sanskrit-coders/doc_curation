@@ -14,11 +14,11 @@ Before converting any PDF, check whether the work is already ingested **anywhere
 
 1. Run the cross-repo duplicate finder (normalizes Devanāgarī/IAST/Optitrans/HK variants across paths AND frontmatter `title`s across all `vishvAsa/*/content/` repos):
    ```bash
-   ~/gitland/python_venv/bin/python -m doc_curation.hugo_site.audit --find-dup "<author> <title keywords>"
+   ~/.cargo/bin/hugo-site audit --find-dup "<author> <title keywords>"
    ```
-2. Also check whether it is already mapped in the catalog (`doc_curation.hugo_site.catalog.tsv_store.read_tsv()` / `vv_pdf_library.get_sheet_entries()`).
+2. Also check whether it is already mapped in the catalog (`~/.cargo/bin/hugo-site catalog check --q '<regex>'`).
 3. If an already-ingested duplicate is found on disk (even in a different repo or with variant spelling) and is missing from `map.tsv`:
-   - Update/append `map.tsv` (format: `archival-cataloging` skill → `hugo_site/catalog/README.md`) pointing to the existing live page (or merge/upgrade that page in place, preserving user comments/notes).
+   - Update/append `map.tsv` (format: `archival-cataloging` skill → `src/hugo_site/README.md`) pointing to the existing live page (or merge/upgrade that page in place, preserving user comments/notes).
    - **Do not create a duplicate file.**
 
 ### Acquiring the PDF
@@ -76,7 +76,7 @@ Hand the extracted Markdown to the `proofreader-hyphenator` skill:
 
 ## Catalog Update
 
-When output Markdown lands under `~/gitland/vishvAsa` and the source PDF is under `/media/vvasuki/vData/text/granthasangrahaH/`, hand the catalog update to the `archival-cataloging` skill: post **1 row per source book** pointing to its root page via `md_to_site_path`, `get_catalog_source_path`, and `doc_curation.hugo_site.catalog.appscript_client.post_append_rows`.
+When output Markdown lands under `~/gitland/vishvAsa` and the source PDF is under `/media/vvasuki/vData/text/granthasangrahaH/`, hand the catalog update to the `archival-cataloging` skill: append **1 row per source book** pointing to its root page via `~/.cargo/bin/hugo-site md-to-site-path`, `~/.cargo/bin/hugo-site catalog source-path`, and `~/.cargo/bin/hugo-site catalog append`.
 
 ## Reporting
 

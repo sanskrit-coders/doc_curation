@@ -13,6 +13,7 @@ pub mod image;
 pub mod llm;
 pub mod mail_stream;
 pub mod pdf;
+pub mod remote_jobs;
 pub mod sanskrit;
 pub mod scraping;
 pub mod tei;

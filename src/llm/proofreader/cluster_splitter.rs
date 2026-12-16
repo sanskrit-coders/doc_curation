@@ -409,3 +409,155 @@ fn split_numbered_commentary(comm_text:&str, k:usize) -> Option<Vec<String>> {
     let numbered: Vec<String> = parts.into_iter().map(|p| p.trim().to_string()).filter(|p| re_f(r"^\d+\.\s+").is_match(p).unwrap_or(false)).collect();
     if numbered.len()==k && k>=2 { Some(numbered) } else { None }
 }
+
+pub fn resplit_file_finely(
+    file_path: &std::path::Path,
+    min_block_chars: usize,
+    translation_title_pattern: &str,
+    dry_run: bool,
+) -> Result<ResplitStats, String> {
+    let raw = std::fs::read_to_string(file_path).map_err(|e| e.to_string())?;
+    let (updated, stats) = resplit_clusters_content(&raw, min_block_chars, translation_title_pattern, true);
+    if !dry_run && stats.split_clusters > 0 {
+        std::fs::write(file_path, updated).map_err(|e| e.to_string())?;
+    }
+    Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_split_mula_fine_splits_multi_verse_and_preserves_page_markers() {
+        let sa = "\
+> उपायत्वम् उपेयत्वम् इव व्यासज्य-वृत्तिकम् ।\n\
+> ययोर् आहुर् महात्मानौ तौ दम्पती समाश्रये ॥ १ ॥\n\n\
+[[P001]]\n\n\
+> वेदान्त-द्वय-सारार्थो विदितो यत्-प्रसादतः ।\n\
+> परकाल-गुरोस् तस्य पाद-पद्मम् अहं श्रये ॥ २ ॥";
+        let parts = split_mula_fine(sa);
+        assert_eq!(parts.len(), 2);
+        assert!(parts[0].contains("॥ १ ॥"));
+        assert!(parts[0].contains("[[P001]]") || parts[1].contains("[[P001]]"));
+        assert!(parts[1].contains("॥ २ ॥"));
+    }
+
+    #[test]
+    fn test_resplit_clusters_parallel_translation_and_numbered_commentary() {
+        let md = "\
+<details open><summary>विश्वास-प्रस्तुतिः</summary>
+
+### मङ्गलम्
+
+> उपायत्वम् उपेयत्वम् इव व्यासज्य-वृत्तिकम् ।
+> ययोर् आहुर् महात्मानौ तौ दम्पती समाश्रये ॥ १ ॥
+
+> वेदान्त-द्वय-सारार्थो विदितो यत्-प्रसादतः ।
+> परकाल-गुरोस् तस्य पाद-पद्मम् अहं श्रये ॥ २ ॥
+</details>
+
+<details><summary>सर्वाष् टीकाः</summary>
+
+<details><summary>GPT-6.2 Sol</summary>
+
+1. I take refuge in that divine couple whose being the means, like being the goal, subsists jointly in both.
+
+2. I seek refuge at the lotus feet of that Parakāla teacher by whose grace the essence of both Vedāntas is known.
+</details>
+
+<details><summary>मूलम्</summary>
+
+### मङ्गलम्
+
+> उपायत्वम् उपेयत्वम् इव व्यासज्य-वृत्तिकम् ।
+> ययोर् आहुर् महात्मानौ तौ दम्पती समाश्रये ॥ १ ॥
+
+> वेदान्त-द्वय-सारार्थो विदितो यत्-प्रसादतः ।
+> परकाल-गुरोस् तस्य पाद-पद्मम् अहं श्रये ॥ २ ॥
+</details>
+
+<details><summary>लक्ष्मी-कटाक्षम्</summary>
+
+1. முதல் சுலோக உரை.
+
+2. இரண்டாம் சுலோக உரை.
+</details>
+</details>
+";
+        let (updated, stats) = resplit_clusters_content(md, 50, r"^(?:GPT|English|Translation)", true);
+        assert_eq!(stats.orig_clusters, 1);
+        assert_eq!(stats.new_clusters, 2);
+        assert_eq!(stats.split_clusters, 1);
+        assert_eq!(updated.matches("<details").count(), updated.matches("</details>").count());
+        assert!(updated.starts_with("### मङ्गलम्\n"));
+
+        let sarvas = md_curation::content_processor::details::common::parse_details(
+            &updated,
+            Some(r"^सर्वाष् टीकाः$"),
+            false,
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        assert_eq!(sarvas.len(), 2);
+
+        let inner0 = md_curation::content_processor::details::common::parse_details(
+            &sarvas[0].body,
+            None,
+            false,
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        let inner1 = md_curation::content_processor::details::common::parse_details(
+            &sarvas[1].body,
+            None,
+            false,
+            false,
+            false,
+            false,
+        )
+        .unwrap();
+        let titles0: Vec<&str> = inner0.iter().map(|b| b.title.as_str()).collect();
+        let titles1: Vec<&str> = inner1.iter().map(|b| b.title.as_str()).collect();
+        assert_eq!(titles0, vec!["GPT-6.2 Sol", "मूलम्", "लक्ष्मी-कटाक्षम्"]);
+        assert_eq!(titles1, vec!["GPT-6.2 Sol", "मूलम्", "लक्ष्मी-कटाक्षम्"]);
+        assert!(inner0[0].body.contains("divine couple"));
+        assert!(inner1[0].body.contains("Parakāla teacher"));
+        assert!(inner0[2].body.contains("முதல் சுலோக உரை"));
+        assert!(inner1[2].body.contains("இரண்டாம் சுலோக உரை"));
+    }
+
+    #[test]
+    fn test_resplit_preserves_custom_vp_edits_when_counts_diverge() {
+        let md = "\
+<details open><summary>विश्वास-प्रस्तुतिः</summary>
+
+अत्र विशेष-टिप्पणी सहिता प्रस्तुतिः ॥
+</details>
+
+<details><summary>सर्वाष् टीकाः</summary>
+
+<details><summary>GPT 6 Sol.</summary>
+
+First sentence. Second sentence.
+</details>
+
+<details><summary>मूलम्</summary>
+
+अत्र प्रथमं वाक्यम् इदम् अस्ति यत् सर्वैः प्रामाणिकैर् अङ्गीक्रियते ॥ १ ॥
+द्वितीयं वाक्यम् अपि तथैव बहु-विस्तरेण प्रतिपाद्यते शास्त्रेषु ॥ २ ॥
+</details>
+</details>
+";
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("sample.md");
+        std::fs::write(&p, md).unwrap();
+        let stats = resplit_file_finely(&p, 50, r"^(?:GPT|English|Translation)", false).unwrap();
+        assert_eq!(stats.split_clusters, 0);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), md);
+    }
+}

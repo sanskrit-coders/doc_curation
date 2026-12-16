@@ -395,3 +395,364 @@ pub fn render_drafts_markdown(
 
     lines.join("\n")
 }
+
+/// Validate and write attributed reply drafts and return a `send_manifest.json` Value.
+#[allow(clippy::too_many_arguments)]
+pub fn build_reply_manifest(
+    researched_items: &[Value],
+    gmail_threads_by_rel: &BTreeMap<String, Value>,
+    drafts_dir: &Path,
+    llm_name: &str,
+    prompt: &str,
+    default_to: &str,
+    preferred_recipient: Option<&str>,
+    include_review_header: bool,
+    optional_duplicate_notes: Option<&BTreeMap<String, String>>,
+    excluded_groups: &[&str],
+) -> Result<Value, String> {
+    use curation_utils::google::gmail;
+    use serde_json::json;
+
+    fs::create_dir_all(drafts_dir).map_err(|e| e.to_string())?;
+    let empty_dups = BTreeMap::new();
+    let dup_notes = optional_duplicate_notes.unwrap_or(&empty_dups);
+    let preferred = preferred_recipient
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| default_to.split('@').next().unwrap_or(default_to).to_string());
+
+    let mut sorted_items = researched_items.to_vec();
+    sorted_items.sort_by_key(|x| {
+        x.get("rel")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string()
+    });
+
+    let mut drafts: Vec<Value> = Vec::new();
+    let mut optional_dups: Vec<Value> = Vec::new();
+    let mut already_answered: Vec<Value> = Vec::new();
+    let mut skips: Vec<Value> = Vec::new();
+    let mut draft_num = 0usize;
+    let excl_owned: Vec<String> = excluded_groups
+        .iter()
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string())
+        .collect();
+
+    for item in sorted_items {
+        let rel = item
+            .get("rel")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| "Missing rel in researched_item".to_string())?
+            .to_string();
+        let verdict = item
+            .get("verdict")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_uppercase();
+        let subj_raw = item
+            .get("subject")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let skip_reason = item
+            .get("skip_reason")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        if verdict == "ALREADY_ANSWERED" {
+            already_answered.push(json!({
+                "rel": rel,
+                "subject": subj_raw,
+                "reason": skip_reason,
+            }));
+            continue;
+        }
+        if verdict != "ANSWER" {
+            skips.push(json!({
+                "rel": rel,
+                "subject": subj_raw,
+                "reason": skip_reason,
+            }));
+            continue;
+        }
+
+        let ginfo = gmail_threads_by_rel
+            .get(&rel)
+            .ok_or_else(|| format!("Missing Gmail thread metadata for ANSWER item: {rel}"))?;
+        let raw_msgs = ginfo
+            .get("messages")
+            .and_then(|v| v.as_array())
+            .filter(|a| !a.is_empty())
+            .ok_or_else(|| format!("Missing Gmail thread metadata for ANSWER item: {rel}"))?;
+
+        let msgs: Vec<BTreeMap<String, String>> = raw_msgs
+            .iter()
+            .map(|m| {
+                let mut map = BTreeMap::new();
+                if let Some(obj) = m.as_object() {
+                    for (k, v) in obj {
+                        let s = v
+                            .as_str()
+                            .map(|x| x.to_string())
+                            .unwrap_or_else(|| v.to_string());
+                        map.insert(k.clone(), s);
+                    }
+                }
+                map
+            })
+            .collect();
+
+        let (parent_msg, had_later_offlist) =
+            gmail::pick_reply_parent(&msgs, Some(&preferred)).map_err(|e| e.to_string())?;
+        let all_groups_raw = gmail::extract_group_addresses(&msgs, "googlegroups.com", &[]);
+        let stripped_excluded = all_groups_raw.iter().any(|g| {
+            let gl = g.to_lowercase();
+            excl_owned.iter().any(|ex| gl.contains(&ex.to_lowercase()))
+        });
+        let pref_lc = preferred.to_lowercase();
+        let other_groups: Vec<String> =
+            gmail::extract_group_addresses(&msgs, "googlegroups.com", &excl_owned)
+                .into_iter()
+                .filter(|g| !g.to_lowercase().contains(&pref_lc))
+                .collect();
+
+        let raw_body = item
+            .get("draft_body")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if raw_body.is_empty() {
+            return Err(format!("Empty draft_body for ANSWER item: {rel}"));
+        }
+        let confidence = item.get("confidence").and_then(|v| v.as_str()).unwrap_or("");
+        let open_q = item.get("open_question").and_then(|v| v.as_str()).unwrap_or("");
+        let body = if include_review_header {
+            gmail::prepend_review_header(&raw_body, confidence, open_q, true)
+        } else {
+            raw_body
+        };
+        let attributed_body =
+            gmail::prepend_agent_attribution(&body, llm_name, prompt).map_err(|e| e.to_string())?;
+
+        let subject_src = parent_msg
+            .get("subject")
+            .filter(|s| !s.is_empty())
+            .map(String::as_str)
+            .unwrap_or(&subj_raw);
+        let subject = gmail::normalize_reply_subject(subject_src);
+
+        let mut reply_to = BTreeMap::new();
+        let thread_id = ginfo
+            .get("threadId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        reply_to.insert("threadId".to_string(), thread_id.clone());
+        reply_to.insert(
+            "message_id".to_string(),
+            parent_msg.get("message_id").cloned().unwrap_or_default(),
+        );
+        reply_to.insert(
+            "references".to_string(),
+            parent_msg.get("references").cloned().unwrap_or_default(),
+        );
+        reply_to.insert(
+            "subject".to_string(),
+            parent_msg.get("subject").cloned().unwrap_or_default(),
+        );
+
+        let payload = gmail::build_message_payload(
+            default_to,
+            Some(&subject),
+            &attributed_body,
+            None,
+            None,
+            Some(&reply_to),
+            None,
+            true,
+            "large",
+        )
+        .map_err(|e| e.to_string())?;
+
+        let is_dup = dup_notes.contains_key(&rel);
+        let draft_id = if is_dup {
+            format!("DUP{:02}", optional_dups.len() + 1)
+        } else {
+            draft_num += 1;
+            format!("D{draft_num:02}")
+        };
+        let draft_file = drafts_dir.join(format!("{draft_id}_{}.md", make_draft_slug(&rel)));
+        fs::write(&draft_file, format!("{attributed_body}\n")).map_err(|e| e.to_string())?;
+
+        let rec = json!({
+            "id": draft_id,
+            "rel": rel,
+            "threadId": thread_id,
+            "n_gmail_msgs": msgs.len(),
+            "to": default_to,
+            "other_groups": other_groups,
+            "stripped_excluded_groups": stripped_excluded,
+            "had_later_offlist_msg": had_later_offlist,
+            "subject": subject,
+            "in_reply_to": parent_msg.get("message_id").cloned().unwrap_or_default(),
+            "references": payload.references.unwrap_or_default(),
+            "confidence": confidence,
+            "open_question": open_q,
+            "body_file": draft_file.to_string_lossy().into_owned(),
+            "raw_bytes": payload.raw.len(),
+            "duplicate_note": dup_notes.get(&rel),
+        });
+        if is_dup {
+            optional_dups.push(rec);
+        } else {
+            drafts.push(rec);
+        }
+    }
+
+    Ok(json!({
+        "llm_name": llm_name,
+        "prompt": prompt,
+        "default_to": default_to,
+        "counts": {
+            "researched": drafts.len() + optional_dups.len() + already_answered.len() + skips.len(),
+            "drafts_ready": drafts.len(),
+            "optional_duplicates": optional_dups.len(),
+            "already_answered": already_answered.len(),
+            "skipped": skips.len(),
+        },
+        "drafts": drafts,
+        "optional_duplicates": optional_dups,
+        "already_answered": already_answered,
+        "skips": skips,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_strip_archive_boilerplate_removes_frontmatter_and_source() {
+        let raw = "+++\ntitle = \"000 Vishvas\"\n+++\n[[विश्वासः\t2024-02-20 [Source](https://groups.google.com/g/shabda-shAstram/c/abc)]]\n\nकम् इति शब्दस्य कस् स्वरः?\n";
+        let cleaned = strip_archive_boilerplate(raw);
+        assert!(!cleaned.contains("groups.google.com"));
+        assert!(!cleaned.contains("title ="));
+        assert_eq!(cleaned, "कम् इति शब्दस्य कस् स्वरः?");
+    }
+
+    #[test]
+    fn test_scan_archive_threads_and_match_gmail() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tdir = tmp.path().join("2024/02/20/kam_svaraH__ab");
+        fs::create_dir_all(&tdir).unwrap();
+        fs::write(tdir.join("_index.md"), "+++\ntitle = \"kam\"\n+++\n").unwrap();
+        fs::write(
+            tdir.join("000_vishvas.md"),
+            "+++\ntitle = \"000 Vishvas\"\n+++\n[[Vishvas [Source](https://groups.google.com/g/shabda-shAstram/c/x)]]\nकम् इति शब्दस्य कस् स्वरः वेदेषु दृश्यते?\n",
+        )
+        .unwrap();
+        let other = tmp.path().join("2024/02/21/other_author__cd");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("000_alice.md"), "Some other thread with image.png").unwrap();
+
+        let scanned = scan_archive_threads(tmp.path(), Some("vishvas"));
+        assert_eq!(scanned.len(), 1);
+        assert_eq!(scanned[0].rel, "2024/02/20/kam_svaraH__ab");
+        assert!(!scanned[0].has_image);
+
+        let gmail_threads = vec![
+            json!({
+                "id": "thr-bad-date",
+                "snippet": "कम् इति शब्दस्य कस् स्वरः वेदेषु दृश्यते?",
+                "messages": [{"date": "Mon, 01 Jan 2022 10:00:00 +0530"}],
+            }),
+            json!({
+                "id": "thr-good",
+                "snippet": "कम् इति शब्दस्य कस् स्वरः वेदेषु दृश्यते?",
+                "messages": [{"date": "Tue, 20 Feb 2024 10:00:00 +0530"}],
+            }),
+        ];
+        let matched = match_gmail_thread(&scanned[0], &gmail_threads, 14).unwrap();
+        assert_eq!(matched["id"], "thr-good");
+    }
+
+    #[test]
+    fn test_build_reply_manifest_validates_headers_and_prepends_review_line() {
+        let tmp = tempfile::tempdir().unwrap();
+        let researched = vec![
+            json!({
+                "rel": "2024/02/20/kam_svaraH__ab",
+                "subject": "कम् - स्वरः",
+                "verdict": "ANSWER",
+                "confidence": "HIGH",
+                "open_question": "Why does कम् have two accents in RV?",
+                "draft_body": "अत्र द्वौ भिन्नौ शब्दौ स्तः।",
+            }),
+            json!({
+                "rel": "2024/02/21/scan_needed__cd",
+                "subject": "भ्रष्ट-श्लोकः",
+                "verdict": "SKIP",
+                "skip_reason": "Missing scan image.",
+            }),
+        ];
+        let mut gmail_by_rel = BTreeMap::new();
+        gmail_by_rel.insert(
+            "2024/02/20/kam_svaraH__ab".to_string(),
+            json!({
+                "threadId": "thr-good",
+                "messages": [
+                    {
+                        "message_id": "<list-msg@mail>",
+                        "references": "",
+                        "subject": "कम् - स्वरः",
+                        "to": "shabda-shAstram@googlegroups.com, bvparishat@googlegroups.com",
+                        "cc": "hindu-vidya@googlegroups.com",
+                        "list_id": "<shabda-shastram.googlegroups.com>",
+                    },
+                    {
+                        "message_id": "<private-followup@mail>",
+                        "references": "<list-msg@mail>",
+                        "subject": "Re: कम् - स्वरः",
+                        "to": "private@example.com",
+                        "cc": "",
+                        "list_id": "",
+                    },
+                ],
+            }),
+        );
+
+        let manifest = build_reply_manifest(
+            &researched,
+            &gmail_by_rel,
+            &tmp.path().join("drafts"),
+            "Gemini 4 Neon",
+            "answer unanswered questions",
+            "shabda-shAstram@googlegroups.com",
+            None,
+            true,
+            None,
+            &["bvparishat"],
+        )
+        .unwrap();
+
+        assert_eq!(manifest["counts"]["drafts_ready"], 1);
+        assert_eq!(manifest["counts"]["skipped"], 1);
+        let d = &manifest["drafts"][0];
+        assert_eq!(d["id"], "D01");
+        assert_eq!(d["in_reply_to"], "<list-msg@mail>");
+        assert_eq!(d["had_later_offlist_msg"], true);
+        assert_eq!(d["stripped_excluded_groups"], true);
+        assert_eq!(d["other_groups"], json!(["hindu-vidya@googlegroups.com"]));
+
+        let draft_txt = fs::read_to_string(d["body_file"].as_str().unwrap()).unwrap();
+        assert!(draft_txt.starts_with(
+            "Sent by Gemini 4 Neon on behest of vishvAsa's prompt - {answer unanswered questions}\n\n\
+            **Confidence:** HIGH | **Open question:** Why does कम् have two accents in RV?\n\n\
+            अत्र द्वौ भिन्नौ शब्दौ स्तः।"
+        ));
+    }
+}

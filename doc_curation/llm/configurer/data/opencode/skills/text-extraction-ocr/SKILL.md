@@ -248,17 +248,16 @@ Numbers there are our own measurements unless marked *vendor*; `-` means the mod
 - *Printed Vedic svaras:* **All open-weights VLMs scored `0%` on Vedic accent marks** — always use `doc_curation.pdf.ocr.vedic_accent_cv` for printed udātta/svarita bars (`|`, `||`) and anudātta underlines (`_`).
 - *Hosted fallbacks:* `doc_curation.pdf.google_vision_pdf` or proprietary **Sarvam Vision** API (22 Indian languages + English; no open weights).
 
-#### Option 10: Avoid for Sanskrit / mixed Indic (PaddleOCR-VL-1.5, GLM-OCR)
+#### Option 10: Avoid for Sanskrit / mixed Indic (PaddleOCR-VL-1.5, GLM-OCR, BharatGen Patram)
 
-- Model/spec: Avoid for Sanskrit / mixed Indic — `PaddlePaddle/PaddleOCR-VL-1.5` (`0.9B`, Apache-2.0) & `zai-org/GLM-OCR` (`0.9B`, MIT)
-
-  - **Do not use on Sanskrit or mixed Indic scans.** `PaddleOCR-VL-1.5` averaged `2,459 s/page` (`41 min/page`) and `52.84%` All7 CER with `ॐ`/Tamil hallucination loops. `GLM-OCR` averaged `79.48%` All15 CER (`162 s/pg`, `8` loops), emitting Malayalam (`അല്ലെങ്കിൽ`) loops on Telugu and Devanāgarī (`स्तान्तर`) loops on Kannada (only usable on English/IAST pages like `kane_v2p2_p1312` at `2.98%`).
-
-
+- **`PaddlePaddle/PaddleOCR-VL-1.5`** (`0.9B`, Apache-2.0): averaged `2,459 s/page` and `52.84%` All7 CER with `ॐ`/Tamil hallucination loops.
+- **`zai-org/GLM-OCR`** (`0.9B`, MIT): averaged `79.48%` All15 CER (`162 s/pg`, `8` loops), emitting Malayalam/Devanāgarī gibberish on Telugu/Kannada (English/IAST `p1312` only: `2.98%`).
+- **`bharatgenai/Patram1.5-7B`** (`7.8B`, Apache-2.0, `2×T4`, `172 s/pg`): `91%` IAST recall and `2.80%` on English/IAST `p1312`, but `26.06%` All15 (`10.92%` Deva, `38.1%` Tamil, `31.5%` Kannada, `112.6%` Telugu with 2 loops) — prefer `Qwen3-VL` (`3–5×` faster) for English/IAST.
+- **`bharatgenai/patram-7b-instruct@patram1.2`** (`7B`, Apache-2.0, `2×T4`, `463 s/pg`): `80.88%` All15 CER with `10` repeat loops (English-only per model card).
 
 **Eval assets (re-render & re-score before trusting or adding a row):** all **15 hard benchmark pages** (7 *Mahābhāṣya* + 3 Kannada + 2 old Telugu with `అథచాస్యాదర్శాన్`/nakāra-pollu + 3 hard Kane pages), verified `ground_truth/*.txt`, `score_eval`, runners, and raw JSONLs are collated in **[`sanskrit-coders/llm-eval/ocr`](https://github.com/sanskrit-coders/llm-eval/tree/master/ocr)**.
 
-- Kaggle dataset **`vishvasvasuki/indic-ocr-eval`** (all 15 pages, CC0; legacy 7-page `vishvasvasuki/mahabhashya-ocr-eval`) and kernels **`vishvasvasuki/indic-ocr-eval-open`** (`Chitrapathak-2`, `GLM-OCR`, `mitra-sanskrit-ocr`, `surya-ocr-2.5` on T4), `vishvasvasuki/mahabhashya-ocr-eval-hf` / `…-qwen3vl`.
+- Kaggle dataset **`vishvasvasuki/indic-ocr-eval`** (all 15 pages, CC0; legacy 7-page `vishvasvasuki/mahabhashya-ocr-eval`) and kernels **`vishvasvasuki/indic-ocr-eval-open`** (`Chitrapathak-2`, `GLM-OCR`, `mitra-sanskrit-ocr`, `surya-ocr-2.5` on T4; also hosts `bharatgen_eval/` for `Patram1.5-7B` & `patram-7b-instruct@patram1.2`), `vishvasvasuki/mahabhashya-ocr-eval-hf` / `…-qwen3vl`.
 
 - **Page provenance** (source PDFs, PDF/printed page numbers, dpi, the 0-based Kannada indices) is tabulated in the comparison page: `~/gitland/sanskrit-coders/llm-eval/content/ocr/comparison.md` → <https://sanskrit-coders.github.io/llm-eval/ocr/comparison/>.
 - Render with `pymupdf`: `doc[pno - 1].get_pixmap(dpi=220).save(...)`; for the Kannada pages `doc[idx].get_pixmap(dpi=200, colorspace=pymupdf.csRGB)`.

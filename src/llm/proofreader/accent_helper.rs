@@ -153,6 +153,35 @@ pub fn format_padapatha_user_prompt(mula_text: &str, us_proj: &str, commentary_t
     parts.join("\n\n")
 }
 
+pub fn retrieve_accent_candidates(mula_text: &str, dict_root: Option<&str>) -> Vec<String> {
+    let root = dict_root.unwrap_or(DEFAULT_DICT_ROOT);
+    let bare = sa::strip_accents(mula_text);
+    let lex = crate::sanskrit::hyphenator::lexicon::MarisaLexicon::global();
+    let mut member_candidates_by_token: HashMap<String, Vec<String>> = HashMap::new();
+    for m in re_f(r"[\u0900-\u0963\u0971-\u097f\-ऽ]+").find_iter(&bare).flatten() {
+        let tok = m.as_str();
+        if tok.chars().count() >= 2 {
+            let mcs = crate::sanskrit::accent::samasa::decompose_samasa_for_padasvara(tok, lex);
+            member_candidates_by_token.insert(tok.to_string(), mcs);
+        }
+    }
+    retrieve_accent_candidates_from_members(mula_text, root, &member_candidates_by_token)
+}
+
+pub fn format_padapatha_user_prompt_auto(
+    mula_text: &str,
+    commentary_text: &str,
+    translation_text: &str,
+    lexicon_hits: &[String],
+) -> String {
+    let us_params = sanscript::accent::UsAccentParams {
+        pauses: r"[।॥,;]+".to_string(),
+        ..sanscript::accent::UsAccentParams::default()
+    };
+    let us_proj = sanscript::accent::to_us_accents(mula_text.trim(), &us_params);
+    format_padapatha_user_prompt(mula_text, &us_proj, commentary_text, translation_text, lexicon_hits)
+}
+
 pub fn clear_dict_cache() {
     cache().lock().unwrap().clear();
 }

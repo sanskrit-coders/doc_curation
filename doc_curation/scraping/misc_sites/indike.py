@@ -3818,10 +3818,19 @@ def interleave_pramana_dir(
     "dry_run": dry_run,
   }
   if sync_catalog and not dry_run and results:
-    from doc_curation.hugo_site.catalog import indike_library
-    summary["catalog_sync"] = indike_library.sync_indike_to_sheet(
-      update_moved=True, use_direct_sheets=True, map_source=map_source, dry_run=False
+    import shutil
+    repo_root = Path(__file__).resolve().parents[3]
+    exe = shutil.which("hugo-site") or str(Path.home() / ".cargo/bin/hugo-site")
+    cmd_prefix = (
+      [exe]
+      if Path(exe).is_file()
+      else ["cargo", "run", "--quiet", "--release", "--manifest-path", str(repo_root / "Cargo.toml"), "--bin", "hugo-site", "--"]
     )
+    out = subprocess.check_output(
+      [*cmd_prefix, "catalog", "indike-sync", "--update-moved", "--map-source", map_source, "--apply", "--json"],
+      text=True,
+    )
+    summary["catalog_sync"] = json.loads(out)
   return summary
 
 

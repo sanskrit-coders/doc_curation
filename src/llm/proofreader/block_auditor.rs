@@ -21,7 +21,7 @@ fn halant_hyph_vow_re() -> &'static FRegex { static R: OnceLock<FRegex> = OnceLo
 pub const DEFAULT_HEADING_TITLE_PATTERN: &str = r"(?:ध्यायः|दशकः|प्रपाठकः|काण्डम्|अनुवाकः)";
 pub const DEFAULT_COLOPHON_PATTERNS: &[&str] = &["इति शुक्लयजुः"];
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct VipraMulaAuditReport {
     pub total_blocks: usize,
     pub tag_unbalanced: bool,
@@ -179,6 +179,58 @@ pub fn audit_vipra_mula_blocks(
         }
     }
     rep
+}
+
+pub fn audit_vipra_mula_dir(
+    dir_path: &std::path::Path,
+    source_dir: Option<&std::path::Path>,
+    git_repo: Option<&std::path::Path>,
+    git_rel_dir: Option<&str>,
+    file_pattern: &str,
+    colophon_patterns: &[String],
+) -> serde_json::Value {
+    let mut files: Vec<std::path::PathBuf> = curation_utils::file_helper::glob_paths(dir_path, file_pattern)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    let mut total_blocks = 0usize;
+    let mut failed_files = Vec::new();
+    let mut reports = serde_json::Map::new();
+    for p in &files {
+        let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("").to_string();
+        let src: Option<String> = if let Some(sd) = source_dir {
+            let sp = sd.join(&fname);
+            if sp.is_file() { std::fs::read_to_string(sp).ok() } else { None }
+        } else if let (Some(repo), Some(rel)) = (git_repo, git_rel_dir) {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(repo)
+                .args(["show", &format!("HEAD:{rel}/{fname}")])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        } else {
+            None
+        };
+        let txt = std::fs::read_to_string(p).unwrap_or_default();
+        let rep = audit_vipra_mula_blocks(&txt, src.as_deref(), colophon_patterns, 500, 6);
+        total_blocks += rep.total_blocks;
+        if !rep.ok() {
+            failed_files.push(fname.clone());
+        }
+        if let Ok(v) = serde_json::to_value(&rep) {
+            reports.insert(fname, v);
+        }
+    }
+    serde_json::json!({
+        "files": files.len(),
+        "total_blocks": total_blocks,
+        "failed_files": failed_files,
+        "reports": reports,
+    })
 }
 
 #[cfg(test)]

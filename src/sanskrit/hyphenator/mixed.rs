@@ -93,3 +93,275 @@ pub fn is_sanskrit_span(span: &str, non_sanskrit_words: &HashSet<String>, unspli
     }
     false
 }
+
+use crate::llm::proofreader::guards::{
+    canonical_sandhi_skeleton, mask_protected_blocks, rejoin_merger_violations,
+    restore_protected_blocks,
+};
+use md_curation::content_processor::details::common as details_common;
+use regex::Regex;
+use std::sync::OnceLock;
+
+fn editorial_marker_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"\[\[[^\]]+\]\]|\[\^[^\]\s]+\]:?").unwrap())
+}
+fn pure_page_marker_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"^\[\[P\d+[a-zA-Z]?\]\]$").unwrap())
+}
+fn double_quote_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r#"(["“])([^"”\n]{4,})(["”])"#).unwrap())
+}
+fn single_quote_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"(['‘])([^'’\n]{4,})(['’])").unwrap())
+}
+
+pub fn hyphenate_sanskrit_span(
+    span: &str,
+    hyphenate_fn: Option<&dyn Fn(&str) -> String>,
+) -> String {
+    if span.is_empty() {
+        return String::new();
+    }
+    let mut masks: Vec<(String, String)> = Vec::new();
+    let masked = editorial_marker_re()
+        .replace_all(span, |caps: &regex::Captures| {
+            let k = format!(" §M{}§ ", masks.len());
+            masks.push((k.clone(), caps[0].to_string()));
+            k
+        })
+        .into_owned();
+    let mut out = match hyphenate_fn {
+        Some(f) => f(&masked),
+        None => super::hyphene(&masked, false),
+    };
+    out = rejoin_merger_violations(&masked, &out);
+    if canonical_sandhi_skeleton(&out) != canonical_sandhi_skeleton(&masked) {
+        return span.to_string();
+    }
+    for (key, orig) in masks {
+        out = out.replace(key.trim(), &orig).replace(&key, &orig);
+    }
+    Regex::new(r" {2,}").unwrap().replace_all(&out, " ").into_owned()
+}
+
+fn hyphenate_quote_spans(
+    text: &str,
+    qre: &Regex,
+    non_sanskrit_words: &HashSet<String>,
+    unsplit_words: &HashSet<String>,
+    hyphenate_fn: Option<&dyn Fn(&str) -> String>,
+    record_diffs: &mut Option<&mut Vec<(String, String)>>,
+    nested_qre: Option<&Regex>,
+) -> String {
+    qre.replace_all(text, |caps: &regex::Captures| {
+        let lq = &caps[1];
+        let inner = &caps[2];
+        let rq = &caps[3];
+        if is_sanskrit_span(inner, non_sanskrit_words, unsplit_words) {
+            let updated = hyphenate_sanskrit_span(inner, hyphenate_fn);
+            if updated != inner {
+                if let Some(ref mut diffs) = record_diffs {
+                    diffs.push((inner.to_string(), updated.clone()));
+                }
+            }
+            return format!("{lq}{updated}{rq}");
+        }
+        if let Some(nq) = nested_qre {
+            if inner.contains(['\'', '‘']) {
+                let nested = hyphenate_quote_spans(
+                    inner,
+                    nq,
+                    non_sanskrit_words,
+                    unsplit_words,
+                    hyphenate_fn,
+                    record_diffs,
+                    None,
+                );
+                return format!("{lq}{nested}{rq}");
+            }
+        }
+        caps[0].to_string()
+    })
+    .into_owned()
+}
+
+pub fn hyphenate_mixed_markdown(
+    text: &str,
+    non_sanskrit_words: Option<&HashSet<String>>,
+    unsplit_words: Option<&HashSet<String>>,
+    hyphenate_fn: Option<&dyn Fn(&str) -> String>,
+    protect_summary_details: bool,
+    mut record_diffs: Option<&mut Vec<(String, String)>>,
+) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let def_non = default_non_sanskrit_words();
+    let def_unsplit = default_unsplit_words();
+    let nsw = non_sanskrit_words.unwrap_or(&def_non);
+    let usw = unsplit_words.unwrap_or(&def_unsplit);
+
+    let (mut masked, mut masks) = mask_protected_blocks(text, true, true);
+    if protect_summary_details {
+        let counter = std::cell::RefCell::new(&mut masks);
+        if let Ok(m2) = details_common::replace_detail_blocks(
+            &masked,
+            &|block| {
+                let mut m = counter.borrow_mut();
+                let key = format!("<<SUMMARY_{:04}>>", m.len());
+                m.push((key.clone(), block.raw.clone()));
+                key
+            },
+            Some(r"(?is).*\bsummary\b.*"),
+            false,
+            false,
+            true,
+        ) {
+            masked = m2;
+        }
+    }
+
+    let bq_re = Regex::new(r"^(\s*>\s*)(.*)$").unwrap();
+    let mut out_lines: Vec<String> = Vec::new();
+    for line in masked.lines() {
+        let (core, trailing_break) = if let Some(c) = line.strip_suffix("  ") {
+            (c, "  ")
+        } else {
+            (line, "")
+        };
+        let stripped = core.trim();
+        if stripped.is_empty()
+            || stripped.starts_with('#')
+            || stripped.starts_with("| ---")
+            || stripped.starts_with("<<")
+            || pure_page_marker_re().is_match(stripped)
+        {
+            out_lines.push(line.to_string());
+            continue;
+        }
+        if core.trim_start().starts_with('>') {
+            if let Some(c) = bq_re.captures(core) {
+                let pref = &c[1];
+                let body = &c[2];
+                if is_sanskrit_span(body, nsw, usw) {
+                    let updated = hyphenate_sanskrit_span(body, hyphenate_fn);
+                    if updated != body {
+                        if let Some(ref mut diffs) = record_diffs {
+                            diffs.push((body.to_string(), updated.clone()));
+                        }
+                    }
+                    out_lines.push(format!("{pref}{updated}{trailing_break}"));
+                    continue;
+                }
+            }
+        }
+
+        let updated_core = hyphenate_quote_spans(
+            core,
+            double_quote_re(),
+            nsw,
+            usw,
+            hyphenate_fn,
+            &mut record_diffs,
+            Some(single_quote_re()),
+        );
+        let mut dq_masks: Vec<(String, String)> = Vec::new();
+        let tmp = double_quote_re()
+            .replace_all(&updated_core, |caps: &regex::Captures| {
+                let k = format!("@@DQ{}@@", dq_masks.len());
+                dq_masks.push((k.clone(), caps[0].to_string()));
+                k
+            })
+            .into_owned();
+        let mut tmp2 = hyphenate_quote_spans(
+            &tmp,
+            single_quote_re(),
+            nsw,
+            usw,
+            hyphenate_fn,
+            &mut record_diffs,
+            None,
+        );
+        for (k, orig) in dq_masks {
+            tmp2 = tmp2.replace(&k, &orig);
+        }
+        out_lines.push(format!("{tmp2}{trailing_break}"));
+    }
+
+    let mut joined = out_lines.join("\n");
+    if text.ends_with('\n') && !joined.ends_with('\n') {
+        joined.push('\n');
+    }
+    restore_protected_blocks(&joined, &masks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_sanskrit_span_distinguishes_hindi_english_and_sanskrit() {
+        let nsw = default_non_sanskrit_words();
+        let usw = default_unsplit_words();
+        assert!(is_sanskrit_span("विधूय मातृजं कायं ब्राह्मण्यं प्राप्तवान् विभुः", &nsw, &usw));
+        assert!(is_sanskrit_span("मन्त्रपूतेन जलेनाभिषिच्य ऋषिपुत्रीं कृत्वा", &nsw, &usw));
+        assert!(is_sanskrit_span("धर्मशास्त्रविरोधेन", &nsw, &usw));
+        assert!(!is_sanskrit_span("यह श्लोक वायुपुराण में नहीं मिलता है।", &nsw, &usw));
+        assert!(!is_sanskrit_span("Kakshivan attains Brahminhood through tapas.", &nsw, &usw));
+        assert!(!is_sanskrit_span("महाभारत", &nsw, &usw));
+        assert!(!is_sanskrit_span("अविश्वसनीयता", &nsw, &usw));
+        assert!(!is_sanskrit_span("भारतीय संस्कृति", &nsw, &usw));
+        assert!(!is_sanskrit_span("प्रमुख व्यक्ति", &nsw, &usw));
+    }
+
+    #[test]
+    fn test_hyphenate_sanskrit_span_preserves_markers_and_skeleton() {
+        let src = "ब्राह्मण्यं प्राप्तवान्[[P12]] धर्मार्थकामानां[^5]";
+        let f = |s: &str| {
+            s.replace("धर्मार्थकामानां", "धर्म-अर्थ-कामानां")
+        };
+        let out = hyphenate_sanskrit_span(src, Some(&f));
+        assert!(out.contains("[[P12]]"));
+        assert!(out.contains("[^5]"));
+        assert!(out.contains("धर्मार्थ"));
+        assert_eq!(canonical_sandhi_skeleton(&out), canonical_sandhi_skeleton(src));
+
+        let src2 = "इत्येवम् उक्तम्";
+        let f2 = |_: &str| "इत्येवं कथितम्".to_string();
+        assert_eq!(hyphenate_sanskrit_span(src2, Some(&f2)), src2);
+    }
+
+    #[test]
+    fn test_hyphenate_mixed_markdown_preserves_hindi_and_structure() {
+        let md = "+++\ntitle = \"परीक्षा\"\nproofreader = [ \"Gemini 4 Hydrogen\",]\n+++\n\
+<details><summary>Gemini 4 Hydrogen - Summary</summary>\n\nSummary text mentioning \"ब्राह्मणकन्यायां\" should stay untouched.\n</details>\n\n\
+[[P1]]\n\n## भाग १ - ब्राह्मणकन्यायां विषय\n\n\
+यह हिंदी वाक्य है जिसमें \"महाभारत में नहीं मिलता\" और \"ब्राह्मणकन्यायां\" तथा \"तेनैव शुककन्यायां कृत्व्यां\" उद्धृत हैं।  \n\
+इस हिंदी वाक्य में \"मूल ने कहा कि 'फलमश्नुते' प्रसिद्ध है\" भी आता है।\n\n\
+> विधूय मातृजं कायं  \n> धर्मार्थप्राप्तिर् उच्यते ॥\n\n\
+> यह हिंदी उद्धरण है जो बदला नहीं जाना चाहिए।\n\n\
+```markdown\n\"फलमश्नुते\" inside code fence\n```\n";
+        let mut diffs = Vec::new();
+        let f = |s: &str| {
+            s.replace("ब्राह्मणकन्यायां", "ब्राह्मण-कन्यायां")
+                .replace("शुककन्यायां", "शुक-कन्यायां")
+                .replace("फलमश्नुते", "फलम् अश्नुते")
+                .replace("विधूय मातृजं कायं", "विधूय मातृ-जं कायं")
+                .replace("धर्मार्थप्राप्तिर्", "धर्मार्थ-प्राप्तिर्")
+        };
+        let out = hyphenate_mixed_markdown(md, None, None, Some(&f), true, Some(&mut diffs));
+        assert!(out.contains("title = \"परीक्षा\""));
+        assert!(out.contains("\"ब्राह्मण-कन्यायां\""));
+        assert!(out.contains("तेनैव शुक-कन्यायां कृत्व्यां"));
+        assert!(out.contains("मूल ने कहा कि 'फलम् अश्नुते' प्रसिद्ध है"));
+        assert!(out.contains("> विधूय मातृ-जं कायं  \n> धर्मार्थ-प्राप्तिर् उच्यते ॥"));
+        assert!(out.contains("> यह हिंदी उद्धरण है जो बदला नहीं जाना चाहिए।"));
+        assert!(out.contains("\"फलमश्नुते\" inside code fence"));
+        assert_eq!(diffs.len(), 5);
+        assert_eq!(canonical_sandhi_skeleton(&out), canonical_sandhi_skeleton(md));
+    }
+}

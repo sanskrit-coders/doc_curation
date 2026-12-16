@@ -349,6 +349,315 @@ pub fn mirror_files_ext(
   Ok(written)
 }
 
+pub fn default_data_dir() -> PathBuf {
+  if let Ok(env_d) = std::env::var("DOC_CURATION_CONFIGURER_DATA_DIR") {
+    let p = PathBuf::from(env_d);
+    if p.is_dir() {
+      return p;
+    }
+  }
+  let manifest_cand = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("doc_curation/llm/configurer/data");
+  if manifest_cand.is_dir() {
+    return manifest_cand;
+  }
+  PathBuf::from("doc_curation/llm/configurer/data")
+}
+
+pub fn default_private_skills_root() -> PathBuf {
+  let raw = std::env::var("DOC_CURATION_PRIVATE_SKILLS_ROOT")
+    .unwrap_or_else(|_| "~/gitland/vishvAsa/rahaShTippanyaH/content/opencode/skills".to_string());
+  PathBuf::from(crate::hugo_site::expanduser(&raw))
+}
+
+pub fn private_skill_dirs(root: &Path) -> std::collections::BTreeMap<String, PathBuf> {
+  let mut map = std::collections::BTreeMap::new();
+  if !root.is_dir() {
+    return map;
+  }
+  if let Ok(rd) = fs::read_dir(root) {
+    for entry in rd.flatten() {
+      let p = entry.path();
+      if p.is_dir() && p.join("SKILL.md").is_file() {
+        if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
+          map.insert(name.to_string(), p);
+        }
+      }
+    }
+  }
+  map
+}
+
+fn expand_home(p: &str) -> PathBuf {
+  PathBuf::from(crate::hugo_site::expanduser(p))
+}
+
+fn user_config_dir() -> PathBuf {
+  if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+    if !xdg.is_empty() {
+      return PathBuf::from(xdg);
+    }
+  }
+  expand_home("~/.config")
+}
+
+fn relpath(target: &Path, start_dir: &Path) -> PathBuf {
+  let target_abs = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+  let start_abs = fs::canonicalize(start_dir).unwrap_or_else(|_| start_dir.to_path_buf());
+  let t_comps: Vec<_> = target_abs.components().collect();
+  let s_comps: Vec<_> = start_abs.components().collect();
+  let mut common = 0usize;
+  while common < t_comps.len() && common < s_comps.len() && t_comps[common] == s_comps[common] {
+    common += 1;
+  }
+  let mut out = PathBuf::new();
+  for _ in common..s_comps.len() {
+    out.push("..");
+  }
+  for c in &t_comps[common..] {
+    out.push(c.as_os_str());
+  }
+  if out.as_os_str().is_empty() {
+    out.push(".");
+  }
+  out
+}
+
+pub fn managed_links(data_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
+  let ca = data_dir.join("opencode/AGENTS.md");
+  let cad = data_dir.join("opencode/agents");
+  let cs = data_dir.join("opencode/skills");
+  let cc = data_dir.join("opencode/commands");
+  vec![
+    (expand_home("~/.config/opencode/AGENTS.md"), ca.clone()),
+    (expand_home("~/.config/opencode/agents"), cad.clone()),
+    (expand_home("~/.config/opencode/skills"), cs.clone()),
+    (expand_home("~/.config/opencode/commands"), cc.clone()),
+    (expand_home("~/.config/muse/AGENTS.md"), ca.clone()),
+    (expand_home("~/.config/muse/skills"), cs.clone()),
+    (expand_home("~/.config/kilo/AGENTS.md"), ca.clone()),
+    (expand_home("~/.config/kilo/agents"), cad.clone()),
+    (expand_home("~/.config/kilo/commands"), cc.clone()),
+    (expand_home("~/.kilo/skills"), cs.clone()),
+    (expand_home("~/.kilo/commands"), cc.clone()),
+    (expand_home("~/.kilocode/AGENTS.md"), ca.clone()),
+    (expand_home("~/.kilocode/agents"), cad),
+    (expand_home("~/.kilocode/commands"), cc),
+    (expand_home("~/.kilocode/skills"), cs.clone()),
+    (expand_home("~/.vibe/AGENTS.md"), ca.clone()),
+    (expand_home("~/.vibe/agents"), data_dir.join("vibe/agents")),
+    (expand_home("~/.vibe/skills"), cs.clone()),
+    (expand_home("~/.copilot/copilot-instructions.md"), ca.clone()),
+    (expand_home("~/.copilot/agents"), data_dir.join("copilot/agents")),
+    (expand_home("~/.gemini/config/AGENTS.md"), ca),
+    (expand_home("~/.gemini/config/agents"), data_dir.join("antigravity/agents")),
+    (expand_home("~/.gemini/config/skills"), cs.clone()),
+    (expand_home("~/.gemini/commands"), data_dir.join("antigravity/commands")),
+    (expand_home("~/.agents/skills"), cs),
+  ]
+}
+
+fn is_symlink(p: &Path) -> bool {
+  fs::symlink_metadata(p)
+    .map(|m| m.file_type().is_symlink())
+    .unwrap_or(false)
+}
+
+#[cfg(unix)]
+fn create_symlink(target: &Path, link: &Path) -> Result<(), String> {
+  std::os::unix::fs::symlink(target, link)
+    .map_err(|e| format!("symlink {} -> {}: {e}", link.display(), target.display()))
+}
+
+#[cfg(not(unix))]
+fn create_symlink(target: &Path, link: &Path) -> Result<(), String> {
+  let _ = (target, link);
+  Err("symlinks only supported on unix".to_string())
+}
+
+pub fn update_private_symlink(link: &Path, target: &Path, dry_run: bool) -> Result<&'static str, String> {
+  if is_symlink(link) {
+    let resolved_link = fs::canonicalize(link).ok();
+    let resolved_target = fs::canonicalize(target).ok();
+    if resolved_link.is_some() && resolved_link == resolved_target {
+      return Ok("unchanged");
+    }
+    if !dry_run {
+      fs::remove_file(link).map_err(|e| e.to_string())?;
+      let parent = link.parent().unwrap_or_else(|| Path::new("."));
+      create_symlink(&relpath(target, parent), link)?;
+    }
+    return Ok("updated");
+  }
+  if link.exists() {
+    eprintln!("  conflict: {} exists and is not a symlink; leaving it alone", link.display());
+    return Ok("conflict");
+  }
+  if !dry_run {
+    let parent = link.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    create_symlink(&relpath(target, parent), link)?;
+  }
+  Ok("created")
+}
+
+pub fn update_managed_symlink(link: &Path, target: &Path, dry_run: bool) -> Result<&'static str, String> {
+  if !target.exists() {
+    eprintln!("  warning: target is missing: {}", target.display());
+  }
+  if is_symlink(link) {
+    if fs::read_link(link).ok().as_deref() == Some(target) {
+      return Ok("unchanged");
+    }
+    if !dry_run {
+      fs::remove_file(link).map_err(|e| e.to_string())?;
+      create_symlink(target, link)?;
+    }
+    return Ok("updated");
+  }
+  if link.exists() {
+    eprintln!("  conflict: {} exists and is not a symlink; leaving it alone", link.display());
+    return Ok("conflict");
+  }
+  if !dry_run {
+    if let Some(parent) = link.parent() {
+      fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    create_symlink(target, link)?;
+  }
+  Ok("created")
+}
+
+pub fn run_symlinks(
+  data_dir: Option<&Path>,
+  private_root: Option<&Path>,
+  dry_run: bool,
+  prune: bool,
+) -> Result<(), String> {
+  let ddir = data_dir.map(PathBuf::from).unwrap_or_else(default_data_dir);
+  let proot = private_root
+    .map(PathBuf::from)
+    .unwrap_or_else(default_private_skills_root);
+  let links = managed_links(&ddir);
+  let mut conflicts = 0usize;
+
+  for (link, target) in &links {
+    let status = update_managed_symlink(link, target, dry_run)?;
+    if status == "conflict" {
+      conflicts += 1;
+    }
+    if status != "unchanged" {
+      let pref = if dry_run { "would " } else { "" };
+      println!("  {pref}{status}: {} -> {}", link.display(), target.display());
+    }
+  }
+
+  let canonical_skills = ddir.join("opencode/skills");
+  for (name, target) in private_skill_dirs(&proot) {
+    let smd = target.join("SKILL.md");
+    if let Ok(txt) = fs::read_to_string(&smd) {
+      if let Ok((fm, _)) = split_frontmatter(&txt, &smd.to_string_lossy()) {
+        if frontmatter_value(&fm, "name").as_deref() != Some(name.as_str()) {
+          eprintln!("  warning: {}: frontmatter name mismatch for {name}", smd.display());
+        }
+      }
+    }
+    let link = canonical_skills.join(&name);
+    let status = update_private_symlink(&link, &target, dry_run)?;
+    if status == "conflict" {
+      conflicts += 1;
+    }
+    if status != "unchanged" {
+      let pref = if dry_run { "would " } else { "" };
+      println!("  {pref}{status} (private): {} -> {}", link.display(), target.display());
+    }
+  }
+
+  if prune {
+    let managed_set: std::collections::HashSet<PathBuf> =
+      links.iter().map(|(l, _)| l.clone()).collect();
+    let watched_dirs: std::collections::BTreeSet<PathBuf> = links
+      .iter()
+      .filter_map(|(l, _)| l.parent().map(PathBuf::from))
+      .collect();
+    let data_resolved = fs::canonicalize(&ddir).unwrap_or_else(|_| ddir.clone());
+    for watched in watched_dirs {
+      if !watched.is_dir() {
+        continue;
+      }
+      if let Ok(rd) = fs::read_dir(&watched) {
+        for entry in rd.flatten() {
+          let p = entry.path();
+          if managed_set.contains(&p) || !is_symlink(&p) {
+            continue;
+          }
+          if let Ok(rl) = fs::read_link(&p) {
+            let joined = p.parent().unwrap_or_else(|| Path::new(".")).join(rl);
+            let res = fs::canonicalize(&joined).unwrap_or(joined);
+            if res == data_resolved || res.starts_with(&data_resolved) {
+              println!(
+                "  {}: {}",
+                if dry_run { "would prune" } else { "pruned" },
+                p.display()
+              );
+              if !dry_run {
+                let _ = fs::remove_file(&p);
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  let missing = links.iter().filter(|(_, t)| !t.exists()).count();
+  if conflicts > 0 || missing > 0 {
+    return Err(format!("{conflicts} conflicts, {missing} missing canonical targets"));
+  }
+  Ok(())
+}
+
+pub fn run_sync(data_dir: Option<&Path>, harnesses: &[String], dry_run: bool) -> Result<(), String> {
+  let ddir = data_dir.map(PathBuf::from).unwrap_or_else(default_data_dir);
+  let canonical_agents = ddir.join("opencode/agents");
+  let canonical_commands = ddir.join("opencode/commands");
+  let home = expand_home("~").to_string_lossy().into_owned();
+  let all = [
+    "antigravity".to_string(),
+    "copilot".to_string(),
+    "gemini_commands".to_string(),
+    "kilo".to_string(),
+    "muse".to_string(),
+    "vibe".to_string(),
+  ];
+  let chosen = if harnesses.is_empty() { &all[..] } else { harnesses };
+  for h in chosen {
+    match h.as_str() {
+      "antigravity" | "copilot" | "kilo" | "vibe" => {
+        let dest = ddir.join(h).join("agents");
+        let w = sync_agents_harness(&canonical_agents, &dest, h, &home, dry_run)?;
+        println!("{h}: {} {} agents -> {}", if dry_run { "would sync" } else { "synced" }, w.len(), dest.display());
+      }
+      "muse" => {
+        let dest = ddir.join("muse/agents");
+        let w = sync_agents_harness(&canonical_agents, &dest, "muse", &home, dry_run)?;
+        let mirror = user_config_dir().join("muse/agents");
+        if is_symlink(&mirror) {
+          return Err(format!("{} is a symlink; Muse ignores symlinked agent sources.", mirror.display()));
+        }
+        mirror_files_ext(&dest, &mirror, "md", dry_run)?;
+        println!("muse: {} {} agents -> {} and {}", if dry_run { "would sync" } else { "synced" }, w.len(), dest.display(), mirror.display());
+      }
+      "gemini_commands" => {
+        let dest = ddir.join("antigravity/commands");
+        let w = sync_gemini_commands(&canonical_commands, &dest, dry_run)?;
+        println!("gemini_commands: {} {} commands -> {}", if dry_run { "would sync" } else { "synced" }, w.len(), dest.display());
+      }
+      other => return Err(format!("Unknown harness: {other}")),
+    }
+  }
+  Ok(())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -371,5 +680,57 @@ mod tests {
     assert!(to_vibe(&agent).contains("agent_type = 'subagent'"));
     assert!(!to_muse(&agent).contains("mode:"));
     assert!(command_to_toml("cmd", "desc", "run $ARGUMENTS").contains("{{args}}"));
+  }
+
+  fn make_private(root: &Path, name: &str) -> PathBuf {
+    let sd = root.join(name);
+    fs::create_dir_all(&sd).unwrap();
+    fs::write(
+      sd.join("SKILL.md"),
+      format!("---\nname: {name}\ndescription: test skill\n---\n\n# {name}\n"),
+    )
+    .unwrap();
+    sd
+  }
+
+  #[test]
+  fn test_private_skill_dirs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("private-skills");
+    make_private(&root, "investment");
+    fs::create_dir_all(root.join("not-a-skill")).unwrap();
+    let dirs = private_skill_dirs(&root);
+    assert_eq!(dirs.len(), 1);
+    assert_eq!(dirs.get("investment"), Some(&root.join("investment")));
+    assert!(private_skill_dirs(&tmp.path().join("missing")).is_empty());
+  }
+
+  #[test]
+  fn test_update_private_symlink_cases() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("vault/skills");
+    let target = make_private(&root, "investment");
+    let link = tmp.path().join("canonical/skills/investment");
+    assert_eq!(update_private_symlink(&link, &target, false).unwrap(), "created");
+    assert!(is_symlink(&link));
+    assert_eq!(fs::canonicalize(&link).unwrap(), fs::canonicalize(&target).unwrap());
+    assert!(!fs::read_link(&link).unwrap().is_absolute());
+    assert_eq!(update_private_symlink(&link, &target, false).unwrap(), "unchanged");
+
+    // dry-run + conflict
+    let link2 = tmp.path().join("canonical/investment2");
+    assert_eq!(update_private_symlink(&link2, &target, true).unwrap(), "created");
+    assert!(!link2.exists() && !is_symlink(&link2));
+    fs::create_dir_all(&link2).unwrap();
+    fs::write(link2.join("SKILL.md"), "real\n").unwrap();
+    assert_eq!(update_private_symlink(&link2, &target, false).unwrap(), "conflict");
+
+    // repoint wrong symlink
+    let elsewhere = tmp.path().join("elsewhere");
+    fs::create_dir_all(&elsewhere).unwrap();
+    let link3 = tmp.path().join("canonical/investment3");
+    create_symlink(&elsewhere, &link3).unwrap();
+    assert_eq!(update_private_symlink(&link3, &target, false).unwrap(), "updated");
+    assert_eq!(fs::canonicalize(&link3).unwrap(), fs::canonicalize(&target).unwrap());
   }
 }

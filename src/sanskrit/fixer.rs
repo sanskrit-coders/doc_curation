@@ -629,7 +629,7 @@ pub fn fix_stray_indic_scripts(text: &str) -> String {
         || matches!(chars[i] as u32, 0x0981..=0x0983 | 0x09BC..=0x09CD | 0x09E2..=0x09E3 | 0x0A01..=0x0A03 | 0x0A3C..=0x0A51 | 0x0A70..=0x0A71 | 0x0A75 | 0x0A81..=0x0A83 | 0x0ABC..=0x0ACD | 0x0AE2..=0x0AE3 | 0x0B01..=0x0B03 | 0x0B3C..=0x0B57 | 0x0B62..=0x0B63 | 0x0B82 | 0x0BBE..=0x0BCD | 0x0BD7 | 0x0BE2..=0x0BE3 | 0x0C00..=0x0C04 | 0x0C3C..=0x0C56 | 0x0C62..=0x0C63 | 0x0C81..=0x0C83 | 0x0CBC..=0x0CCD | 0x0CD5..=0x0CD6 | 0x0CE2..=0x0CE3 | 0x0D00..=0x0D03 | 0x0D3B..=0x0D4D | 0x0D62..=0x0D63);
       let res = if first_is_mark {
         let pref = md_curation::transliteration::transliterate("k", "hk", sc).unwrap_or_else(|_| "k".to_string());
-        let mut r = md_curation::transliteration::transliterate(&(pref.clone() + &chunk), sc, "devanagari").unwrap_or_else(|_| chunk.clone());
+        let mut r = md_curation::transliteration::transliterate(&(pref.clone() + chunk.as_str()), sc, "devanagari").unwrap_or_else(|_| chunk.clone());
         // remove first char (the 'k' consonant's base) - in devanagari 'k' becomes 'क्' + vowel? actually "k" -> "क" maybe
         // Python: res = sanscript.transliterate(pref + chunk, sc, sanscript.DEVANAGARI)[1:]
         // so drop first char of result

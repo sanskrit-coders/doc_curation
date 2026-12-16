@@ -16,9 +16,24 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from indic_transliteration import sanscript
 
-from doc_curation.hugo_site.catalog import indike_library
 from doc_curation.scraping.misc_sites import indike
 from doc_curation.scraping.misc_sites import indike_builder as ib
+
+
+def _discover_indike_nodes() -> set[str]:
+    import shutil, subprocess
+    repo_root = Path(__file__).resolve().parents[3]
+    exe = shutil.which("hugo-site") or str(Path.home() / ".cargo/bin/hugo-site")
+    cmd_prefix = (
+        [exe]
+        if Path(exe).is_file()
+        else ["cargo", "run", "--quiet", "--release", "--manifest-path", str(repo_root / "Cargo.toml"), "--bin", "hugo-site", "--"]
+    )
+    out = subprocess.check_output(
+        [*cmd_prefix, "catalog", "indike-sync", "--discover-only", "--json"],
+        text=True,
+    )
+    return {k.removeprefix("indike:") for k in json.loads(out)}
 
 PRAKRIT_LANGS = frozenset({"pra", "pka", "pmh", "psu", "apa"})
 DEFAULT_INDIC_LANGS = frozenset({"sa", "en", "pi", "pra", "pka", "pmh", "psu", "apa", ""})
@@ -87,7 +102,7 @@ def scan_pramana_roots(
     done = (
         existing_nodes
         if existing_nodes is not None
-        else {k.replace("indike:", "") for k in indike_library.discover_indike_mappings()}
+        else _discover_indike_nodes()
     )
     skip_lang_set = set(skip_langs)
     records: list[dict[str, Any]] = []

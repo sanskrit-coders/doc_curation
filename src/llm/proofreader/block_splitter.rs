@@ -875,6 +875,27 @@ pub fn group_units_merges(
     (merge_after, verse_merge)
 }
 
+pub fn group_sense_unit_blocks(segments: &[String]) -> Vec<String> {
+    if segments.is_empty() {
+        return Vec::new();
+    }
+    let (merge_after, verse_merge) = group_units_merges(segments, None, true);
+    let mut blocks = Vec::new();
+    let mut cur = segments[0].clone();
+    for i in 0..segments.len().saturating_sub(1) {
+        if merge_after[i] {
+            let sep = if verse_merge[i] { "\n" } else { " " };
+            cur.push_str(sep);
+            cur.push_str(&segments[i + 1]);
+        } else {
+            blocks.push(cur);
+            cur = segments[i + 1].clone();
+        }
+    }
+    blocks.push(cur);
+    blocks
+}
+
 pub fn split_structural_lines(chunk: &str) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     let mut buf: Vec<String> = Vec::new();
