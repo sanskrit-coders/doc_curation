@@ -114,6 +114,13 @@ Class names are `cl-*`; the page CSS inlines them per page.
 - Missing data falls back (TSV card when detail bundles absent).
 - Bot messages and web cards render from the same generator, so they never diverge.
 
+### NO silent failures
+
+- Never swallow errors in empty `catch` blocks, ignore `!resp.ok`, or report success in a `finally` block when the action failed.
+- Surface every user-triggered failure (`fetch`, save, submit, scan, clipboard copy, editor launch) visibly in the UI via an error banner, inline error text, or red status pill.
+- Surface degraded background refreshes, async previews, and `EventSource` stream errors instead of dropping them silently.
+- Reserve silent catches strictly for optional browser capability/storage probes (e.g. `localStorage` quota/private mode) or explicit fallbacks that render a degraded notice.
+
 ### Inline message boxes, not popups
 
 - Collect user text (commit messages, annotations, anything needing a text field) in an inline box living in the same view/sidebar section — e.g. a native SCM message box in the Source Control sidebar.
@@ -317,12 +324,12 @@ Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere, f
 
 ### Google Search Console & IndexNow submission
 
-Use `doc_curation.hugo_site.search_console` (see `--help` for all flags):
+Use the `hugo-site` Rust binary (`~/.cargo/bin/hugo-site`, built from `~/gitland/sanskrit-coders/doc_curation/src/bin/hugo_site.rs` / `src/hugo_site/search_console.rs`):
 
 ```bash
-~/gitland/python_venv/bin/python -m doc_curation.hugo_site.search_console --org vishvAsa --list-only
-~/gitland/python_venv/bin/python -m doc_curation.hugo_site.search_console --org sanskrit-coders --indexnow-key <hex_key>
-~/gitland/python_venv/bin/python -m doc_curation.hugo_site.search_console --org all
+~/.cargo/bin/hugo-site search-console --org vishvAsa --list-only
+~/.cargo/bin/hugo-site search-console --org sanskrit-coders --indexnow-key <hex_key>
+~/.cargo/bin/hugo-site search-console --org all
 ```
 
 - It discovers live `sitemap.xml` URLs for `vishvAsa`, `sanskrit-coders`, and standalone orgs (`--org all`).
