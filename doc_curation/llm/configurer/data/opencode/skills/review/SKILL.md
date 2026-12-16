@@ -85,29 +85,82 @@ Reviews of PRs by the paid/volunteer proofreaders on vishvAsa websites. Team: <h
 
 ### Auto-Review procedure
 
-1. **Refresh profiles, then find the open PRs**: first **call the Profile update procedure** (below) for every previously reviewed PR whose comments vvasuki has since approved/posted but which is not yet recorded in the contributor and team profiles, so profiles are current before this round's review (the approval gate still applies — never record unapproved findings). Then find the PRs: easiest from recent Gmail GitHub notifications (`notifications@github.com`, via `curation_utils.google.gmail`), cross-checked/authoritative via `gh search prs --owner vishvAsa --state open --author <member>` (or `pull_requests_san --owner vishvAsa`). Note which PRs vvasuki already reviewed/commented (reviews, inline comments, issue comments) — do not duplicate settled threads. **Old threads first (every autoreview round)**: before reviewing a person's new PR, sweep all prior PRs (merged or open, via `gh search prs --owner vishvAsa --author <member> --commenter vvasuki` + GraphQL `reviewThreads`/`comments`) from every person who has sent a new PR for **`vvasuki` comments that have not received a response** (unresolved review threads whose last comment is `vvasuki`'s, or trailing PR comments by `vvasuki` with no contributor reply — excluding pure approvals like `साधु`). Include a summary/links of those unanswered threads in the new PR's pending review, AND prepare/send a reminder on each unanswered thread (workers are directed to respond to old threads before starting fresh work; posting public reminders on old PRs follows the approval gate in step 4 unless explicitly pre-approved).
-2. **Get the diff and head files**: `gh pr diff <n> --repo <owner/repo>`; fetch head versions at `headRefOid` (raw.githubusercontent from the fork) for exact line numbers. Run systematic checks (`doc_curation.sanskrit.proofread_check`, Rust-backed) on every touched file before reading prose: footnote labels (duplicate `[^n]:` definitions, dangling refs, refs paired to the wrong definition after renumbering), `[[P…]]` page/leaf markers (sequence, duplicates across files, out-of-order, mid-sentence placement, deleted/renumbered markers), unresolved `[[OLD|NEW]]` or stray `[[??]]` left in touched regions, **for every `[[??]]` in touched files whether its source pic exists on <https://github.com/vishvAsa/dyumatsyAH/discussions> or is linked in the PR thread (missing pic = draft finding)**, **changes made inside `<div class="js_include" ...>...</div>` blocks rather than in the included canonical files**, OCR junk lines (e.g. lone `""`, `A`, `HODAI`), deletions/moves of lines or blocks vs base.
-3. **Judge against the instruction sources above**, plus the general-error list below. Without the source scan you cannot confirm a doubtful reading: phrase such findings as "verify against the source image; if not certain, mark `[[??]]` and attach the image" — never invent a scan reading. Confident findings are internal: format-rule violations, duplicated/garbled text, suggestion markup resolved to the wrong side or to neither, footnote/page-marker breakage, deletions and reordering visible in the diff.
-4. **Approval gate (mandatory) + draft-review insertion**: draft the findings and the *exact* comment texts first, severity-ordered with `file:line` refs, and **post nothing publicly — no submitted review, inline comment, or follow-up — and update no profile page, until vvasuki explicitly approves in chat**. For every outstanding PR being reviewed, **insert an unsubmitted GitHub pending (draft) review** (`POST .../pulls/:n/reviews` omitting `event`; editable via `PUT .../reviews/:id` and `DELETE .../pulls/comments/:id`) so vvasuki can inspect the draft comments directly on `/changes`, and notify here in chat with a summary while waiting for approval before submitting. After approval, submit/post exactly as approved (one `COMMENT` review per PR; do not merge, close, approve, or resolve threads unless the user asks), and only then update the contributor's profile page (see Contributor profiles update rule). Findings in severity order with `file:line` references; group a recurring fault once (representative line + list of all locations) instead of commenting per instance. **Every comment body — review body, inline comment, and old-thread reminder — must be prefixed with `{<MODEL_NAME> ← विश्वासादेशेन}`**, using **your actual active underlying LLM model name** from this session's system prompt/runtime (never the harness name, and **never copy an example model name or another session's model name**, e.g. `{Gemini 4 Hydrogen ← विश्वासादेशेन}` when running Gemini 4 Hydrogen). **Inline-only**: inline comments suffice — put every finding as an inline comment anchored on a diff line (add a short anchor comment on the nearest in-diff line for findings that concern untouched/unanchorable lines); leave the review body **empty or a one-line prefix only** — never write a lengthy non-inline review body or a long non-inline summary comment. Reminders on old threads are likewise short, one thread each. Mirror the maintainer's standing demands where relevant: fix **everywhere** (सर्वत्र), not only at flagged spots; but do **not** append `मद्-अनुज्ञाम् प्रतीक्षताम्` (await vvasuki's permission) by default — say it only where vvasuki has explicitly demanded permission-gating for that contributor/PR. **Corrections to posted comments**: if any part of a posted agent comment turns out mistaken (e.g. the maintainer says the flagged change is actually expected), do not leave it standing unmarked — strike the mistaken part through with `~~...~~` **in the original comment** (edit that comment) so contributors/readers are not confused, and add a one-line correction note. GitHub's API cannot edit pull-request *review* bodies (`PATCH .../pulls/:n/reviews/:id` returns 404), so edit those via the web UI in the logged-in agent Chrome with Playwright: `pw.chromium.connect_over_cdp("http://127.0.0.1:9222")` (profile `~/.config/google-chrome-agent`, logged in as `vvasuki`; the in-app browser is NOT logged into GitHub — do not use it for this; mechanics: see the `browser` skill's agent-driven Chrome section), open the PR, in the review container `#pullrequestreview-<id>.timeline-comment-group` click *Show options* (`summary.timeline-comment-action`) → *Edit* (`button.js-comment-edit-button`) → fill the `pull_request_review[body]` textarea with the corrected (struck-through) text → *Update comment*, then verify via `gh api .../pulls/:n/reviews`. Fallback if the UI edit is unavailable: post/edit a follow-up comment quoting the mistaken part struck through (as done for the withdrawn citation point on #513, 2026-12-13, before the UI edit succeeded the same day).
-5. **Velocity/context (as of 2026-12-13)**: ~20 proofreader PRs merged 2026-12-04→12-12, all merged by vvasuki; only ~40% carried inline review comments (several merged with none), so absence of comment ≠ checked. Titles are usually bare locus numbers/slugs (Kishor, Shruti, Mrunal) or uniformly `Content` (Vidyadhar) — do not nitpick titles.
+Each numbered item, sub-item and sub-sub-item below is **one atomic task**: do them in order, one at a time; do not merge or skip.
 
-### General errors (all contributors; maintainer complaints collated from PR comments)
+1. **Refresh profiles**
+   1. Call the **Profile update procedure** (below) for every earlier-reviewed PR whose comments vvasuki has since approved/posted but that is not yet recorded in the contributor and team profiles.
+   2. Never record unapproved findings (approval gate, step 8).
+2. **Find the open PRs**
+   1. List recent GitHub notification mails (`notifications@github.com`, via `curation_utils.google.gmail`) — quick pointer only.
+   2. Cross-check authoritatively: `gh search prs --owner vishvAsa --state open --author <member>` (or `pull_requests_san --owner vishvAsa`).
+   3. Per PR, note what vvasuki already reviewed/commented (reviews, inline comments, issue comments); do not duplicate settled threads.
+3. **Sweep old threads of every author with a new PR** (every autoreview round)
+   1. List the author's prior PRs (merged or open): `gh search prs --owner vishvAsa --author <member> --commenter vvasuki`.
+   2. For each PR, fetch `reviewThreads` and `comments` via GraphQL.
+   3. Collect unanswered `vvasuki` comments:
+      1. unresolved review threads whose last comment is vvasuki's;
+      2. trailing PR comments by vvasuki with no contributor reply;
+      3. exclude pure approvals such as `साधु`.
+   4. Draft one short reminder per unanswered thread (prefix per step 9.3).
+   5. Note links to these threads for the pending review of the new PR.
+   6. Post nothing yet; posting reminders follows the approval gate (step 8) unless explicitly pre-approved.
+   7. Why: workers are directed to answer old threads before starting fresh work.
+4. **Get the diff and head files**
+   1. `gh pr diff <n> --repo <owner/repo>` for the diff.
+   2. Fetch the head version of each touched file at `headRefOid` (raw.githubusercontent from the fork) for exact line numbers.
+5. **Run systematic checks** with `doc_curation.sanskrit.proofread_check` (Rust-backed) on every touched file, before reading prose. One check per task:
+   1. Footnote labels: duplicate `[^n]:` definitions, dangling refs, unused definitions, refs paired to the wrong definition after renumbering.
+   2. `[[P…]]` page/leaf markers: sequence, duplicates across files, out-of-order, mid-sentence placement, deleted/renumbered markers.
+   3. Unresolved `[[OLD|NEW]]` or stray `[[??]]` left in touched regions.
+   4. For every `[[??]]` in touched files: whether its source picture exists on <https://github.com/vishvAsa/dyumatsyAH/discussions> or is linked in the PR thread (missing picture = draft finding).
+   5. Changes made inside `<div class="js_include" ...>...</div>` blocks instead of the included canonical files (`find_js_include_edits`).
+   6. OCR junk lines (lone `""`, `A`, `HODAI`).
+   7. Deletions/moves of lines or blocks versus base.
+   8. Keep only findings on or near the lines the PR added/changed (plus untouched-region leftovers worth one comment).
+6. **Judge against the rules**
+   1. Read the instruction sources above and the **General errors** section of the team profile (`~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md`; site: <https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/#general-errors-all-contributors>).
+   2. Read the contributor's own profile page (links below).
+   3. Confident findings are internal: format-rule violations, duplicated/garbled text, suggestion markup resolved to the wrong side or to neither, footnote/page-marker breakage, deletions and reordering visible in the diff.
+   4. Doubtful readings cannot be confirmed without the source scan: phrase as "verify against the source image; if not certain, mark `[[??]]` and attach the image" — never invent a scan reading.
+7. **Draft the findings**
+   1. Order by severity, each with `file:line`.
+   2. Group a recurring fault once (representative line + list of all other locations) instead of commenting per instance.
+   3. Apply the maintainer's standing demand where relevant: fix **everywhere** (सर्वत्र), not only at flagged spots.
+   4. Do **not** append `मद्-अनुज्ञाम् प्रतीक्षताम्` by default — only where vvasuki explicitly demanded permission-gating for that contributor/PR.
+8. **Approval gate (mandatory)**
+   1. Post nothing publicly — no submitted review, inline comment, reminder or follow-up — until vvasuki explicitly approves in chat.
+   2. Update no profile page until then.
+9. **Insert the draft (pending) review**
+   1. One unsubmitted GitHub pending review per outstanding PR: `POST .../pulls/:n/reviews` **omitting `event`** (editable via `PUT .../reviews/:id`, `DELETE .../pulls/comments/:id`) so vvasuki can inspect it on `/changes`.
+   2. **Inline-only**: every finding is an inline comment anchored on an in-diff head line (`line` + `side:"RIGHT"`); for findings about untouched/unanchorable lines, anchor a short comment on the nearest in-diff line.
+   3. Prefix **every** comment (inline comment and old-thread reminder) with `{<MODEL_NAME> ← विश्वासादेशेन}`, using **your actual active underlying LLM model name** from this session's system prompt/runtime (never the harness name; **never copy an example or another session's model name**; e.g. `{Gemini 4 Hydrogen ← विश्वासादेशेन}` only when running Gemini 4 Hydrogen).
+   4. Review body: empty (or the one-line prefix only) — never a lengthy non-inline summary.
+   5. Reminders on old threads: short, one thread each.
+10. **Notify in chat**
+    1. Per PR: link to `/changes`, review id, inline count, headline findings.
+    2. List the unanswered old threads and the drafted reminders.
+    3. Say what is awaiting approval.
+11. **After approval**
+    1. Submit/post exactly as approved: one `COMMENT` review per PR.
+    2. Do not merge, close, approve, or resolve threads unless the user asks.
+    3. Run the Profile update procedure for each reviewed contributor and the team profile.
+12. **Corrections to posted comments** (when needed)
+    1. If any part of a posted agent comment turns out mistaken (e.g. the maintainer says the flagged change is actually expected), strike the mistaken part through with `~~...~~` **in the original comment** (edit it) and add a one-line correction note.
+    2. Inline comments: edit via the API.
+    3. Review bodies: GitHub's API cannot edit them (`PATCH .../pulls/:n/reviews/:id` returns 404); edit via the web UI in the logged-in agent Chrome with Playwright:
+       1. `pw.chromium.connect_over_cdp("http://127.0.0.1:9222")` (profile `~/.config/google-chrome-agent`, logged in as `vvasuki`; the in-app browser is NOT logged into GitHub — do not use it; mechanics: `browser` skill's agent-driven Chrome section).
+       2. Open the PR; in `#pullrequestreview-<id>.timeline-comment-group` click *Show options* (`summary.timeline-comment-action`) → *Edit* (`button.js-comment-edit-button`).
+       3. Fill the `pull_request_review[body]` textarea with the corrected (struck-through) text → *Update comment*.
+       4. Verify via `gh api .../pulls/:n/reviews`.
+    4. Fallback if the UI edit is unavailable: post a follow-up comment quoting the mistaken part struck through (as for the withdrawn citation point on #513, 2026-12-13).
+13. **Velocity/context (as of 2026-12-13)**
+    1. ~20 proofreader PRs merged 2026-12-04→12-12, all merged by vvasuki.
+    2. Only ~40% carried inline review comments, so absence of comment ≠ checked.
+    3. Titles are usually bare locus numbers/slugs (Kishor, Shruti, Mrunal) or uniformly `Content` (Vidyadhar) — do not nitpick titles.
 
-Mirrored on the site in the "General errors" section of the team profile ([profiles/_index.md](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/#general-errors-all-contributors), file `~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md`): **every edit of this list must be applied to both places** (Profile update procedure). Consult both when reviewing.
+### General errors
 
-- **Continuing without correction**: after correction requests, the contributor keeps working/sends more PRs instead of fixing, reporting, and awaiting vvasuki's permission when explicitly required (`मद्-अनुज्ञाम् प्रतीक्षताम्` — Kishor #511/#504, Vidyadhar #509, Shruti #361, Mrunal #192).
-- **Fixing only the flagged spot**: maintainer repeatedly clarifies सर्वत्र means *also* everywhere else similar, and demands a full re-check + report (`एवम् अन्यत्रापि`, Mrunal #192, Kishor #511, Shruti #361/#369).
-- **No sync before editing → maintainer edits overwritten / lines lost**: edits are based on a stale fork, deleting vvasuki's committed corrections (Shruti #351/#360; Vidyadhar #509 `मत्कृतपरिष्कारालाभेन`). Audit must be on GitHub **Files changed**, not VSCode alone (Vidyadhar #509/#505).
-- **Doubt-protocol failures**: `[[??]]`/`?` without a source image actually visible in the PR thread; doubt not posted/linked in the dyumatsyAH Discussions Q&A (Shruti: fresh thread per doubt, link must be shown); `??` markers silently removed (Shruti #348); doubtful readings asserted with no marker at all (Vidyadhar #495); replying with a promise instead of inserting the fix, or not stating what was done (Shruti #360/#365).
-- **Claiming "corrected" without sending a PR**, next-day sending of previous-day work, ignoring Telegram/Discussions instructions (Kishor #458/#455).
-- **Deletions and reordering without necessity**: lines/blocks deleted (Vidyadhar #505/#509, Shruti #360), content moved (`वितीयस्थानान् निष्कास्य … प्रथमस्थाने स्थापितम्। मैवम्। स्थानपरिवर्तनम् मा भूत्`, Vidyadhar #505); maintainer demand is restore in place and preserve positions.
-- **Bulk/regex "corrections" too broad**: careless regex touches unrelated words across many files/commentaries; must be reverted everywhere and regex used `अत्यन्तजागरूकतया` (Kishor #504/#511).
-- **Mechanical copying without understanding**: OCR/yantra text copied including its errors (wrong sandhi splits, dropped letters); invoking "transcribe exactly as in the book" is explicitly rejected — `अन्धवद् ग्रन्थानुसरणं नेति` was already discussed (Mrunal #192/#195). Likewise vvasuki's own words must not be inserted literally without understanding (Mrunal #191: `यत् किञ्चिद् अहं वदामि, अवगत्यानवगत्य वा न स्थापनीयम्`).
-- **Hyphen/space/sandhi punctuation**: `-` only inside a samāsa, spaces around `-` otherwise (`समासाभावे -चिह्नम् परितो रिक्तावकाश इष्यते`, Kishor #511; `-चिह्नं समासमध्ये हि योग्यम्`, Kishor #475; Mrunal #187); sandhi joined/split deliberately and matching the source (Mrunal passim; Shruti #360 `अत आह इत्येव सन्धौ। पुनर् यन्त्रपाठ एव साधुः।`); comma inserted where sandhi does not occur (Shruti #361, Kishor #475 `, iti कुतः?`); colon-like (visarga-like) sign never used for a dash in Devaṇāgarī text (Mrunal #186 — the en-dash `–` itself is desired there); anusvāra not substituted for `ṅ` etc. (Kishor #481 `कुरंग-पुर इति न साधु … ङकारादिस्थाने नानुस्वारः`).
-- **Quotation markup**: long quotation shown only with `> ` (Kishor #489); `iti` is not part of the quotation so it takes no bold (Shruti #369); vigraha/compound analysis must be supplied on request (Shruti #369 `यद्-वाञ्छया इति समस्तपदम्। … विग्रहवाक्यम् अपि।`).
-- **Nothing beyond the mūla**: no additions without source basis; other-edition/variant readings must be cited, not silently substituted (Shruti #361/#348 `संस्करणान्तरे किम् अस्ति?`). Same doctrine for non-team contributor `shruthivis` (rAmAyaNam #24: if the meaning would have to change, just mark `[[??]]` so readers may doubt).
-- **Marker discipline**: page numbers `[[P…]]` and footnote labels belong where the source/rules place them — watch for page markers/footnote labels being renumbered, duplicated, disordered, or deleted during bulk cleanup (observed across #513 on 2026-12-13); verify against the source pagination before accepting any renumbering. **Exceptions: (1) scripture-citation numbers being changed or transplanted between files is expected, sanctioned work — do NOT flag citation changes/transplants as errors** (maintainer confirmed for Kishor #513, 2026-12-13); **(2) mid-word critical-apparatus footnote refs (e.g. `गुरु[^m123]र्हरिः`) and surrounding span refs (e.g. `[^m104]मय्यकामाय[^m104]`) are allowed for `bhAgavatam`/critical apparatus — do NOT object to either** (maintainer confirmed for Shruti #370, 2026-12-14).
-- **Edits inside `js_include` blocks instead of included files**: be wary of changes made directly inside `<div class="js_include" ...>...</div>` host-file blocks rather than in the canonical included source file — those edits get overwritten when includes refresh and should be made in the included file instead.
+The list of general errors (maintainer complaints collated from PR comments) lives **only** in the team profile: `~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md` (section "General errors (all contributors)"; site <https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/#general-errors-all-contributors>). Read it there when reviewing, and add/edit entries there (Profile update procedure) — do not copy it into this skill.
 
 ### Contributor profiles (canonical — individual pages on the dyumatsyAH site)
 
@@ -127,7 +180,31 @@ Per-contributor mistake profiles live as individual pages under `~/gitland/vishv
   - [rigvedi0208-collab](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/rigvedi0208-collab/) (rAmAnujIyam, 2026-06–09)
 
 #### Profile update
-**Update rule (mandatory): every time an LLM review is ordered** (including the agent reviews in this skill's procedure), update the reviewed contributor's profile page **and the overall team error profile**, **including its "General errors" section** (add any new recurring cross-contributor fault, or evidence/PR refs on an existing one, here in the skill's General errors list and mirror the same change in `profiles/_index.md`; the two lists must stay identical) (`~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md`, same style as the individual pages: one row per mistake type aggregated across all contributors, recent-first, with date, PR links/contributor names, short evidence, merged duplicates, "Last updated" line; keep its contributor link list) in the same task — **but only after vvasuki approves the posted comments** (approval gate, Review procedure step 4); till approval, notify in chat only and change neither GitHub nor the profile: prepend new mistake rows (date, PR link, short evidence quote), **merge duplicates into the existing row (one row per mistake; bump its date to the most recent occurrence)**, keep rows **recent-first**, update the page's "Last updated" line, then commit+push the dyumatsyAH `content` submodule and bump/push the outer repo pointer. Create a new profile page (and add it to `profiles/_index.md`) whenever a contributor crosses more than 4 PRs across vishvAsa sites. Before writing rows, re-fetch the PR's comments: vvasuki may have manually edited or deleted agent inline comments (as on #513, 2026-12-13: 1 deleted, 2 replaced with his own) — never record a withdrawn/deleted agent finding as a contributor mistake; strike such examples through in the profile row and note the manual edit. The Q&A + announcement board for all proofreaders is <https://github.com/vishvAsa/dyumatsyAH/discussions> (Q&A category linked from `understand_ask`); it must be checked daily before work.
+
+Run this **every time an LLM review is ordered** (including the agent reviews in the Auto-Review procedure). Each item is one atomic task, in order:
+
+1. **Precondition**
+   1. Only after vvasuki has approved/posted the review comments (Auto-Review step 8); until then notify in chat only and change neither GitHub nor any profile.
+2. **Re-fetch the PR's comments**
+   1. vvasuki may have manually edited or deleted agent inline comments (as on #513, 2026-12-13: 1 deleted, 2 replaced with his own).
+   2. Never record a withdrawn/deleted agent finding as a contributor mistake; strike such examples through in the profile row and note the manual edit.
+3. **Update the contributor's profile page** (`profiles/<login>.md`)
+   1. Prepend a row per new mistake (date, PR link, short evidence quote).
+   2. Merge duplicates into the existing row — one row per mistake; bump its date to the most recent occurrence.
+   3. Keep rows recent-first.
+   4. Update the page's "Last updated" line.
+4. **Update the overall team error profile** (`~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md`)
+   1. Mistakes table (same style as the individual pages): one row per mistake type aggregated across all contributors, recent-first; add date, PR links, contributor names, short evidence; merge duplicates; bump dates.
+   2. **General errors section** (the single canonical copy; the skill only refers to it): add any new recurring cross-contributor fault, or add evidence/PR refs to an existing one.
+   3. Update its "Last updated" lines and keep its contributor link list current.
+5. **New profile pages**
+   1. Create `profiles/<login>.md` whenever a contributor crosses more than 4 PRs across vishvAsa sites.
+   2. Add it to the link list in `profiles/_index.md` and to the list under "Contributor profiles" above.
+6. **Commit and push**
+   1. Commit only the touched profile paths in the dyumatsyAH `content` submodule (`git commit --only -- <paths>`; leave unrelated dirty files alone) and push.
+   2. Bump the `content` pointer in the outer dyumatsyAH repo and push.
+7. **Reminder**
+   1. The Q&A + announcement board for all proofreaders is <https://github.com/vishvAsa/dyumatsyAH/discussions> (Q&A category linked from `understand_ask`); it must be checked daily before work.
 
 ### Worker management (clocking)
 
