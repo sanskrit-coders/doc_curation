@@ -1,6 +1,6 @@
 ---
 name: llm-config
-description: Maintains this repo's coding-agent configuration — the canonical OpenCode agents, commands, skills and AGENTS.md under doc_curation/llm/configurer/data, and their generated forms for antigravity, copilot, kilo, muse and vibe. Use when editing agents, commands, skills or AGENTS.md, or when another harness's config must be regenerated.
+description: Maintains this repo's coding-agent configuration — the canonical OpenCode agents, commands, skills and AGENTS.md under doc_curation/llm/configurer/data, and their generated forms for antigravity, copilot, kilo, muse and vibe. Use when editing agents, commands, skills or AGENTS.md, when another harness's config must be regenerated, or to review a skill after an update.
 ---
 
 Maintain the coding-agent config in `doc_curation/llm/configurer/`.
@@ -36,7 +36,7 @@ A skill that must not live in the public `doc_curation` repo (personal/family da
 - The canonical dir holds only a symlink `data/opencode/skills/<name> -> <relative path to the private dir>` (stored relative so the tracked link stays portable; `symlinks` compares resolved paths, so an absolute link to the same target is left unchanged).
 - `symlinks` scans `PRIVATE_SKILLS_ROOT` for dirs containing `SKILL.md`, creates/repairs those canonical links, and warns when a private `SKILL.md` frontmatter `name` ≠ directory name. A real (non-symlink) dir at the canonical place is a reported conflict, never deleted. `--prune` additionally removes dangling canonical private links whose private dir has vanished.
 - To privatize an existing skill: `mv` its canonical dir into the private root, then run `symlinks` — it creates the link. To un-privatize, reverse it.
-- Private skills so far: `money` (personal finance; scripts included — renamed from `investment` 2026-12-13) and `docs` (locating personal/family ID documents in the Dropbox vault + the sAMsthAnika-vivaraNAni sheet). Tests: `tests/configurer_symlinks_test`.
+- Private skills so far: `money` (personal finance; scripts included — renamed from `investment` 2026-12-13) `docs` (locating personal/family ID documents in the Dropbox vault + the sAMsthAnika-vivaraNAni sheet), and `upavishvAsa` (personal assistant: vyApAraH TODO.md + Google Calendar reminder sync via misc-rust). Tests: `tests/configurer_symlinks_test`.
 
 ## Updating derived AI prompts
 
@@ -106,13 +106,13 @@ JetBrains Air exports agent sessions as `.airsession` archives (zip files contai
 
 ## Free-model notifier automation
 
-A daily OpenCode automation, **"Daily OpenCode free-model notifier"** (`aut_26daefacf0017hT7Z0g9tIv5Hi`, cron `0 8 * * *` in `Asia/Kolkata`, prompt action targeted at a fresh `general` subagent per run), watches for newly announced OpenCode free models:
+A daily pair of OpenCode **shell** automations watches for newly announced OpenCode free models: the notifier (`aut_2773e81ba0017c2p6pWcbZJSNp`, cron `0 8 * * *`) and its watchdog (`aut_2773e81bd0017M4OOseKi16gJM`, cron `10 8 * * *`), both `Asia/Kolkata`, both running the deterministic script `~/.local/state/opencode/free_model_notifier.py` (no LLM involved). Earlier LLM prompt versions failed silently — both 2026-12-14 subagent runs died instantly with `AI.Error.QuotaExceeded: Free usage limit reached`, no edits, no email — hence the script design: **failures must never be silent** (see Email bullet).
 
-- **Catalog scope:** zero-cost models (every cost tier $0 input/output) from providers `opencode` and `opencode-go` only, via the Code Mode `opencode.models` tool (`all: true`, paged). Names need not contain "free" (e.g. `big-pickle`, `beam-contributor` count); OpenRouter/Kilo/etc. free models are out of scope.
+- **Catalog scope:** zero-cost models from providers `opencode` and `opencode-go` only. The script intersects the account-available ids from the `opencode models` CLI with zero-cost entries in `https://models.dev/api.json` (raw models.dev alone would resurrect dozens of superseded free models; the CLI list alone carries no cost). Names need not contain "free" (e.g. `big-pickle`, `beam-contributor` count); OpenRouter/Kilo/etc. free models are out of scope. A listed id missing from models.dev is a loud catalog failure, not a silent skip.
 - **Target file:** `~/gitland/vishvAsa/notes/content/math/probability/statistics/label_prediction/neural-network/large-language-model/Models.md` — insert one grouped bullet per new base model (all its zero-cost provider ids) or minimally add a missing exact id to a same-base row, preserving existing notes; never invent parameters/context/benchmarks; never delete rows or commit (edits are left uncommitted for review).
-- **Seen-state:** `~/.local/state/opencode/free-model-notifier-seen.json` (ids already notified/seeded). A model is "newly announced" iff its id is absent from this file — the email fires on new ids **even if a Models.md row already exists**. Row id-sync edits happen regardless of email. Seeded at setup (2026-12-13) with only the then-current ids already documented in Models.md, so the first run inserts/emails the then-undocumented current ids (at setup: `subq-savant-1.4-free` in both providers, `flint-v1.1-free`, `iceman-free`, `big-pickle`). New ids are recorded only after a successful email (atomic tmp+rename); a failed email retries next day. Deleting the seen file resets detection (next run treats the whole catalog as new).
-- **Email:** only on newly announced ids, to self only (Gmail profile address via `curation_utils.google.gmail`, standing approval — no per-run dry-run), with per-model ids/release/status/variants, the exact final bullet, and the row action taken. Unread: requests `labelIds: ["UNREAD"]` on `messages.send` and verifies via `messages.get`; on rejection it falls back to the plain gmail CLI send (self-sent Gmail normally lands unread in the inbox). Current OAuth scopes are read+send only, so `messages.modify` must not be relied on. Attribution uses the run's actual LLM model name via `prepend_agent_attribution`.
-- **Operate/inspect:** `tools.automation.list` (status/next run/lastOutput), `pause`/`resume`/`delete` by the id above; check the seen file and `git diff` on Models.md after a run. Changing schedule/scope/email rules means recreating the automation (prompt action, cron trigger) and updating this section to match.
+- **Seen-state:** `~/.local/state/opencode/free-model-notifier-seen.json` (ids already notified/seeded). A model is "newly announced" iff its id is absent from this file — the email fires on new ids **even if a Models.md row already exists**. Row id-sync edits happen regardless of email. Seeded at setup (2026-12-13) with only the then-current ids already documented in Models.md. The undocumented ids at setup (`subq-savant-1.4-free` in both providers, `flint-v1.1-free`, `iceman-free`, `big-pickle`) were missed by the two quota-failed 2026-12-14 runs and completed manually on 2026-12-15 (rows inserted/updated, unread email `1a2773c15c766b94` sent and verified `UNREAD`, seen-state advanced to all 15 current ids). New ids are recorded only after a successful email (atomic tmp+rename); a failed email retries next day. Deleting the seen file resets detection (next run treats the whole catalog as new).
+- **Email:** only on newly announced ids, to self only (Gmail profile address via `curation_utils.google.gmail`, standing approval — no per-run dry-run), with per-model ids/release/status/variants, the exact final bullet, and the row action taken. Unread: requests `labelIds: ["UNREAD"]` on `messages.send` and verifies via `messages.get`; on rejection it falls back to the plain gmail CLI send (self-sent Gmail normally lands unread in the inbox). Current OAuth scopes are read+send only, so `messages.modify` must not be relied on. Attribution names the deterministic script via `prepend_agent_attribution`. **Anti-silent-failure:** the script writes a heartbeat (`~/.local/state/opencode/free-model-notifier-last-run.json`) at start and end; on any exception it records `status: failed` + traceback there, sends a failure-alert email to self (also unread-labelled), and exits nonzero (visible as automation `lastOutcome: failed`). The 08:10 watchdog (`--watchdog`) independently alerts by email and exits nonzero if today's heartbeat is missing, stale, or not `ok` — covering hangs/kills that prevent the main run from alerting itself. Success-with-no-new-models days stay email-silent by design, but are recorded in the heartbeat and automation output.
+- **Operate/inspect:** `tools.automation.list` (status/next run/lastOutput) for both ids above (`pause`/`resume`/`delete` by id); heartbeat and seen files under `~/.local/state/opencode/`; `git diff` on Models.md after a change. Manual checks: `python ~/.local/state/opencode/free_model_notifier.py --dry-run` (plan only), `--watchdog` (heartbeat check), `--self-test-alert` (real test alert email). Changing schedule/scope/email rules means recreating the shell automations and updating this section to match.
 
 ## opencode-san Desktop plugin
 
@@ -137,6 +137,56 @@ The **`opencode-san`** plugin (`~/gitland/sanskrit-coders/opencode-san`, GitHub 
   ~/.config/ai.opencode.desktop/cli/$(ls ~/.config/ai.opencode.desktop/cli | tail -1)/opencode-cli reload
   ```
   *(In Desktop, click **Reload** under **Settings → Extensions → Plugins** if an already-open window needs the new `dist/gui-experimental.cjs`.)*
+
+## Quota checkers
+
+Use the `/quota` command (or run these directly) for the requested provider/model; never display secrets (refresh/access tokens).
+
+- **Antigravity / Google (`opencode-antigravity-auth`)** — **Source (Rust, canonical):** `src/llm/antigravity_quota.rs` (`doc_curation::llm::antigravity_quota`), CLI binary `src/bin/antigravity_quota.rs` → `target/release/antigravity-quota`.
+  - Command: `~/gitland/sanskrit-coders/doc_curation/target/release/antigravity-quota` (build: `nice -n 19 ionice -c3 cargo build --release --manifest-path ~/gitland/sanskrit-coders/doc_curation/Cargo.toml --bin antigravity-quota`).
+  - Reports per-account quota groups and, via `retrieveUserQuotaSummary`, the separate **5-hour** and **weekly** windows (remaining/used %, reset time) with soft-threshold warnings. Supports `--account <substr>`, `--json`, `--help`.
+- **Muse (`/opt/ai/muse/muse`)** — Command: `nice -n 19 timeout 60 /opt/ai/muse/muse usage` (shows subscription allowance/quota as reported by Muse).
+- **Other providers/models:** no local quota checker is wired here yet; check the provider's own CLI/dashboard and add the checker to this section when one exists.
+
+## Skill review (run on every skill update)
+
+**Trigger**: after every edit to any `skills/<name>/SKILL.md` (or a file it bundles), review that skill against the criteria below before finishing — the whole file, not just the edited lines. Each criterion is one atomic check:
+
+1. **No mirroring**
+   1. Every fact/rule/list has exactly one canonical home (a skill, a repo doc, or a site page).
+   2. Everywhere else, refer to it by path/URL/section name — never copy or paraphrase it.
+   3. Check across skills, and between a skill and repo docs/site pages (grep a distinctive phrase).
+   4. A generated or derived copy is allowed only if the skill names its source and the regeneration rule (see "Updating derived AI prompts").
+2. **No huge paragraphs**
+   1. One rule or fact per bullet; a bullet over ~400 characters must be split.
+   2. Procedures are numbered lists with one task per item, sub-item or sub-sub-item.
+   3. Move run-on explanations into sub-bullets: *what*, then *why*, then *exception*.
+   4. No wall-of-text table cells; tables hold short facts only.
+3. **Scope and size**
+   1. One domain per skill; split or move unrelated material.
+   2. Persistent data (per-person histories, dated incident logs, catalogs, transcripts) lives in repo/site pages and is linked, not embedded.
+   3. Dated notes ("as of YYYY-MM-DD") only where the date changes what to do; otherwise drop them.
+4. **Frontmatter**
+   1. `name` equals the directory name.
+   2. `description` states what the skill does and when to use it, in one or two sentences (≤ ~700 characters).
+5. **Accuracy**
+   1. Paths, URLs, commands, flags and function names exist (check with `ls`/`--help`/`grep`).
+   2. Remove obsolete material instead of annotating it.
+6. **No restating of global rules**
+   1. Anything already in `AGENTS.md` (niceness, Rust-first, git safety, subagent/model selection) is referenced, not repeated.
+7. **No secrets**
+   1. No tokens, passwords or private file contents; only their locations.
+8. **Refer, don't re-document code**
+   1. Point to the module/docstring/`--help` for API details; keep only the workflow and gotchas here.
+9. **After the review**
+   1. Fix every violation found in the same task.
+   2. Skills need no `sync` (see above); re-read the file once to confirm it renders and the frontmatter is intact.
+
+Quick mechanical check for criterion 2 (lines over 400 characters in a skill):
+
+```bash
+awk 'length>400{print FILENAME":"FNR": "length}' ~/gitland/sanskrit-coders/doc_curation/doc_curation/llm/configurer/data/opencode/skills/<name>/SKILL.md
+```
 
 ## Gotchas
 
