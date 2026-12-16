@@ -12,9 +12,14 @@ Proofread and edit the given Markdown (with external OCR/VLM output when source 
 
 > **Hyphenation & deterministic cleanup are NOT proofreading.** Local tools (`hyphene`, `doc_curation.sanskrit.fixer`, `token_map`, regex OCR-strip) only normalize formatting, insert clause breaks, and split separable word/compound seams without contextual or grammatical checking of OCR *akṣara* errors (`[[OLD|NEW]]`) or doubtful spans (`[[??]]`).
 > - **Never** claim, log, or report a `hyphene` / `fixer` / regex cleanup pass as "proofreading", and **never** add a tool/script name or non-proofreading run to `proofreader = []` frontmatter metadata.
-> - **Never silently downgrade on API/quota failure:** If an LLM backend hits `503` overload, rate limits, or quota exhaustion, do **not** fall back to `hyphene`/`fixer` and report proofreading as done. Route to a qualified proofreading LLM (remote `Qwen3-14B` on Kaggle/Colab, `antigravity`, etc.) or explicitly report that only mechanical cleanup & hyphenation ran and OCR proofreading remains pending.
+> - **Never silently downgrade on API/quota failure:**
+>   - If an LLM backend hits `503` overload, rate limits, or quota exhaustion, do **not** fall back to `hyphene`/`fixer` and report proofreading as done.
+>   - Route to a qualified proofreading LLM (remote `Qwen3-14B` on Kaggle/Colab, `antigravity`, etc.) or explicitly report that only mechanical cleanup & hyphenation ran and OCR proofreading remains pending.
 
-> **Do NOT perform bulk vision-based PDF examination or bulk `[[??]]` scan transcription locally.** Whenever more than **1 page per 5** (`max(1, ceil(N / 5))`) requires reading scans against the PDF (dense `...[[??]]` / `[[...|??]]` spans, missing passages, wrong scripts, or multi-page footnote verification), **hand off to the `text-extraction-ocr` skill** (using Kaggle VLM/OCR per that skill's routing rules — or ask the user for confirmation if paid vision genuinely helps beyond the 1-in-5 soft cap). Do **not** pass bulk `png/` directories to proofreading subagents; reserve local `read` scan inspection within the 1-in-5 soft limit for isolated spot doubts.
+> **Do NOT perform bulk vision-based PDF examination or bulk `[[??]]` scan transcription locally.**
+> - Whenever more than **1 page per 5** (`max(1, ceil(N / 5))`) requires reading scans against the PDF (dense `...[[??]]` / `[[...|??]]` spans, missing passages, wrong scripts, or multi-page footnote verification), **hand off to the `text-extraction-ocr` skill**.
+>   - Use Kaggle VLM/OCR per that skill's routing rules — or ask the user for confirmation if paid vision genuinely helps beyond the 1-in-5 soft cap.
+> - Do **not** pass bulk `png/` directories to proofreading subagents; reserve local `read` scan inspection within the 1-in-5 soft limit for isolated spot doubts.
 
 Where the input contains blocks whose `<summary>` starts with `मूलम्` (e.g.
 `<details><summary>मूलम्</summary>...</details>`), or an active
@@ -40,16 +45,7 @@ interrupted, rate-limited, or pruned agent sessions:
     `+++\ntitle = "+<dir>"\n+++\n` if `_index.md` lacks one). If an individual
     file in a batch is paused mid-way, you may also keep file-level state at the
     top of that file.
-  - **Format:**
-    ```markdown
-    <details><summary>LLM proofreading state</summary>
-
-    - **Model / updated:** <LLM model name>, YYYY-MM-DD
-    - **Scope & progress:** completed vs. in-progress vs. remaining files/pages/slices
-    - **Source & offsets:** PDF/OCR paths, PDF-to-printed-folio offset(s), drift/missing spreads
-    - **Lessons & conventions:** book-specific quirks (footnote skips/suffixes, columns, script/vision notes, audit checks, remaining `...[[??]]` or blockers)
-    </details>
-    ```
+  - **Format:** see "State block format" below.
   - Keep it **brief but adequate** — concise bullet points capturing everything a
     fresh session needs to resume without re-discovering offsets/quirks or
     re-doing completed pages. Update it at major checkpoints or waves rather
@@ -80,6 +76,18 @@ interrupted, rate-limited, or pruned agent sessions:
     `set_llm_proofreading_state`, `remove_llm_proofreading_state`, and
     `complete_llm_proofreading` in
     `md_curation.content_processor.ocr_helper`.
+
+### State block format
+
+```markdown
+<details><summary>LLM proofreading state</summary>
+
+- **Model / updated:** <LLM model name>, YYYY-MM-DD
+- **Scope & progress:** completed vs. in-progress vs. remaining files/pages/slices
+- **Source & offsets:** PDF/OCR paths, PDF-to-printed-folio offset(s), drift/missing spreads
+- **Lessons & conventions:** book-specific quirks (footnote skips/suffixes, columns, script/vision notes, audit checks, remaining `...[[??]]` or blockers)
+</details>
+```
 
 ## Text cleanup and normalization
 
@@ -244,26 +252,7 @@ never insert blank lines between every sentence inside one paragraph.
   hold. A pratīka/quotation break therefore blocks sandhi
   (`तत्र निदर्शनमाह, एतैः...` / `तत्र निदर्शनमाह —  \nएतैः...`, not
   `*निदर्शनमाहैतैः`).
-- **Breaking sandhi at phrase / clause / quote newlines:**
-  - When a separable seam already sits cleanly at the break, prefer splitting
-    without reverting sandhi (`निश्चयादयं` → `निश्चयाद्  \nअयं`,
-    `वह्नेर्दाह्यसन्निधौ` → `वह्नेर्  \nदाह्य-सन्निधौ`, `अप्युपपद्यते` →
-    `अप्य्  \nउपपद्यते`, `ब्रह्मणोऽभिधेयतया` → `ब्रह्मणो  \nऽभिधेयतया`).
-  - When external sandhi (`dīrgha`, `guṇa`, `vṛddhi`, `yaṇ`, or `visarga`)
-    fuses two distinct clauses, a `>` blockquote boundary, or a trailing `इति` /
-    participial / locative-absolute clause that belongs on its own line, you
-    **may break (revert) the sandhi across the newline** (never inline within a
-    line):
-    - `dīrgha` broken across clause/`इति` breaks: `निश्चिते सतीक्षणादयः` →
-      `निश्चिते सति  \nईक्षणादयः`; `जीवस्यानादि...` → `जीवस्य  \nअनादि-कर्म-रूपाविद्या-तिरोहित-स्वरूपस्य`;
-      `भवतीति` → `भवति  \nइति शक्यं वक्तुम्,`
-    - `guṇa` / `vṛddhi` broken across quote/`इति`/clause breaks:
-      `अत्रौदनोपसेचनसूचितोऽत्ता ... उत परमात्मेति सन्दिह्यते` →
-      `अत्र\n\n> ओदनोपसेचन-सूचितो ऽत्ता ...\nउत परमात्मा\n\nइति सन्दिह्यते ।`;
-      `प्रधानस्याचेतनस्यैवंरूपो` → `प्रधानस्याचेतनस्य  \nएवं-रूपो`
-    - `visarga` restored at major clause breaks: `पृष्टो मृत्युस्तस्यार्थस्य` →
-      `पृष्टो मृत्युः  \nतस्यार्थस्य`; `परस्य ब्रह्मणश्शरीरतया` →
-      `परस्य ब्रह्मणः\n\nशरीरतया`
+- **Breaking sandhi at phrase / clause / quote newlines:** see the subsection "Breaking sandhi across newlines" below.
 - **Keep intact (do not over-split):**
   - Leave short single-clause sentences on one line.
   - Never break inside a compound unit (unless at a major `--`/`–` sub-phrase
@@ -271,6 +260,31 @@ never insert blank lines between every sentence inside one paragraph.
     `[[OLD|NEW]]` / `+++(...)+++`, or so as to strand clitics (`च`, `वा`, `अपि`,
     `एव`, `हि`, `न`, `तु`) alone on a line.
   - Keep verse/śloka pādas one pāda per line ending with `  `.
+
+### Breaking sandhi across newlines
+
+- When a separable seam already sits cleanly at the break, prefer splitting
+  without reverting sandhi (`निश्चयादयं` → `निश्चयाद्  \nअयं`,
+  `वह्नेर्दाह्यसन्निधौ` → `वह्नेर्  \nदाह्य-सन्निधौ`, `अप्युपपद्यते` →
+  `अप्य्  \nउपपद्यते`, `ब्रह्मणोऽभिधेयतया` → `ब्रह्मणो  \nऽभिधेयतया`).
+- When external sandhi (`dīrgha`, `guṇa`, `vṛddhi`, `yaṇ`, or `visarga`)
+  fuses two distinct clauses, a `>` blockquote boundary, or a trailing `इति` /
+  participial / locative-absolute clause that belongs on its own line, you
+  **may break (revert) the sandhi across the newline** (never inline within a
+  line):
+
+Examples of sandhi reverted across the newline:
+
+- `dīrgha` broken across clause/`इति` breaks: `निश्चिते सतीक्षणादयः` →
+  `निश्चिते सति  \nईक्षणादयः`; `जीवस्यानादि...` → `जीवस्य  \nअनादि-कर्म-रूपाविद्या-तिरोहित-स्वरूपस्य`;
+  `भवतीति` → `भवति  \nइति शक्यं वक्तुम्,`
+- `guṇa` / `vṛddhi` broken across quote/`इति`/clause breaks:
+  `अत्रौदनोपसेचनसूचितोऽत्ता ... उत परमात्मेति सन्दिह्यते` →
+  `अत्र\n\n> ओदनोपसेचन-सूचितो ऽत्ता ...\nउत परमात्मा\n\nइति सन्दिह्यते ।`;
+  `प्रधानस्याचेतनस्यैवंरूपो` → `प्रधानस्याचेतनस्य  \nएवं-रूपो`
+- `visarga` restored at major clause breaks: `पृष्टो मृत्युस्तस्यार्थस्य` →
+  `पृष्टो मृत्युः  \nतस्यार्थस्य`; `परस्य ब्रह्मणश्शरीरतया` →
+  `परस्य ब्रह्मणः\n\nशरीरतया`
 
 ### Optional sandhi-recreation variants (only when requested)
 
@@ -285,9 +299,21 @@ never insert blank lines between every sentence inside one paragraph.
 > - **For clean, already-proofread Sanskrit text** needing only sandhi/*samāsa* hyphenation and syntactic clause breaks: use local `hyphene` (`doc_curation.sanskrit.hyphenator`).
 > - **For OCR'd or unproofread text** needing contextual error detection (`[[OLD|NEW]]`, `[[??]]`), missing `।` restoration, and discourse-aware clause breaks: **must use a qualified LLM proofreader** (`Qwen3-14B` via Kaggle/Colab tunnel or batch, or a verified frontier model via `antigravity`/`gemini`) — `hyphene` alone is **not** proofreading and must never be reported as such.
 >
-> **Mandatory random quality check & redo:** Whenever you run `hyphene`, `proofread_text` / `ProofreaderBackend`, or batch `gemini`, inspect a random sample of paragraphs/blocks across the file(s) (and review `git diff` hunks) for merger-veto violations, missed or bad splits (*yaṇ*, *visarga*, final-*m*, compounds), awkward `  \n` clause breaks, missed OCR typos or false `[[OLD|NEW]]` proposals, and untouched `मूलम्` / `+++(...)+++` spans. Redo or hand-correct any subpar passages directly (and fix `md_curation` or `doc_curation` if you spot a systematic lexicon/rule gap). If a proofread pass fails to catch obvious OCR errors (`[[OLD|NEW]]`), treat it as under-performing and re-run with a stronger model/effort rather than accepting the output.
+> **Mandatory random quality check & redo:**
+> - Whenever you run `hyphene`, `proofread_text` / `ProofreaderBackend`, or batch `gemini`, inspect a random sample of paragraphs/blocks across the file(s) (and review `git diff` hunks) for:
+>   - merger-veto violations;
+>   - missed or bad splits (*yaṇ*, *visarga*, final-*m*, compounds);
+>   - awkward `  \n` clause breaks;
+>   - missed OCR typos or false `[[OLD|NEW]]` proposals;
+>   - untouched `मूलम्` / `+++(...)+++` spans.
+> - Redo or hand-correct any subpar passages directly (and fix `md_curation` or `doc_curation` if you spot a systematic lexicon/rule gap).
+> - If a proofread pass fails to catch obvious OCR errors (`[[OLD|NEW]]`), treat it as under-performing and re-run with a stronger model/effort rather than accepting the output.
 
-**Distilled local SLP1 neural hyphenator (`doc_curation.sanskrit.hyphenator`)** — fast local ONNX model (`doc_curation/data/models/sanskrit-hyphenator-slp1/hyphenator_slp1.onnx`, `60/60` on `hyphenations.toml`, `~3–16 ms`/sentence via `onnxruntime`, zero GPU/server needed), backed by `<2 ms` memory-mapped `BytesTrie` merger-veto & lexicon witnesses (`lexicon` Python adapter over the Rust hyphenator core in `doc_curation/src/sanskrit/hyphenator/`; vocabulary in `doc_curation/llm/proofreader/data/vocabulary/`). Performs hyphenation and optional syntactic clause soft-breaks (`clause_newlines=True/False`) without editorial source-word changes, while preserving `<details><summary>मूलम्...</summary>` blocks, `+++(...)+++` glosses, and Vedic US accents (`᳓`/`᳙`):
+**Distilled local SLP1 neural hyphenator (`doc_curation.sanskrit.hyphenator`)**:
+
+- Fast local ONNX model (`doc_curation/data/models/sanskrit-hyphenator-slp1/hyphenator_slp1.onnx`, `60/60` on `hyphenations.toml`, `~3–16 ms`/sentence via `onnxruntime`, zero GPU/server needed).
+- Backed by `<2 ms` memory-mapped `BytesTrie` merger-veto & lexicon witnesses (`lexicon` Python adapter over the Rust hyphenator core in `doc_curation/src/sanskrit/hyphenator/`; vocabulary in `doc_curation/llm/proofreader/data/vocabulary/`).
+- Performs hyphenation and optional syntactic clause soft-breaks (`clause_newlines=True/False`) without editorial source-word changes, while preserving `<details><summary>मूलम्...</summary>` blocks, `+++(...)+++` glosses, and Vedic US accents (`᳓`/`᳙`):
 
 ```python
 from md_curation import library
@@ -304,7 +330,9 @@ library.apply_function(
 )
 ```
 
-**Long-token residual curation chain (`doc_curation.sanskrit.hyphenator.token_map`)** — after a bulk `hyphene` pass (and `rejoin_merger_violations` / punctuation normalization), residual long unsplit Devanāgarī tokens (`>= 20` SLP1 chars, plus any spot-checked 1-char bad hyphen splits) can be curated as a compact `{raw_token: segmented_token}` map via a free/lightweight coding agent and applied back safely:
+**Long-token residual curation chain (`doc_curation.sanskrit.hyphenator.token_map`):**
+
+- After a bulk `hyphene` pass (and `rejoin_merger_violations` / punctuation normalization), residual long unsplit Devanāgarī tokens (`>= 20` SLP1 chars, plus any spot-checked 1-char bad hyphen splits) can be curated as a compact `{raw_token: segmented_token}` map via a free/lightweight coding agent and applied back safely:
 
 ```python
 from doc_curation.sanskrit.hyphenator import (
@@ -343,27 +371,44 @@ stats = apply_hyphenation_map_to_details_dir(dir_path, merged, validate=False, a
 
 - **Quotes & mantras**: quotes under five words in `"..."`; longer quotes and mantras as blockquotes (`>`).
 - **Structure**: end verse pāda lines, prose sentence lines within a paragraph, and separated syntactic phrase/clause lines with two trailing spaces (`  `, soft break); use a blank line (`\n\n`) only between paragraphs, blockquotes, or blocks.
-- **Navigation headings**:
-  - **Prose and long articles (outside `<details>`):** Add concise, informative topic-level Markdown headings (`##`, `###`, `####`) to make navigation and browsing easy (and `## A`–`## Z` letter headings for alphabetical indices); leave trivial single-topic notes unsplit.
-  - **Respect existing headings:** Keep existing titles and structural headings (e.g. `# Title`, `## Intro`, `## Lecture One`), normalize malformed or out-of-order heading transitions so hierarchy stays strictly monotonic (never skip levels, e.g. `##` → `####`), and nest newly inserted `##` / `###` / `####` subheadings cleanly beneath them.
-  - **Placement invariants:** Never insert a heading directly before an unrelated footnote definition (`[^id]:`), a mid-sentence continuation paragraph, a trailing attribution line (e.g. `[First published: ...]`), or joined on the same line cluster as `[[Pnnn]]` without a blank line; if a topic change occurs mid-paragraph, split at a sentence boundary first and re-pair each `[^id]:` definition with the half-paragraph referencing it.
-  - **Inside `<details>` blocks:** Never use Markdown `#` headings inside `<details>...</details>` blocks — format internal section labels inside details blocks as bold lines (`**...**  `) instead (and never edit `<details><summary>मूलम्...</summary>` blocks).
+- **Navigation headings**: see "Navigation headings" below.
 - **Page numbers**: format page numbers (e.g. `६४`) as `[[P64]]` at the precise break point, even mid-paragraph.
 - **Footnotes**: Markdown footnote syntax `[^n]`, definitions placed next to the paragraph containing the reference, references unique and reflecting the source numbering where possible (e.g. page-12's footnote 1 → `12_1`).
 - Preserve `<details><summary>मूलम्...</summary>...</details>` blocks untouched and process only text outside them.
+
+### Navigation headings
+
+- **Prose and long articles (outside `<details>`):** Add concise, informative topic-level Markdown headings (`##`, `###`, `####`) to make navigation and browsing easy (and `## A`–`## Z` letter headings for alphabetical indices); leave trivial single-topic notes unsplit.
+- **Respect existing headings:** Keep existing titles and structural headings (e.g. `# Title`, `## Intro`, `## Lecture One`), normalize malformed or out-of-order heading transitions so hierarchy stays strictly monotonic (never skip levels, e.g. `##` → `####`), and nest newly inserted `##` / `###` / `####` subheadings cleanly beneath them.
+- **Placement invariants:**
+  - Never insert a heading directly before an unrelated footnote definition (`[^id]:`), a mid-sentence continuation paragraph, a trailing attribution line (e.g. `[First published: ...]`), or joined on the same line cluster as `[[Pnnn]]` without a blank line.
+  - If a topic change occurs mid-paragraph, split at a sentence boundary first and re-pair each `[^id]:` definition with the half-paragraph referencing it.
+- **Inside `<details>` blocks:** Never use Markdown `#` headings inside `<details>...</details>` blocks — format internal section labels inside details blocks as bold lines (`**...**  `) instead (and never edit `<details><summary>मूलम्...</summary>` blocks).
 
 ## Specialist & batch LLM tools
 
 ### Empirical Model Choice by Language & Effort (TMK 3-Language Eval)
 
-Side-by-side testing across 6 real OCR inputs — Sanskrit (`sa`), Kannada-in-Devanāgarī (`kn(D)`), Tamil-in-Devanāgarī (`ta(D)`), Kannada script (`kn`), Telugu script (`te`, incl. old curled nakāra-pollu `అథచాస్యాద ర్శా౯` → `అథచాస్యాదర్శాన్`), and hard Kane *History of Dharmaśāstra* pages (`Kane`). The full grid (including live Kaggle `Qwen3-14B` LoRA, held-out `Qwen3-14B` base, and `distill 7.95M ONNX`) lives on the site: **[proofreader LLM comparison](https://sanskrit-coders.github.io/llm-eval/proofreading/llm-comparison/)** (source [`llm-comparison.md`](https://github.com/sanskrit-coders/llm-eval/blob/master/content/proofreading/llm-comparison.md), data [`llm-comparison.toml`](https://github.com/sanskrit-coders/llm-eval/blob/master/content/proofreading/llm-comparison.toml)). Benchmark inputs, checklists, and outputs are collated in [`sanskrit-coders/llm-eval/proofreading`](https://github.com/sanskrit-coders/llm-eval/tree/master/proofreading); `doc_curation/llm/proofreader/README.md` has full `Qwen3-14B` held-out metrics.
+Side-by-side testing across 6 real OCR inputs — Sanskrit (`sa`), Kannada-in-Devanāgarī (`kn(D)`), Tamil-in-Devanāgarī (`ta(D)`), Kannada script (`kn`), Telugu script (`te`, incl. old curled nakāra-pollu `అథచాస్యాద ర్శా౯` → `అథచాస్యాదర్శాన్`), and hard Kane *History of Dharmaśāstra* pages (`Kane`).
+
+- The full grid (including live Kaggle `Qwen3-14B` LoRA, held-out `Qwen3-14B` base, and `distill 7.95M ONNX`) lives on the site:
+  **[proofreader LLM comparison](https://sanskrit-coders.github.io/llm-eval/proofreading/llm-comparison/)** (source [`llm-comparison.md`](https://github.com/sanskrit-coders/llm-eval/blob/master/content/proofreading/llm-comparison.md), data [`llm-comparison.toml`](https://github.com/sanskrit-coders/llm-eval/blob/master/content/proofreading/llm-comparison.toml)).
+- Benchmark inputs, checklists, and outputs are collated in [`sanskrit-coders/llm-eval/proofreading`](https://github.com/sanskrit-coders/llm-eval/tree/master/proofreading).
+- `doc_curation/llm/proofreader/README.md` has full `Qwen3-14B` held-out metrics.
 
 > **Default routing:**
 > - **Sanskrit & Indic-script OCR proofreading:** Use **`antigravity` `gemini-4-hydrogen#medium`** (or `gemini-4-hydrogen` via `llm/gemini` when API keys are unthrottled) for Sanskrit, Kannada-in-Devanāgarī, and Tamil-in-Devanāgarī OCR proofreading; escalate tricky Sanskrit passages to `gemini-4-hydrogen#high` or `gemini-4-neon#medium`.
-> - **English-heavy texts** (with light or embedded IAST/Sanskrit): Prefer a **zero-cost/free model** (look up currently active zero-cost IDs via `tools.opencode.models`, e.g. `google/antigravity-gemini-4-carbon-high`, `opencode-go/beam-contributor#high`, `opencode-go/subq-savant-1.4-free#high`, or `kilo`/`:free` models via `*-tui` subagents — **avoid `gemini-3.5-flash-lite`**, which has been observed stamping `proofreader` metadata without fixing typos); verify outputs with a stronger model on spot-checks or dense Sanskrit quotes.
+> - **English-heavy texts** (with light or embedded IAST/Sanskrit):
+>   - Prefer a **zero-cost/free model** (look up currently active zero-cost IDs via `tools.opencode.models`, e.g. `google/antigravity-gemini-4-carbon-high`, `opencode-go/beam-contributor#high`, `opencode-go/subq-savant-1.4-free#high`, or `kilo`/`:free` models via `*-tui` subagents — **avoid `gemini-3.5-flash-lite`**, which has been observed stamping `proofreader` metadata without fixing typos).
+>   - Verify outputs with a stronger model on spot-checks or dense Sanskrit quotes.
 > - Always run `validate_proofread_markdown(..., strict_markers=True)` on outputs.
 
-**1. Fine-tuned `Qwen3-14B` Sanskrit proofreader LoRA (`doc_curation.llm.proofreader`) — only when specifically requested** — covers the **full skill** when OCR cleanup (`[[OLD|NEW]]` source-error suggestions, `[[??]]` illegible spans, `[[P64]]` page tags, footnotes), discourse-aware syntactic clause soft-breaks (including cross-newline sandhi restoration), and sandhi-preserving hyphenation are needed together (pass `suggest_corrections=False` for hyphenation/formatting only; see `doc_curation/llm/proofreader/README.md`). Local adapter weights live at `doc_curation/data/models/qwen3-14b-sanskrit-lora/` (Kaggle: `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`), wrapped with deterministic `मूलम्` masking, inline merger-veto snap-back, and `[[OLD|NEW]]` silent-edit guards (guards shell over Rust `src/llm/proofreader/guards.rs`). Use via an OpenAI-compatible `vLLM` Colab/Kaggle tunnel (`proofread_text` or `ProofreaderBackend` with `text_chunker` / `detail_chunker`) or offline Kaggle/Colab batch jobs (`kaggle_runner.stage_batch_dataset` → Kaggle kernel, or `kaggle_runner.prepare_colab_batch` → `apply_colab_results` for a free Colab T4; `apply_downloaded_outputs` applies Kaggle outputs):
+**1. Fine-tuned `Qwen3-14B` Sanskrit proofreader LoRA (`doc_curation.llm.proofreader`) — only when specifically requested:**
+
+- It covers the **full skill** when OCR cleanup (`[[OLD|NEW]]` source-error suggestions, `[[??]]` illegible spans, `[[P64]]` page tags, footnotes), discourse-aware syntactic clause soft-breaks (including cross-newline sandhi restoration), and sandhi-preserving hyphenation are needed together.
+- Pass `suggest_corrections=False` for hyphenation/formatting only; see `doc_curation/llm/proofreader/README.md`.
+- Local adapter weights live at `doc_curation/data/models/qwen3-14b-sanskrit-lora/` (Kaggle: `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`), wrapped with deterministic `मूलम्` masking, inline merger-veto snap-back, and `[[OLD|NEW]]` silent-edit guards (guards shell over Rust `src/llm/proofreader/guards.rs`).
+- Use via an OpenAI-compatible `vLLM` Colab/Kaggle tunnel (`proofread_text` or `ProofreaderBackend` with `text_chunker` / `detail_chunker`) or offline Kaggle/Colab batch jobs (`kaggle_runner.stage_batch_dataset` → Kaggle kernel, or `kaggle_runner.prepare_colab_batch` → `apply_colab_results` for a free Colab T4; `apply_downloaded_outputs` applies Kaggle outputs):
 
 ```python
 from doc_curation.llm import text_chunker
@@ -447,4 +492,10 @@ and scan/witness helpers for coding-agent proofreading passes:
 
 ## Report
 
-Explicitly separate **proofreading** (`[[OLD|NEW]]` contextual OCR/source-error review performed by a qualified LLM/human) from **hyphenation/cleanup** (`hyphene`, `fixer`, `token_map`, regex normalization). Report the edits and hyphenation performed, validation results (`validate_proofread_markdown(..., strict_markers=True)` / `audit_proofread_dir(..., strict_markers=True)`), which random spot-checks you ran (and any blocks you redid/fixed after tool execution), whether `LLM proofreading state` was updated (in progress) or removed with `proofreader` metadata updated (on completion of an actual proofreading pass — never for hyphenation-only passes), and list anything left for a human — unproofread layers, doubtful readings, missing source images, style rules that did not apply.
+Explicitly separate **proofreading** (`[[OLD|NEW]]` contextual OCR/source-error review performed by a qualified LLM/human) from **hyphenation/cleanup** (`hyphene`, `fixer`, `token_map`, regex normalization). Report:
+
+- the edits and hyphenation performed;
+- validation results (`validate_proofread_markdown(..., strict_markers=True)` / `audit_proofread_dir(..., strict_markers=True)`);
+- which random spot-checks you ran (and any blocks you redid/fixed after tool execution);
+- whether `LLM proofreading state` was updated (in progress) or removed with `proofreader` metadata updated (on completion of an actual proofreading pass — never for hyphenation-only passes);
+- anything left for a human — unproofread layers, doubtful readings, missing source images, style rules that did not apply.

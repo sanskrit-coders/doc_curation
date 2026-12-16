@@ -7,7 +7,10 @@ Review the current changes. List findings in severity order with file and line r
 
 ## Code review rules
 
-- **Interactive UI consistency**: any web UI in the diff must follow the website skill's UI conventions section (lookup-page pattern language, comboboxes over native dropdowns, shareable-URL views with prefilled forms and auto-loaded defaults, graceful degradation) and keep the shared keyboard shortcuts intact (`Ctrl+F`/`Ctrl+G` find, `Esc` clear, `Enter` confirm, `Alt+W` view toggle, `Alt+D` open in local-diff-san). Flag deviations and rebound reserved keys.
+- **Interactive UI consistency**: any web UI in the diff must follow the website skill's UI conventions section.
+  - Required patterns: lookup-page pattern language, comboboxes over native dropdowns, shareable-URL views with prefilled forms and auto-loaded defaults, graceful degradation.
+  - Shared keyboard shortcuts stay intact: `Ctrl+F`/`Ctrl+G` find, `Esc` clear, `Enter` confirm, `Alt+W` view toggle, `Alt+D` open in local-diff-san.
+  - Flag deviations and rebound reserved keys.
 - **Function size**: Functions should not be too big — severity increases every 100 lines. Split into smaller functions.
 - **Module size**: Modules should not be too big — severity increases every 10 functions. Convert into a package with multiple modules.
 - **Data externalization**: Any significantly large data should be externalized into TOML files and such.
@@ -34,7 +37,13 @@ Tools are installed editable in `~/gitland/python_venv/bin/` (web bundles live a
   - `~/gitland/python_venv/bin/local-diff-san <file-or-dir> [--rev HEAD~1]`
   - `~/gitland/python_venv/bin/local-diff-san <left.md> <right.md>` (add `--head` to compare both paths against `--rev` instead)
   - Flags: `--rev REV`, `--head`, `--port PORT`, `--no-browser`, `--restart`, `--export-static docs/local_diff/index.html`
-- **Capabilities**: Default Single-pane inline word flow (toggleable to 2-pane LHS/RHS), `Word` / `Char (\X)` (`Alt+W`, keeping combining Vedic accent marks such as `U+1CD3` `᳓` attached) / `Codept` modes, Unicode normalization (`NFC`/`NFD`/`NFKC`/`NFKD`), `No punct`, Sandhi diff highlighting (`Alt+Shift+↑`/`↓`), `Tab`/`Shift+Tab` diff stepping, `Ctrl+Space` **"Checked until here"** marker, inline Row 3 codepoint-exact Find (`Ctrl+F`, `Ctrl+G`/`Ctrl+Shift+G`, `Esc` clears), `Tiro Devanagari Sanskrit` typography, scoped `git commit --only` & push (`Ctrl+A` selects all dirty files, reloads to 0 changed files after commit+push), GoldenDict (`📖 GD`), IntelliJ IDEA `--line` links, and browser `localStorage` location persistence.
+- **Capabilities**:
+  - Views: single-pane inline word flow (default; toggleable to 2-pane LHS/RHS); modes `Word` / `Char (\X)` (`Alt+W`; keeps combining Vedic accent marks such as `U+1CD3` `᳓` attached) / `Codept`.
+  - Text options: Unicode normalization (`NFC`/`NFD`/`NFKC`/`NFKD`), `No punct`, `Tiro Devanagari Sanskrit` typography.
+  - Navigation: sandhi diff highlighting (`Alt+Shift+↑`/`↓`), `Tab`/`Shift+Tab` diff stepping, `Ctrl+Space` **"Checked until here"** marker, browser `localStorage` location persistence.
+  - Find: inline Row 3 codepoint-exact Find (`Ctrl+F`, `Ctrl+G`/`Ctrl+Shift+G`, `Esc` clears).
+  - Git: scoped `git commit --only` & push (`Ctrl+A` selects all dirty files; reloads to 0 changed files after commit+push).
+  - Links: GoldenDict (`📖 GD`), IntelliJ IDEA `--line` links.
 
 ### 2. `pull_requests_san` — Multi-repo / single-repo GitHub PR reviewer
 
@@ -42,26 +51,43 @@ Tools are installed editable in `~/gitland/python_venv/bin/` (web bundles live a
 - **Invocations**:
   - `~/gitland/python_venv/bin/pull_requests_san [--owner vishvAsa] [--state pend_comm|open|merged|all] [--repo REPO] [--local-org-dir DIR]`
   - Flags: `--token TOKEN`, `--port PORT`, `--no-browser`, `--restart`, `--export-static docs/pull_requests/index.html`
-- **Capabilities**: Same Sanskrit diff engine + GitHub PR review workflow (`Pend+Comm` default filter; `Alt+O`/`Alt+C`/`Alt+M`/`Alt+L`), `Alt+S` resolve/unresolve selected thread & `Alt+Shift+S` reply, `Ctrl+D`/`Ctrl+Shift+D` (`Alt+D`/`Alt+Shift+D` unresolved) comment navigation, `Ctrl+Click` / line-range draft comments, 3-way merge conflict diffs, `Alt+B` open PR in browser, `Alt+Shift+M` merge, `Alt+Shift+C` close/reopen, inline Row 3 Find (`Ctrl+F`), and browser `localStorage` location persistence.
+- **Capabilities**:
+  - Same Sanskrit diff engine as `local-diff-san`, plus the GitHub PR review workflow (`Pend+Comm` default filter; `Alt+O`/`Alt+C`/`Alt+M`/`Alt+L`).
+  - Threads: `Alt+S` resolve/unresolve selected thread, `Alt+Shift+S` reply, `Ctrl+D`/`Ctrl+Shift+D` (`Alt+D`/`Alt+Shift+D` unresolved) comment navigation, `Ctrl+Click` / line-range draft comments.
+  - PR actions: `Alt+B` open in browser, `Alt+Shift+M` merge, `Alt+Shift+C` close/reopen; 3-way merge conflict diffs.
+  - Also: inline Row 3 Find (`Ctrl+F`), browser `localStorage` location persistence.
 
 ### 3. `pada_svara` — Vedic accent (`[[OLD|NEW]]`) & feedback reviewer
 
 - **Package / code**: `~/gitland/sanskrit-coders/diff_san/vishvAsa/pada_svara` (`pada_svara` / `~/gitland/python_venv/bin/python -m pada_svara`, default port `8765`).
 - **Invocations**:
   - `~/gitland/python_venv/bin/pada_svara --dir <path> [-n CONTEXT_LINES] [--port 8765] [--no-browser] [--restart]`
-- **Capabilities**: Pairs `विश्वास-प्रस्तुतिः` (US accents `᳓`/`᳙`) and `सर्वाष् टीकाः` / `पद-पाठः (यान्त्रिकः)` blocks (`2`-leaf expanded card header tree, active `विश्वास-प्रस्तुतिः` sidebar highlight), `Accept`/`Reject`/`Feedback` (`Alt+1`/`Alt+2`/`Alt+3`, `Enter`, `Ctrl+Enter`), per-block **Accept All** (`Alt+Shift+1`), `Ctrl+Z` undo, `Ctrl+R` rescan, `js_include` prefill sync, `ashtadhyayi.com/sutraani/<a>/<p>/<n>` Pāṇini sūtra links, GoldenDict chips, IntelliJ IDEA & `[V]` VS Code links, and scoped `git commit --only` (`Ctrl+A`).
+- **Capabilities**:
+  - Pairs `विश्वास-प्रस्तुतिः` (US accents `᳓`/`᳙`) and `सर्वाष् टीकाः` / `पद-पाठः (यान्त्रिकः)` blocks (`2`-leaf expanded card header tree, active `विश्वास-प्रस्तुतिः` sidebar highlight).
+  - Actions: `Accept`/`Reject`/`Feedback` (`Alt+1`/`Alt+2`/`Alt+3`, `Enter`, `Ctrl+Enter`), per-block **Accept All** (`Alt+Shift+1`), `Ctrl+Z` undo, `Ctrl+R` rescan.
+  - Sync: `js_include` prefill sync; scoped `git commit --only` (`Ctrl+A`).
+  - Links: `ashtadhyayi.com/sutraani/<a>/<p>/<n>` Pāṇini sūtra links, GoldenDict chips, IntelliJ IDEA & `[V]` VS Code links.
 
 ### 4. `edit-core-comm` — Core (`विश्वास-प्रस्तुतिः`) & commentary editor
 
 - **Package / code**: `~/gitland/sanskrit-coders/diff_san/edit_core_comm` (`edit-core-comm` / `~/gitland/python_venv/bin/python -m edit_core_comm`, default port `8774`).
 - **Invocations**:
   - `~/gitland/python_venv/bin/edit-core-comm <file-or-dir> [-c COMMENTARY]... [--port 8774] [--no-browser] [--restart]`
-- **Capabilities**: Shows `विश्वास-प्रस्तुतिः` and selected commentary blocks (default stacked layout toggleable via `Alt+W` to side-by-side, drag-reorderable commentary picker), presents subtree files in a collapsible LCP directory tree (`Ctrl+PgUp`/`PgDn`), saves edits surgically back into canonical/static/included files while refreshing host `js_include` prefills and 409 conflict checks, optionally runs local `hyphene` (`Alt+H`, when `doc_curation.sanskrit.hyphenator` ONNX model is installed), supports codepoint-exact Find (`Ctrl+F`, `Ctrl+G`/`Ctrl+Shift+G` across textareas & headings) and `स्|स` virama cursor stepping in Devanagari conjuncts, GoldenDict (`Alt+G`), IntelliJ IDEA / VS Code links, and launches `local-diff-san` in its dedicated `--app` browser container (`Alt+D`).
+- **Capabilities**:
+  - Shows `विश्वास-प्रस्तुतिः` and selected commentary blocks (default stacked layout; `Alt+W` toggles side-by-side; drag-reorderable commentary picker).
+  - Presents subtree files in a collapsible LCP directory tree (`Ctrl+PgUp`/`PgDn`).
+  - Saves edits surgically back into canonical/static/included files, refreshing host `js_include` prefills, with 409 conflict checks.
+  - Optional local `hyphene` (`Alt+H`, when the `doc_curation.sanskrit.hyphenator` ONNX model is installed).
+  - Find: codepoint-exact (`Ctrl+F`, `Ctrl+G`/`Ctrl+Shift+G` across textareas & headings); `स्|स` virama cursor stepping in Devanagari conjuncts.
+  - Links: GoldenDict (`Alt+G`), IntelliJ IDEA / VS Code; launches `local-diff-san` in its dedicated `--app` browser container (`Alt+D`).
 
 ### Operations, IDE integrations & gotchas
 
 - **IDE launchers ("Github-san tools")**: JetBrains (`~/gitland/sanskrit-coders/jetbrains_san`) and VS Code / Antigravity / Cursor (`~/gitland/sanskrit-coders/vscode_san`) plugins invoke `local-diff-san` directly from editor context menus.
-- **Server lifecycle & hot reload**: All four CLIs reuse an already-running server instance by default (passing `--restart` kills other running instances of that server first). UI templates and assets (`pr_review.html`, `local_diff.html`, `edit_core_comm.html`, `diff_viewer.{css,js}`, and `pada_svara` review GUI `_load_rendered_html()`) reload dynamically from disk on browser tab reload (`F5` / Reload button) — only Python backend changes outside templates/assets require `--restart`.
+- **Server lifecycle & hot reload**:
+  - All four CLIs reuse an already-running server instance by default; `--restart` kills other running instances of that server first.
+  - UI templates and assets reload from disk on browser tab reload (`F5` / Reload button): `pr_review.html`, `local_diff.html`, `edit_core_comm.html`, `diff_viewer.{css,js}`, and the `pada_svara` review GUI `_load_rendered_html()`.
+  - Only Python backend changes outside templates/assets require `--restart`.
 - **Static docs & `.gitignore` note**: Regenerate GitHub Pages bundles with `--export-static docs/{local_diff,pull_requests}/index.html`. Global `.gitignore` ignores `local_diff` on bare `git`/`rg` commands, so use `rg -u` and `git add -u` when touching `local_diff/` or `docs/local_diff/`.
 
 ## Dyuganga (द्युमत्स्याः) — human-proofreader PR reviews
@@ -75,141 +101,277 @@ Reviews of PRs by the paid/volunteer proofreaders on vishvAsa websites. Team: <h
 | `ShrutiShidhaye` | `purANam_vaiShNavam` (Bhāgavata 10b `sarva-prastutiH`) |
 | `mrunaldatar` | `mahAbhAratam` (Anuśāsanaparva 13, `audIchya-pAThaH`; earlier `goraxapura-pAThaH`) |
 
-### Setup and instruction sources (cite these, never the obsolete dyumatsyAH editing URLs)
+### Instruction sources (cite these, never the obsolete dyumatsyAH editing URLs)
 
-- **General setup**: <https://vishvasa.github.io/dyumatsyAH/> (homepage `+आन्तरिकम्` is a stub linking the internal Google Doc and Google Group `dyuganga-antarikam`; contents of the Doc are not verifiable unauthenticated). Working setup: <https://vishvasa.github.io/dyumatsyAH/prakriyA/git-workflow/> (local: `~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/git-workflow/`) — fork with all branches, work on `content` (or `static_files`), **sync fork every workday before editing, send the PR the same workday**, online editing via vscode.dev by default; defect protocol `5_sUchita-doSha-parihAra-prativachane`: fix + push **first**, then reply per thread stating what changed (e.g. `समाहितम्। "नास्त्य् एव" इति कृतम्।`), **never click "Resolve conversation"** (maintainer does), always *Submit* pending comments.
-- **General editing instructions**: `~/gitland/vishvAsa/sanskrit/content/lekhanam/proofreader/` → <https://vishvasa.github.io/sanskrit/lekhanam/proofreader/> (workflow `यान्त्रिक-शोधनम्` → `मूल-प्रधान-शोधनम्` → `टङ्कित-पाठ-प्रधान-शोधनम्`, never blindly trust AI/OCR output; contribution levels; symbol rules `।` not `|`, `ः` not `:`, `॰` not `०`). Markdown sub-instructions in its `markdown/` subdir: `Spacing_paragraph-vivekaH` (paragraphs = empty line, 2 trailing spaces inside a paragraph, sentence-break lines ≠ paragraph breaks), `Quotes` (long quotation only in `>` blocks with blank lines around, quote-unit continuity, short quotes inline never backticks), `Footnotes` (unique `[^n]` per file, definition at nearest logical spot, never mid-word — **exception: for `bhAgavatam`/critical apparatus, both mid-word refs like `गुरु[^m123]र्हरिः` and surrounding span refs like `[^m104]मय्यकामाय[^m104]` are allowed**), `Interleaving_commentary`, `Preserving_page_numbers` (`[[123]]`/`[[Pnn]]` only at paragraph breaks — never mid-paragraph/sentence/pada, nudge to nearest break), `figures`, `file_includes`, `math`, `Tables_and_charts`.
-- **Punctuation instructions**: `~/gitland/vishvAsa/sanskrit/content/lekhanam/punctuation/` → <https://vishvasa.github.io/sanskrit/lekhanam/punctuation/> — `pada-separation.md` (no space inside a pada; spaces between padas; **never alter letters when splitting sandhi** (`ह्यस्तु` → `ह्य् अस्तु`, never `हि अस्तु`); compound members joined by `-`, sub-compounds by `--`; exceptions: ekādeśa sandhi, after upasargas, taddhitānta, before pratyaya; non-compound `-` takes spaces on both sides) and `whitespace.md` (spacing conventions and rationale), plus the browser hyphenator under `punctuation/hyphenator/`.
-- **Understand-or-ask protocol**: `proofreader/understand_ask.md` — strive to understand every sentence; doubtful reading → mark `[[??]]` in-file **and** ask with the source image; current forum is the dyumatsyAH GitHub Discussions site <https://github.com/vishvAsa/dyumatsyAH/discussions> — the Q&A + announcement board for all proofreaders (Q&A category: <https://github.com/vishvAsa/dyumatsyAH/discussions/categories/q-a>; announcements are posted there too; Telegram is obsolete for doubts), checked daily before work, with reactions/replies to relevant threads; **the pics corresponding to `[[??]]`s are usually sent to that Discussions site** (often linked from the PR thread) — when reviewing, check every `[[??]]` in touched files against Discussions/the PR thread and flag missing pics in the draft; maintainer response codes `s`/`स्` = "typed text correct, remove `[[??]]`", `??` = keep the doubt / blunder signalled. Also `multi-script-proofreading.md` (proofread in two scripts to catch script-specific confusables) and `svara-correction.md` (`[[OLD|NEW]]` accent markup must be fully resolved, leaving only the final reading; skip `js_include` divs).
-- **Obsolete links (do not cite; fixed 2026-12-13 in both content submodules)**: the dyumatsyAH URLs `/dyumatsyAH/prakriyA/proofreading/editing`, `…/editing/markdown`, `…/editing/understand_ask`, `…/editing/markdown/Quotes/` have 404'd since commit `a05c214` ("Move proofreading/editing to sanskrit lekhanam/proofreader", 2026-12-06) moved the pages to the sanskrit repo; likewise the old bare `pada-separation` links from proofreader pages (now under `lekhanam/punctuation/pada-separation/`). Always cite the sanskrit-site URLs above.
+#### Setup and git workflow
+
+- General setup: <https://vishvasa.github.io/dyumatsyAH/>.
+- Its homepage `+आन्तरिकम्` is a stub linking the internal Google Doc and Google Group `dyuganga-antarikam`; the Doc's contents are not verifiable unauthenticated.
+- Working setup: <https://vishvasa.github.io/dyumatsyAH/prakriyA/git-workflow/> (local: `~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/git-workflow/`).
+- Fork with all branches; work on `content` (or `static_files`).
+- **Sync the fork every workday before editing; send the PR the same workday.**
+- Online editing via vscode.dev by default.
+
+#### Defect protocol (`5_sUchita-doSha-parihAra-prativachane`)
+
+- Fix + push **first**, then reply per thread stating what changed (e.g. `समाहितम्। "नास्त्य् एव" इति कृतम्।`).
+- **Never click "Resolve conversation"** (the maintainer does).
+- Always *Submit* pending comments.
+
+#### General editing instructions
+
+Source: `~/gitland/vishvAsa/sanskrit/content/lekhanam/proofreader/` → <https://vishvasa.github.io/sanskrit/lekhanam/proofreader/>.
+
+- Workflow: `यान्त्रिक-शोधनम्` → `मूल-प्रधान-शोधनम्` → `टङ्कित-पाठ-प्रधान-शोधनम्`; never blindly trust AI/OCR output; contribution levels.
+- Symbol rules: `।` not `|`, `ः` not `:`, `॰` not `०`.
+
+#### Markdown instructions (`proofreader/markdown/`)
+
+- `Spacing_paragraph-vivekaH`: paragraphs = empty line; 2 trailing spaces inside a paragraph; sentence-break lines ≠ paragraph breaks.
+- `Quotes`: long quotation only in `>` blocks with blank lines around; quote-unit continuity; short quotes inline, never backticks.
+- `Footnotes`: unique `[^n]` per file; definition at the nearest logical spot; never mid-word.
+- **Footnotes exception: for `bhAgavatam`/critical apparatus, both mid-word refs like `गुरु[^m123]र्हरिः` and surrounding span refs like `[^m104]मय्यकामाय[^m104]` are allowed.**
+- `Preserving_page_numbers`: `[[123]]`/`[[Pnn]]` only at paragraph breaks — never mid-paragraph/sentence/pada; nudge to the nearest break.
+- Also: `Interleaving_commentary`, `figures`, `file_includes`, `math`, `Tables_and_charts`.
+
+#### Punctuation instructions
+
+Source: `~/gitland/vishvAsa/sanskrit/content/lekhanam/punctuation/` → <https://vishvasa.github.io/sanskrit/lekhanam/punctuation/>.
+
+- `pada-separation.md`: no space inside a pada; spaces between padas.
+- **Never alter letters when splitting sandhi** (`ह्यस्तु` → `ह्य् अस्तु`, never `हि अस्तु`).
+- Compound members joined by `-`, sub-compounds by `--`; a non-compound `-` takes spaces on both sides.
+- Exceptions to splitting: ekādeśa sandhi, after upasargas, taddhitānta, before pratyaya.
+- `whitespace.md`: spacing conventions and rationale.
+- Browser hyphenator under `punctuation/hyphenator/`.
+
+#### Understand-or-ask protocol
+
+Source: `proofreader/understand_ask.md`.
+
+- Strive to understand every sentence; doubtful reading → mark `[[??]]` in-file **and** ask with the source image.
+- Forum: the dyumatsyAH GitHub Discussions site <https://github.com/vishvAsa/dyumatsyAH/discussions> — the Q&A + announcement board for all proofreaders.
+- Q&A category: <https://github.com/vishvAsa/dyumatsyAH/discussions/categories/q-a>; announcements are posted there too; Telegram is obsolete for doubts.
+- Proofreaders check it daily before work, with reactions/replies to relevant threads.
+- **The pics for `[[??]]`s are usually sent to Discussions** (often linked from the PR thread): when reviewing, check every `[[??]]` in touched files against Discussions/the PR thread and flag missing pics in the draft.
+- Maintainer response codes: `s`/`स्` = "typed text correct, remove `[[??]]`"; `??` = keep the doubt / blunder signalled.
+- Also in `proofreader/`: `multi-script-proofreading.md` (proofread in two scripts to catch script-specific confusables) and `svara-correction.md` (`[[OLD|NEW]]` accent markup must be fully resolved, leaving only the final reading; skip `js_include` divs).
+
+#### Obsolete links (do not cite)
+
+- Dead dyumatsyAH URLs (fixed 2026-12-13 in both content submodules): `/dyumatsyAH/prakriyA/proofreading/editing`, `…/editing/markdown`, `…/editing/understand_ask`, `…/editing/markdown/Quotes/`.
+- Cause: commit `a05c214` ("Move proofreading/editing to sanskrit lekhanam/proofreader", 2026-12-06) moved the pages to the sanskrit repo; the old bare `pada-separation` links now live under `lekhanam/punctuation/pada-separation/`.
+- Always cite the sanskrit-site URLs above.
 
 ### Auto-Review procedure
 
-Each numbered item, sub-item and sub-sub-item below is **one atomic task**: do them in order, one at a time; do not merge or skip.
+Each numbered item below is **one atomic task**: do the steps in order, one at a time; do not merge or skip. Cross-references use the step numbers in the headings.
 
-1. **Refresh profiles**
-   1. Call the **Profile update procedure** (below) for every earlier-reviewed PR whose comments vvasuki has since approved/posted but that is not yet recorded in the contributor and team profiles.
-   2. Never record unapproved findings (approval gate, step 8).
-2. **Find the open PRs**
-   1. List recent GitHub notification mails (`notifications@github.com`, via `curation_utils.google.gmail`) — quick pointer only.
-   2. Cross-check authoritatively: `gh search prs --owner vishvAsa --state open --author <member>` (or `pull_requests_san --owner vishvAsa`).
-   3. Per PR, note what vvasuki already reviewed/commented (reviews, inline comments, issue comments); do not duplicate settled threads.
-3. **Sweep old threads of every author with a new PR** (every autoreview round)
-   1. List the author's prior PRs (merged or open): `gh search prs --owner vishvAsa --author <member> --commenter vvasuki`.
-   2. For each PR, fetch `reviewThreads` and `comments` via GraphQL.
-   3. Collect unanswered `vvasuki` comments:
-      1. unresolved review threads whose last comment is vvasuki's;
-      2. trailing PR comments by vvasuki with no contributor reply;
-      3. exclude pure approvals such as `साधु`.
-   4. Draft one short reminder per unanswered thread (prefix per step 9.3).
-   5. Note links to these threads for the pending review of the new PR.
-   6. Post nothing yet; posting reminders follows the approval gate (step 8) unless explicitly pre-approved.
-   7. Why: workers are directed to answer old threads before starting fresh work.
-4. **Get the diff and head files**
-   1. `gh pr diff <n> --repo <owner/repo>` for the diff.
-   2. Fetch the head version of each touched file at `headRefOid` (raw.githubusercontent from the fork) for exact line numbers.
-5. **Run systematic checks** with `doc_curation.sanskrit.proofread_check` (Rust-backed) on every touched file, before reading prose. One check per task:
-   1. Footnote labels: duplicate `[^n]:` definitions, dangling refs, unused definitions, refs paired to the wrong definition after renumbering.
-   2. `[[P…]]` page/leaf markers: sequence, duplicates across files, out-of-order, mid-sentence placement, deleted/renumbered markers.
-   3. Unresolved `[[OLD|NEW]]` or stray `[[??]]` left in touched regions.
-   4. For every `[[??]]` in touched files: whether its source picture exists on <https://github.com/vishvAsa/dyumatsyAH/discussions> or is linked in the PR thread (missing picture = draft finding).
-   5. Changes made inside `<div class="js_include" ...>...</div>` blocks instead of the included canonical files (`find_js_include_edits`).
-   6. OCR junk lines (lone `""`, `A`, `HODAI`).
-   7. Deletions/moves of lines or blocks versus base.
-   8. Keep only findings on or near the lines the PR added/changed (plus untouched-region leftovers worth one comment).
-6. **Judge against the rules**
-   1. Read the instruction sources above and the **General errors** section of the team profile (`~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md`; site: <https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/#general-errors-all-contributors>).
-   2. Read the contributor's own profile page (links below).
-   3. Confident findings are internal: format-rule violations, duplicated/garbled text, suggestion markup resolved to the wrong side or to neither, footnote/page-marker breakage, deletions and reordering visible in the diff.
-   4. Doubtful readings cannot be confirmed without the source scan: phrase as "verify against the source image; if not certain, mark `[[??]]` and attach the image" — never invent a scan reading.
-7. **Draft the findings**
-   1. Order by severity, each with `file:line`.
-   2. Group a recurring fault once (representative line + list of all other locations) instead of commenting per instance.
-   3. Apply the maintainer's standing demand where relevant: fix **everywhere** (सर्वत्र), not only at flagged spots.
-   4. Do **not** append `मद्-अनुज्ञाम् प्रतीक्षताम्` by default — only where vvasuki explicitly demanded permission-gating for that contributor/PR.
-8. **Approval gate (mandatory)**
-   1. Post nothing publicly — no submitted review, inline comment, reminder or follow-up — until vvasuki explicitly approves in chat.
-   2. Update no profile page until then.
-9. **Insert the draft (pending) review**
-   1. One unsubmitted GitHub pending review per outstanding PR: `POST .../pulls/:n/reviews` **omitting `event`** (editable via `PUT .../reviews/:id`, `DELETE .../pulls/comments/:id`) so vvasuki can inspect it on `/changes`.
-   2. **Inline-only**: every finding is an inline comment anchored on an in-diff head line (`line` + `side:"RIGHT"`); for findings about untouched/unanchorable lines, anchor a short comment on the nearest in-diff line.
-   3. Prefix **every** comment (inline comment and old-thread reminder) with `{<MODEL_NAME> ← विश्वासादेशेन}`, using **your actual active underlying LLM model name** from this session's system prompt/runtime (never the harness name; **never copy an example or another session's model name**; e.g. `{Gemini 4 Hydrogen ← विश्वासादेशेन}` only when running Gemini 4 Hydrogen).
-   4. Review body: empty (or the one-line prefix only) — never a lengthy non-inline summary.
-   5. Reminders on old threads: short, one thread each.
-10. **Notify in chat**
-    1. Per PR: link to `/changes`, review id, inline count, headline findings.
-    2. List the unanswered old threads and the drafted reminders.
-    3. Say what is awaiting approval.
-11. **After approval**
-    1. Submit/post exactly as approved: one `COMMENT` review per PR.
-    2. Do not merge, close, approve, or resolve threads unless the user asks.
-    3. Run the Profile update procedure for each reviewed contributor and the team profile.
-12. **Corrections to posted comments** (when needed)
-    1. If any part of a posted agent comment turns out mistaken (e.g. the maintainer says the flagged change is actually expected), strike the mistaken part through with `~~...~~` **in the original comment** (edit it) and add a one-line correction note.
-    2. Inline comments: edit via the API.
-    3. Review bodies: GitHub's API cannot edit them (`PATCH .../pulls/:n/reviews/:id` returns 404); edit via the web UI in the logged-in agent Chrome with Playwright:
-       1. `pw.chromium.connect_over_cdp("http://127.0.0.1:9222")` (profile `~/.config/google-chrome-agent`, logged in as `vvasuki`; the in-app browser is NOT logged into GitHub — do not use it; mechanics: `browser` skill's agent-driven Chrome section).
-       2. Open the PR; in `#pullrequestreview-<id>.timeline-comment-group` click *Show options* (`summary.timeline-comment-action`) → *Edit* (`button.js-comment-edit-button`).
-       3. Fill the `pull_request_review[body]` textarea with the corrected (struck-through) text → *Update comment*.
-       4. Verify via `gh api .../pulls/:n/reviews`.
-    4. Fallback if the UI edit is unavailable: post a follow-up comment quoting the mistaken part struck through (as for the withdrawn citation point on #513, 2026-12-13).
-13. **Velocity/context (as of 2026-12-13)**
-    1. ~20 proofreader PRs merged 2026-12-04→12-12, all merged by vvasuki.
-    2. Only ~40% carried inline review comments, so absence of comment ≠ checked.
-    3. Titles are usually bare locus numbers/slugs (Kishor, Shruti, Mrunal) or uniformly `Content` (Vidyadhar) — do not nitpick titles.
+#### 1. Refresh profiles
+
+1. Call the **Profile update procedure** (below) for every earlier-reviewed PR whose comments vvasuki has since approved/posted but that is not yet recorded in the contributor and team profiles.
+2. Never record unapproved findings (approval gate, step 9).
+
+#### 2. Find the open PRs
+
+1. List recent GitHub notification mails (`notifications@github.com`, via `curation_utils.google.gmail`) — quick pointer only.
+2. Cross-check authoritatively: `gh search prs --owner vishvAsa --state open --author <member>` (or `pull_requests_san --owner vishvAsa`).
+3. Per PR, note what vvasuki already reviewed/commented (reviews, inline comments, issue comments); do not duplicate settled threads.
+
+#### 3. Sweep old threads of every author with a new PR
+
+Do this every autoreview round. Workers are directed to answer old threads before starting fresh work.
+
+1. List the author's prior PRs (merged or open): `gh search prs --owner vishvAsa --author <member> --commenter vvasuki`.
+2. For each PR, fetch `reviewThreads` and `comments` via GraphQL.
+3. Collect unresolved review threads whose last comment is vvasuki's.
+4. Collect trailing PR comments by vvasuki with no contributor reply.
+5. Exclude pure approvals such as `साधु`.
+6. Re-check each collected thread right before posting: skip it if the contributor has replied since, or if an agent reminder is already the last comment.
+7. Write one short reminder per unanswered thread, prefixed per step 10, item 3.
+8. **Post the reminders directly** (no approval needed). Review thread: reply in the thread (`POST repos/:o/:r/pulls/:n/comments` with `in_reply_to`). Trailing PR comment: reply as an issue comment (`POST repos/:o/:r/issues/:n/comments`).
+9. Note links to these threads for the pending review of the new PR.
+
+#### 4. Summarize new threads in dyumatsyAH Discussions
+
+Board: <https://github.com/vishvAsa/dyumatsyAH/discussions>.
+
+1. Fetch discussions created or updated since the previous autoreview round (default: last 7 days) via GraphQL `repository(owner:"vishvAsa",name:"dyumatsyAH"){discussions(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url category{name} author{login} createdAt updatedAt answer{id} comments(last:5){nodes{author{login} createdAt body}}}}}`.
+2. Per thread, write one line: link, category, author, the question/announcement in a few words, and its state (answered / awaiting a maintainer answer / contributor-only).
+3. Flag threads that wait on vvasuki, and doubts (`[[??]]` pics) belonging to PRs under review.
+4. Include the summary in the chat notification (step 11); post nothing there unless asked.
+
+#### 5. Get the diff and head files
+
+1. `gh pr diff <n> --repo <owner/repo>` for the diff.
+2. Fetch the head version of each touched file at `headRefOid` (raw.githubusercontent from the fork) for exact line numbers.
+
+#### 6. Run systematic checks
+
+Use `doc_curation.sanskrit.proofread_check` (Rust-backed) on every touched file, before reading prose. One check per task:
+
+1. Footnote labels: duplicate `[^n]:` definitions, dangling refs, unused definitions, refs paired to the wrong definition after renumbering.
+2. `[[P…]]` page/leaf markers: sequence, duplicates across files, out-of-order, mid-sentence placement, deleted/renumbered markers.
+3. Unresolved `[[OLD|NEW]]` or stray `[[??]]` left in touched regions.
+4. For every `[[??]]` in touched files: whether its source picture exists on <https://github.com/vishvAsa/dyumatsyAH/discussions> or is linked in the PR thread (missing picture = draft finding).
+5. Changes made inside `<div class="js_include" ...>...</div>` blocks instead of the included canonical files (`find_js_include_edits`).
+6. OCR junk lines (lone `""`, `A`, `HODAI`).
+7. Deletions/moves of lines or blocks versus base.
+8. Keep only findings on or near the lines the PR added/changed (plus untouched-region leftovers worth one comment).
+
+#### 7. Judge against the rules
+
+1. Read the instruction sources above and the **General errors** section of the team profile (`~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md`; site: <https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/#general-errors-all-contributors>).
+2. Read the contributor's own profile page (links below).
+3. Confident findings are internal: format-rule violations, duplicated/garbled text, suggestion markup resolved to the wrong side or to neither, footnote/page-marker breakage, deletions and reordering visible in the diff.
+4. Doubtful readings cannot be confirmed without the source scan: phrase as "verify against the source image; if not certain, mark `[[??]]` and attach the image" — never invent a scan reading.
+
+#### 8. Draft the findings
+
+1. Order by severity, each with `file:line`.
+2. Group a recurring fault once (representative line + list of all other locations) instead of commenting per instance.
+3. Apply the maintainer's standing demand where relevant: fix **everywhere** (सर्वत्र), not only at flagged spots.
+4. Do **not** append `मद्-अनुज्ञाम् प्रतीक्षताम्` by default — only where vvasuki explicitly demanded permission-gating for that contributor/PR.
+
+#### 9. Approval gate (mandatory)
+
+1. Post nothing publicly — no submitted review, inline comment or follow-up — until vvasuki explicitly approves in chat.
+2. Exception: old-thread reminders (step 3, item 8) are posted directly.
+3. Update no profile page until approval.
+
+#### 10. Insert the draft (pending) review
+
+1. One unsubmitted GitHub pending review per outstanding PR: `POST .../pulls/:n/reviews` **omitting `event`** (editable via `PUT .../reviews/:id`, `DELETE .../pulls/comments/:id`) so vvasuki can inspect it on `/changes`.
+2. **Inline-only**: every finding is an inline comment anchored on an in-diff head line (`line` + `side:"RIGHT"`); for findings about untouched/unanchorable lines, anchor a short comment on the nearest in-diff line.
+3. Prefix **every** comment (inline comment and old-thread reminder) with `{<MODEL_NAME> ← विश्वासादेशेन}`, using **your actual active underlying LLM model name** from this session's system prompt/runtime (never the harness name; **never copy an example or another session's model name**; e.g. `{Gemini 4 Hydrogen ← विश्वासादेशेन}` only when running Gemini 4 Hydrogen).
+4. Review body: empty (or the one-line prefix only) — never a lengthy non-inline summary.
+5. Reminders on old threads: short, one thread each.
+
+#### 11. Notify in chat
+
+1. Per PR: link to `/changes`, review id, inline count, headline findings.
+2. List the old-thread reminders posted (links).
+3. Add the Discussions summary (step 4).
+4. Say what is awaiting approval.
+
+#### 12. After approval
+
+1. Submit/post exactly as approved: one `COMMENT` review per PR.
+2. Do not merge, close, approve, or resolve threads unless the user asks.
+3. Run the Profile update procedure for each reviewed contributor and the team profile.
+
+#### 13. Corrections to posted comments (when needed)
+
+1. If any part of a posted agent comment turns out mistaken (e.g. the maintainer says the flagged change is actually expected), strike the mistaken part through with `~~...~~` **in the original comment** (edit it) and add a one-line correction note.
+2. Inline comments: edit via the API.
+3. Review bodies: GitHub's API cannot edit them (`PATCH .../pulls/:n/reviews/:id` returns 404); use the web UI steps below.
+4. Connect: `pw.chromium.connect_over_cdp("http://127.0.0.1:9222")` (profile `~/.config/google-chrome-agent`, logged in as `vvasuki`; the in-app browser is NOT logged into GitHub — do not use it; mechanics: `browser` skill's agent-driven Chrome section).
+5. Open the PR; in `#pullrequestreview-<id>.timeline-comment-group` click *Show options* (`summary.timeline-comment-action`) → *Edit* (`button.js-comment-edit-button`).
+6. Fill the `pull_request_review[body]` textarea with the corrected (struck-through) text → *Update comment*.
+7. Verify via `gh api .../pulls/:n/reviews`.
+8. Fallback if the UI edit is unavailable: post a follow-up comment quoting the mistaken part struck through (as for the withdrawn citation point on #513, 2026-12-13).
+
+#### 14. Velocity/context (as of 2026-12-13)
+
+- ~20 proofreader PRs merged 2026-12-04→12-12, all merged by vvasuki.
+- Only ~40% carried inline review comments, so absence of comment ≠ checked.
+- Titles are usually bare locus numbers/slugs (Kishor, Shruti, Mrunal) or uniformly `Content` (Vidyadhar) — do not nitpick titles.
 
 ### General errors
 
-The list of general errors (maintainer complaints collated from PR comments) lives **only** in the team profile: `~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md` (section "General errors (all contributors)"; site <https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/#general-errors-all-contributors>). Read it there when reviewing, and add/edit entries there (Profile update procedure) — do not copy it into this skill.
+The list of general errors (maintainer complaints collated from PR comments) lives **only** in the team profile.
+
+- File: `~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md`, section "General errors (all contributors)" (site: <https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/#general-errors-all-contributors>).
+- Read it there when reviewing; add/edit entries there (Profile update procedure). Never copy it into this skill.
 
 ### Contributor profiles (canonical — individual pages on the dyumatsyAH site)
 
 Per-contributor mistake profiles live as individual pages under `~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/` (site: <https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/>), **not** in this skill. Link to them when reviewing; do not duplicate their contents here.
 
-- Current team `dyumatsyah`:
-  - [kishorsharma77](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/kishorsharma77/) — bulk/regex over-correction, proceeding without permission, footnote/page-marker renumbering breakage (#513); scripture-citation renumbering is expected work, do not flag.
-  - [Vidyadharbhat](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/Vidyadharbhat/) — line deletions / VSCode-only checking, doubtful readings without `?`+image, `[[OLD|NEW]]` resolved wrong, Tamil `ṉ` loss (#514).
-  - [ShrutiShidhaye](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/ShrutiShidhaye/) — sync loss overwriting maintainer edits (signature fault), `[[??]]` without image/Discussions link, additions beyond mūla.
-  - [mrunaldatar](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/mrunaldatar/) — recurrent sandhi/space faults across PRs and recensions, blind yantra copying; #196 reviewed clean and merged 2026-12-13.
-- Past contributors (more than 4 PRs across vishvAsa sites; full set as of 2026-12-13):
-  - [joshi1004](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/joshi1004/) (mahAbhAratam/rAmAnujIyam/rAmAyaNam, to 2026-09)
-  - [surekhasamskrit](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/surekhasamskrit/) (vedAH_yajuH/vedAH_Rk/sanskrit, to 2026-11)
-  - [veeravijaya](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/veeravijaya/) (rAmAnujIyam/mahAbhAratam, 2026)
-  - [Veerasimha](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/Veerasimha/) (devaH/vedAH_yajuH/vedAH, to 2026-01)
-  - [shruthivis](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/shruthivis/) (rAmAyaNam, 2026-10–12; resolve-thread and variant-reading doctrine)
-  - [rigvedi0208-collab](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/rigvedi0208-collab/) (rAmAnujIyam, 2026-06–09)
+#### Current team `dyumatsyah`
 
-#### Profile update
+- [kishorsharma77](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/kishorsharma77/) — bulk/regex over-correction, proceeding without permission, footnote/page-marker renumbering breakage (#513); scripture-citation renumbering is expected work, do not flag.
+- [Vidyadharbhat](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/Vidyadharbhat/) — line deletions / VSCode-only checking, doubtful readings without `?`+image, `[[OLD|NEW]]` resolved wrong, Tamil `ṉ` loss (#514).
+- [ShrutiShidhaye](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/ShrutiShidhaye/) — sync loss overwriting maintainer edits (signature fault), `[[??]]` without image/Discussions link, additions beyond mūla.
+- [mrunaldatar](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/mrunaldatar/) — recurrent sandhi/space faults across PRs and recensions, blind yantra copying; #196 reviewed clean and merged 2026-12-13.
 
-Run this **every time an LLM review is ordered** (including the agent reviews in the Auto-Review procedure). Each item is one atomic task, in order:
+#### Past contributors (more than 4 PRs across vishvAsa sites; full set as of 2026-12-13)
 
-1. **Precondition**
-   1. Only after vvasuki has approved/posted the review comments (Auto-Review step 8); until then notify in chat only and change neither GitHub nor any profile.
-2. **Re-fetch the PR's comments**
-   1. vvasuki may have manually edited or deleted agent inline comments (as on #513, 2026-12-13: 1 deleted, 2 replaced with his own).
-   2. Never record a withdrawn/deleted agent finding as a contributor mistake; strike such examples through in the profile row and note the manual edit.
-3. **Update the contributor's profile page** (`profiles/<login>.md`)
-   1. Prepend a row per new mistake (date, PR link, short evidence quote).
-   2. Merge duplicates into the existing row — one row per mistake; bump its date to the most recent occurrence.
-   3. Keep rows recent-first.
-   4. Update the page's "Last updated" line.
-4. **Update the overall team error profile** (`~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md`)
-   1. Mistakes table (same style as the individual pages): one row per mistake type aggregated across all contributors, recent-first; add date, PR links, contributor names, short evidence; merge duplicates; bump dates.
-   2. **General errors section** (the single canonical copy; the skill only refers to it): add any new recurring cross-contributor fault, or add evidence/PR refs to an existing one.
-   3. Update its "Last updated" lines and keep its contributor link list current.
-5. **New profile pages**
-   1. Create `profiles/<login>.md` whenever a contributor crosses more than 4 PRs across vishvAsa sites.
-   2. Add it to the link list in `profiles/_index.md` and to the list under "Contributor profiles" above.
-6. **Commit and push**
-   1. Commit only the touched profile paths in the dyumatsyAH `content` submodule (`git commit --only -- <paths>`; leave unrelated dirty files alone) and push.
-   2. Bump the `content` pointer in the outer dyumatsyAH repo and push.
-7. **Reminder**
-   1. The Q&A + announcement board for all proofreaders is <https://github.com/vishvAsa/dyumatsyAH/discussions> (Q&A category linked from `understand_ask`); it must be checked daily before work.
+- [joshi1004](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/joshi1004/) (mahAbhAratam/rAmAnujIyam/rAmAyaNam, to 2026-09)
+- [surekhasamskrit](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/surekhasamskrit/) (vedAH_yajuH/vedAH_Rk/sanskrit, to 2026-11)
+- [veeravijaya](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/veeravijaya/) (rAmAnujIyam/mahAbhAratam, 2026)
+- [Veerasimha](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/Veerasimha/) (devaH/vedAH_yajuH/vedAH, to 2026-01)
+- [shruthivis](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/shruthivis/) (rAmAyaNam, 2026-10–12; resolve-thread and variant-reading doctrine)
+- [rigvedi0208-collab](https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/rigvedi0208-collab/) (rAmAnujIyam, 2026-06–09)
+
+### Profile update procedure
+
+Run this **every time an LLM review is ordered** (including the agent reviews in the Auto-Review procedure). Each step is one atomic task, in order.
+
+#### P1. Precondition
+
+- Only after vvasuki has approved/posted the review comments (Auto-Review step 9); until then notify in chat only and change neither GitHub nor any profile.
+
+#### P2. Re-fetch the PR's comments
+
+1. vvasuki may have manually edited or deleted agent inline comments (as on #513, 2026-12-13: 1 deleted, 2 replaced with his own).
+2. Never record a withdrawn/deleted agent finding as a contributor mistake; strike such examples through in the profile row and note the manual edit.
+
+#### P3. Update the contributor's profile page (`profiles/<login>.md`)
+
+1. Prepend a row per new mistake (date, PR link, short evidence quote).
+2. Merge duplicates into the existing row — one row per mistake; bump its date to the most recent occurrence.
+3. Keep rows recent-first.
+4. Update the page's "Last updated" line.
+
+#### P4. Update the overall team error profile (`~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md`)
+
+1. Mistakes table (same style as the individual pages): one row per mistake type aggregated across all contributors, recent-first; add date, PR links, contributor names, short evidence; merge duplicates; bump dates.
+2. **General errors section** (the single canonical copy; the skill only refers to it): add any new recurring cross-contributor fault, or add evidence/PR refs to an existing one.
+3. Update its "Last updated" lines and keep its contributor link list current.
+
+#### P5. New profile pages
+
+1. Create `profiles/<login>.md` whenever a contributor crosses more than 4 PRs across vishvAsa sites.
+2. Add it to the link list in `profiles/_index.md` and to the lists under "Contributor profiles" above.
+
+#### P6. Commit and push
+
+1. Commit only the touched profile paths in the dyumatsyAH `content` submodule (`git commit --only -- <paths>`; leave unrelated dirty files alone) and push.
+2. Bump the `content` pointer in the outer dyumatsyAH repo and push.
 
 ### Worker management (clocking)
 
-Workers clock in via the dyumatsyAH Shift Clock (<https://vishvasa.github.io/dyumatsyAH/clocking/clock/>), backed by the private Dyuganga spreadsheet <https://docs.google.com/spreadsheets/d/1QxaP2bOIECnTphgmYgjxlD1tVyZA1zbHJKx4b78VKl0/edit> (setup: `~/gitland/vishvAsa/dyumatsyAH/content/clocking/clock-setup.md`). The **Personnel** sheet has a `Daily Max` (or `Max hours`) column per worker, in hours: empty cell = no daily limit; a positive value caps that day's hours (enforced at shift start only).
+Workers clock in via the dyumatsyAH Shift Clock (<https://vishvasa.github.io/dyumatsyAH/clocking/clock/>).
 
-- **Attention lever — `Daily Max = 0`**: setting a worker's Daily Max cell to explicit `0` means they cannot clock in at all; pressing Start shows the refusal `You can't start any shift today. Contact admin for details.` — i.e. they are directed to contact vvasuki. This is sometimes necessary to draw a worker's attention (e.g. unanswered old PR threads, absences without notice).
-- **Only when specially requested**: never set Daily Max to 0 proactively or as a routine sanction — do it only when vvasuki specially requests it (for a named worker), and restore the cell (empty or the agreed daily hours) only when asked to (once the worker has made contact / the reason is resolved). The sheet edit itself follows the same approval discipline as posting comments: confirm the exact worker/cell change in chat before applying unless the special request already names them.
-- **API details (use API first, not the Sheets UI)**: Google Sheets API v4 on spreadsheet `1QxaP2bOIECnTphgmYgjxlD1tVyZA1zbHJKx4b78VKl0`, tab `Personnel`. Credentials: the drive OAuth user token `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/tokens.json` (granted `spreadsheets` + `drive` scopes) via `google.oauth2.credentials.Credentials.from_authorized_user_file(token, [spreadsheets, drive])` + `googleapiclient.discovery.build("sheets", "v4", credentials=creds)` in `~/gitland/python_venv/bin/python` (never print/log token or `pw` values — at most pw-set booleans). Procedure: (`values().get` on `Personnel!A1:Z40` or wider) find the Daily Max column by header (normalized header containing `daily`+`max`, or `max`+`hour`/`day` — in this sheet the header is literally `daily-max`, column J as of 2026-12-13; do not hardcode the letter), find the worker's row by `Name`, and **set the value only on row(s) with a non-empty `pw`** (only pw rows appear in the clock login dropdown; duplicate no-pw rows must be left untouched — e.g. ShrutiShidhaye has an active row 7 with pw and a disabled duplicate row 8 without; block only row 7). Write with `values().update(range="Personnel!<col><row>", valueInputOption="RAW", body={"values": [[0]]})`, then re-read the cell to verify (displays `0.00`). To restore, update with `[[""]]` (empty = no limit) or the agreed hours, and verify likewise.
+- Backed by the private Dyuganga spreadsheet <https://docs.google.com/spreadsheets/d/1QxaP2bOIECnTphgmYgjxlD1tVyZA1zbHJKx4b78VKl0/edit>; setup: `~/gitland/vishvAsa/dyumatsyAH/content/clocking/clock-setup.md`.
+- The **Personnel** sheet has a `Daily Max` (or `Max hours`) column per worker, in hours.
+- Empty cell = no daily limit; a positive value caps that day's hours (enforced at shift start only).
+
+#### Attention lever — `Daily Max = 0`
+
+- Setting a worker's Daily Max cell to explicit `0` means they cannot clock in at all; pressing Start shows the refusal `You can't start any shift today. Contact admin for details.` — i.e. they are directed to contact vvasuki.
+- This is sometimes necessary to draw a worker's attention (e.g. unanswered old PR threads, absences without notice).
+
+#### Only when specially requested
+
+- Never set Daily Max to 0 proactively or as a routine sanction — only when vvasuki specially requests it for a named worker.
+- Restore the cell (empty or the agreed daily hours) only when asked to, once the worker has made contact / the reason is resolved.
+- The sheet edit follows the same approval discipline as posting comments: confirm the exact worker/cell change in chat before applying, unless the special request already names them.
+
+#### Sheets API details (use the API first, not the Sheets UI)
+
+- Google Sheets API v4 on spreadsheet `1QxaP2bOIECnTphgmYgjxlD1tVyZA1zbHJKx4b78VKl0`, tab `Personnel`.
+- Credentials: the drive OAuth user token `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/tokens.json` (scopes `spreadsheets` + `drive`).
+- Use `google.oauth2.credentials.Credentials.from_authorized_user_file(token, [spreadsheets, drive])` + `googleapiclient.discovery.build("sheets", "v4", credentials=creds)` in `~/gitland/python_venv/bin/python`.
+- Never print/log the token or `pw` values — at most pw-set booleans.
+
+#### Setting or restoring the value
+
+1. `values().get` on `Personnel!A1:Z40` (or wider).
+2. Find the Daily Max column by header: normalized header containing `daily`+`max`, or `max`+`hour`/`day`. Here the header is literally `daily-max` (column J as of 2026-12-13); do not hardcode the letter.
+3. Find the worker's row by `Name`.
+4. **Set the value only on row(s) with a non-empty `pw`**: only pw rows appear in the clock login dropdown; leave duplicate no-pw rows untouched (e.g. ShrutiShidhaye has an active row 7 with pw and a disabled duplicate row 8 without; block only row 7).
+5. Write with `values().update(range="Personnel!<col><row>", valueInputOption="RAW", body={"values": [[0]]})`.
+6. Re-read the cell to verify (displays `0.00`).
+7. To restore: update with `[[""]]` (empty = no limit) or the agreed hours, and verify likewise.

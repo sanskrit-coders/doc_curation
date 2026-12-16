@@ -12,8 +12,7 @@ Use scoped manual `git` only for single-repo edits.
 
 - Check `git status` before every commit; never sweep someone else's staged work into your commit message.
 - Commit only your own paths: `git commit --only <paths> -m "..."` (e.g. `local-diff-san` `Ctrl+A` scoped commit works this way).
-- **Never run `git pull --rebase --autostash` unconditionally before `git push`:** when a repo has an `AD` entry (staged in `.git/index`, deleted on disk), `--autostash` re-materializes that stale blob back onto disk. Instead: `git commit --only` your paths, try `git push` directly (or `git fetch` first), and only rebase when `git rev-list --count HEAD..@{u} > 0` — checking `git status --porcelain` for `AD` or unrelated dirty entries first (or rebasing in a temporary `git worktree` instead of `--autostash`).
-- **Keep `.git/index` in sync on moves/deletes:** when relocating or deleting tracked/staged files via scripts or shell, use `git mv` / `git rm` (or `git rm --cached` on the old path) so `.git/index` never retains an `AD` ghost of the old path.
+- Never `git pull --rebase --autostash` unconditionally before `git push`, and keep `.git/index` in sync on moves/deletes (`git mv`/`git rm`; no `AD` ghosts): both rules live in the "Git" section of `AGENTS.md` (canonical home; not repeated here).
 - Refuse detached HEADs and unmerged conflicts — inspect and resolve first, never commit/push over them.
 - Verify with `gh run list --repo <org>/<repo>` after pushes and `curl` the live URL where applicable.
 
@@ -45,7 +44,13 @@ Handles website repos (`website_repos` + `~/gitland/vishvAsa/*` scan) and regula
 ```
 
 - **Filtering/scoping**: `push-websites` / `push-all` / `status-*` accept `--group` and `--repo` (repeatable; `--repo` takes a repo name, `group/repo`, or path) plus `--git-base`; `-m/--message` sets the commit message (default is contextual: `Update static files` / `Update content` / `Update <repo>`).
-- **Push flags**: `--dry-run` (preview only), `--no-fetch` (skip pre-fetch), `--no-rebase` (do not rebase when diverged), `--one-by-one` (push pending commits individually), `--skip-untracked` (do not stage untracked files), `--include-themes` (also commit/push `themes/sanskrit-documentation-theme-hugo` if dirty — otherwise the theme gitlink is left untouched and blocks the parent gitlink if out of sync).
+- **Push flags**:
+  - `--dry-run` — preview only.
+  - `--no-fetch` — skip pre-fetch.
+  - `--no-rebase` — do not rebase when diverged.
+  - `--one-by-one` — push pending commits individually.
+  - `--skip-untracked` — do not stage untracked files.
+  - `--include-themes` — also commit/push `themes/sanskrit-documentation-theme-hugo` if dirty; without it the theme gitlink is left untouched and blocks the parent gitlink if out of sync.
 - **Pull-all**: runs `git pull --recurse-submodules` in every checkout under the git base that has a `.gitmodules` (i.e. all website checkouts with `static/`/`content/` submodules). Use it to refresh local checkouts before bulk work. Scope with repeatable `--sub-dir <repo-dir-name>` (e.g. `--sub-dir rAmAnujIyam`); no `--dry-run` — it mutates working trees, so ensure they are clean first.
 - **Other subcommands**: `force-rebuild` (empty `Force rebuild of site` commits across website repos to retrigger CI), `audit-workflows` / `upgrade-workflows` (GitHub Actions maintenance).
 - **Safety behavior**: skips cache/bytecode junk (`__pycache__/`, `*.pyc`, `.pytest_cache/`), skips oversized files (>99 MB), refuses detached HEADs and unmerged conflicts, never uses `git pull --rebase --autostash` (fast-forwards when behind-only, rebases cleanly only on a clean working tree and aborts on conflict), and only stages parent submodule gitlinks whose submodule is clean and pushed.

@@ -1,0 +1,85 @@
+---
+name: browser
+description: All browser work — in-app OpenCode desktop browser (tools.browser.*), agent-driven Chrome via the dedicated chrome-agent CDP profile + Playwright (logged-in sites), and the user's own Chrome Tampermonkey customization. Use for web browsing, logged-in browser automation, Kaggle/Colab/Drive web-UI control, statement downloads, or editing/installing Tampermonkey userscripts and font/CSS overrides.
+---
+
+# Browser
+
+Three surfaces, picked by login needs:
+
+1. **In-app browser** (`tools.browser.*` in OpenCode desktop): unauthenticated/separate profile. Good for reading public pages, screenshots, console/network inspection. Load the harness browser skill before first use.
+2. **Agent-driven Chrome** (`chrome-agent` CDP + Playwright, below): the logged-in surface. Use when a site needs the user's session (Kaggle, Colab, Drive OAuth, MF Central, Ally, Goodreads, GitHub UI edits…) with **no API** available. The user completes sign-in/2FA interactively in the agent Chrome window; the agent never enters, asks for, or stores passwords.
+3. **User's own Chrome + Tampermonkey**: customization of the user's main profile (below) — agent stages, user pastes/saves.
+
+## Agent-driven Chrome — chrome-agent + Playwright (canonical mechanics)
+
+- Launch (idempotent; no-ops if already listening): `~/.local/bin/chrome-agent` — uses `--user-data-dir=~/.config/google-chrome-agent`, `--remote-debugging-port=9222`, `--remote-debugging-address=127.0.0.1`, `DISPLAY=:1` (log: `/tmp/opencode/chrome-agent.log`). Verify with `curl -s http://127.0.0.1:9222/json/version`. It is pre-seeded with Google/Kaggle session state from `Default`.
+- Connect from `~/gitland/python_venv/bin/python`:
+  ```python
+  from playwright.sync_api import sync_playwright
+  with sync_playwright() as pw:
+      b = pw.chromium.connect_over_cdp("http://127.0.0.1:9222")
+      ctx = b.contexts[0] if b.contexts else b.new_context()
+      page = ctx.new_page()
+      page.goto(url, timeout=60000)
+  ```
+  Reuse existing pages by URL match before opening new ones; `bring_to_front()` when parking a tab for the user to sign in.
+- **Never** pass `--remote-debugging-port` against `~/.config/google-chrome` (the user's main profile) or interrupt their main browsing windows. Never scrape cookies/passwords from other profiles.
+- Login pattern: open the target login page, tell the user to sign in + complete 2FA/OTP/captcha *in that window* (never relay OTPs/passwords through chat), poll `page.url`/page content until the login flow is left, then verify logged-in state visibly (avatar/username, dashboard URL) before acting. Dismiss session-timeout popups (“Okay”) when they block the form.
+- Downloads: set/observe the browser download dir (`~/Downloads` by default), then file the artifact into its vault location with the consuming skill's naming convention (e.g. money skill: MF Central exports → `trade/mfcentral/`, Ally statements → `trade/ally/YYYY_MM_statement.pdf`).
+- Screenshots: `page.screenshot(path="/tmp/opencode/<name>.png")`, then `read()` it (mind the 1-in-5 vision budget from AGENTS.md). Some sites (PayPal/Xoom) hang >170 s under automation (bot-checks) — fall back to the user's own browser + `--sort-downloads` filing scripts.
+- Publishing actions done through this browser still need the consuming skill's approval gates (exact action/text shown, explicit approval, verify result on page).
+
+Consuming skills keep only their own workflows and point here for mechanics: `text-extraction-ocr` (Kaggle/Colab web UI), `comm` (Goodreads/Letterboxd/YouTube Studio), `review` (GitHub pending-review UI edits), `money` (MF Central/Ally login + statement downloads).
+
+## User's own Chrome — Tampermonkey customization
+
+Use when editing, installing, or debugging local Chrome Tampermonkey userscripts and font/CSS overrides.
+
+### Tampermonkey scripts source of truth
+
+Canonical location (in `vishvAsa/notes`):
+
+`~/gitland/vishvAsa/notes/content/computing/programming/programming_languages/general_purpose/js/tampermonkey/`
+
+- `github_PR.user.js` — GitHub CSS override: PRs, issues, discussions, commits, compare views. `@match https://github.com/*`, 25px `textarea, code, tt, pre, .markdown-body, .comment-body, .blob-code-inner, .blob-code, .react-issue-comment, .timeline-comment-group`, `line-height: 1.5`.
+- `x.user.js` — X.com Devanagari enlarger: tweet text (`div[lang="mr|hi|sa|ne"]`) plus compose/reply/DM boxes — bare `textarea` covers every composer surface post-Nov-2026 redesign (which removed `tweetTextarea_*` testids; aria-labels vary by surface/locale), old contenteditable/Draft.js shapes kept as fallback, 25px, `line-height: 1.6`, `Noto Sans Devanagari, Tiro Devanagari`.
+- Multi-profile note: the user drives X from the `kashcit` profile (`Profile 1` — verify via `chrome://version` profile path). Always inspect/stage Tampermonkey storage and open the dashboard under `--profile-directory="Profile 1"`, not `Default`.
+- Overlay lesson (X composer):
+  - The visible typed text is a mirror overlay div (`aria-hidden`, `group/overlay`, `pointer-events-none`) stacked with a `text-transparent!` textarea in one grid cell.
+  - Style the shared parent (`div:has(> textarea[aria-label])`) so the overlay inherits via `font-inherit/leading-inherit`; sizing the textarea alone is invisible.
+  - Diagnose with `copy(parentElement.innerHTML)` when computed styles say 25px but nothing looks different.
+- `whatsapp_telegram.user.js` — Web Telegram/WhatsApp message enlarger (`.message, .copyable-text`, 25px, `line-height: 1.5`, plain `<style>` injection, `@grant none`).
+
+## Workflows
+
+### Edit a script
+
+1. Edit the file in the notes repo above.
+2. Open Tampermonkey Dashboard in Chrome → click the script → paste updated content → Save (or enable file sync if configured).
+3. Bump `// @version` on every functional change (`1.0` → `1.1`, date versions like `2026-04-15` also accepted).
+4. Reload the target site and verify with DevTools (`Ctrl+Shift+J`, Inspect element to confirm selectors still match after site redesigns).
+5. Commit the notes file (`git commit --only <file>` in `vishvAsa/notes`).
+
+### Agent-assisted install into the user's live Chrome
+
+The agent cannot write into Tampermonkey's running LevelDB store directly. Instead:
+
+1. Verify the CSS first in the in-app browser (surface 1 above): open a target page, record `getComputedStyle` before, inject the script's CSS via `evaluate`, re-measure (expect `25px` / `37.5px`), screenshot.
+2. Stage the install: `xclip -selection clipboard <script.user.js>` (verified via `xclip -o | head`), then `setsid -f google-chrome --new-tab "chrome-extension://dhdgffkkebhmkfjojejmpbldmpobfkfo/options.html"` (Tampermonkey dashboard opens in the existing session).
+3. User finishes with one Paste + Save (`Ctrl+V`, `Ctrl+S`) in the already-open dashboard tab — Tampermonkey requires this click by design. Never blind-automate keystrokes into the live Chrome.
+
+### Add a new override
+
+1. Create `<site>.user.js` in the same directory following the existing header pattern (`// ==UserScript==`, `@name`, `@namespace http://tampermonkey.net/`, `@version`, `@description`, `@match`, `@grant`).
+2. Prefer `GM_addStyle` for `@grant GM_addStyle` scripts, plain `<style>` injection for `@grant none` scripts (see `whatsapp_telegram.user.js` precedent).
+3. Keep the house font convention: `font-size: 25px !important; line-height: 1.5 !important;` (1.6 for Devanagari prose).
+4. Use broad `@match` where the user wants site-wide coverage (e.g. `https://github.com/*` covers PRs, issues, discussions, commits) rather than one `@match` per path.
+5. Install via Tampermonkey Dashboard → `+` new script → paste → Save, then commit.
+
+## Conventions
+
+- Font size is 25px everywhere unless the user asks otherwise.
+- `!important` on all override rules (sites use highly specific CSS).
+- Keep selectors minimal but cover new GitHub markup variants (`.markdown-body` is the main comment body; add `.comment-body`, `.timeline-comment-group`, `.react-issue-comment`, `.blob-code*` when comments/code regress).
+- Fixed the legacy typo `var(--fontStack-)` → `var(--fontStack-monospace, monospace)`.

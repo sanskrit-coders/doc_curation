@@ -39,11 +39,26 @@ Repository: `~/gitland/indic-dict/dict-curation/` (run with `~/gitland/python_ve
   - `tar_utils` — Atomic ZipSlip-safe extraction (`extract_tar_atomically`), tarball creation, and `tars.MD` generation (`write_release_files_list_md` / `write_files_list_md`).
   - `downloader`, `pushtoandroid.sh` — Legacy downloader & Android push script.
 - `dict_curation_projects/conversion/babylon/dict_specific/` — Source-specific Babylon dictionary builders (e.g., `apte_sa`, `kalpadruma`, `vAchaspatyam`, `hi_shabdasAgar`, `datuk2babylon`, etc.).
-- `dict_curation_projects/conversion/babylon/dict_specific/veda/` — Vedic padapāṭha svara and prakṛti-svara generators in US notation (`᳓` / `᳙`):
-  - `padasvara_common` — shared Babylon writer, read-only mirror guard (`assert_writable_dict_dest`), & classical→US accent normalizers
-  - `taittiriya` (`kyv-ts-padasvara`), `taittiriya_brahmana` (`kyv-tb-pada-svara` for `*TB*`, `kyv-tk-pada-svara` for `*TK*`), `krishna_yajur_ks_ms` (`kyv-ms-pada-svara` for `*MS*`, `kyv-ks-pada-svara` for accented `*KS*` chapters), `rgveda` (`rv-padasvara-dev`), `atharva` (`av-padasvara`), `madhyandina` (`syv-vs-m-padasvara` for `*VS-M*`, `syv-vs-k-padasvara` for `*VS-K*`), `shatapatha` (`syv-sb-m-pada-svara` for `*SB-M*`, `syv-sb-k-pada-svara` for `*SB-K*`), `dhatupatha_svara` (`dhAtupAThaH_sasvaraH`)
-  - `prakrti_svara` (`kyv-ts-prakRti-svara`, `kyv-tb-prakRti-svara`, `kyv-tk-prakRti-svara`, `kyv-ms-prakRti-svara`, `kyv-ks-prakRti-svara`, `rv-prakRti-svara-dev`, `av-prakRti-svara`, `syv-vs-m-prakRti-svara`, `syv-vs-k-prakRti-svara`, `syv-sb-m-prakRti-svara`)
+- `dict_curation_projects/conversion/babylon/dict_specific/veda/` — Vedic padapāṭha svara and prakṛti-svara generators; see "Vedic svara generators" below.
 - `dict_curation_projects/dump/` — Scrapers and Vidyut/vyākaraṇa generators (`vidyut_dicts`, `vidyut-calls.sh`, `bhagavad-go-maNDala`, `scrape_rkencp`, `shabda_kasustubha`, etc.; run heavy dumps on Kaggle/Colab, not locally).
+
+### Vedic svara generators
+
+Package `dict_curation_projects/conversion/babylon/dict_specific/veda/` (in `~/gitland/indic-dict/dict-curation/`) writes padapāṭha svara and prakṛti-svara dictionaries in US notation (`᳓` / `᳙`).
+
+- `padasvara_common` — shared Babylon writer, read-only mirror guard (`assert_writable_dict_dest`), & classical→US accent normalizers.
+- `prakrti_svara` — outputs `kyv-ts-prakRti-svara`, `kyv-tb-prakRti-svara`, `kyv-tk-prakRti-svara`, `kyv-ms-prakRti-svara`, `kyv-ks-prakRti-svara`, `rv-prakRti-svara-dev`, `av-prakRti-svara`, `syv-vs-m-prakRti-svara`, `syv-vs-k-prakRti-svara`, `syv-sb-m-prakRti-svara`.
+
+Padasvara generators → output dict:
+
+- `taittiriya` → `kyv-ts-padasvara`
+- `taittiriya_brahmana` → `kyv-tb-pada-svara` (for `*TB*`), `kyv-tk-pada-svara` (for `*TK*`)
+- `krishna_yajur_ks_ms` → `kyv-ms-pada-svara` (for `*MS*`), `kyv-ks-pada-svara` (for accented `*KS*` chapters)
+- `rgveda` → `rv-padasvara-dev`
+- `atharva` → `av-padasvara`
+- `madhyandina` → `syv-vs-m-padasvara` (for `*VS-M*`), `syv-vs-k-padasvara` (for `*VS-K*`)
+- `shatapatha` → `syv-sb-m-pada-svara` (for `*SB-M*`), `syv-sb-k-pada-svara` (for `*SB-K*`)
+- `dhatupatha_svara` → `dhAtupAThaH_sasvaraH`
 
 ### Shell wrappers & migration helpers (`dict-tools`)
 Repository: `~/gitland/indic-dict/dict-tools/`:
@@ -58,6 +73,17 @@ Repository: `~/gitland/indic-dict/dict-tools/`:
 
 ## 3. Build & maintenance rules
 
-- **Do NOT generate or commit `.babylon_final` or `.tar.gz` files manually**: `.gitignore` in `stardict-*` repos ignores `*.babylon_final` (along with `*.ifo`, `*.idx`, `*.syn`, `*.dict.dz`), and built `.tar.gz` tarballs belong in GitHub Releases (`current` tag), never in git/`gh-pages` or Git LFS. Generators should write only `<dict>.babylon` (and `README.md`).
-- **Automatic `.babylon_final` & release generation**: Each `stardict-*` repo's `makefile` + `.github/workflows/build.yml` runs `full_build.sh` (`makeIndicStardictTar`), which runs `dict_curation.stardict.headwords.add_standard_headwords` to produce `.babylon_final`, compiles StarDict files, packages `.tar.gz`, uploads updated tarballs directly to the repo's `current` GitHub Release (deleting local `.tar.gz` before deploying), and pushes `tars.MD` (pointing to `releases/download/current/...`) to `gh-pages`. Workflows must grant `contents: write` in `permissions:` so `GITHUB_TOKEN` can upload release assets.
-- **Write only to the main clone**: Generators in `dict_curation_projects/.../veda/` should write `.babylon` outputs only to the main `stardict-*` clone under `~/gitland/indic-dict/dicts/` (e.g. `stardict-sanskrit-kAvya/`), then commit and push from there to trigger CI builds. Keep secondary/local mirrors in sync by pulling from remote origin (e.g. `~/gitland/indic-dict/stardict/...`); the legacy mirror `~/gitland/sanskrit/raw_etexts/koshaH/indic-dict/` (`kAvya/`, `sanskrit/`, `vyAkaraNa/`) is **read-only** and must not be written to.
+- **Do NOT generate or commit `.babylon_final` or `.tar.gz` files manually.**
+  - `.gitignore` in `stardict-*` repos ignores `*.babylon_final` (along with `*.ifo`, `*.idx`, `*.syn`, `*.dict.dz`).
+  - Built `.tar.gz` tarballs belong in GitHub Releases (`current` tag), never in git/`gh-pages` or Git LFS.
+  - Generators should write only `<dict>.babylon` (and `README.md`).
+- **Automatic `.babylon_final` & release generation:** each `stardict-*` repo's `makefile` + `.github/workflows/build.yml` runs `full_build.sh` (`makeIndicStardictTar`), which:
+  1. runs `dict_curation.stardict.headwords.add_standard_headwords` to produce `.babylon_final`;
+  2. compiles StarDict files and packages `.tar.gz`;
+  3. uploads updated tarballs directly to the repo's `current` GitHub Release (deleting local `.tar.gz` before deploying);
+  4. pushes `tars.MD` (pointing to `releases/download/current/...`) to `gh-pages`.
+  - Workflows must grant `contents: write` in `permissions:` so `GITHUB_TOKEN` can upload release assets.
+- **Write only to the main clone:**
+  - Generators in `dict_curation_projects/.../veda/` write `.babylon` outputs only to the main `stardict-*` clone under `~/gitland/indic-dict/dicts/` (e.g. `stardict-sanskrit-kAvya/`), then commit and push from there to trigger CI builds.
+  - Keep secondary/local mirrors in sync by pulling from remote origin (e.g. `~/gitland/indic-dict/stardict/...`).
+  - The legacy mirror `~/gitland/sanskrit/raw_etexts/koshaH/indic-dict/` (`kAvya/`, `sanskrit/`, `vyAkaraNa/`) is **read-only**: never write to it.

@@ -3,7 +3,12 @@ name: transliteration
 description: "Transliterates Sanskrit across scripts with the sanscript Rust crate (wrapped in Python by indic_transliteration and in JS by sanscript.js; aksharamukha_helper for phonetic Tamil); covers Keyman/m17n input methods. Use when text must be converted between scripts or typed with an Indic IME. For Vedic accent marks, use the accenting skill."
 ---
 
-Transliterate Sanskrit with the **`sanscript` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust`, crates.io `sanscript >= 0.3.1`), which compiles all **89 `common_maps` schemes** directly from vendored TOMLs (`common_maps/`) and also owns `dedup`, `roman_numerals`, `sacred_texts_scheme`, and `tamil_tools` (`extras`). Legacy PDF/text font decoders live in the sibling **`font_converter` Rust crate** (`sanscript.rust/font_converter/`, `data/*.toml`). Both the Python package `indic_transliteration` (PyO3 `_core`, `venv: ~/gitland/python_venv`) and the JS package `@indic-transliteration/sanscript` (WASM) are thin wrappers over these crates.
+Transliterate Sanskrit with the **`sanscript` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust`, crates.io `sanscript >= 0.3.1`).
+
+- It compiles all **89 `common_maps` schemes** directly from vendored TOMLs (`common_maps/`).
+- It also owns `dedup`, `roman_numerals`, `sacred_texts_scheme`, and `tamil_tools` (`extras`).
+- Legacy PDF/text font decoders live in the sibling **`font_converter` Rust crate** (`sanscript.rust/font_converter/`, `data/*.toml`).
+- Wrappers over these crates: the Python package `indic_transliteration` (PyO3 `_core`, venv `~/gitland/python_venv`) and the JS package `@indic-transliteration/sanscript` (WASM).
 
 - Phonetic/spoken Tamil ↔ Devanagari: `aksharamukha_helper.transliterate_tamil` (Python)
 - Everything else (all 89 Brahmic & Roman `common_maps` schemes):
@@ -23,10 +28,20 @@ Do not add or drop accent marks here — see the `accenting` skill.
 
 ### keyman
 
-- Sources: `~/gitland/indic-transliteration/keyman-keyboards/release/optitrans/` — five OPTITRANS keyboards (`optitrans_devanagari_sanskrit_pre_vedic`, `optitrans_iso15919_sanskrit`, `optitrans_kannada_sanskrit`, `optitrans_tamil_subscripted_sanskrit`, `optitrans_telugu_sanskrit`). Each has `source/*.kmn` (+ `help/*.php`, `welcome/welcome.htm`, `HISTORY.md`); sibling keyboards are the convention reference for shared rules (dandas, vedic accents, dashes).
-- Edit workflow: edit the `.kmn`, bump `&KEYBOARDVERSION`, update help/welcome/`HISTORY.md`, then `kmc build .` in the keyboard directory and confirm zero errors/warnings. Never commit the stray `keymanweb.js` engine copy from `build/`.
-- Sideload: copy each keyboard's `build/` outputs (`*.js`, `*.kmp`, `*.kmx`, `*.kvk` — not `keymanweb.js`/`test.html`) into `~/gitland/vishvAsa/notes/content/computing/os/input/keyman_indic/` (a git submodule: check status inside `content/`). That page's `test.md` loads the `.js` files via KeymanWeb for browser testing; `_index.md` documents install (double-click the `.kmp`) and build.
-- test.html in the build directory allows the human to test the keyboard - serve & launch it as needed.
+- Sources: `~/gitland/indic-transliteration/keyman-keyboards/release/optitrans/` — five OPTITRANS keyboards: `optitrans_devanagari_sanskrit_pre_vedic`, `optitrans_iso15919_sanskrit`, `optitrans_kannada_sanskrit`, `optitrans_tamil_subscripted_sanskrit`, `optitrans_telugu_sanskrit`.
+  - Each has `source/*.kmn` (+ `help/*.php`, `welcome/welcome.htm`, `HISTORY.md`).
+  - Sibling keyboards are the convention reference for shared rules (dandas, vedic accents, dashes).
+- Edit workflow:
+  1. Edit the `.kmn`.
+  2. Bump `&KEYBOARDVERSION`.
+  3. Update help/welcome/`HISTORY.md`.
+  4. Run `kmc build .` in the keyboard directory; confirm zero errors/warnings.
+  - Never commit the stray `keymanweb.js` engine copy from `build/`.
+- Sideload:
+  - Copy each keyboard's `build/` outputs (`*.js`, `*.kmp`, `*.kmx`, `*.kvk` — not `keymanweb.js`/`test.html`) into `~/gitland/vishvAsa/notes/content/computing/os/input/keyman_indic/`.
+  - That directory is a git submodule: check status inside `content/`.
+  - Its `test.md` loads the `.js` files via KeymanWeb for browser testing; `_index.md` documents install (double-click the `.kmp`) and build.
+- `test.html` in the build directory lets the human test the keyboard — serve & launch it as needed.
 
 ### m17n
 
@@ -34,4 +49,8 @@ Do not add or drop accent marks here — see the `accenting` skill.
 
 ## JS transliteration (sanscript.js)
 
-- Repo: `~/gitland/indic-transliteration/sanscript.js` (`npm i @indic-transliteration/sanscript`; note Vikram Iyer's separate `sanscript` package is a different variant). Thin JS wrapper around the Rust `sanscript` WASM module (`rust-wasm/`, built into a self-contained UMD `sanscript.js` via `npm run dist`, requiring Rust `wasm32-unknown-unknown`). Use for browser/node transliteration: `Sanscript.t(input, from, to)` with scheme names from [common_maps](https://github.com/indic-transliteration/common_maps) (`hk`, `iast`, `itrans`, `slp1`, `devanagari`, …). `##` toggles transliteration off/on inline.
+- Repo: `~/gitland/indic-transliteration/sanscript.js` (`npm i @indic-transliteration/sanscript`; Vikram Iyer's separate `sanscript` package is a different variant).
+- Thin JS wrapper around the Rust `sanscript` WASM module:
+  - Source in `rust-wasm/`, built into a self-contained UMD `sanscript.js` via `npm run dist` (requires Rust target `wasm32-unknown-unknown`).
+- Use for browser/node transliteration: `Sanscript.t(input, from, to)` with scheme names from [common_maps](https://github.com/indic-transliteration/common_maps) (`hk`, `iast`, `itrans`, `slp1`, `devanagari`, …).
+- `##` toggles transliteration off/on inline.

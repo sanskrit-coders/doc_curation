@@ -7,21 +7,37 @@ Convert the PDF you are given to Markdown. Work through the sections below in or
 
 ## Duplicate Check and Acquisition
 
-Before converting any PDF, check whether the work is already ingested **anywhere** across **ALL** `~/gitland/vishvAsa/*/content/` repositories (never search only one guessed repo — e.g. Vyākaraṇa/Vedānta works may live under `rAmAnujIyam`, `sanskrit`, or `AgamaH_vaiShNavaH`, and filenames/titles vary in Devanāgarī vs. IAST/Optitrans spelling like `tApinI` vs. `tApiny` or `chapeTikA` vs. `capetika`):
+Before converting any PDF, check whether the work is already ingested **anywhere** across **ALL** `~/gitland/vishvAsa/*/content/` repositories.
+
+- Never search only one guessed repo: Vyākaraṇa/Vedānta works may live under `rAmAnujIyam`, `sanskrit`, or `AgamaH_vaiShNavaH`.
+- Filenames/titles vary in Devanāgarī vs. IAST/Optitrans spelling (e.g. `tApinI` vs. `tApiny`, `chapeTikA` vs. `capetika`).
 
 1. Run the cross-repo duplicate finder (normalizes Devanāgarī/IAST/Optitrans/HK variants across paths AND frontmatter `title`s across all `vishvAsa/*/content/` repos):
    ```bash
    ~/gitland/python_venv/bin/python -m doc_curation.hugo_site.audit --find-dup "<author> <title keywords>"
    ```
-2. Also check whether it is already mapped in the catalog (`doc_curation.hugo_site.catalog.tsv_store.read_tsv()` / `vv_pdf_library.get_sheet_entries()`). If an already-ingested duplicate is found on disk (even in a different repo or with variant spelling) and is missing from `map.tsv`, update/append `map.tsv` pointing to the existing live page (or merge/upgrade that page in place preserving user comments/notes) and **do not create a duplicate file**.
+2. Also check whether it is already mapped in the catalog (`doc_curation.hugo_site.catalog.tsv_store.read_tsv()` / `vv_pdf_library.get_sheet_entries()`).
+3. If an already-ingested duplicate is found on disk (even in a different repo or with variant spelling) and is missing from `map.tsv`:
+   - Update/append `map.tsv` (format: `archival-cataloging` skill → `hugo_site/catalog/README.md`) pointing to the existing live page (or merge/upgrade that page in place, preserving user comments/notes).
+   - **Do not create a duplicate file.**
 
-If the source is a Google Drive share/view-only link (or bare file id), download it with `doc_curation.pdf.drive_viewonly.download_drive_pdf(...)` — it tries direct download first and falls back to the viewer-preview image protocol for view-only files. Save the PDF under an appropriate topic subdirectory of `/media/vvasuki/vData/text/granthasangrahaH/` when mounted (e.g. `purANam/`, `stotram/`, `vedAH/`, `kAvyam/`, `AgamaH/`; pick the best-matching existing subdir and create a new one only when needed). Use a meaningful `author_title.pdf` filename (see `curation_utils.file_helper.get_storage_name(SANSKRIT_TEXT, source_script=sanscript.IAST)`).
+### Acquiring the PDF
+
+1. If the source is a Google Drive share/view-only link (or bare file id), download it with `doc_curation.pdf.drive_viewonly.download_drive_pdf(...)`.
+   - It tries direct download first and falls back to the viewer-preview image protocol for view-only files.
+2. Save the PDF under an appropriate topic subdirectory of `/media/vvasuki/vData/text/granthasangrahaH/` when mounted.
+   - Subdirs are e.g. `purANam/`, `stotram/`, `vedAH/`, `kAvyam/`, `AgamaH/`; pick the best-matching existing subdir and create a new one only when needed.
+3. Use a meaningful `author_title.pdf` filename (see `curation_utils.file_helper.get_storage_name(SANSKRIT_TEXT, source_script=sanscript.IAST)`).
 
 ## Text Extraction and OCR
 
 Hand off text extraction and OCR to the `text-extraction-ocr` skill:
 - Always audit fonts/layout and attempt zero-OCR font-aware or content-stream text extraction (`PdfFontExtractor`, `PdfContentStreamExtractor`) first before falling back to OCR.
-- Fall back to OCR (Google Drive OCR or Kaggle VLM/Tesseract per `text-extraction-ocr`) only when text extraction yields garbage or scans must be read visually — no text layer, `GlyphLessFont` / noisy OCR, undecodable mojibake, broken layout, missing footnotes/accents, or dense `...[[??]]`. Do **not** bulk-render PNGs locally for agent `read()` inspection; run `ocr_helper.assess_ocr_quality(...)` after `drive_ocr` and escalate to Kaggle VLM OCR (`chitrapathak_ocr` / `datalab_ocr`) — or ask the user for confirmation — whenever `> 1 page per 5` needs visual recovery. Skip image-only / `GlyphLessFont` PDFs when operating under a zero-OCR workflow.
+- Fall back to OCR (Google Drive OCR or Kaggle VLM/Tesseract per `text-extraction-ocr`) only when text extraction yields garbage or scans must be read visually:
+  - no text layer, `GlyphLessFont` / noisy OCR, undecodable mojibake, broken layout, missing footnotes/accents, or dense `...[[??]]`.
+- After `drive_ocr`, run `ocr_helper.assess_ocr_quality(...)`; escalate to Kaggle VLM OCR (`chitrapathak_ocr` / `datalab_ocr`) — or ask the user for confirmation — whenever `> 1 page per 5` needs visual recovery.
+- Do **not** bulk-render PNGs locally for agent `read()` inspection (vision budget: see `AGENTS.md`).
+- Skip image-only / `GlyphLessFont` PDFs when operating under a zero-OCR workflow.
 - Retain any metadata returned by the `text-extraction-ocr` skill in the Markdown (notably `text_extraction_tools`, e.g. `["drive 20261206"]` or `["indic_transliteration_font 20261206"]`).
 
 ## Proofreading, Hyphenation, and Validation

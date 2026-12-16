@@ -1,11 +1,17 @@
 ---
 name: jyotisha
-description: Answers current and historical jyotiṣa / pañcāṅga and calendar-dating questions (such as narrowing down which year in the 1600s is Plava, matching partial inscription/chronicle dates by saṃvatsara/māsa/tithi/vāra/nakṣatra, converting between Śaka/Vikrama/Kali/Hijri/Tipu-Maulūdī/Julian/Gregorian dates, or looking up today's tithis and festivals) by querying our pre-generated calendar tables (TSV/MD/ICS under jyotisha/hugo-source/content/output) and computing on the fly with the jyotisha Python package.
+description: Answers jyotiṣa / pañcāṅga and calendar-dating questions — which year in the 1600s is Plava, matching partial inscription/chronicle dates by saṃvatsara/māsa/tithi/vāra/nakṣatra, converting Śaka/Vikrama/Kali/Hijri/Tipu-Maulūdī/Julian/Gregorian dates, today's tithis and festivals — from our pre-generated TSV/ICS calendar tables (jyotishar `generated-output` branch) or on-the-fly with the jyotisha package.
 ---
 
 # Skill: jyotisha
 
 Answer current and historical Indian calendar / pañcāṅga questions by querying our pre-generated calendar tables first, and falling back to the `jyotisha` Python library when a city, year, or computation system is not pre-generated.
+
+**Prerequisite — a local copy of the tables.**
+
+1. The tables live on the `generated-output` branch of `~/gitland/jyotisham/jyotishar` (the old `jyotisha/hugo-source/content/output` tree no longer exists locally).
+2. Check out the branch once as a worktree: `git -C ~/gitland/jyotisham/jyotishar worktree add /tmp/opencode/jyotisha-output generated-output` (or read single files with `git show generated-output:<path>`).
+3. Pass that directory to the lookup CLI as `--output-dir /tmp/opencode/jyotisha-output` (put it before the subcommand), and use it as `ROOT` in the recipes below.
 
 ## 0. Quick CLI (`jyotisha.panchaanga.writer.generation_project.lookup`)
 
@@ -29,22 +35,43 @@ Start here for almost any lookup — accepts Devanagari, IAST, OPTITRANS, and co
 ~/gitland/python_venv/bin/python -m jyotisha.panchaanga.writer.generation_project.lookup samvatsara raudra --years 2020s --samvatsara-system northern --system amaanta
 ```
 
-Pass `--json` (before the subcommand) for machine-readable output, `--city <name>` or `--all-cities` to inspect specific/all cities, and `--sunrise-tithi` on `search` to restrict tithi matching to sunrise only. Add `--samvatsara-system northern` on `samvatsara`/`search` for Northern Bārhaspatya names (default `southern`; see disambiguation below).
+Options:
 
-- **Interactive web lookup page (shareable links):** `https://jyotisham.github.io/jyotisha/lookup/` — every dropdown with more than 3 options (region, saṃvatsara, month, tithi, vāra, nakṣatra, era type, date calendar) is a **type-to-filter combobox** (diacritic-insensitive, so `shukla` matches `Śukla` and `plava` matches `प्लवः`); year tables load from the [`generated-output` branch](https://github.com/jyotisham/jyotisha/tree/generated-output) via `raw.githubusercontent.com` (the full 200–2099 CE table set exceeds GitHub Pages' 1 GB site limit, so TSVs are not deployed to the site itself; supports `#...` URL hash parameters (`region`, `years`, `samvatsara`, `samSys`, `masa`, `adhika`, `tithi`, `sunrise`, `vaara`, `nakshatra`, `era`, `eraYear`, `date`, `dateCal`, `festival`), e.g.:
-  - `https://jyotisham.github.io/jyotisha/lookup/#years=1600s&samvatsara=%E0%A4%AA%E0%A5%8D%E0%A4%B2%E0%A4%B5%E0%A4%83`
-  - `https://jyotisham.github.io/jyotisha/lookup/#date=2-9-1667`
+- `--output-dir <dir>` and `--json` go before the subcommand (machine-readable output with `--json`).
+- `--city <name>` or `--all-cities` inspect specific/all cities.
+- `--sunrise-tithi` on `search` restricts tithi matching to sunrise only.
+- `--samvatsara-system northern` on `samvatsara`/`search` selects Northern Bārhaspatya names (default `southern`; see disambiguation below).
+- Run the module with `--help` for all flags.
+
+- **Interactive web lookup page (shareable links):** `https://jyotisham.github.io/jyotishar/lookup/`.
+  - Every dropdown with more than 3 options is a type-to-filter combobox (diacritic-insensitive: `shukla` matches `Śukla`, `plava` matches `प्लवः`).
+  - Year tables load from the `generated-output` branch via `raw.githubusercontent.com`; the data-source rationale (GitHub Pages 1 GB limit) is in `jyotishar/hugo-source/content/lookup.md`.
+  - `#...` URL hash parameters: `region`, `years`, `samvatsara`, `samSys`, `masa`, `adhika`, `tithi`, `sunrise`, `vaara`, `nakshatra`, `era`, `eraYear`, `date`, `dateCal`, `festival`.
+  - Example (years + saṃvatsara): `https://jyotisham.github.io/jyotishar/lookup/#years=1600s&samvatsara=%E0%A4%AA%E0%A5%8D%E0%A4%B2%E0%A4%B5%E0%A4%83`
+  - Example (date): `https://jyotisham.github.io/jyotishar/lookup/#date=2-9-1667`
 
 ### Saṃvatsara disambiguation — Southern vs. Northern (read before answering!)
 
-Pre-generated tables store the **Southern 60-year lunisolar Prabhavādi** saṃvatsara in `lunar_samvatsara` (`1987 = प्रभवः`, no skipped saṃvatsaras — Southern almanacs dropped kṣaya-expunction after Śaka 828/831, ≈ 905–908 CE), plus exact **Northern Bārhaspatya** columns in every row: `barhaspatya_samvatsara` (auto = Sewell Table I convention), `barhaspatya_samvatsara_surya/_surya_bija/_arya/_brihatsamhita`, and `barhaspatya_kshaya_expunged` (name or empty). **Northern Bārhaspatya** almanacs follow mean Jupiter with a **kṣaya (expunged) saṃvatsara roughly every 85–86 years**, so northern names run ahead of southern ones (≈ +13 in 1971, ≈ +14 in 2026; e.g. 2026 North **रौद्रः** = South **पराभवः**).
-
-- **Web page:** pick the reckoning from the **Saṃvatsara system** dropdown (`southern` matches `lunar_samvatsara` exactly; `northern` matches the query exactly against all five Bārhaspatya label columns, with kṣaya-expunged names listed in a separate expunction report since they label no year; pre-≈906 CE table names are a proleptic Southern back-projection, not contemporary historical names).
+- **Southern (what tables store in `lunar_samvatsara`):**
+  - 60-year lunisolar Prabhavādi cycle, `1987 = प्रभवः`, no skipped saṃvatsaras.
+  - Why: Southern almanacs dropped kṣaya-expunction after Śaka 828/831 (≈ 905–908 CE).
+- **Northern Bārhaspatya (exact columns in every row):**
+  - Columns: `barhaspatya_samvatsara` (auto = Sewell Table I convention), `barhaspatya_samvatsara_surya/_surya_bija/_arya/_brihatsamhita`, and `barhaspatya_kshaya_expunged` (name or empty).
+  - Northern almanacs follow mean Jupiter with a kṣaya (expunged) saṃvatsara roughly every 85–86 years.
+  - So northern names run ahead of southern ones (≈ +13 in 1971, ≈ +14 in 2026; e.g. 2026 North **रौद्रः** = South **पराभवः**).
+- **Web page:** pick the reckoning from the **Saṃvatsara system** dropdown.
+  - `southern` matches `lunar_samvatsara` exactly.
+  - `northern` matches the query exactly against all five Bārhaspatya label columns.
+  - Kṣaya-expunged names are listed in a separate expunction report, since they label no year.
+  - Pre-≈906 CE table names are a proleptic Southern back-projection, not contemporary historical names.
 - **CLI:** same choice via `--samvatsara-system southern|northern` on `samvatsara` and `search`.
 
 ### Accurate Bārhaspatya (northern) computation in Python
 
-`jyotisha.panchaanga.temporal.barhaspatya` implements the siddhantic rules from Sewell & Dikshit, *The Hindu Calendar*, Art. 59 — Surya-Siddhanta without/with bīja, Ārya-Siddhanta, Bṛhatsaṃhitā — with kṣaya handling per Art. 54 and Art. 55 year-coupling (issue #83). It is the computation engine behind the pre-generated Bārhaspatya table columns (same constants mirrored in the lookup page JS); use it directly when tables are unavailable:
+`jyotisha.panchaanga.temporal.barhaspatya` is the computation engine behind the pre-generated Bārhaspatya columns (same constants mirrored in the lookup page JS); use it directly when tables are unavailable.
+
+- Implements the siddhantic rules of Sewell & Dikshit, *The Hindu Calendar*, Art. 59: Surya-Siddhanta without/with bīja, Ārya-Siddhanta, Bṛhatsaṃhitā.
+- Kṣaya handling per Art. 54; year-coupling per Art. 55 (issue #83).
 
 ```python
 from jyotisha.panchaanga.temporal import barhaspatya
@@ -59,21 +86,25 @@ p.get_barhaspatya_samvatsara(siddhanta="arya").get_name(script)  # year label (A
 p.get_barhaspatya_details(siddhanta="arya")  # label + transition JD + kshaya flag + astronomically-current index
 ```
 
-`siddhanta="auto"` (default) follows Sewell Table I (SS without bīja through solar Śaka 1422, with bīja from 1423). Note the traditions diverge near kṣaya boundaries: for 2026–27 Arya/Bṛhatsaṃhitā give Raudra (matching north almanacs), while SS+bīja lags by one.
-- When a source just says e.g. "Plava" without origin, check **both**: Southern Plava in the 1600s is 1601–1602 / 1661–1662 CE, while Northern Plava labels different years (1652–1653 CE in the same century) — query each with its `--samvatsara-system`.
+- `siddhanta="auto"` (default) follows Sewell Table I: SS without bīja through solar Śaka 1422, with bīja from 1423.
+- The traditions diverge near kṣaya boundaries: for 2026–27 Arya/Bṛhatsaṃhitā give Raudra (matching north almanacs), while SS+bīja lags by one.
+- When a source just says e.g. "Plava" without origin, check **both**: Southern Plava in the 1600s is 1601–1602 / 1661–1662 CE, while Northern Plava labels different years (1652–1653 CE in the same century).
+  - Query each with its `--samvatsara-system`.
 
 ## 1. Where the calendar tables live (TSV spreadsheets)
 
 Our pre-generated current and historical calendar tables are **TSV files** (one header row + tab-separated rows, rendered by the site's year-summary viewer — the only other `.tsv` is the city coordinate table `places_lat_lon_tz_db.tsv`).
 
-- **Root directory:** `~/gitland/jyotisham/jyotisha/hugo-source/content/output/`
+- **Root directory:** the root of the `generated-output` branch of `~/gitland/jyotisham/jyotishar` (see Prerequisite above; cities are top-level directories). The lookup CLI's built-in default (`jyotisha/hugo-source/content/output`) no longer exists, so always pass `--output-dir`.
 - **Path template:**
   ```
   <root>/<city>/<computation_system>/gregorian/<CC>00s/<CC>D0s/<YYYY>.tsv
   ```
   Example: `Pune/MULTI_NEW_MOON_SIDEREAL_MONTH_ADHIKA_AMAANTA__CHITRA_AT_180/gregorian/1600s/1660s/1661.tsv`
 - **Per-year `.tsv` + `.ics`** next to each other: `<YYYY>.tsv` (all rows) and `<YYYY>.ics` (calendar events with full day descriptions).
-- **Per-year detail bundles** (recent years, amānta only): `<YYYY>.details.toml.gz` — one `[[day]]` table per date with the fully rendered day text (`title`, `details`, `festivals`), gzipped. The [day-details viewer](https://jyotisham.github.io/jyotisha/day-details/) fetches the year's bundle, gunzips it in-browser, and renders the requested day (same content the Telegram bot posts, computed on the fly there).
+- **Per-year detail bundles** (recent years, amānta only): `<YYYY>.details.toml.gz`.
+  - One gzipped `[[day]]` table per date with the fully rendered day text (`title`, `details`, `festivals`).
+  - The [day-details viewer](https://jyotisham.github.io/jyotishar/day-details/) fetches the year's bundle, gunzips it in-browser, and renders the requested day (same content the Telegram bot posts, computed on the fly there).
 - **Cached annual JSONs** (full `Panchaanga` objects used by `jyotisha.panchaanga.spatio_temporal.annual`): `~/Documents/jyotisha/`
 - **Jyotiṣa background notes** (Kauṇḍinyāyana, adhika-māsa, weekday history, etc.): `~/gitland/vishvAsa/jyotiSham/content/kAla-mAnam/`
 
@@ -96,9 +127,15 @@ Our pre-generated current and historical calendar tables are **TSV files** (one 
 
 *(Full prefix for `..._` above is `MULTI_NEW_MOON_SIDEREAL_MONTH_`.)*
 
-Day and year `.md` pages were retired — browse any year or day through the site's [year-summary and day-details viewers](https://jyotisham.github.io/jyotisha/year-summary/) (`?city=<slug>&system=<full>&year=` / `?city=<slug>&system=<full>&date=YYYY-MM-DD`), which read the same `.tsv` files.
+Day and year `.md` pages were retired. Browse any year or day through the site's [year-summary](https://jyotisham.github.io/jyotishar/year-summary/) and [day-details](https://jyotisham.github.io/jyotishar/day-details/) viewers, which read the same `.tsv` files:
 
-**Watch city handoffs!** For example, South/Deccan amānta coverage of the **1600s** is split across **Hampi (`1600..1624`)** and **Pune (`1625..1699`)** — querying only Pune misses `1601–1602`! For a single unbroken tree across `924..2049`, `Delhi/..._PURNIMANTA__CHITRA_AT_180` is contiguous, but remember amānta vs. pūrṇimānta differences (Section 4).
+- Year: `?city=<slug>&system=<full>&year=`
+- Day: `?city=<slug>&system=<full>&date=YYYY-MM-DD`
+
+**Watch city handoffs!**
+
+- South/Deccan amānta coverage of the **1600s** is split across **Hampi (`1600..1624`)** and **Pune (`1625..1699`)** — querying only Pune misses `1601–1602`!
+- For a single unbroken tree across `924..2049`, `Delhi/..._PURNIMANTA__CHITRA_AT_180` is contiguous, but remember amānta vs. pūrṇimānta differences (Section 4).
 
 ## 2. Schema of each TSV row in `<YYYY>.tsv` (header names)
 
@@ -139,7 +176,9 @@ Values in `.tsv` files use **`jyotisha`'s exact Devanagari names**, which differ
 
 ## 4. Recipes for answering questions
 
-Always run with `~/gitland/python_venv/bin/python` (Python 3.12, has stdlib `csv` and editable `jyotisha`). **Pre-filter raw file text before `csv.DictReader`** — scanning 100 TSVs takes ~0.45s with pre-filtering vs. ~8s without.
+Always run with `~/gitland/python_venv/bin/python` (Python 3.12, has stdlib `csv` and editable `jyotisha`).
+
+- **Pre-filter raw file text before `csv.DictReader`:** scanning 100 TSVs takes ~0.45s with pre-filtering vs. ~8s without.
 
 ### A. Narrow down which year(s) in a century/range match a saṃvatsara
 
@@ -148,7 +187,7 @@ Example: *"narrow down which year in 1600s is plava"*
 ```python
 import csv, glob, os, re
 
-ROOT = os.path.expanduser("~/gitland/jyotisham/jyotisha/hugo-source/content/output")
+ROOT = "/tmp/opencode/jyotisha-output"  # worktree of the jyotishar `generated-output` branch
 TARGET = "प्लवः"  # exact Devanagari saṃvatsara name
 
 def load_tsv(path):
@@ -194,13 +233,16 @@ When a source gives partial details — e.g. saṃvatsara + lunar month + pakṣ
 
 1. Check **both** `lunar` (sunrise tithi) and `tithis` (all tithis touched that day) — events occurring after sunrise or on a kṣaya tithi may not be the sunrise tithi.
 2. Unless the source's regional convention is known with certainty, check **both amānta** (South/Maharashtra/Gujarat/Karnataka/Andhra/Tamil: Hampi/Pune/Mysore) **and pūrṇimānta** (North India: Delhi `..._PURNIMANTA__CHITRA_AT_180`), because kṛṣṇa pakṣa falls in adjacent month names between the two systems!
-3. Check nearby years (±1) if the source might use **elapsed (*gata*) vs. current (*vartamāna*)** Śaka/Vikrama numbers, **Kārttikādi** Vikrama (Gujarat/Western India, where the year increments in Kārttika rather than Caitra), or **Northern Bārhaspatya** (Jupiter-based) saṃvatsara numbering (which skips a saṃvatsara every ~85–86 years, unlike `jyotisha`'s Southern 60-year lunisolar cycle anchored at `1987 = प्रभवः` with no skipping).
+3. Check nearby years (±1) if the source might use any of:
+   1. **Elapsed (*gata*) vs. current (*vartamāna*)** Śaka/Vikrama numbers.
+   2. **Kārttikādi** Vikrama (Gujarat/Western India), where the year increments in Kārttika rather than Caitra.
+   3. **Northern Bārhaspatya** (Jupiter-based) saṃvatsara numbering, which skips a saṃvatsara every ~85–86 years, unlike the Southern cycle (see disambiguation above).
 4. Report **both Gregorian and Julian** dates for pre-1752 sources (Catholic Europe switched to Gregorian in Oct 1582; Britain and East India Company records in India used Julian until Sep 1752).
 
 ```python
 import csv, glob, os, re
 
-ROOT = os.path.expanduser("~/gitland/jyotisham/jyotisha/hugo-source/content/output")
+ROOT = "/tmp/opencode/jyotisha-output"  # worktree of the jyotishar `generated-output` branch
 def load_tsv(path):
     with open(path, encoding="utf-8") as fp:
         return [{k: (int(v) if re.fullmatch(r"-?\d+", v) else v)
@@ -241,9 +283,9 @@ def search_days(glob_patterns, samvatsara=None, lunar_month=None, tithi_substr=N
 ### C. Current / daily pañcāṅga & festivals lookup
 
 For 2020–2026 in Bengaluru (`sahakAra nagar, bengaLUru`, both amānta and Kauṇḍinyāyana), Chennai, or Dallas:
-- **Single day (summary columns: tithis, nakṣatras, festivals, eras, both samvatsara reckonings):** open the day-details viewer — `https://jyotisham.github.io/jyotisha/day-details/?city=<slug>&system=<full-system>&date=YYYY-MM-DD` — or fetch the year's `.tsv` and read the matching row directly.
+- **Single day (summary columns: tithis, nakṣatras, festivals, eras, both samvatsara reckonings):** open the day-details viewer — `https://jyotisham.github.io/jyotishar/day-details/?city=<slug>&system=<full-system>&date=YYYY-MM-DD` — or fetch the year's `.tsv` and read the matching row directly.
 - **Find when a festival or tithi falls in a year:** query `<YYYY>.tsv` on `festivals` / `tithis` / `lunar_nakshatras`.
-- **Full computed details (sunrise/sunset, kālas, planets):** per-day `.ics` files on the branch carry the complete day description; otherwise compute on the fly (section D).
+- **Full computed details (sunrise/sunset, kālas, planets):** the per-year `.ics` files carry the complete day descriptions; otherwise compute on the fly (section D).
 
 ### D. Computing on the fly with `jyotisha` (when not pre-generated)
 
@@ -270,7 +312,9 @@ print(dp.get_samvatsara(RulesRepo.LUNAR_MONTH_DIR).get_name(sanscript.DEVANAGARI
 ```
 
 - **Look up cities:** `~/gitland/jyotisham/jyotisha/jyotisha/panchaanga/spatio_temporal/data/places_lat_lon_tz_db.tsv` (or `City.get_city_df()`).
-- **Full year with festivals:** `annual.get_panchaanga_for_civil_year(city=city, year=..., computation_system=..., allow_precomputed=True)` checks `~/Documents/jyotisha/` first (and caches new computations there; pass `precomputed_json_dir=None` or `/tmp/opencode` to avoid writing to `~/Documents/jyotisha`).
+- **Full year with festivals:** `annual.get_panchaanga_for_civil_year(city=city, year=..., computation_system=..., allow_precomputed=True)`.
+  - It checks `~/Documents/jyotisha/` first and caches new computations there.
+  - Pass `precomputed_json_dir=None` or `/tmp/opencode` to avoid writing to `~/Documents/jyotisha`.
 - **Fast annual scan without festivals:** pass a `ComputationSystem` with `FestivalOptions(no_fests=True)` (avoids evaluating 64 festival repos).
 - **Docs:** `~/gitland/jyotisham/jyotisha/docs-guide/` (`02-quickstart.md`, `03-computation-systems.md`, `04-annual-panchaanga.md`, `06-festivals.md`).
 
