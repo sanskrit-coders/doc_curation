@@ -40,11 +40,38 @@ Hand off text extraction and OCR to the `text-extraction-ocr` skill:
 - Skip image-only / `GlyphLessFont` PDFs when operating under a zero-OCR workflow.
 - Retain any metadata returned by the `text-extraction-ocr` skill in the Markdown (notably `text_extraction_tools`, e.g. `["drive 20261206"]` or `["indic_transliteration_font 20261206"]`).
 
-## Proofreading, Hyphenation, and Validation
+### Pending paid-LLM proofreading (default for demanding languages/scripts)
+
+- Do not block an ingest on a paid-LLM proofread, and do not launch one by default.
+- This applies whenever good paid-LLM judgement is needed, e.g.:
+  - Grantha, Tamil, Kannada, Telugu, Malayalam, Bengali, or Oriya text;
+  - dense Sanskrit śāstra, mixed-script pages, or column-scrambled OCR;
+  - Vedic accent, doubtful `[[??]]` spans, or verse/commentary alignment needing semantic checks.
+- Paid-LLM-heavy work left undone must be recorded, never silently claimed as done:
+  - Add a `TODO: Pending details` block at the top of the file, immediately after the `> **Source**:` line and before the body.
+  - Mirror the same pending items in the directory `_index.md` when a directory page exists or is created for the work.
+  - Name the source PDF, the OCR/extraction path, what deterministic/free-model work was done, and exactly what remains.
+  - Remaining work typically includes: exhaustive contextual `[[OLD|NEW]]` proofreading, Sanskrit hyphenation spot-checks, verse alignment, accent checks.
+- A free-model or deterministic cleanup pass may still be published, but only with that pending block retained.
+- Stamp `proofreader` only for the pass actually performed; do not stamp a paid proofreader for pending work.
+- Remove the `TODO: Pending details` block (file and `_index.md`) only when the pending paid/human pass is actually completed.
+
+Example block (adapt the bullets to the work):
+
+```markdown
+> **TODO: Pending details** — paid-LLM proofreading pending (do not treat as fully proofread).
+>
+> - Source: `vv-pdfs:<path>.pdf`; OCR: Google Drive OCR.
+> - Done: deterministic cleanup only; Hindi/Kannada/Tamil prose left unhyphenated.
+> - Pending: exhaustive contextual proofread, doubtful-span resolution, verse alignment.
+```
+
+### Proofreading, Hyphenation, and Validation
 
 Hand the extracted Markdown to the `proofreader-hyphenator` skill:
 - Hyphenate **Sanskrit only** (never English, Hindi, Kannada, or Tamil prose/verses), and spot-check `doc_curation.sanskrit.hyphenator.hyphene` output before proofreading.
 - Proofread with Gemini 4 Hydrogen (keeping concurrency ≤ 2 subagents within RAM budget) and record `proofreader = ["Gemini 4 Hydrogen"]` in frontmatter (maintaining `<details><summary>LLM proofreading state</summary>` in `_index.md` for multi-volume/multi-Kāṇḍa checkpoints and removing it upon completion).
+  - If that paid pass is deferred, follow `Pending paid-LLM proofreading` above instead of stamping it.
 - Validate every converted file and directory with `md_curation.content_processor.ocr_helper.audit_proofread_dir(..., strict_markers=True, check_headings=True)` and `audit_cross_file_pages(...)` before committing and pushing to the target `~/gitland/vishvAsa/` repository.
 
 ## Catalog Update
@@ -54,3 +81,4 @@ When output Markdown lands under `~/gitland/vishvAsa` and the source PDF is unde
 ## Reporting
 
 Report which steps ran, where the PDF was acquired/saved (if downloaded), which font/extraction tools (or OCR path) were used, where the Markdown output landed (with commit hash and audit status), and the `source_path` → `site_path` catalog row(s) added/pushed (with sheet row number confirmation).
+Also report any `TODO: Pending details` blocks left in files or directory `_index.md` files for deferred paid-LLM work.
