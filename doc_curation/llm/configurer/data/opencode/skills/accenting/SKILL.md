@@ -22,7 +22,7 @@ Apply and evaluate Vedic accent marks. All accent conversion and detection logic
 
 Match the notation to the block: `विश्वास-प्रस्तुतिः` always uses **US accents** (`᳓` / `᳙`, using uniform `᳙` on independent svaritas such as *abhinihita* `सो᳙ऽकामयत`; use `to_us_accents_markdown(..., preserve_existing_us=True)` when files mix dependent and US marks so conversion is not skipped).
 
-- Use US accents especially in shared `static/.../vishvAsa-prastutiH/` and `yajuH/sarva-prastutiH/` files (`commentary_translation` and `vedic` skills).
+- Use US accents especially in shared `static/.../vishvAsa-prastutiH/` and `yajuH/sarva-prastutiH/` files (`commentary-translation` and `vedic` skills).
 - `मूलम्` keeps the source's own notation (classically dependent `॒`/`॑`).
 
 ### US accents (᳓ / ᳙)

@@ -178,7 +178,7 @@ Synthesis for the śarīri question:
 
 ## 5. Related skills
 
-- `commentary_translation` — `<details>` block structure for विश्वास-प्रस्तुतिः/मूलम् and commentary layers in these Markdown files.
+- `commentary-translation` — `<details>` block structure for विश्वास-प्रस्तुतिः/मूलम् and commentary layers in these Markdown files.
 - `proofreader-hyphenator` — proofreading/hyphenating the Sanskrit of these files.
 - `text_to_blocks` — splitting bare Sanskrit in this collection into sense-unit blocks.
 - `website` — Hugo site structure, `js_include`s and prefills for the vishvAsa sites.

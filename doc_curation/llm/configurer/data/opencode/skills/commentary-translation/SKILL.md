@@ -1,5 +1,5 @@
 ---
-name: commentary_translation
+name: commentary-translation
 description: Interleaves, formats and wraps translations, commentaries and avatārikās in Markdown files with विश्वास-प्रस्तुतिः and मूलम् blocks (also files with only such blocks) — सर्वा अवतारिकाः / सर्वाष् टीकाः wrappers, विश्वास-प्रस्तुतिः - VERSE_ID titles for selective inclusion, near-use footnotes, layer/pāṭha normalization, cross-recension reuse/deduplication. Use when aligning translations/ṭīkās/avatārikās, structuring विश्वास-प्रस्तुतिः / मूलम् files, wrapping commentary clusters, or consolidating across recensions.
 ---
 
@@ -447,7 +447,7 @@ Applies to `js_include` targets (`vishvAsa-prastutiH` / `sarvASh_TIkAH` / shared
 
 ## Specialist model (only when specifically requested)
 
-When explicitly asked to run `/commentary_translation` with the fine-tuned `Qwen3-14B` Sanskrit interleaver LoRA (`doc_curation/data/models/qwen3-14b-sanskrit-lora/`, Kaggle: `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`), use `ProofreaderBackend` and `interleave_helper` — both operate strictly by **0-based JSON indices ("no retyping, ever")**:
+When explicitly asked to run `/commentary_translation` with the fine-tuned `Qwen3-14B` Sanskrit interleaver LoRA (`doc_curation/data/models/qwen3-14b-sanskrit-lora/`, Kaggle: `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`; remote mechanics: `remote-execution`), use `ProofreaderBackend` and `interleave_helper` — both operate strictly by **0-based JSON indices ("no retyping, ever")**:
 
 ### 1. Plain translation streams (`doc_curation.llm.translation_matcher`)
 

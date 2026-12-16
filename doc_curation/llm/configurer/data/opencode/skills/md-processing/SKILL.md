@@ -60,14 +60,14 @@ Parameters (`detailsPattern`, `newLevelForH1`, `includeTitle`, etc.), Hugo path 
 - Use `details.common.get_js_include_spans(content)` with `details.common.get_top_level_detail_spans(content, skip_js_includes=True)`, or `details.common.transform_outside_spans`.
 - Keep top-level spans strictly disjoint, so emitting both never duplicates an include or unbalances `</details>`.
 
-For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarvASh_TIkAH/`), and deduplication rules, see the `commentary_translation` skill (and the `vedic` skill for cross-śākhā Vedic specifics).
+For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarvASh_TIkAH/`), and deduplication rules, see the `commentary-translation` skill (and the `vedic` skill for cross-śākhā Vedic specifics).
 
 ### Details blocks
 
 `md_curation.content_processor.details` has several nifty utilities; see its `common`, `model`, `maker`, `transformer`, `seeker` modules.
 
 - Wrapping bare Sanskrit text into `विश्वास-प्रस्तुतिः` / `मूलम्` details blocks, or splitting coarse blocks into fine sense-unit blocks: `text_to_blocks` skill.
-- Cluster anatomy, commentary/translation interleaving, and wrapping non-`विश्वास-प्रस्तुतिः` clusters into `सर्वा अवतारिकाः` / `सर्वाष् टीकाः`: `commentary_translation` skill.
+- Cluster anatomy, commentary/translation interleaving, and wrapping non-`विश्वास-प्रस्तुतिः` clusters into `सर्वा अवतारिकाः` / `सर्वाष् टीकाः`: `commentary-translation` skill.
 #### Never hand-parse `<details>` blocks
 
 - **Never parse, extract, count, wrap or transform `<details>` blocks with ad-hoc code; reuse the `details` package.**
@@ -108,7 +108,7 @@ For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarv
   1. The whitespace-stripped character stream of each layer (`विश्वास-प्रस्तुतिः`, translations, `मूलम्`, `*टीका`, `*अवतारिका`/`*विनियोगः`) is unchanged before and after (except where text is intentionally moved between layers).
   2. `<details>` / `</details>` and `<div` / `</div>` tag counts are balanced (`details.common.has_balanced_details` / `details.common.count_details_tags`).
 - **Nested-`<details>` hazard:**
-  - Inner `<details>` blocks (commentaries, translations, `मूलम्`, `पद-पाठः`) may live inside outer wrapper blocks (`सर्वाष् टीकाः`, `सर्वा अवतारिकाः` — see the `commentary_translation` skill).
+  - Inner `<details>` blocks (commentaries, translations, `मूलम्`, `पद-पाठः`) may live inside outer wrapper blocks (`सर्वाष् टीकाः`, `सर्वा अवतारिकाः` — see the `commentary-translation` skill).
   - Why: shallow regexes swallow the first inner child `</details>` into the outer block.
   - Always parse and transform hierarchically, using `details.common.parse_details`, `details.common.split_details_and_gaps`, `details.common.replace_detail_blocks`, `details.common.parse_top_level_details`, `details.common.transform_top_level_details`, or `details.transformer.transform_detail_tags_with_soup` (never custom `<details>` regexes).
 

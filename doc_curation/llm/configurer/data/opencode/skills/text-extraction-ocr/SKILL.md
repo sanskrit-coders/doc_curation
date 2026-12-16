@@ -1,6 +1,6 @@
 ---
 name: text-extraction-ocr
-description: Extracts text from PDFs and scans — first via font/content-stream decoders (doc_curation.pdf.font_decoder, PdfContentStreamExtractor), falling back to OCR when extraction yields garbage or scans must be read visually (Google Drive OCR by default; custom or bulk VLM OCR unattended on Kaggle, never locally or on Colab unless asked). Use whenever text must be extracted or OCR'd from a PDF or scan, standalone or as part of pdf-to-md.
+description: Extracts text from PDFs and scans — first via font/content-stream decoders (doc_curation.pdf.font_decoder, PdfContentStreamExtractor), falling back to OCR when extraction yields garbage or scans must be read visually (Google Drive OCR by default; custom or bulk VLM OCR unattended on Kaggle, never locally or on Colab unless asked; platform/quota mechanics in the remote-execution skill). Use whenever text must be extracted or OCR'd from a PDF or scan, standalone or as part of pdf-to-md.
 ---
 
 Extract text from the PDF or scan you are given. Always inspect the embedded text layer and fonts first before falling back to OCR. Use `~/gitland/python_venv/bin/python` for all Python tools below.
@@ -112,7 +112,7 @@ In case you have a 2-page scan, or multi-column pages, consider splitting before
 **Default: Google Drive OCR via `doc_curation`'s `pdf/drive_ocr`.** OCR yourself only if explicitly directed otherwise — never run custom OCR jobs on the local machine.
 
 - Local compute and the vision/PDF image budget (no pre-rendered `png/` dirs, soft cap of 1 page per 5 on `read()` vision checks, escalate to Kaggle VLM OCR beyond it): see "Compute" in `AGENTS.md`.
-- `assess_ocr_quality` flags when `> 1 in 5` pages need re-OCR; escalate to Kaggle VLM OCR, or ask the user for confirmation if paid vision genuinely helps.
+- `assess_ocr_quality` flags when `> 1 in 5` pages need re-OCR; escalate to Kaggle VLM OCR (quota check first: `remote-execution` skill), or ask the user for confirmation if paid vision genuinely helps.
 
 Split large PDFs into small chunks before OCR — Drive's OCR quality degrades on long files:
 
@@ -132,15 +132,8 @@ drive_ocr.split_and_ocr_all(dir_path=..., small_pdf_pages=10, file_pattern=r"(?!
 
 Run custom or Kaggle VLM OCR when explicitly directed or when Drive/PDF extraction needs vision OCR. Custom (Tesseract, Kraken) and VLM OCR batch jobs run **unattended on a Kaggle GPU** (`NvidiaTeslaT4`, `2×T4`), never on the local machine.
 
-- **Rely on Kaggle — do NOT use Google Colab unless the user explicitly asks for Colab.** Colab requires manual user intervention (opening the notebook, selecting a GPU runtime, mounting Drive, clicking Run all) and dies on ~90 min idle / ~12 h. Keep remote GPU jobs unattended on Kaggle.
-- **Kaggle dataset readiness rule:** After `kaggle datasets create` / `version`, always wait until `kaggle datasets status <owner/slug>` reports `ready` **before** calling `kaggle kernels push` (pushing while the dataset is still processing can wedge the kernel in `QUEUED` while holding one of the 2 concurrent batch GPU slots).
-- **Bypassing a stuck Kaggle batch queue (unattended):** If `kaggle kernels push` stays `QUEUED` despite available GPU quota (`kagglesdk` batch-scheduler incident), run the script unattended via Kaggle's **interactive session API** (`create_kernel_session` + Jupyter REST/WebSocket) using `doc_curation.remote_jobs`:
-  ```bash
-  ~/gitland/python_venv/bin/python -m doc_curation.remote_jobs kaggle-run \
-    --slug vishvasvasuki/<kernel-slug> --script path/to/run \
-    --out-dir /tmp/opencode/out --output-file results.jsonl
-  ```
-  It uploads the script, launches it detached, polls PID liveness (acting as keepalive) while snapshotting `run.log` + `--output-file`s every 60 s, and always cancels the GPU session in `finally` (`kaggle-cancel --session-id <id>` for manual cleanup). Always cancel queued sessions before `kernels_delete` so Kaggle doesn't retain phantom sessions.
+- Platform choice, quota check (before launch), Kaggle dataset readiness, stuck-queue bypass and session cleanup: see the `remote-execution` skill — the canonical home for remote mechanics.
+- Execution commands specific to each OCR model below stay here.
 
 ### Choosing an open-weights vision / OCR model (ordered by empirical benchmark)
 
@@ -305,7 +298,7 @@ Evaluated head-to-head on **9 hard pages** (`~/gitland/sanskrit-coders/llm-eval/
 ### Kaggle execution
 
 **Recommended (`surya-ocr-2` / `chandra-ocr-2` via `doc_curation.pdf.ocr.datalab_ocr`):**
-Tries `vllm` first on Kaggle `2×T4` for fast `qwen3_5` inference and automatically falls back to HF `transformers>=5.18` with bbox/block-repeat deduplication; `export` strips `Page-Header`/`Page-Footer` layout blocks automatically:
+Tries `vllm` first on Kaggle `2×T4` for fast `qwen3_5` inference and automatically falls back to HF `transformers>=5.18` with bbox/block-repeat deduplication; `export` strips `Page-Header`/`Page-Footer` layout blocks automatically. Generic push/status/output mechanics and quota: `remote-execution` skill.
 
 ```bash
 # 1. stage pages + push dataset (waits automatically until dataset status is 'ready')
@@ -357,27 +350,14 @@ Do **not** package or upload Colab notebooks by default (Colab requires manual u
   - The notebook gates on `nvidia-smi`/`torch.cuda.is_available()`, unpacks to `/content`, runs `infer_sansar_ocr … --resume` with `--out-dir` under `MyDrive/sansar_ocr/<batch>` (so finished pages survive a disconnect), then zips the results as `<batch>_results.zip` into `MyDrive/sansar_ocr/` and offers a download.
 - `infer_sansar_ocr` is platform-neutral (manifest auto-discovered under `/kaggle/input`, `/content`, `/content/drive/MyDrive`, or given explicitly; `--out-dir` defaults to `/kaggle/working` or cwd) and flushes one JSONL row per page, so a dropped session resumes without redoing GPU work.
 - Load results locally with `load_colab_results_zip("/path/<batch>_results.zip")` (or `load_sansar_ocr_results(jsonl)`), which also tags `has_repeat_loop`.
-- The zip/notebook/Drive plumbing is shared: `doc_curation.remote_jobs` (`zip_batch`, `build_colab_notebook`, `prepare_colab_batch`, `unpack_results`). Reuse it for any new Colab job instead of writing another notebook generator; the proofreader batch (`kaggle_runner.prepare_colab_batch` / `apply_colab_results`) already does.
+- The zip/notebook/Drive plumbing is shared via `doc_curation.remote_jobs` — see the `remote-execution` skill ("Colab runs"), which also covers the proofreader batch's reuse of it.
 - The same pattern covers Qwen3-VL: `python -m doc_curation.pdf.ocr.qwen_vl stage … --colab --drive-upload` (or `package-colab`) writes `qwen_vl_batch.zip` + `qwen_vl_colab.ipynb`; `infer_qwen_vl` takes `--out-dir`/`--resume` and drops to the 8B model on a single T4. `doc_curation.pdf.ocr.qwen_vl.load_colab_results_zip()` loads its results.
-- Other bulk VLM/`llama.cpp` footnote jobs (`doc_curation/llm/proofreader/kaggle_jobs/infer_vlm_footnotes`) now find a staged `audit_manifest.json` under `/content` too, but their tensor split is tuned for **2×T4** — Colab's single free T4 is not a drop-in substitute; keep those on Kaggle.
-
-### Remote execution rules (Kaggle & Colab)
-
-- Keep run scripts, dataset staging and a short README with kernel/dataset IDs and commands **in the project**, not only in `/tmp` — `/tmp` is wiped on session restart.
-- For Tesseract jobs, install dependencies inside every run: `poppler-utils` for `pdf2image`, and language data via `tessdata_best/<lang>.traineddata` when apt lacks it (e.g. `tesseract-ocr-san`); confirm with `tesseract --list-langs`.
-- Run CPU/Tesseract OCR **sequentially**. On a 4-vCPU remote box, 4 workers turn a 7 s page into a >120 s timeout — parallelism is a pessimisation for OCR.
-- Wrap each page in `subprocess.run(..., timeout=…)` (or flush each VLM page row immediately to JSONL/text) so one pathological scan cannot hang the session and partial results survive.
-- Kaggle publishes no logs or outputs until a kernel finishes, so `RUNNING` says nothing about progress. Prefer several short, targeted runs over one long one, and print per-chunk progress lines.
-- Colab: confirm the GPU runtime *before* loading weights (`!nvidia-smi`, `torch.cuda.is_available()`) — the default runtime is CPU and the run wastes the session. Mount Drive **before** the batch so output survives; `/content` and any pip installs are lost each session.
-  - Free tier limits are ~90 min idle and ~12 h total, so stage fewer pages per session and resume from the JSONL rather than restarting.
-- Colab free tier also throttles/refuses GPU allocation at busy times; if `nvidia-smi` fails repeatedly, switch to Kaggle or retry later instead of retrying the OCR loop.
-- **Agent-driven Chrome for Kaggle/Colab web UI control** (checking/stopping stuck sessions in Kaggle **Active Events**, clicking **Run all** / Drive OAuth in Colab): see the `browser` skill's agent-driven Chrome section (chrome-agent CDP launch/connect, login pattern, never the user's main profile).
-- If a bulk job stalls twice, stop retrying. Count exactly which pages are actually needed and OCR only those.
+- Other bulk VLM/`llama.cpp` footnote jobs (`doc_curation/llm/proofreader/kaggle_jobs/infer_vlm_footnotes`) now find a staged `audit_manifest.json` under `/content` too, but their tensor split is tuned for **2×T4**; keep those on Kaggle (`remote-execution` skill, "Platform choice").
 
 ## Report
 
 Report the tool used (pdf text extraction, drive OCR or custom), the input paths, where the text/Markdown output landed, and anything skipped or left ambiguous.  
-For remote GPU jobs say which platform ran it (Kaggle kernel id / Colab session), where the batch zip and results zip live, and whether any page was left un-OCR'd or resumed.
+For remote GPU jobs, follow "Reporting" in the `remote-execution` skill.
 
 **Output format (standardized):** Always return/save the extracted text as Markdown with frontmatter metadata. Set `text_extraction_tools` to a list of `"tool YYYYMMDD"` strings (extraction date), e.g.
 

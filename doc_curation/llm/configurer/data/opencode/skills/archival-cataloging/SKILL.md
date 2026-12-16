@@ -114,7 +114,7 @@ When a raw etext dump (e.g. `sanskrit/raw_etexts`, `sanskrit/telugu-texts`, ebhA
 - **Disposition:** duplicate of existing clean text → delete the dump original; slight variant → keep as a named variant (below); text missing from vishvAsa → add to the appropriate repo (mark `[[TODO: Proofread]]` if it needs proofreading), then delete the original.
 - **Variant mūla location/naming** (the variant lives in the same folder as the canonical text):
   - Canonical edition: `<work>/sarva-prastutiH/NN.md` (+ `_index.md`), e.g. `shAktam/kAlikA-purANam/sarva-prastutiH/`.
-  - **Preferred: integrate into `sarva-prastutiH` as an alternate mūla block** inside `<details><summary>सर्वाष् टीकाः</summary>` — see the `commentary_translation` skill for the variant-edition interleaving procedure, variant-only-text clusters, and the `_index.md` interleaving report block.
+  - **Preferred: integrate into `sarva-prastutiH` as an alternate mūla block** inside `<details><summary>सर्वाष् टीकाः</summary>` — see the `commentary-translation` skill for the variant-edition interleaving procedure, variant-only-text clusters, and the `_index.md` interleaving report block.
   - Single-file variant recension: `<name>_alt.md` beside the canonical files, e.g. `shAktam/kAlikA-purANam/alt.md` (Muktabodha e-text) — when per-verse integration is infeasible.
   - Multi-file variant recension: `<name>_alt/` directory, e.g. `upapurANam/vaisnava_brhannaradapurana_alt/`.
   - Related excerpt kept next to its parent: `<parent>-mAhAtmyam_alt/`, e.g. `shAktam/devI-bhAgavata-mAhAtmyam_alt/`.
@@ -279,6 +279,13 @@ Whenever adding a new podcast feed or archive.org audio collection, update the G
 
 - Archiving blogs (wordpress, medium, substack, mags etc.) — see `doc_curation_projects/blog/from_html.py`.
 - Archiving mail streams (googlegroups, mailman) — see `doc_curation_projects/mail_stream_dumper.py`.
+- Googlegroups archiving method — API first, scrape only where no API reaches:
+  - No official API reads group message history: Directory/Groups Settings cover membership/settings for Workspace domains only (personal `@googlegroups.com` groups are ineligible; Settings excludes delivery) — evidence in the `comm` skill, Google Groups section.
+  - Gmail API (`curation_utils.google.gmail` `list_threads`/`get_thread_messages`, query `list:<group>.googlegroups.com`) can incrementally archive only mail delivered to your inbox: member + Each/Digest/Abridged subscription, post-join, still in mailbox.
+  - Gmail limits: Digest/Abridged bodies are bundles/summaries, not clean per-message threads; Each-email delivery is the clean case. No Gmail path exists for No-email subscriptions or non-member groups.
+  - Selenium scrape (`doc_curation.mail_stream.google_groups.scrape_threads_backwards`) remains required for full-history backfill (incl. pre-membership), No-email subscriptions, and public non-member groups.
+  - The scraper uses fresh unauthenticated browser profiles on public pages — keep it that way; never inject personal session cookies/profiles into archiving.
+- Mailman lists need no browser: `doc_curation.mail_stream.mailman` scrapes Pipermail month/message pages over plain HTTP.
 
 ## Etext collection updates
 1. Check the UT dharmashAstra library etexts https://sites.utexas.edu/sanskrit/resources/dharmasastra/ for new items.

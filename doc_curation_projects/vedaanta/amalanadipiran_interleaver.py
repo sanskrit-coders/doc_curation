@@ -3,7 +3,7 @@
 and Vedānta Deśika (*Munivāhanabhoga*) commentaries — into
 ``08_amalan_Adi-pirAn_tirup-pAN-ALHvAr_927-936/_index.md`` and ``taniyan.md``.
 
-Conventions (per ``commentary_translation`` skill):
+Conventions (per ``commentary-translation`` skill):
 - Author name as prefix in every block title.
 - ``अनुवादाः`` above ``मूलम्`` (``Anandakichenin (en)``, ``Hart``, ``गरणि-गद्यानुवादः``).
 - ``गरणिः`` wrapper for ``गरणि-प्रतिपदार्थः`` + ``गरणि-विस्तारः`` (deduplicating prior sibling ``सर्वाष् टीकाः``).

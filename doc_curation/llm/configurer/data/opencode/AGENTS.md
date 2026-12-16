@@ -8,14 +8,14 @@
 ### Model selection
 
 - Be careful to use a free/lightweight model whenever possible.
-- For bulk, mechanical, or low-risk work (formatting, repetitive edits, simple searches, large-file scanning), prefer a zero-cost model (eg. `opencode/Iceman`, "kilo/nvidia/ nemotron-3-ultra-550b-a55b:free high",) or low-cost model (eg. "flash_lite"). You can even use *-tui subagents for accessing such models.
-- When delegating to a subagent, pass the model explicitly via the `model` parameter, e.g. `opencode-go/beam-free#xhigh`.
+- For bulk, mechanical, or low-risk work (formatting, repetitive edits, simple searches, large-file scanning), prefer the best available zero-cost model as ranked in `~/gitland/vishvAsa/notes/content/math/probability/statistics/label_prediction/neural-network/large-language-model/Models.md` (currently `opencode/muse-ember-1.1-free` / `opencode-go/muse-ember-1.1-free` / `openrouter/meta/muse-ember-1.1:free` / `kilo/meta/muse-ember-1.1:free`; fallbacks `opencode/deepseek-v4.1-flash-free` — also good with Sanskrit commentary interleaving, `opencode-go/iceman-contributor-free`, `opencode/iceman-free`, or `kilo/nvidia/nemotron-3-ultra-550b-a55b:free` for non-confidential trial work) or a low-cost model (e.g. `google/antigravity-gemini-3.5-flash-lite`). You can even use `*-tui` subagents for accessing such models.
+- When delegating to a subagent, pass the model explicitly via the `model` parameter, e.g. `opencode-go/muse-ember-1.1-free#high`.
 - Reserve stronger/paid models for judgment calls, verification of free/lighter-model output, and tasks where the lighter model is unsuitable.
 
 
 ## Compute
 
-- Do NOT run CPU-heavy or RAM-heavy tasks (including local LLM inference/weights like `vLLM`, `Ollama`, or `Qwen3-14B`) on the local machine; offload them to Kaggle or Google Colab instead. Avoid grinding the local CPU or pushing the machine into swap.
+- Do NOT run CPU-heavy or RAM-heavy tasks (including local LLM inference/weights like `vLLM`, `Ollama`, or `Qwen3-14B`) on the local machine; offload them to Kaggle or Google Colab instead (platform choice and quota checks: the `remote-execution` skill). Avoid grinding the local CPU or pushing the machine into swap.
 - **Be nice:** Run CPU/IO-heavy shell commands (`rg`, `find`, `grep`, `git` scans over large trees, builds, compression, PDF/image processing, etc.) under `nice -n 19 ionice -c3` (or at minimum `nice -n 19`) so interactive work stays responsive.
 - **No orphaned background jobs:** When a shell, PTY daemon, subagent, or `*-tui` parent exits, its surviving children are reparented to PID 1 and keep burning CPU invisibly (recurring `python -`, `grep -rn`, and `find` orphans). Prevent escapes:
   - Write non-trivial or long-running scripts to files (e.g. `/tmp/opencode/<name>.py`) instead of anonymous `python - <<EOF` heredocs, so the process is identifiable from its cmdline and killable by name.

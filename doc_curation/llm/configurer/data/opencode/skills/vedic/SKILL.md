@@ -7,7 +7,7 @@ Manage Vedic mantra corpora across `~/gitland/vishvAsa/vedAH*` (`vedAH_Rk`, `ved
 
 ## Cross-śākhā Vedic reuse & deduplication
 
-For the general two-part static layout (`vishvAsa-prastutiH/` + `sarvASh_TIkAH/`), pāṭha normalization, exact-vs-variant sharing rules, `js_include` `title` attributes, and `सर्वा अवतारिकाः` / `सर्वाष् टीकाः` wrapping, see the `commentary_translation` skill. Vedic-specific pipelines and rules follow.
+For the general two-part static layout (`vishvAsa-prastutiH/` + `sarvASh_TIkAH/`), pāṭha normalization, exact-vs-variant sharing rules, `js_include` `title` attributes, and `सर्वा अवतारिकाः` / `सर्वाष् टीकाः` wrapping, see the `commentary-translation` skill. Vedic-specific pipelines and rules follow.
 
 ### Pipelines & corpus registry
 
@@ -47,7 +47,7 @@ Disambiguate with:
 
 ### Host-local `सर्वा अवतारिकाः` & Ṛk hemistich granularity
 
-- Never place `*विनियोगः` blocks inside Yajurveda `sarvASh_TIkAH/` files (`commentary_translation` skill).
+- Never place `*विनियोगः` blocks inside Yajurveda `sarvASh_TIkAH/` files (`commentary-translation` skill).
 - Keep `<details><summary>सर्वा अवतारिकाः</summary>` (`*विनियोगः`, `*अवतारिका`) per śākhā in the host file above `विश्वास-प्रस्तुतिः`/`js_include`.
 - Merge split-hemistich Ṛk halves in a host when no liturgical viniyoga divides them (relocating misattached whole-stanza/next-clause viniyogas).
 - If a genuine split viniyoga separates the halves, split the shared `static` files and update all host includes across repos.
@@ -64,7 +64,7 @@ Disambiguate with:
   - `[[OLD|NEW]]` svara suggestions, `पद-पाठः (यान्त्रिकः...)` provenance (valid corpora, never `*TA*`/`*EK*`), and the `validator` / `reconciler` / `auditor` run after accent or layout edits (`~/gitland/python_venv/bin/python -m doc_curation.sanskrit.accent.auditor <dirs...> --with-reconciler`) are all specified there.
   - See `grammar` skill §6 for padasvara/prakṛti-svara lookups.
   - Never embed `sarvASh_TIkAH/` or `पद-पाठः (यान्त्रिकः)` inside `vishvAsa-prastutiH/` files.
-- **Commentaries, translations & wrappers (`commentary_translation` skill):**
+- **Commentaries, translations & wrappers (`commentary-translation` skill):**
   - Alignment of `*विनियोगः`, `*- अवतारिका`, `विश्वास-प्रस्तुतिः`, translations, `मूलम्`, `*-टीका`.
   - Wrapping non-`विश्वास-प्रस्तुतिः` blocks into `सर्वाष् टीकाः` / `सर्वा अवतारिकाः`.
   - `js_include` `title` rules (`title="विश्वास-प्रस्तुतिः"` / `विश्वास-प्रस्तुतिः - <ID>` / `सर्वाष् टीकाः`, the nested/quoted `includetitle="false"` exception, `include.audit_vp_include_titles`) and never wrapping single-layer `static/` files.
@@ -72,4 +72,4 @@ Disambiguate with:
 - **Sense-unit block creation/splitting (`text_to_blocks` skill):** paired `विश्वास-प्रस्तुतिः` / `मूलम्` clusters, with `मूलम्` verbatim and `विश्वास-प्रस्तुतिः` in US accents.
 - **Includes & prefills (`website` skill):**
   - `include.resolve_include_file_path` and `include.surgical_prefill_transitive`.
-  - Selective `detailsPattern` regexes via `doc_curation_projects.veda.suutra_includer.make_details_pattern`: omit volatile `(यन्त्र-स्वरः)` / `(N/P व्यत्यस्त-स्वराः)` tags and invalid JS `/u` escapes (see also `commentary_translation`).
+  - Selective `detailsPattern` regexes via `doc_curation_projects.veda.suutra_includer.make_details_pattern`: omit volatile `(यन्त्र-स्वरः)` / `(N/P व्यत्यस्त-स्वराः)` tags and invalid JS `/u` escapes (see also `commentary-translation`).

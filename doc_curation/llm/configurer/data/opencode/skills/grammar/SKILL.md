@@ -132,7 +132,7 @@ print(list(lookup_and_derive(s)))     # ['रामः']
   - To start from a root, build `Pada.Tinanta` yourself, or lift the root out of a form: `[x for x in kosha.get(slp("भवति")) if isinstance(x, PadaEntry.Tinanta)][0].dhatu_entry.dhatu`.
 - Results are a **dict keyed by the final form**, so two different sūtra paths to the same form collapse to one. For alternatives, `from airaavata.prakriyaa import v` and iterate `v.derive(entry)` yourself.
 - `DATA_PATH` at the top of the airaavata `prakriyaa` driver must point at a built vidyut-data (`.../vidyut-latest/{prakriya,kosha}`); edit the constant if it moved.
-- Never run the bulk `dump_*` functions on the local machine — those go to Kaggle/Colab.
+- Never run the bulk `dump_*` functions on the local machine — those go remotely per the `remote-execution` skill.
 
 Verify each generated step against `sutraani/data.txt` before quoting it in an answer: the step text is vidyut's summary, and a code missing from `code_to_sutra` prints as `(??)`.
 

@@ -116,71 +116,6 @@ JetBrains Air exports agent sessions as `.airsession` archives (zip files contai
   )
   ```
 
-## Free-model notifier automation
-
-A daily pair of OpenCode **shell** automations watches for newly announced OpenCode free models.
-
-- Notifier: `aut_2773e81ba0017c2p6pWcbZJSNp`, cron `0 8 * * *`.
-- Watchdog: `aut_2773e81bd0017M4OOseKi16gJM`, cron `10 8 * * *`.
-- Both run in `Asia/Kolkata` and execute the deterministic script `~/.local/state/opencode/free_model_notifier.py` (no LLM involved).
-- Why a script: earlier LLM prompt versions failed silently (both 2026-12-14 subagent runs died instantly with `AI.Error.QuotaExceeded: Free usage limit reached`, no edits, no email), so **failures must never be silent** (see Email).
-
-### Catalog scope
-
-- Zero-cost models from providers `opencode` and `opencode-go` only; OpenRouter/Kilo/etc. free models are out of scope.
-- The script intersects two lists:
-  - account-available ids from the `opencode models` CLI (alone, it carries no cost);
-  - zero-cost entries in `https://models.dev/api.json` (alone, it would resurrect dozens of superseded free models).
-- Names need not contain "free" (e.g. `big-pickle`, `beam-contributor` count).
-- A listed id missing from models.dev is a loud catalog failure, not a silent skip.
-
-### Target file
-
-`~/gitland/vishvAsa/notes/content/math/probability/statistics/label_prediction/neural-network/large-language-model/Models.md`
-
-- Insert one grouped bullet per new base model (all its zero-cost provider ids), or minimally add a missing exact id to a same-base row, preserving existing notes.
-- Never invent parameters/context/benchmarks.
-- Never delete rows or commit (edits are left uncommitted for review).
-
-### Seen-state
-
-- File: `~/.local/state/opencode/free-model-notifier-seen.json` (ids already notified/seeded).
-- A model is "newly announced" iff its id is absent from this file — the email fires on new ids **even if a Models.md row already exists**.
-- Row id-sync edits happen regardless of email.
-- New ids are recorded only after a successful email (atomic tmp+rename); a failed email retries next day.
-- Deleting the seen file resets detection (the next run treats the whole catalog as new).
-- Setup history (relevant only if the seen-state looks wrong):
-  - Seeded 2026-12-13 with only the then-current ids already documented in Models.md.
-  - Undocumented ids at setup (`subq-savant-1.4-free` in both providers, `flint-v1.1-free`, `iceman-free`, `big-pickle`) were missed by the two quota-failed 2026-12-14 runs.
-  - They were completed manually on 2026-12-15: rows inserted/updated, unread email `1a2773c15c766b94` sent and verified `UNREAD`, seen-state advanced to all 15 then-current ids.
-
-### Email
-
-- Sent only on newly announced ids, to self only (Gmail profile address via `curation_utils.google.gmail`; standing approval — no per-run dry-run).
-- Content: per-model ids/release/status/variants, the exact final bullet, and the row action taken.
-- Unread handling:
-  - Requests `labelIds: ["UNREAD"]` on `messages.send` and verifies via `messages.get`.
-  - On rejection, falls back to the plain gmail CLI send (self-sent Gmail normally lands unread in the inbox).
-  - Current OAuth scopes are read+send only, so never rely on `messages.modify`.
-- Attribution names the deterministic script via `prepend_agent_attribution`.
-
-### Anti-silent-failure
-
-- The script writes a heartbeat (`~/.local/state/opencode/free-model-notifier-last-run.json`) at start and end.
-- On any exception it records `status: failed` + traceback there, sends a failure-alert email to self (also unread-labelled), and exits nonzero (visible as automation `lastOutcome: failed`).
-- The 08:10 watchdog (`--watchdog`) independently alerts by email and exits nonzero if today's heartbeat is missing, stale, or not `ok` — covering hangs/kills that prevent the main run from alerting itself.
-- Success-with-no-new-models days stay email-silent by design, but are recorded in the heartbeat and automation output.
-
-### Operate/inspect
-
-- `tools.automation.list` shows status/next run/lastOutput for both ids above (`pause`/`resume`/`delete` by id).
-- Heartbeat and seen files live under `~/.local/state/opencode/`; run `git diff` on Models.md after a change.
-- Manual checks with `python ~/.local/state/opencode/free_model_notifier.py`:
-  - `--dry-run` — plan only.
-  - `--watchdog` — heartbeat check.
-  - `--self-test-alert` — real test alert email.
-- Changing schedule/scope/email rules means recreating the shell automations and updating this section to match.
-
 ## opencode-san Desktop plugin
 
 The **`opencode-san`** plugin (`~/gitland/sanskrit-coders/opencode-san`, GitHub `sanskrit-coders/opencode-san`, enabled in `~/gitland/vvasuki-git/sysconf/homedir/.config/opencode/opencode.jsonc`) extends OpenCode Desktop without forking it. Its `README.md` is the user-facing overview; the notes below are maintenance gotchas.
@@ -213,15 +148,12 @@ The **`opencode-san`** plugin (`~/gitland/sanskrit-coders/opencode-san`, GitHub 
 
 ## Quota checkers
 
-Use the `/quota` command (or run these directly) for the requested provider/model; never display secrets (refresh/access tokens).
+- LLM-provider quota checkers and the Free-model notifier automation live in the `remote-execution` skill, "LLM providers" section (subsections "Quota checkers", "Free-model notifier automation"); remote-platform (Kaggle/Colab) quotas are its "Quota check" section. The `/quota` command follows those sections.
 
-- **Antigravity / Google (`opencode-antigravity-auth`)**
-  - Source (Rust, canonical): `src/llm/antigravity_quota.rs` (`doc_curation::llm::antigravity_quota`); CLI binary `src/bin/antigravity_quota.rs` → `target/release/antigravity-quota`.
-  - Command: `~/gitland/sanskrit-coders/doc_curation/target/release/antigravity-quota` (build: `nice -n 19 ionice -c3 cargo build --release --manifest-path ~/gitland/sanskrit-coders/doc_curation/Cargo.toml --bin antigravity-quota`).
-  - Reports per-account quota groups and, via `retrieveUserQuotaSummary`, the separate **5-hour** and **weekly** windows (remaining/used %, reset time) with soft-threshold warnings.
-  - Flags: `--account <substr>`, `--json`, `--help`.
-- **Muse (`/opt/ai/muse/muse`)** — Command: `nice -n 19 timeout 60 /opt/ai/muse/muse usage` (shows subscription allowance/quota as reported by Muse).
-- **Other providers/models:** no local quota checker is wired here yet; check the provider's own CLI/dashboard and add the checker to this section when one exists.
+## Published Hugging Face models
+
+- **Canonical organization:** `https://huggingface.co/sanskrit-coders` (publish custom models/adapters here, e.g. `https://huggingface.co/sanskrit-coders/qwen3-14b-sanskrit-lora`).
+- **Source & auth:** local weights under `doc_curation/data/models/`; org uploads require a classic Write token or org-scoped permissions (tokens live in `~/gitland/vvasuki-git/sysconf/kunchikA/tokens.toml` under `[hugging_face]`).
 
 ## Skill review (run on every skill update)
 

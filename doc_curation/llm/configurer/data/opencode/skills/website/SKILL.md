@@ -163,7 +163,7 @@ Full attribute docs for `<div class="js_include">`, `<div class="spreadsheet">`,
 - Browser JS compiles both with `new RegExp(pattern, "us")`, so write clean invariant prefixes (`^विश्वास-प्रस्तुतिः - ७०(?:\s|$).*` / `.*`).
 - Leave out volatile `(N/P व्यत्यस्त-स्वराः)`/`(यन्त्र-स्वरः)` tags.
 - Leave out invalid JS `/u` escapes (`\-`, `\ ` from `re.escape()`).
-- Leave out ASCII-only `\b` next to Devanagari text; use `(?:\s|$)` (see `commentary_translation` skill and `suutra_includer.make_details_pattern`).
+- Leave out ASCII-only `\b` next to Devanagari text; use `(?:\s|$)` (see `commentary-translation` skill and `suutra_includer.make_details_pattern`).
 
 ### Heading-level and title parameters (prefill parity)
 

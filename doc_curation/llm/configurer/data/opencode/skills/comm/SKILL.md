@@ -1,6 +1,6 @@
 ---
 name: comm
-description: Handles external communication — Gmail, Telegram MTProto (chats/channels/PDFs, e.g. Granthamala), LinkedIn, X, Instagram, YouTube Studio comments, WhatsApp/Telegram Status drafts — plus local logs (Supr/Vajr education log, ghaTanAH family events, Goodreads/Letterboxd lookups). Use for mailing-list threads, Telegram reads/PDF downloads, YouTube comment moderation or saving YT conversations, OAuth/MTProto auth, drafting/posting announcements, logging a class change or family event, or checking whether a book/film was read/watched.
+description: Handles external communication — Gmail, Google Groups (groups I own/manage; own/member subscription toggles), Telegram MTProto (chats/channels/PDFs, e.g. Granthamala), LinkedIn, X, Instagram, YouTube Studio comments, WhatsApp/Telegram Status drafts — plus local logs (Supr/Vajr education log, ghaTanAH family events, Goodreads/Letterboxd lookups). Use for mailing-list threads, listing/managing Google Groups and their member subscriptions, Telegram reads/PDF downloads, YouTube comment moderation or saving YT conversations, OAuth/MTProto auth, drafting/posting announcements, logging a class change or family event, or checking whether a book/film was read/watched.
 ---
 
 Inspect and publish external communications cleanly in `~/gitland/python_venv`.
@@ -12,6 +12,7 @@ All paths below `kunchikA/` are under `~/gitland/vvasuki-git/sysconf/` (`tokens.
 | Channel | Tooling | Credentials / Notes |
 |---|---|---|
 | **Gmail** | `curation_utils.google.gmail` | OAuth client above; token `kunchikA/google/proofing/gmail_tokens.json` |
+| **Google Groups** (own/manage list, subscriptions) | API first (Directory/Groups Settings — Workspace groups only); `chrome-agent` UI fallback for personal `@googlegroups.com` | Token `kunchikA/google/proofing/groups_tokens.json` (read scopes); see the Google Groups section |
 | **LinkedIn** | `curation_utils.social.linkedin` | `[linkedin]` in `tokens.toml`; token `kunchikA/social/linkedin_tokens.json` |
 | **X (`x.com`)** | Draft-only by default (`curation_utils.social.x_post`) | Posting needs paid API credits — see the X section |
 | **Instagram** | `curation_utils.social.instagram` | `[instagram]` in `tokens.toml`; token `kunchikA/social/instagram_tokens.json`; Business/Creator account + public `https://` media URL required |
@@ -42,6 +43,44 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
    - Live send (only after user approval): add `--execute --delay 6.0` (add `--only D01,D02` / `--skip ...` as needed).
    - Live sends are resumable via `sent_log.json` and rate-limited with 403/429 backoff.
    - `bvparishat` is excluded by default.
+
+### Google Groups (groups I own/manage; member subscriptions)
+
+- **API first; browser only where the API cannot reach.** Try the official APIs below; fall back to the chrome-agent UI only on documented API ineligibility (account/domain type), never for convenience.
+- Setup (done; re-check before API use): APIs `admin.googleapis.com` + `groupssettings.googleapis.com` enabled in proofing project `921715142953` (`gcloud services enable admin.googleapis.com groupssettings.googleapis.com --project=921715142953`).
+- Token `kunchikA/google/proofing/groups_tokens.json` (`0o600`; same OAuth client as Gmail) holds `admin.directory.group.readonly`, `admin.directory.group.member.readonly`, `apps.groups.settings`.
+- Personal `@googlegroups.com` groups are API-ineligible — verified with correct scopes + enabled APIs, do not retry:
+  - Directory API → `404 Domain not found` / members `403 Not Authorized`: a consumer account has no Workspace customer/domain.
+  - Groups Settings API GET → `400 Invalid Value`; it also never covers email delivery/subscriptions (Google excludes those).
+- Workspace domain groups (different account): use the Directory API first.
+  - List a user's groups: `GET https://admin.googleapis.com/admin/directory/v1/groups?userKey=<user>`.
+  - Read/change delivery: `GET`/`PUT .../groups/{group}/members/{member}` — `delivery_settings` (`ALL_MAIL`/`DIGEST`/`DAILY`/`NONE`) appears on get/insert/update only, not list. Write scopes differ from the readonly token above; re-consent before any write.
+  - Group settings (posting/moderation/access): Groups Settings API `GET`/`PATCH https://www.googleapis.com/groups/v1/groups/{group}`.
+- Local message archives for these lists: `~/gitland/hindu-comm/mail_stream/<group>/` — provenance/tooling and the API-vs-scrape archiving rule in the `archival-cataloging` skill, "Blog and mail-stream archives" (`doc_curation_projects/mail_stream_dumper.py`); refer there, do not duplicate it here.
+- The UI procedures below are the fallback for personal `@googlegroups.com` groups (logged-in `chrome-agent`, see "Logged-in browser automation"); verify the signed-in account button first.
+- Listing is read-only and free; any subscription toggle (own or a member's) needs the exact group/member and current → new values shown, plus explicit approval, then a reload-and-verify.
+
+#### List groups I own/manage
+
+1. Open `https://groups.google.com/` in chrome-agent, click the search combobox, then click the suggestion chip **Groups that I own/manage**.
+2. Read the `1–N of N` count and rows (name, group address, joining date, own subscription).
+- The chip result is authoritative for own/manage; `https://groups.google.com/my-groups` lists every joined group, so confirm manage status there via the group's About page (Owners/Managers).
+- Automation gotcha: row text lists all four subscription options regardless of state; the current value is the `aria-selected="true"` option in the `Subscription mode` listbox.
+
+#### Toggle a member's subscription (owner/manager)
+
+1. Open `https://groups.google.com/g/<group>/members` — table: Member | Role | Joining date | Subscription | Posting (paginated; `Export list` downloads the roster).
+2. Locate the member's row and read its current Subscription value.
+3. Show `<member>: <current> -> <new>` and wait for approval; then select the new value.
+4. Leave Role and Posting untouched unless asked; reload the page and verify the row now shows the new value.
+- Values on this page: **All email** (= **Each email** elsewhere), **Digest**, **Abridged**, **No email**.
+
+#### Toggle my own subscription
+
+1. Quickest: the Subscription dropdown on the group's row at `https://groups.google.com/my-groups`.
+2. Or direct: `https://groups.google.com/g/<group>/membership` → Subscription → **Save changes**.
+- **Digest** bundles up to 25 complete messages daily; **Abridged** sends daily summaries of up to 150; both need the group's conversation history on.
+- Verify after saving by reloading and re-reading the selected option (see the `aria-selected` gotcha above).
 
 ### Telegram (`curation_utils.social.telegram`, Telethon MTProto)
 
@@ -266,7 +305,7 @@ When the user asks whether a film/TV show/episode has been watched or logged, or
 
 ### Logged-in browser automation — chrome-agent + Playwright (not the in-app browser)
 
-For web-UIs with no API here (Goodreads shelving/rating and Librarians-group addition posts, Letterboxd logging), use the dedicated CDP Chrome — **not** the OpenCode in-app browser (a separate, unauthenticated profile) and **never** the user's main Chrome profile.
+For web-UIs with no usable API here (Google Groups personal-group fallback: own/manage listing and subscription toggles; Goodreads shelving/rating and Librarians-group addition posts; Letterboxd logging), use the dedicated CDP Chrome — **not** the OpenCode in-app browser (a separate, unauthenticated profile) and **never** the user's main Chrome profile.
 
 - Mechanics (chrome-agent launch, CDP/Playwright connect, interactive-login pattern, never-the-main-profile rule): see the `browser` skill's agent-driven Chrome section.
 - Verify the logged-in state in the agent browser (e.g. username/avatar present, shelf URL not redirecting to sign-in) before acting.
@@ -275,6 +314,7 @@ For web-UIs with no API here (Goodreads shelving/rating and Librarians-group add
 
 ## Safety & Attribution Rules
 
+- **API before browser automation:** use official APIs whenever they support the operation and the account is eligible; use logged-in browser (`chrome-agent`) only where no API exists or the API proves ineligible (insufficient scopes, wrong account/domain type) — record that evidence in the reply.
 - **Mandatory draft approval before publishing/sending:** Always run `--dry-run`, show the exact recipient/platform, thread/target, and full text to the user, and wait for explicit approval before sending/posting.
 - **Draft presentation format:**
   - Applies when displaying email/post drafts in review artifacts or replies (including messages already sent).

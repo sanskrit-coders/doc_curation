@@ -3,7 +3,7 @@
 Amṛtānandanātha's Sanskrit *Yoginīhṛdayadīpikā* (``amRtAnanda-dIpikA/``) into
 ``yoginIhRdayam/sarva-prastutiH/{01,02,03}.md`` using Sanskrit 3-gram Monotonic Viterbi DP.
 
-Conventions (per ``commentary_translation`` skill):
+Conventions (per ``commentary-translation`` skill):
 - Every commentary/translation block uses the author name as its prefix:
   - ``Padoux - Jeanty`` (placed above ``मूलम्`` inside ``सर्वाष् टीकाः``)
   - ``अमृतानन्दनाथः - दीपिका`` (placed below ``मूलम्`` inside ``सर्वाष् टीकाः``)

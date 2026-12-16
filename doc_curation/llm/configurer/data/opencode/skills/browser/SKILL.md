@@ -30,7 +30,7 @@ Three surfaces, picked by login needs:
 - Screenshots: `page.screenshot(path="/tmp/opencode/<name>.png")`, then `read()` it (mind the 1-in-5 vision budget from AGENTS.md). Some sites (PayPal/Xoom) hang >170 s under automation (bot-checks) — fall back to the user's own browser + `--sort-downloads` filing scripts.
 - Publishing actions done through this browser still need the consuming skill's approval gates (exact action/text shown, explicit approval, verify result on page).
 
-Consuming skills keep only their own workflows and point here for mechanics: `text-extraction-ocr` (Kaggle/Colab web UI), `comm` (Goodreads/Letterboxd/YouTube Studio), `review` (GitHub pending-review UI edits), `money` (MF Central/Ally login + statement downloads).
+Consuming skills keep only their own workflows and point here for mechanics: `remote-execution` (Kaggle/Colab web UI), `comm` (Goodreads/Letterboxd/YouTube Studio), `review` (GitHub pending-review UI edits), `money` (MF Central/Ally login + statement downloads).
 
 ## User's own Chrome — Tampermonkey customization
 

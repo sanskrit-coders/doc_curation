@@ -93,7 +93,7 @@ def summary_for_role(
   is_sanskrit_commentary: bool = True,
   role_labels: dict[str, str] | None = None,
 ) -> str:
-  """Map ``(author_label, role)`` to canonical ``<summary>`` title per commentary_translation skill."""
+  """Map ``(author_label, role)`` to canonical ``<summary>`` title per commentary-translation skill."""
   return _core.ih_summary_for_role(author_label, role, is_sanskrit_commentary=is_sanskrit_commentary, role_labels=role_labels)
 
 

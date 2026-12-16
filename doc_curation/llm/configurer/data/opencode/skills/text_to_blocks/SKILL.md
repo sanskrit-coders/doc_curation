@@ -73,7 +73,7 @@ library.apply_function(
   - Convert the `विश्वास-प्रस्तुतिः` text to udātta (`᳓`) / svarita (`᳙`) (US) accents using the `accenting` skill.
   - Keep the original `॒`/`॑` text in `मूलम्`.
   - Strip `+++(...)+++` editorial glosses from `मूलम्` if they were added to the bare text before block creation.
-- **Parallel splitting of paired layers:** When splitting an existing multi-layer cluster into `k` fine blocks, emit `k` complete sub-clusters, each containing its paired `विश्वास-प्रस्तुतिः`, translations (if present), `मूलम्`, and corresponding `*टीका` slice (see `commentary_translation` skill for commentary/translation alignment, cluster wrapping, and viniyoga separation).
+- **Parallel splitting of paired layers:** When splitting an existing multi-layer cluster into `k` fine blocks, emit `k` complete sub-clusters, each containing its paired `विश्वास-प्रस्तुतिः`, translations (if present), `मूलम्`, and corresponding `*टीका` slice (see `commentary-translation` skill for commentary/translation alignment, cluster wrapping, and viniyoga separation).
 
 ## Translation-guided prose splitting
 **(`;`, `.`, `!`, and parallel clauses):** 

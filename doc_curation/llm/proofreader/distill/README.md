@@ -4,7 +4,7 @@ Lightweight, CPU-friendly local distillation of our Sanskrit sandhi & *samāsa* 
 
 - **Training & distillation package:** `doc_curation/llm/proofreader/distill/` (`build_distill_data.py`, `train_distill_slp1.py`)
 - **Runtime inference package:** `doc_curation/sanskrit/hyphenator/` (`neural_slp1.py`, `slp1_codec.py`, `lexicon.py`)
-- **Local ONNX weights (`DEFAULT_LOCAL_HYPHENATOR_DIR`):** `doc_curation/data/models/sanskrit-hyphenator-slp1/` (`hyphenator_slp1.onnx`, `hyphenator_slp1_int8.onnx`, `config.json`, `distill_eval_report.json`)
+- **Local ONNX weights (`DEFAULT_LOCAL_HYPHENATOR_DIR`):** `doc_curation/data/models/sanskrit-hyphenator-slp1/` ([`README.md`](../../../data/models/sanskrit-hyphenator-slp1/README.md), `hyphenator_slp1.onnx`, `hyphenator_slp1_int8.onnx`, `config.json`, `distill_eval_report.json`)
 - **Kaggle ONNX Dataset:** `vishvasvasuki/sanskrit-hyphenator-slp1-onnx`
 - **Kaggle Training Kernel:** `vishvasvasuki/sanskrit-hyphenator-slp1-distill` (`2× Tesla T4`, ~25 min end-to-end)
 

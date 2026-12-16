@@ -40,7 +40,7 @@ Repository: `~/gitland/indic-dict/dict-curation/` (run with `~/gitland/python_ve
   - `downloader`, `pushtoandroid.sh` — Legacy downloader & Android push script.
 - `dict_curation_projects/conversion/babylon/dict_specific/` — Source-specific Babylon dictionary builders (e.g., `apte_sa`, `kalpadruma`, `vAchaspatyam`, `hi_shabdasAgar`, `datuk2babylon`, etc.).
 - `dict_curation_projects/conversion/babylon/dict_specific/veda/` — Vedic padapāṭha svara and prakṛti-svara generators; see "Vedic svara generators" below.
-- `dict_curation_projects/dump/` — Scrapers and Vidyut/vyākaraṇa generators (`vidyut_dicts`, `vidyut-calls.sh`, `bhagavad-go-maNDala`, `scrape_rkencp`, `shabda_kasustubha`, etc.; run heavy dumps on Kaggle/Colab, not locally).
+- `dict_curation_projects/dump/` — Scrapers and Vidyut/vyākaraṇa generators (`vidyut_dicts`, `vidyut-calls.sh`, `bhagavad-go-maNDala`, `scrape_rkencp`, `shabda_kasustubha`, etc.; run heavy dumps remotely per the `remote-execution` skill, not locally).
 
 ### Vedic svara generators
 

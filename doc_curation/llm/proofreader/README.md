@@ -19,7 +19,8 @@ It combines **two complementary tiers**:
 
 | Artifact | Path / Identifier |
 | :--- | :--- |
-| **Local `Qwen3-14B` LoRA Adapter (`DEFAULT_LOCAL_ADAPTER_DIR`)** | `doc_curation/data/models/qwen3-14b-sanskrit-lora/` (`adapter_config.json`, `eval_report.json` tracked; `*.safetensors` git-ignored) |
+| **Local `Qwen3-14B` LoRA Adapter (`DEFAULT_LOCAL_ADAPTER_DIR`)** | `doc_curation/data/models/qwen3-14b-sanskrit-lora/` ([`MODEL_CARD.md`](../../data/models/qwen3-14b-sanskrit-lora/MODEL_CARD.md), `adapter_config.json`, `eval_report.json` tracked; `*.safetensors` git-ignored) |
+| **Hugging Face `Qwen3-14B` LoRA Repo** | [`sanskrit-coders/qwen3-14b-sanskrit-lora`](https://huggingface.co/sanskrit-coders/qwen3-14b-sanskrit-lora) |
 | **Kaggle `Qwen3-14B` LoRA Dataset** | `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora` |
 | **Kaggle SFT Dataset / Training Kernel / Batch Kernel** | `vishvasvasuki/sanskrit-proofreader-sft-data` · `vishvasvasuki/qwen3-14b-sanskrit-proofreader` · `vishvasvasuki/qwen3-14b-sanskrit-proofreader-infer` |
 | **Local Distilled SLP1 ONNX Hyphenator** | `doc_curation/data/models/sanskrit-hyphenator-slp1/` (see [`distill/README.md`](distill/README.md)) |

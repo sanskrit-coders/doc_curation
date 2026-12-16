@@ -57,6 +57,7 @@ interrupted, rate-limited, or pruned agent sessions:
     `quota_resets`) or **Muse** (`muse usage --json` / session usage
     telemetry reporting `window` and `weekly` `usedPercent`), check remaining
     5-hour and weekly quota before launching large waves and between batches.
+    Canonical checkers: `remote-execution` skill, "LLM providers" → "Quota checkers" (the `/quota` command follows it).
   - If **over 70% of either quota is consumed (<30% remaining)**, do **not**
     start new chapters or heavy batches: validate and save any already-finished
     clean slices/files, update `<details><summary>LLM proofreading state</summary>`
@@ -409,6 +410,7 @@ Side-by-side testing across 6 real OCR inputs — Sanskrit (`sa`), Kannada-in-De
 - Pass `suggest_corrections=False` for hyphenation/formatting only; see `doc_curation/llm/proofreader/README.md`.
 - Local adapter weights live at `doc_curation/data/models/qwen3-14b-sanskrit-lora/` (Kaggle: `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`), wrapped with deterministic `मूलम्` masking, inline merger-veto snap-back, and `[[OLD|NEW]]` silent-edit guards (guards shell over Rust `src/llm/proofreader/guards.rs`).
 - Use via an OpenAI-compatible `vLLM` Colab/Kaggle tunnel (`proofread_text` or `ProofreaderBackend` with `text_chunker` / `detail_chunker`) or offline Kaggle/Colab batch jobs (`kaggle_runner.stage_batch_dataset` → Kaggle kernel, or `kaggle_runner.prepare_colab_batch` → `apply_colab_results` for a free Colab T4; `apply_downloaded_outputs` applies Kaggle outputs):
+  - Platform choice, quota check, packaging and session cleanup for those remote runs: `remote-execution` skill.
 
 ```python
 from doc_curation.llm import text_chunker
@@ -473,7 +475,7 @@ and scan/witness helpers for coding-agent proofreading passes:
   `ignore_unspaced_page_markers=True` when intentional mid-word `[[Pnnn]]` breaks
   exist.
 - **Two-column scan image & OCR text helpers:**
-  - For heavy scan re-OCR or multi-page vision verification, delegate to the `text-extraction-ocr` skill (on Kaggle, or `doc_curation.llm.proofreader.kaggle_jobs.vlm_footnote_auditor` for batch footnote audits).
+  - For heavy scan re-OCR or multi-page vision verification, delegate to the `text-extraction-ocr` skill (on Kaggle per `remote-execution`, or `doc_curation.llm.proofreader.kaggle_jobs.vlm_footnote_auditor` for batch footnote audits).
   - Before vision/OCR reading on two-column pages (indices, glossaries,
     appendices), crop left/right strips with overlap around the detected
     whitespace gutter using `find_column_split_fraction`,
