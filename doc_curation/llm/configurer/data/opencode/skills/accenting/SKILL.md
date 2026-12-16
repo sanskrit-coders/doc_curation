@@ -16,7 +16,7 @@ Apply and evaluate Vedic accent marks. All accent conversion and detection logic
   from indic_transliteration.sanscript.schemes.brahmic import accent
   ```
 
-`doc_curation.sanskrit.accent` audit/fix logic likewise lives in `doc_curation/src/sanskrit/accent/` behind Python shells with unchanged APIs.
+`doc_curation::sanskrit::accent` audit/fix logic lives in pure Rust under `doc_curation/src/sanskrit/accent/` (`doc-curation accent ...` CLI).
 
 ## Changing accent notation
 
@@ -77,7 +77,7 @@ Do not directly alter svara-s in an accented text (especially in `विश्�
 - Udātta `-ए᳓`/`-ओ᳓` + anudātta `अ-` yields **svarita (`᳙`) or udātta (`᳓`)** by `पा॰ ८.२.६ स्वरितो वाऽनुदात्ते पदादौ` (`यो᳙ऽपां᳓`/`सो᳙ऽग्रीवः᳓`, or `यो᳓ऽस्मा᳓न्`); do not alter either valid choice, and note that *savarṇa-dīrgha* `आ᳓` + anudātta `अ-` obeys `पा॰ ८.२.५` (always `आ᳓`, never `आ᳙`, e.g. `आ᳓ ऽस्मा᳓सु`, `मा᳓ ऽह᳓म्`).
 - Udātta `इ᳓`/`उ᳓`/`ऋ᳓` + anudātta vowel (*yaṇ*) yields **svarita (`᳙`)** by `पा॰ ८.२.४ उदात्तस्वरितयोर्यणः स्वरितोऽनुदात्तस्य` (`देव्ये᳙तु`, `त्व᳙र्भुम᳓ते`, `ह्ये᳙व᳓`, and across spaced virāma `पाणि᳓ना ह्य् **[[अवम᳓र्शतु|अ᳙वम᳓र्शतु]]**` where vowelless `ह्य्` places the *kṣaipra svarita* on the following anudātta vowel `अ-`).
 - When `पद-पाठः (यान्त्रिकः)` updates either member across a sandhi boundary (`वि᳓विच्यन्ते → विविच्यन्ते` + `अथ᳓ → अ᳓थ`), propagate **both** the resulting *ekādeśa* on Word1 and any change on the unelided tail of `ऽWord2` (`[[वि᳓विच्यन्ते|विविच्यन्ते᳓]] [[ऽथा᳓|ऽथा]]`),
-  - and prune/re-validate any existing `[[OLD|NEW]]` whose `NEW` disagrees with `पद-पाठः` + `पा॰ ८.२.४–६` (programmatically via `doc_curation.sanskrit.accent.reconciler` and `doc_curation.sanskrit.accent.validator`).
+  - and prune/re-validate any existing `[[OLD|NEW]]` whose `NEW` disagrees with `पद-पाठः` + `पा॰ ८.२.४–६` (programmatically via `doc_curation::sanskrit::accent::{reconciler,validator}`).
 
 The exceptions below — fake accents, wrong de-novo insertion, splitting errors — may be applied directly.
 
@@ -93,7 +93,7 @@ Do not accent classical Sanskrit, and do not insert accents of your own where th
 1. One list item per pada, in US accents (`᳓` / `᳙`), giving its accented form.
 2. Add concise source abbreviation(s) with exact and across-all-cases corpus occurrence counts.
    - Examples: `*TS*-2/14, *RV*-0/5, *TB*-3`, `*TK*-M/N`, `*AV*-M/N`, `*SB-M*-M/N`, `*SB-K*-M/N`, `*VS-M*-M/N`, `*VS-K*-M/N`, `*KS*-M/N`, `*MS*-M/N`, plus legacy `*ŚB*` and `*VS*` aliases for Mādhyandina.
-   - Counts are produced via `doc_curation.sanskrit.accent.provenance.annotate_padapatha_markdown_counts`.
+   - Counts are produced via `doc_curation::sanskrit::accent::provenance::annotate_padapatha_markdown_counts`.
    - For accented declinable nominals (`सुबन्त`s), show `*CORPUS*-M/N` where `M` is the exact inflected pada count and `N` is the count across all `सुप्` case forms of that stem with consistent lexical svara, whenever `N > M`.
    - That includes `*CORPUS*-0/N` when only other cases occur in that corpus.
    - Surface the major corpora `*TS*, *RV*, *TB*, *AV*, *SB-M*, *SB-K*, *VS-M*, *VS-K*` whenever `N > 0`.
@@ -108,7 +108,7 @@ Do not accent classical Sanskrit, and do not insert accents of your own where th
 5. **Never** invent fake or oxymoronic sūtra names like `बहुव्रीहौ समासस्य`; verify every sūtra against Aṣṭādhyāyī.
 6. Always write Pāṇinian sūtra references with `पा॰` (`U+0970` Devanagari abbreviation sign), **never** `पा०` (`U+0966` digit zero), e.g. `पा॰ x.y.z`, `भास्करः`, `सायणः`.
 7. Record any doubts as trailing `+++(...!!)+++` review comments at line end after `(...)`; preserve them.
-8. Bulk-backfill new corpus counts safely via `python -m doc_curation.sanskrit.accent.backfill --dir <dir> --corpora ...`.
+8. Bulk-backfill new corpus counts safely via `doc-curation accent backfill --dir <dir> --corpora ...`.
 
 #### Title of the `पद-पाठः (यान्त्रिकः)` block
 
@@ -183,7 +183,7 @@ If you are explicitly asked, you may also spot other fake-accented US text beyon
 
 1. Remove **all** accents from that `विश्वास-प्रस्तुतिः` block (`accent.strip_accents(text)`), or keep the unaccented text if that was already done by hand. In both cases, append `(स्वराः पूर्याः)` ("accents still to be supplied") to the details block name, i.e. `<details open><summary>विश्वास-प्रस्तुतिः (स्वराः पूर्याः)</summary>`.
 2. Re-insert accents only when asked — and when filling US svara-s into an unaccented or `(स्वराः पूर्याः)` `विश्वास-प्रस्तुतिः` block whose `मूलम्` carried accents:
-- Ensure `<details><summary>पद-पाठः (यान्त्रिकः...)</summary>` is present and clean below `मूलम्`, then populate US accents directly onto `विश्वास-प्रस्तुतिः` (`doc_curation.sanskrit.accent.reconciler.fill_vp_accents_from_padapatha`).
+- Ensure `<details><summary>पद-पाठः (यान्त्रिकः...)</summary>` is present and clean below `मूलम्`, then populate US accents directly onto `विश्वास-प्रस्तुतिः` (`doc_curation::sanskrit::accent::reconciler::fill_vp_accents_from_padapatha`).
 - Update the `विश्वास-प्रस्तुतिः` summary (via `format_filled_vp_summary`) to append `(D/P व्यत्यस्त-स्वराः)` when `D > 0` of `P` padas differed from `मूलम्` (mirroring `पद-पाठः (यान्त्रिकः - D/P व्यत्यस्त-स्वराः)`, e.g. `<details open><summary>विश्वास-प्रस्तुतिः (5/25 व्यत्यस्त-स्वराः)</summary>`),
   - omit the suffix when `D == 0` (`<details open><summary>विश्वास-प्रस्तुतिः</summary>`), or use `(यन्त्र-स्वरः)` when `मूलम्` itself was completely unaccented.
   - Use `reconcile_and_sync_markdown_blocks` (or `reconcile_markdown_blocks(..., sync_vp_summaries=True, fixed_point=True)`) to reconcile `[[OLD|NEW]]` spans, direct-filled blocks, and `<summary>` counts to fixed point.
@@ -251,19 +251,19 @@ Whenever an accent, pada-split, sandhi, OCR, or Pāṇinian-rule error is found 
   - **`AV`:** `python -m dict_curation_projects.conversion.babylon.dict_specific.veda.atharva` → `...veda.prakrti_svara av` (`av-padasvara`, `av-prakRti-svara`)
   - **`VS-M` / `VS-K`:** `python -m dict_curation_projects.conversion.babylon.dict_specific.veda.madhyandina --recension {madhyandina|kanva|all}` → `...veda.prakrti_svara vs-m vs-k` (`syv-vs-{m,k}-padasvara`, `syv-vs-{m,k}-prakRti-svara`)
   - **`ŚB-M` / `ŚB-K`:** `python -m dict_curation_projects.conversion.babylon.dict_specific.veda.shatapatha --recension {madhyandina|kanva|all}` → `...veda.prakrti_svara sb sb-k` (`syv-sb-{m,k}-pada-svara`, `syv-sb-{m,k}-prakRti-svara`)
-  - *One-command wrapper:* `~/gitland/python_venv/bin/python -m doc_curation.sanskrit.accent.rebuild_dicts --from-git --sync-prefill` (or `--paths ...` / `--corpora ...`, with `--dry-run` preview) automatically maps modified native and cross-śākhā hosted files to the affected `padasvara` + batched `prakrti_svara` builders, validates the rebuilt `.babylon` dicts, and refreshes local caches.
+  - *One-command wrapper (`doc_curation::sanskrit::accent::rebuild_dicts`):* maps modified native and cross-śākhā hosted files to the affected `padasvara` + batched `prakrti_svara` builders, validates the rebuilt `.babylon` dicts, and refreshes local caches (`~/.cache/doc_curation/*.json`).
   - *(`TA`, `EK`, Vaikhānasa Mantra-saṁhitā, Śākala Khila, Āśvalāyanī adhika-mantrāḥ, Āyuṣya-ghṛta-sūkta, Paippalāda, and unaccented KS `(यन्त्र-स्वरः)` blocks intentionally have no attested svara Babylon dictionaries — never feed dubious or machine-accented blocks into attested svara dicts.)*
 
 ##### 5. Rebuild derived local accent caches
 
-- Refresh `VedicCorpusCounter` (`VedicCorpusCounter.load_or_build(force_rebuild=True)` → `~/.cache/doc_curation/vedic_corpus_counts_v1.pkl`) and, when `RV`/`TS`/`AV`/`VS`/`ŚB` changed,
-  - `UnifiedVedicLexicon` (`UnifiedVedicLexicon.load_or_build(force_rebuild=True)` and `include_sb_m=True` → `~/.cache/doc_curation/unified_vedic_lexicon{,_sbm}.pkl`) so subsequent `auditor --with-corpus-counter`, `padapatha_fixer`, and `backfill` runs reflect the updated counts immediately.
+- Refresh `VedicCorpusCounter` (`VedicCorpusCounter::load_or_build(true)` → `~/.cache/doc_curation/vedic_corpus_counts_v1.json`) and, when `RV`/`TS`/`AV`/`VS`/`ŚB` changed,
+  - `UnifiedVedicLexicon` (`UnifiedVedicLexicon::load_or_build(true)` → `~/.cache/doc_curation/unified_vedic_lexicon{,_sbm}.json`) so subsequent `doc-curation accent audit --with-reconciler`, `padapatha_fixer`, and `backfill` runs reflect the updated counts immediately.
 
-#### Corpus-count backfill CLI (`~/gitland/python_venv/bin/python -m doc_curation.sanskrit.accent.backfill --dir <dir> --corpora ...`)
+#### Corpus-count backfill CLI (`doc-curation accent backfill --dir <dir> --corpora ...`)
 
 Safely backfills newly added corpora into `पद-पाठः (यान्त्रिकः)` blocks with pre-write structural/tag guards and optional `surgical_prefill_transitive` refresh.
 
-#### Bulk mechanical padapāṭha repair CLI (`~/gitland/python_venv/bin/python -m doc_curation.sanskrit.accent.padapatha_fixer --dir <dir> --corpus-tag <TAG> --validate-modified-only --dry-run --sample-diffs 15`)
+#### Bulk mechanical padapāṭha repair (`doc_curation::sanskrit::accent::padapatha_fixer`)
 
 Runs the full idempotent, validator-gated repair + provenance-recovery pipeline across Markdown trees with balanced-`<details>` & hard/soft non-regression gating (`--validate-modified-only` validates only modified files for fast large-tree scans), per-block śākhā exclusion, deterministic unified-diff sampling, and optional `--prefill-root` transitive refresh.
 
@@ -356,7 +356,7 @@ Check `भट्टभास्कर-टीका`, `सायण-टीका`
 
 - **Keep compound members on one bullet:**
   - Never split a *samasta-pada* across multiple bullets. Keep it as one item with `-` between compound members (`वायु-अ᳓श्वाः`, `रश्मि-प᳓तयः`, `म᳓रीचि-आत्मानः`, `भुवन-सू᳓वरीः`), undoing internal sandhi cleanly at `-`.
-  - For automated ordered compound hyphenation, use `doc_curation.sanskrit.hyphenator.hyphenate_word` (verifying member attestation) — **never** join `samasa.decompose_samasa_for_padasvara(...)` with `"-"` (which returns unordered/partial stems).
+  - For automated ordered compound hyphenation, use `doc_curation::sanskrit::hyphenator::hyphenate_word` (verifying member attestation) — **never** join `samasa::decompose_samasa_for_padasvara(...)` with `"-"` (which returns unordered/partial stems).
 - **Keep `गतिकृदन्त` compounds hyphenated:** Participles and verbal derivatives with `गति` (`नि-द᳓धत्`, `सं-भू᳓तः`, `वि-द᳓धत्`, `पा॰ ६.२.१३९ गतिकारकोपपदात्कृत्`) remain hyphenated compounds — never treat them as finite `तिङन्त` verbs (`पा॰ ८.१.२८` does not apply to participles).
 - **Do not hyphenate before derivational suffixes:** Never place `-` before *kṛt* or *taddhita* suffixes (`पुत्रवत्त्वा᳓य`, `आङ्गीरसः᳓`).
 
@@ -419,7 +419,7 @@ Check `भट्टभास्कर-टीका`, `सायण-टीका`
 
 #### Programmatic reconstruction & hiatus rules
 
-- **Verify round-trip reconstruction:** Joining the proposed `पद-पाठः` sequence with Pāṇinian and Vedic sandhi rules must reconstruct `मूलम्` via `doc_curation.sanskrit.accent.sandhi_check.verify_mantra_sandhi` (modulo recensional allographs such as `ळ/ड`, `व्ँ/ं`, and gemination after `र्`).
+- **Verify round-trip reconstruction:** Joining the proposed `पद-पाठः` sequence with Pāṇinian and Vedic sandhi rules must reconstruct `मूलम्` via `doc_curation::sanskrit::accent::sandhi_check::verify_mantra_sandhi` (modulo recensional allographs such as `ळ/ड`, `व्ँ/ं`, and gemination after `र्`).
 - **Handle line wraps without daṇḍa:** Without an intervening `।`/`॥`, samhitā sandhi still applies across *viṣama-pāda* line wraps (`\n`): e.g. `भव्य॑म् आ \nइ॒दन्` is *visarga-lopa* (`आः + इदम् → आ इदम्`, verified in commentaries as `आसीत्`), never `आ + इदम्`.
 - **Treat mismatches as split/inflection bugs:** Any discrepancy (`एकम् + इत् → एकमित् ≠ एक इत्` [`एकः + इत्`], `आ + इदम् → एदम् ≠ आ इदम्` [`आः + इदम्`], `सुप्रयतौ + इह → सुप्रयताविह ≠ सुप्रयतेह` [`सु-प्रयते + ह`], or `हिंसीः + जातवेदः → हिंसीर्जातवेदो ≠ हिंसीज्जातवेदो` [`हिंसीत्`]) proves a wrong inflection or split and must be repaired before checking accents.
 - **Constrain `V + V` hiatus:** Never allow unconstrained hiatus in forward-sandhi checks; accept hiatus only across `।`/`॥` pauses, grammatically licensed splits (*pragṛhya* `-ई`/`-ऊ`/`-ए` duals & `-ओ` nipātas, `लोपः शाकल्यस्य` `-ए`/`-ऐ`/`-ओ`, `-आः`/`-अः` visarga-lopa), or documented metrical hiatuses.
@@ -582,9 +582,9 @@ Never apply mechanical `पा॰ ६.१.२२३` *antodātta* or single-memb
   - (3) unambiguous Pāṇinian suffix rules (see the bullets below) **before** generic samāsa rules, (4) bare-stem `count_with_stem` (`n_syl >= 3`), and (5) guarded `shatapatha_solver` derivations — guarding `-ते` `तिङन्त`/`शतृ` homographs (`क्षियते` finite verb vs dative `क्षियते᳓` `पा॰ ६.१.१७३`), unprefixed `तृन्` only (`not prefixes`), and active *divādi* `श्यन्` (`दी᳓प्यमानः`) vs passive `यक्`.
   - `[तट]व्य` `तव्यत् पा॰ ६.१.१८५`, `अनीयर् पा॰ ६.१.२१७`, `ल्यप् पा॰ ६.१.१९३` including hyphenated multi-upasarga forms, `क्त्वा पा॰ ३.१.३`, `इमनिच् पा॰ ५.१.१२२`, `त्व पा॰ ३.१.३`, `ईयसुन् पा॰ ६.१.१९७`, `णिनिः पा॰ ३.१.३ + ६.२.१३९`, `यथा- पा॰ ६.२.२`, passive `यक् पा॰ ३.१.६७`, `मतुप् पा॰ ३.१.४`/`६.१.१७६`
 
-##### Reusable bulk repair toolkit & CLI (`doc_curation.sanskrit.accent.padapatha_fixer`)
+##### Reusable bulk repair toolkit (`doc_curation::sanskrit::accent::padapatha_fixer`)
 
-- Before writing ad-hoc repair scripts, run the validator-gated batch CLI `~/gitland/python_venv/bin/python -m doc_curation.sanskrit.accent.padapatha_fixer --dir <dir> --corpus-tag <TAG> --validate-modified-only --dry-run --sample-diffs 15` (see the bullets below).
+- Before writing ad-hoc repair scripts, run the validator-gated Rust repair pipeline (`padapatha_fixer::repair_padapatha_directories` / `repair_padapatha_document`, see the bullets below).
   - backed by `PadapathaRepairStats`, `repair_padapatha_document`, and `repair_padapatha_directories`, mirroring the backfill tooling with balanced-`<details>` & non-regression hard/soft gating plus optional `--prefill-root` `surgical_prefill_transitive` refresh
   - `--validate-modified-only` skips `_count_padapatha_issues` on unchanged files while preserving full `<details>` balance and before/after non-regression gating on modified files
 - It composes the idempotent `js_include`-safe helpers in order: `strip_scribal_colophons`, `repair_broken_splits_and_dropped_accents` (+ `find_mula_accent_on_word`, `ँ→ं`-normalized *savarṇa-dīrgha*/*guṇa*/*yaṇ*/*visarga* internal-sandhi compound rejoins gated by `find_unlicensed_unaccented_padas`,
@@ -595,7 +595,7 @@ Never apply mechanical `पा॰ ६.१.२२३` *antodātta* or single-memb
   - guarded `तितः स्वरितम् पा॰ ६.१.१८५` vs `-ई᳓`/yaṇ kṣaipra `पा॰ ८.२.४`, Devanagari `अन्-`/`अ-` nañ splitting, and corpus-corroborated `पा॰ ६.२.१–२`/`६.२.४९–५०`/`६.२.१३९`/`६.१.२२३`
 - Always dry-run with `--sample-diffs` and spot-check sampled unified diffs before applying.
 
-##### Traditional padapāṭha `स्वर-व्युत्पत्तिः` blocks (`doc_curation.sanskrit.accent.vyutpatti`)
+##### Traditional padapāṭha `स्वर-व्युत्पत्तिः` blocks (`doc_curation::sanskrit::accent::vyutpatti`)
 
 - Directly beneath every traditional padapāṭha block (`पद-पाठः` / `पदपाठः` / `पदपाठः - <Śākhā>` in Śākala, Śaunaka, Taittirīya, VS-M, VS-K),
   - maintain an idempotent `<details><summary>स्वर-व्युत्पत्तिः</summary>` (or `स्वर-व्युत्पत्तिः - <Śākhā>` for differing padas of secondary hosted traditional padapāṭhas).
@@ -605,9 +605,9 @@ Never apply mechanical `पा॰ ६.१.२२३` *antodātta* or single-memb
 
 ##### Mandatory deterministic validation & cross-repo sync
 
-- Always run **both** `doc_curation.sanskrit.accent.validator` (Rust core `src/sanskrit/accent/validator.rs`, Python shell API unchanged) (`validate_accented_markdown` / `validate_paired_vp_and_tk`, enforcing header counts, `पा॰ ६.१.१५८` non-zero accents, no `→ **?**`,
-  - no unsplit `पा॰ ८.१.२८` `upasarga + tiṅanta` including nominal homograph guards, no `split_combining_after_markup` / malformed bolding, and commentator attribution) **and** `doc_curation.sanskrit.accent.auditor` (still Python) (see the bullets below).
-  - `audit_directory_trees`, or CLI `~/gitland/python_venv/bin/python -m doc_curation.sanskrit.accent.auditor <dirs...> --with-reconciler --with-corpus-counter`, which runs `validator` + `reconciler` plus heuristics for false commentator stamps, `पा॰ ८.२.४` *yaṇ*-svarita placement, *ekādeśa* multi-accent arrows
+- Always run **both** `doc_curation::sanskrit::accent::validator` (`src/sanskrit/accent/validator.rs`) (`validate_accented_markdown` / `validate_paired_vp_and_tk`, enforcing header counts, `पा॰ ६.१.१५८` non-zero accents, no `→ **?**`,
+  - no unsplit `पा॰ ८.१.२८` `upasarga + tiṅanta` including nominal homograph guards, no `split_combining_after_markup` / malformed bolding, and commentator attribution) **and** `doc_curation::sanskrit::accent::auditor` (see the bullets below).
+  - `audit_directory_trees`, or CLI `doc-curation accent audit <dirs...> --with-reconciler`, which runs `validator` + `reconciler` plus heuristics for false commentator stamps, `पा॰ ८.२.४` *yaṇ*-svarita placement, *ekādeśa* multi-accent arrows
   - non-initial `पा॰ ६.१.१९८` vocatives, `MW`-only arrows, `मूलम्` svarita misreads, false compounds, `bare_inherited_padapatha_ref`, `false_corpus_citation`, `weak_rv_av_override`, `missing_yv_corpus_counts`, `known_false_svara_antipattern`, and `vp_includes_tiikaa` nesting — on large trees
   - pre-filter candidate files via `rg -l` before `--with-corpus-counter` scans
 - Never include `sarvASh_TIkAH/` or embed `पद-पाठः (यान्त्रिकः)` blocks inside `vishvAsa-prastutiH/` files.
@@ -633,34 +633,19 @@ Never apply mechanical `पा॰ ६.१.२२३` *antodātta* or single-memb
 
 ## Local hyphenation & specialist models (only when specifically requested)
 
-**Recommendation (`doc_curation/llm/proofreader/README.md`):** Use local `hyphene` (`doc_curation.sanskrit.hyphenator`, `distill/README.md`) for fast clean-text hyphenation of US-accented `विश्वास-प्रस्तुतिः` (`᳓`/`᳙` preserved losslessly).
+**Recommendation (`doc_curation/llm/proofreader/README.md`):** Use local `doc-curation hyphenate` (`doc_curation::sanskrit::hyphenator`, `distill/README.md`) for fast clean-text hyphenation of US-accented `विश्वास-प्रस्तुतिः` (`᳓`/`᳙` preserved losslessly).
 
 - Use `Qwen3-14B` (`proofread_text` when OCR cleanup & discourse clause breaks are also needed, or `accent_helper` below only when specifically requested as a RAG-grounded `पद-पाठः` draft assistant).
 
 **Mandatory random quality check & redo:** Whenever `hyphene`, `accent_helper`, `reconciler`, or `proofread_text` is run:
 
 1. Randomly spot-check sampled mantra clusters: commentary glosses, `पा॰ ६.१.१५८` / `६.२.*` / `८.१.२८` / `८.२.४–६`, compound splits, and `[[OLD|NEW]]` spans.
-2. Also run `sandhi_check`, `validator`, and `auditor` (`python -m doc_curation.sanskrit.accent.auditor <dirs...> --with-reconciler --with-corpus-counter`).
+2. Also run `sandhi_check`, `validator`, and `auditor` (`doc-curation accent audit <dirs...> --with-reconciler`).
 3. Redo any flawed padas or blocks directly.
 
-### Distilled local SLP1 neural hyphenator (`doc_curation.sanskrit.hyphenator.hyphene`)
+### Distilled local SLP1 neural hyphenator (`doc_curation::sanskrit::hyphenator::hyphene`)
 
-- Used automatically by `doc_curation.sanskrit.accent.samasa.decompose_samasa_for_padasvara` (see the bullets below), and can be called directly (`hyphene(vp_text, clause_newlines=True)`) on CPU in `~3–16 ms`/sentence.
-  - alongside `<2 ms` memory-mapped `BytesTrie` lexicon lookup in the `lexicon` module; SLP1 codec/token-map/samāsa decomposition logic is in the Rust core `src/sanskrit/hyphenator/` + `src/sanskrit/accent/samasa.rs`, with the ONNX model and MARISA trie lookup remaining Python
+- Used automatically by `doc_curation::sanskrit::accent::samasa::decompose_samasa_for_padasvara` (see the bullets below), and can be called directly (`hyphene(vp_text, true)` or `doc-curation hyphenate`) on CPU in `~3–16 ms`/sentence.
+  - alongside `<2 ms` memory-mapped FST lexicon lookup in `src/sanskrit/hyphenator/` and `src/sanskrit/accent/samasa.rs` (pure Rust via `ort` and `fst`).
 
-2. **Fine-tuned `Qwen3-14B` LoRA `पद-पाठः (यान्त्रिकः)` draft assistant (`doc_curation.llm.proofreader.accent_helper`, only when specifically requested):** Grounds `doc_curation/data/models/qwen3-14b-sanskrit-lora/` (`~46.5%` draft char similarity) with retrieved `*RV*`/`*TS*`/`*AV*`/`*MW*` Babylon candidates — always run the deterministic sandhi/accent validators afterward:
-
-```python
-from doc_curation.llm.proofreader import PADAPATHA_ACCENT_SYSTEM_PROMPT, ProofreaderBackend
-from doc_curation.llm.proofreader.accent_helper import format_padapatha_user_prompt, retrieve_accent_candidates
-from doc_curation.sanskrit.accent import auditor, reconciler, sandhi_check, validator
-
-backend = ProofreaderBackend(base_url="https://<tunnel>/v1")
-hits = retrieve_accent_candidates(mula_text)
-prompt = format_padapatha_user_prompt(
-    mula_text, commentary_text=tika_text, translation_text=trans_text, lexicon_hits=hits,
-)
-padapatha_block = backend.new_chat(PADAPATHA_ACCENT_SYSTEM_PROMPT).send_text(prompt)
-# Always verify forward sandhi, पा॰ ६.१.१५८ / ८.१.२८ invariants, & heuristic audit deterministically:
-# sandhi_check.verify_mantra_sandhi(...), validator.validate_accented_markdown(...), reconciler.reconcile_markdown_blocks(...), auditor.audit_directory_trees(...)
-```
+2. **Fine-tuned `Qwen3-14B` LoRA `पद-पाठः (यान्त्रिकः)` draft assistant (`doc_curation::llm::proofreader::accent_helper`, only when specifically requested):** Grounds `doc_curation/data/models/qwen3-14b-sanskrit-lora/` (`~46.5%` draft char similarity) with retrieved `*RV*`/`*TS*`/`*AV*`/`*MW*` Babylon candidates — always run the deterministic sandhi/accent validators afterward (`sandhi_check::verify_mantra_sandhi`, `validator::validate_accented_markdown`, `reconciler::reconcile_markdown_blocks`, `auditor::audit_directory_trees`).

@@ -270,17 +270,16 @@ Whenever adding a new podcast feed or archive.org audio collection, update the G
 
 - Archiving blogs (wordpress, medium, substack, mags etc.) — see `doc_curation_projects/blog/from_html.py`.
 - Archiving mail streams (googlegroups, mailman) — see `doc_curation_projects/mail_stream_dumper.py`.
-- Mailman lists need no browser: `doc_curation.mail_stream.mailman` scrapes Pipermail month/message pages over plain HTTP.
+- Mailman lists need no browser: `doc_curation::mail_stream::mailman` scrapes Pipermail month/message pages over plain HTTP.
 
 ### Google Groups: API vs. Selenium archiving
 
 - **API first, scrape only where no API reaches.**
 - No official API reads group message history: Directory/Groups Settings cover membership/settings for Workspace domains only (personal `@googlegroups.com` groups are ineligible; Settings excludes delivery) — evidence in the `comm` skill, Google Groups section.
-- **Gmail API incremental archiver** (`doc_curation.mail_stream.gmail_groups`, Rust `curation_utils::google::gmail` + `doc_curation::mail_stream::gmail_groups`):
-  - Run: `~/gitland/python_venv/bin/python -m doc_curation.mail_stream.gmail_groups --group <group> --dest-dir <dir> [--after YYYY/MM/DD] [--dry-run]`
+- **Gmail API incremental archiver** (`doc_curation::mail_stream::gmail_groups` + `curation_utils::google::gmail`):
   - Archives Each-email subscribed groups (managed or not), deduplicates by RFC `message_id` / `gmail_id` + legacy Selenium banners, and emits reconciler-compatible files.
-  - Digest/Abridged bundles are skipped by default (`--include-digests` overrides); No-email subscriptions and non-member groups have no Gmail mail to fetch.
-- **Selenium scrape** (`doc_curation.mail_stream.google_groups.scrape_threads_backwards`) remains required for full-history backfill (incl. pre-membership), No-email subscriptions, and public non-member groups.
+  - Digest/Abridged bundles are skipped by default (`include_digests` overrides); No-email subscriptions and non-member groups have no Gmail mail to fetch.
+- **Browser/Selenium scrape** (`doc_curation::mail_stream::google_groups::scrape_threads_backwards`) remains required for full-history backfill (incl. pre-membership), No-email subscriptions, and public non-member groups.
   - Uses fresh unauthenticated browser profiles on public pages — never inject personal session cookies/profiles into archiving.
 
 ## Etext collection updates

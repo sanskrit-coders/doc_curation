@@ -10,7 +10,7 @@ description: >
 
 Proofread and edit the given Markdown (with external OCR/VLM output when source text is corrupt), then hyphenate its Sanskrit — including Sanskrit embedded within text in other languages.
 
-> **Hyphenation & deterministic cleanup are NOT proofreading.** Local tools (`hyphene`, `doc_curation.sanskrit.fixer`, `token_map`, regex OCR-strip) only normalize formatting, insert clause breaks, and split separable word/compound seams without contextual or grammatical checking of OCR *akṣara* errors (`[[OLD|NEW]]`) or doubtful spans (`[[??]]`).
+> **Hyphenation & deterministic cleanup are NOT proofreading.** Local tools (`doc-curation hyphenate` / `hyphene`, `doc_curation::sanskrit::fixer`, `token_map`, regex OCR-strip) only normalize formatting, insert clause breaks, and split separable word/compound seams without contextual or grammatical checking of OCR *akṣara* errors (`[[OLD|NEW]]`) or doubtful spans (`[[??]]`).
 > - **Never** claim, log, or report a `hyphene` / `fixer` / regex cleanup pass as "proofreading", and **never** add a tool/script name or non-proofreading run to `proofreader = []` frontmatter metadata.
 > - **Never silently downgrade on API/quota failure:**
 >   - If an LLM backend hits `503` overload, rate limits, or quota exhaustion, do **not** fall back to `hyphene`/`fixer` and report proofreading as done.
@@ -297,7 +297,7 @@ Examples of sandhi reverted across the newline:
 ### Special hyphenation tools (only when specifically requested)
 
 > **Proofreading vs. hyphenation routing:**
-> - **For clean, already-proofread Sanskrit text** needing only sandhi/*samāsa* hyphenation and syntactic clause breaks: use local `hyphene` (`doc_curation.sanskrit.hyphenator`).
+> - **For clean, already-proofread Sanskrit text** needing only sandhi/*samāsa* hyphenation and syntactic clause breaks: use local `doc-curation hyphenate` (`doc_curation::sanskrit::hyphenator::hyphene`).
 > - **For OCR'd or unproofread text** needing contextual error detection (`[[OLD|NEW]]`, `[[??]]`), missing `।` restoration, and discourse-aware clause breaks: **must use a qualified LLM proofreader** (`Qwen3-14B` via Kaggle/Colab tunnel or batch, or a verified frontier model via `antigravity`/`gemini`) — `hyphene` alone is **not** proofreading and must never be reported as such.
 >
 > **Mandatory random quality check & redo:**
@@ -310,61 +310,20 @@ Examples of sandhi reverted across the newline:
 > - Redo or hand-correct any subpar passages directly (and fix `md_curation` or `doc_curation` if you spot a systematic lexicon/rule gap).
 > - If a proofread pass fails to catch obvious OCR errors (`[[OLD|NEW]]`), treat it as under-performing and re-run with a stronger model/effort rather than accepting the output.
 
-**Distilled local SLP1 neural hyphenator (`doc_curation.sanskrit.hyphenator`)**:
+**Distilled local SLP1 neural hyphenator (`doc-curation hyphenate` / `doc_curation::sanskrit::hyphenator`)**:
 
-- Fast local ONNX model (`doc_curation/data/models/sanskrit-hyphenator-slp1/hyphenator_slp1.onnx`, `60/60` on `hyphenations.toml`, `~3–16 ms`/sentence via `onnxruntime`, zero GPU/server needed).
-- Backed by `<2 ms` memory-mapped `BytesTrie` merger-veto & lexicon witnesses (`lexicon` Python adapter over the Rust hyphenator core in `doc_curation/src/sanskrit/hyphenator/`; vocabulary in `doc_curation/llm/proofreader/data/vocabulary/`).
-- Performs hyphenation and optional syntactic clause soft-breaks (`clause_newlines=True/False`) without editorial source-word changes, while preserving `<details><summary>मूलम्...</summary>` blocks, `+++(...)+++` glosses, and Vedic US accents (`᳓`/`᳙`):
+- Fast local ONNX model (`doc_curation/data/models/sanskrit-hyphenator-slp1/hyphenator_slp1.onnx`, `60/60` on `hyphenations.toml`, `~3–16 ms`/sentence via `ort` in Rust, zero GPU/server needed).
+- Backed by `<2 ms` memory-mapped FST merger-veto & lexicon witnesses (`doc_curation/src/sanskrit/hyphenator/`; vocabulary in `doc_curation/llm/proofreader/data/vocabulary/`).
+- Performs hyphenation and optional syntactic clause soft-breaks (`--clause-newlines`) without editorial source-word changes, while preserving `<details><summary>मूलम्...</summary>` blocks, `+++(...)+++` glosses, and Vedic US accents (`᳓`/`᳙`):
 
-```python
-from md_curation import library
-from md_curation.file import MdFile
-from doc_curation.sanskrit.hyphenator import hyphene, hyphenate_word
-
-# Single string or word:
-clean_hyphenated = hyphene(text, clause_newlines=False)
-
-# Bulk directory transform:
-library.apply_function(
-    fn=MdFile.transform, dir_path=dir_path,
-    content_transformer=lambda c, *args, **kwargs: hyphene(c, clause_newlines=True),
-)
+```bash
+doc-curation hyphenate path/to/file.md --clause-newlines
+# or Rust API: doc_curation::sanskrit::hyphenator::{hyphene, hyphenate_word}
 ```
 
-**Long-token residual curation chain (`doc_curation.sanskrit.hyphenator.token_map`):**
+**Long-token residual curation chain (`doc_curation::sanskrit::hyphenator::token_map`):**
 
-- After a bulk `hyphene` pass (and `rejoin_merger_violations` / punctuation normalization), residual long unsplit Devanāgarī tokens (`>= 20` SLP1 chars, plus any spot-checked 1-char bad hyphen splits) can be curated as a compact `{raw_token: segmented_token}` map via a free/lightweight coding agent and applied back safely:
-
-```python
-from doc_curation.sanskrit.hyphenator import (
-    apply_hyphenation_map_to_details_dir,
-    build_validated_hyphenation_map,
-    collect_long_tokens_in_details_dir,
-    curate_details_dir,
-    curate_residual_tokens_with_llm,
-    has_suspicious_consonant_bridge_split,
-    partition_tokens_with_hyphene,
-)
-
-# 1. Extract unique unhyphenated tokens >= 20 SLP1 chars across target blocks:
-long_tokens = collect_long_tokens_in_details_dir(dir_path, title_pattern=r"विश्वास-प्रस्तुतिः", min_slp1_chars=20)
-
-# 2. Shrink via deterministic hyphene (recovering [म्त्न्]्-vowel seams and filtering
-#    consonant-bridge / clipped-stem artifacts via has_suspicious_consonant_bridge_split):
-vetted_map, residual = partition_tokens_with_hyphene(long_tokens, reject_consonant_bridge=True)
-
-# 3. Curate residual unsplit tokens via resumable LLM batches + deferred repair
-#    (or swap in a custom llm_json_fn; validate_devanagari_hyphen_edit blocks vowel-merger splits
-#    and orphan combining marks `[\s\-–]\p{M}`):
-llm_curated, _ = curate_residual_tokens_with_llm(residual, checkpoint_path=ckpt_json, rejected_path=rej_json)
-merged, rejected = build_validated_hyphenation_map({**vetted_map, **llm_curated})
-
-# 4. Apply boundary-safe replacements across only matching blocks (leaving मूलम्* untouched):
-stats = apply_hyphenation_map_to_details_dir(dir_path, merged, validate=False, apply=True)
-# Or run steps 1-4 in one call / CLI:
-# stats = curate_details_dir(dir_path, use_llm=True, checkpoint_path=ckpt_json, apply=True)
-# python -m doc_curation.sanskrit.hyphenator.token_map <dir_path> --use-llm --checkpoint ckpt.json --apply
-```
+- After a bulk `hyphene` pass (and `rejoin_merger_violations` / punctuation normalization), residual long unsplit Devanāgarī tokens (`>= 20` SLP1 chars, plus any spot-checked 1-char bad hyphen splits) can be curated as a compact `{raw_token: segmented_token}` map via a free/lightweight coding agent and applied back safely using `doc_curation::sanskrit::hyphenator::token_map` (`collect_long_tokens_in_details_dir`, `partition_tokens_with_hyphene`, `curate_residual_tokens_with_llm`, `build_validated_hyphenation_map`, `apply_hyphenation_map_to_details_dir`, `curate_details_dir`).
 
 (For Mahābhārata `dAxinAtya-pAThaH` PM-extra blocks, `doc_curation_projects.puraaNa.mahaabhaarata.daxinatya_merger` wraps steps 1 and 4 directly in `collect_long_tokens_in_extra_pm_blocks` and `apply_token_map_to_extra_pm_blocks`.)
 
@@ -404,54 +363,19 @@ Side-by-side testing across 6 real OCR inputs — Sanskrit (`sa`), Kannada-in-De
 >   - Verify outputs with a stronger model on spot-checks or dense Sanskrit quotes.
 > - Always run `validate_proofread_markdown(..., strict_markers=True)` on outputs.
 
-**1. Fine-tuned `Qwen3-14B` Sanskrit proofreader LoRA (`doc_curation.llm.proofreader`) — only when specifically requested:**
+**1. Fine-tuned `Qwen3-14B` Sanskrit proofreader LoRA (`doc_curation::llm::proofreader`) — only when specifically requested:**
 
 - It covers the **full skill** when OCR cleanup (`[[OLD|NEW]]` source-error suggestions, `[[??]]` illegible spans, `[[P64]]` page tags, footnotes), discourse-aware syntactic clause soft-breaks (including cross-newline sandhi restoration), and sandhi-preserving hyphenation are needed together.
-- Pass `suggest_corrections=False` for hyphenation/formatting only; see `doc_curation/llm/proofreader/README.md`.
-- Local adapter weights live at `doc_curation/data/models/qwen3-14b-sanskrit-lora/` (Kaggle: `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`), wrapped with deterministic `मूलम्` masking, inline merger-veto snap-back, and `[[OLD|NEW]]` silent-edit guards (guards shell over Rust `src/llm/proofreader/guards.rs`).
-- Use via an OpenAI-compatible `vLLM` Colab/Kaggle tunnel (`proofread_text` or `ProofreaderBackend` with `text_chunker` / `detail_chunker`) or offline Kaggle/Colab batch jobs (`kaggle_runner.stage_batch_dataset` → Kaggle kernel, or `kaggle_runner.prepare_colab_batch` → `apply_colab_results` for a free Colab T4; `apply_downloaded_outputs` applies Kaggle outputs):
+- Pass `suggest_corrections=false` for hyphenation/formatting only; see `doc_curation/llm/proofreader/README.md`.
+- Local adapter weights live at `doc_curation/data/models/qwen3-14b-sanskrit-lora/` (Kaggle: `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`), wrapped with deterministic `मूलम्` masking, inline merger-veto snap-back, and `[[OLD|NEW]]` silent-edit guards (`src/llm/proofreader/guards.rs`).
+- Use via an OpenAI-compatible `vLLM` Colab/Kaggle tunnel (`proofread_text` or `ProofreaderBackend` with `text_chunker` / `detail_chunker`) or offline Kaggle/Colab batch jobs (`kaggle_runner::stage_batch_dataset` → Kaggle kernel, or `kaggle_runner::prepare_colab_batch` → `apply_colab_results` for a free Colab T4; `apply_downloaded_outputs` applies Kaggle outputs):
   - Platform choice, quota check, packaging and session cleanup for those remote runs: `remote-execution` skill.
 
-```python
-from doc_curation.llm import text_chunker
-from doc_curation.llm.proofreader import ProofreaderBackend, build_system_prompt, proofread_text
-from md_curation import library
-
-backend = ProofreaderBackend(base_url="https://<tunnel>/v1")
-
-# Single string:
-cleaned = proofread_text(raw_md, backend=backend, clause_newlines=True, suggest_corrections=True)
-
-# Whole directory:
-prompt = build_system_prompt(clause_newlines=True, suggest_corrections=True)
-library.apply_function(
-    fn=text_chunker.process_text_chunks, dir_path=dir_path,
-    prompt=prompt, backend=backend,
-)
-```
-
-**2. Gemini Hydrogen (`llm/gemini`) — free key rotator, can be used at will (quota may run out)**:
+**2. Gemini Hydrogen (`doc_curation::llm::gemini`) — free key rotator, can be used at will (quota may run out)**:
 
 > **Use `gemini-4-hydrogen` or better for Sanskrit proofreading.** Do **not** use weak/older flash models (e.g. `gemini-3.8-flash`, `gemini-2.0-flash`, `gemini-flash-lite*`) — they produce poor Sanskrit, sandhi, and hyphenation.
 
-```python
-import os
-from doc_curation import llm
-from doc_curation.llm import gemini
-from md_curation import library
-
-prompt_path = os.path.expanduser("~/gitland/vishvAsa/sanskrit/content/lekhanam/proofreader/llm/prompt/Sanskrit_devanAgarI_markdown.md")
-library.apply_function(
-    fn=gemini.process_text_chunks_with_keys, dir_path=...,
-    prompt=llm.get_prompt(prompt_path),
-    model_id="gemini-4-hydrogen",
-    dry_run=False,
-)
-```
-
-To process only details blocks, use `gemini.process_details_with_keys` instead
-(using `bare-hyphenator.md` in the same directory when processing `मूलम्` or
-standalone detail blocks).
+Use `doc_curation::llm::gemini::process_text_chunks_with_keys` (or `process_details_with_keys` with `bare-hyphenator.md` for `मूलम्` / standalone detail blocks) with `doc_curation::llm::get_prompt("~/gitland/vishvAsa/sanskrit/content/lekhanam/proofreader/llm/prompt/Sanskrit_devanAgarI_markdown.md", 0)` and `model_id = "gemini-4-hydrogen"`.
 
 ## Validation, two-column scans, and witness alignment (`ocr_helper`)
 
@@ -475,7 +399,7 @@ and scan/witness helpers for coding-agent proofreading passes:
   `ignore_unspaced_page_markers=True` when intentional mid-word `[[Pnnn]]` breaks
   exist.
 - **Two-column scan image & OCR text helpers:**
-  - For heavy scan re-OCR or multi-page vision verification, delegate to the `text-extraction-ocr` skill (on Kaggle per `remote-execution`, or `doc_curation.llm.proofreader.kaggle_jobs.vlm_footnote_auditor` for batch footnote audits).
+  - For heavy scan re-OCR or multi-page vision verification, delegate to the `text-extraction-ocr` skill (on Kaggle per `remote-execution`, or `data/kaggle_workers/infer_vlm_footnotes.py` via `doc_curation::llm::proofreader::kaggle_jobs::vlm_footnote_auditor` for batch footnote audits).
   - Before vision/OCR reading on two-column pages (indices, glossaries,
     appendices), crop left/right strips with overlap around the detected
     whitespace gutter using `find_column_split_fraction`,

@@ -1,0 +1,25 @@
+name: Rust CI
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up Rust
+      uses: dtolnay/rust-toolchain@stable
+    - name: Remove dangling symlinks (private skills vault absent in CI)
+      run: |
+        find doc_curation -type l ! -exec test -e {} \; -delete
+    - name: Verify pure-Rust layout and assets
+      run: cargo run --bin verify-clean-ci -- --assets-only
+    - name: Run Rust unit and binary tests
+      run: cargo test --lib --bins
+    - name: Build release binaries
+      run: cargo build --release --bins

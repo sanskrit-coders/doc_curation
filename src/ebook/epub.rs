@@ -299,6 +299,161 @@ pub fn fix_details_in_epub(epub_path: &str) -> Result<bool, String> {
   Ok(true)
 }
 
+pub fn make_script_epubs(
+  epub_path: &Path,
+  md_path: &Path,
+  metadata: &md_curation::file::Metadata,
+  pandoc_extra_args: &[String],
+  scripts: &[&str],
+) -> Result<(), String> {
+  crate::ebook::pandoc_helper::pandoc_from_md_file(
+    md_path,
+    epub_path,
+    "epub",
+    Some(metadata),
+    Some(pandoc_extra_args),
+  )?;
+  let _ = fix_details_in_epub(&epub_path.to_string_lossy())?;
+
+  let mut cur_md = md_path.to_path_buf();
+  let mut cur_epub = epub_path.to_path_buf();
+  for &script in scripts {
+    let epub_dir = cur_epub.parent().unwrap_or_else(|| Path::new(".")).join(script);
+    fs::create_dir_all(&epub_dir).map_err(|e| e.to_string())?;
+    let md_name = cur_md.file_name().and_then(|s| s.to_str()).unwrap_or("book.md");
+    let epub_name = cur_epub.file_name().and_then(|s| s.to_str()).unwrap_or("book.epub");
+    cur_md = epub_dir.join(md_name);
+    cur_epub = epub_dir.join(epub_name);
+    crate::ebook::pandoc_helper::pandoc_from_md_file(
+      &cur_md,
+      &cur_epub,
+      "epub",
+      Some(metadata),
+      Some(pandoc_extra_args),
+    )?;
+    let _ = fix_details_in_epub(&cur_epub.to_string_lossy())?;
+  }
+  Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn epub_from_md_file(
+  md_path: &Path,
+  epub_path: &Path,
+  css_path: Option<&Path>,
+  metadata: &md_curation::file::Metadata,
+  file_split_level: usize,
+  toc_depth: usize,
+  scripts: &[&str],
+  overwrite: &str,
+  chapter_page_breaks: bool,
+) -> Result<std::path::PathBuf, String> {
+  let md_dir = md_path.parent().unwrap_or_else(|| Path::new("."));
+  let make_args = |split_lvl: usize, td: usize, css: Option<&Path>| -> Vec<String> {
+    let mut args = vec![
+      "--toc".to_string(),
+      format!("--toc-depth={td}"),
+      format!("--split-level={split_lvl}"),
+    ];
+    if let Some(cp) = css {
+      args.push(format!("--css={}", cp.display()));
+    }
+    args.push("--resource-path".to_string());
+    args.push(md_dir.to_string_lossy().into_owned());
+    args
+  };
+
+  let epub_str = epub_path.to_string_lossy();
+  let md_min = std::path::PathBuf::from(epub_str.replace(".epub", "_min.md"));
+  let ow_re = regex::Regex::new(overwrite).map_err(|e| e.to_string())?;
+  let mut eff_ow = overwrite.to_string();
+
+  if !epub_path.exists() || ow_re.is_match("epub") {
+    let args = make_args(file_split_level, toc_depth, css_path);
+    make_script_epubs(epub_path, md_path, metadata, &args, scripts)?;
+    let epub_min = std::path::PathBuf::from(epub_str.replace(".epub", "_min.epub"));
+    let args_min = make_args(1, 6, css_path);
+    make_script_epubs(&epub_min, &md_min, metadata, &args_min, scripts)?;
+    if !chapter_page_breaks {
+      let mut all_s: Vec<Option<&str>> = vec![None];
+      all_s.extend(scripts.iter().copied().map(Some));
+      for s in all_s {
+        let target = match s {
+          None => epub_min.clone(),
+          Some(sc) => epub_min
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(sc)
+            .join(epub_min.file_name().unwrap()),
+        };
+        if target.exists() {
+          let _ = merge_chapter_files(&target.to_string_lossy(), 1, 1000)?;
+        }
+      }
+    }
+    eff_ow = ".*".to_string();
+  }
+
+  let eff_re = regex::Regex::new(&eff_ow).map_err(|e| e.to_string())?;
+  if eff_re.is_match("pdf") || eff_re.is_match("missing") {
+    let mut args_nt = make_args(1, 6, css_path);
+    args_nt.retain(|a| a != "--toc");
+    let epub_nt = std::path::PathBuf::from(epub_str.replace(".epub", "_min_notoc.epub"));
+    make_script_epubs(&epub_nt, &md_min, metadata, &args_nt, scripts)?;
+    if !chapter_page_breaks {
+      let mut all_s: Vec<Option<&str>> = vec![None];
+      all_s.extend(scripts.iter().copied().map(Some));
+      for s in all_s {
+        let target = match s {
+          None => epub_nt.clone(),
+          Some(sc) => epub_nt
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(sc)
+            .join(epub_nt.file_name().unwrap()),
+        };
+        if target.exists() {
+          let _ = merge_chapter_files(&target.to_string_lossy(), 1, 1000)?;
+        }
+      }
+    }
+    if let Some(cp) = css_path {
+      let css_2col = std::path::PathBuf::from(cp.to_string_lossy().replace(".css", "_2col.css"));
+      let args_2col = make_args(1, 6, Some(&css_2col));
+      let epub_2col = std::path::PathBuf::from(epub_str.replace(".epub", "_min_notoc_2cols.epub"));
+      make_script_epubs(&epub_2col, &md_min, metadata, &args_2col, scripts)?;
+      if !(chapter_page_breaks && crate::ebook::calibre_helper::has_2170285_fix()) {
+        let max_ch = if chapter_page_breaks { 6 } else { 1000 };
+        for &sc in scripts {
+          let target = epub_2col
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(sc)
+            .join(epub_2col.file_name().unwrap());
+          if target.exists() {
+            let _ = merge_chapter_files(&target.to_string_lossy(), 1, max_ch)?;
+          }
+        }
+      }
+    }
+  }
+  Ok(epub_path.to_path_buf())
+}
+
+pub fn epub_for_kobo(epub_path: &Path) -> Result<std::path::PathBuf, String> {
+  let dir = epub_path.parent().unwrap_or_else(|| Path::new("."));
+  let out = std::process::Command::new("/home/vvasuki/go/bin/kepubify")
+    .arg(epub_path)
+    .arg("-o")
+    .arg(dir)
+    .output()
+    .map_err(|e| e.to_string())?;
+  if !out.status.success() {
+    return Err(format!("kepubify failed: {}", String::from_utf8_lossy(&out.stderr)));
+  }
+  Ok(std::path::PathBuf::from(epub_path.to_string_lossy().replace(".epub", ".kepub.epub")))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

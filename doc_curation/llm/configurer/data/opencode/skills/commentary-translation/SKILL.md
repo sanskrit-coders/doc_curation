@@ -37,36 +37,25 @@ from md_curation.content_processor.commentary import helper, interleaver
 ### Ready translation & commentary source — Pramāṇa (`https://indike.org/pramana/`)
 
 - Check Pramāṇa first whenever a work needs an English translation (`~en-mt` CC0 `Gemini 3.8 Flash`, or public-domain scholarly translations such as `~en-jolly` / `~en-buhler`) or commentary (`!...`) across `in.veda`, `in.purana`, `in.niti`, `in.darsana`, `in.lit`, etc.
-- Reuse `doc_curation.scraping.misc_sites.indike` (caches JSON under `~/.cache/doc_curation/indike_pramana/json/`; bulk sync via `doc_curation_projects/sites/pramana_sync`):
+- Reuse `doc_curation::scraping::misc_sites::indike` (caches JSON under `~/.cache/doc_curation/indike_pramana/json/`; CLI: `doc-curation indike fetch-json` / `scan`):
 
-```python
-from doc_curation.scraping.misc_sites import indike
+```rust
+use doc_curation::scraping::misc_sites::indike;
 
-# 1. Discover available works / translations / commentaries:
-children = indike.list_node_children("in.purana.varaha")
-info = indike.fetch_node_info("in.purana.varaha~en-mt")  # check edition/model & license
-
-# 2. Fetch paired Sanskrit + translation JSON (untruncated) and group by chapter:
-sa_payload = indike.fetch_doc_json("in.purana.varaha")
-en_payload = indike.fetch_doc_json("in.purana.varaha~en-mt")
-by_ch = indike.group_indike_bilingual_chapters(sa_payload, en_payload)
-
-# 3. Interleave above मूलम् (Sanskrit-to-Sanskrit monotonic DP + bilingual DP for m:1 prose/splits)
-#    and wrap clusters in सर्वाष् टीकाः (idempotent):
-updated_md, stats = indike.interleave_indike_translation_into_markdown(
-    host_md,
-    by_ch["1"],
-    summary_title=indike.GEMINI_SUMMARY_TITLE,  # "Gemini 3.8 Flash" for ~en-mt, or author surname
-    wrap_sarvash_tikah=True,
-)
-# 4. Record collapsible attribution in the directory's _index.md:
-attr_block = indike.format_attribution_details(en_payload, summary_prefix=indike.GEMINI_SUMMARY_TITLE)
+// 1. Discover available works / translations / commentaries:
+//    indike::list_node_children("in.purana.varaha"), indike::fetch_node_info("in.purana.varaha~en-mt")
+// 2. Fetch paired Sanskrit + translation JSON and group by chapter:
+//    indike::fetch_doc_json("in.purana.varaha"), indike::group_indike_bilingual_chapters(...)
+// 3. Interleave above मूलम् and wrap clusters in सर्वाष् टीकाः (idempotent):
+//    indike::interleave_indike_translation_into_markdown(...)
+// 4. Record collapsible attribution in _index.md:
+//    indike::format_attribution_details(...)
 ```
 
 #### Scholarly and human translations from Pramāṇa
 
 - For Sacred-Texts / SBE scholarly translations with embedded footnotes (`~en-jolly` etc.), also see `indike.extract_jolly_passages` and `doc_curation_projects/smRti/jolly_indike`.
-- For **human translations and Sanskrit commentaries** from Pramāṇa (`~en-<author>` and `!...`, without `~en-mt`), reuse the dedicated helpers in `doc_curation.scraping.misc_sites.indike`:
+- For **human translations and Sanskrit commentaries** from Pramāṇa (`~en-<author>` and `!...`, without `~en-mt`), reuse the dedicated helpers in `doc_curation::scraping::misc_sites::indike`:
 
 ##### Verse-numbered human translations
 
@@ -85,8 +74,8 @@ attr_block = indike.format_attribution_details(en_payload, summary_prefix=indike
 
 ##### Reusable directory drivers & CLI (human-only by default, refuses `~en-mt` without `--allow-mt`)
 
-- `indike.interleave_human_commentary_into_dir`, `indike.interleave_human_prose_into_dir`, zero-drop hybrid exact-ID + monotonic DP drivers (`indike.interleave_human_commentary_zero_drop`, `indike.interleave_human_prose_zero_drop`), and bulk `pramANa-sankalanam` directory driver `indike.interleave_pramana_dir`
-- Or via CLI: `~/gitland/python_venv/bin/python -m doc_curation.scraping.misc_sites.indike --mode commentary|prose|commentary-zero-drop|prose-zero-drop|pramana-dir [--git-repo <repo/content> --sync-catalog --map-source LLM-<model>] ...`.
+- `indike::interleave_human_commentary_into_dir`, `indike::interleave_human_prose_into_dir`, zero-drop hybrid exact-ID + monotonic DP drivers (`indike::interleave_human_commentary_zero_drop`, `indike::interleave_human_prose_zero_drop`), and bulk `pramANa-sankalanam` directory driver `indike::interleave_pramana_dir`
+- Or via Rust CLI (`doc-curation indike scan` / `fetch-json`) or `doc_curation::scraping::misc_sites::indike`.
 
 ### Local DP aligners vs. `Qwen3-14B` LoRA (`doc_curation/llm/proofreader/README.md`)
 
@@ -176,19 +165,8 @@ What it does:
 - Classifies `/commentary_translation` roles: `heading`, `viniyoga` + *kalpa* continuations, `avatarika` (including multi-ṛk *chandas* & edition notes), `tika` (including single-ṛk *chandas* notes), `translation`, `note`, `viniyoga_sangraha`.
 - Solves a global Monotonic Viterbi DP, and runs the 6-point verification checklist automatically:
 
-```python
-from doc_curation.llm.proofreader import interleave_source_into_markdown
-
-res = interleave_source_into_markdown(
-    host_md,
-    source_commentary_text,
-    author_label="भट्टभास्करः",
-    is_sarvash_tikah=is_sarvash_tikah,
-    backend=None,  # Pure local sandhi/pratīka Viterbi DP (no GPU/LLM needed)
-)
-assert res["verification"]["ok"], res["verification"]
-updated_md = res["markdown"]
-host_only_viniyogas = res["withheld_viniyogas"]
+```rust
+use doc_curation::llm::proofreader::interleave_source_into_markdown;
 ```
 
 ##### 2. Plain `*-टीका` below `मूलम्` (`interleave_TIkA_below_mUla`)
@@ -238,20 +216,18 @@ See `doc_curation_projects/puraaNa/viShNu_puraaNam/sarva_prastuti` (unwrapped ho
 
 ##### Plain translation streams - alignment engine
 
-When placing a plain English/vernacular translation stream above `<details><summary>मूलम्</summary>` (and below `विश्वास-प्रस्तुतिः`) with **zero retyping**, use `doc_curation.llm.translation_matcher.insert_translation_details`.
+When placing a plain English/vernacular translation stream above `<details><summary>मूलम्</summary>` (and below `विश्वास-प्रस्तुतिः`) with **zero retyping**, use `doc_curation::llm::translation_matcher::insert_translation_details`.
 
-- With `generate_fn=None` (default when `backend=None`), it runs the fast local bilingual Monotonic DP aligner (`doc_curation.llm.proofreader.translation_aligner.local_translation_generate_fn` — discourse-pivot, sūtra-number, technical-lexicon, and IAST→SLP1 stem anchors at `~34 ms/batch` with `100%` partition validity):
+- With `generate_fn=None` (default when `backend=None`), it runs the fast local bilingual Monotonic DP aligner (`doc_curation::llm::proofreader::translation_aligner::local_translation_generate_fn` — discourse-pivot, sūtra-number, technical-lexicon, and IAST→SLP1 stem anchors at `~34 ms/batch` with `100%` partition validity):
 
-```python
-from doc_curation.llm import translation_matcher
-
-translation_matcher.insert_translation_details(
+```rust
+doc_curation::llm::translation_matcher::insert_translation_details(
     dest_md_path,
     translation_md_path,
-    backend=None,        # Pure local bilingual Monotonic DP (no GPU/LLM needed)
-    generate_fn=None,
-    translation_title="Thibaut",  # Custom <AuthorName> summary; defaults to "Translation"
-    dry_run=False,
+    None,           // Pure local bilingual Monotonic DP (no GPU/LLM needed)
+    None,
+    "Thibaut",      // Custom <AuthorName> summary; defaults to "Translation"
+    false,
 )
 ```
 
@@ -449,7 +425,7 @@ Applies to `js_include` targets (`vishvAsa-prastutiH` / `sarvASh_TIkAH` / shared
 
 When explicitly asked to run `/commentary_translation` with the fine-tuned `Qwen3-14B` Sanskrit interleaver LoRA (`doc_curation/data/models/qwen3-14b-sanskrit-lora/`, Kaggle: `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`; remote mechanics: `remote-execution`), use `ProofreaderBackend` and `interleave_helper` — both operate strictly by **0-based JSON indices ("no retyping, ever")**:
 
-### 1. Plain translation streams (`doc_curation.llm.translation_matcher`)
+### 1. Plain translation streams (`doc_curation::llm::translation_matcher`)
 
 - Pass `backend=ProofreaderBackend(base_url="https://<tunnel>/v1")` and `translation_title="<AuthorName>"` to `translation_matcher.insert_translation_details(...)`.
 - `backend.generate_content` pre-indexes `TRANSLATION WORDS:` with unambiguous `[0]..[W-1]` word tags + `BILINGUAL ANCHOR PRIOR` cues.
@@ -460,20 +436,8 @@ When explicitly asked to run `/commentary_translation` with the fine-tuned `Qwen
 
 Pass `backend=ProofreaderBackend(...)` to enrich prompts with sandhi-resolved `{cue: CORE k via '...', role=...}` hints + `UPCOMING CORES` lookahead and post-guard LLM JSON replies with `refine_interleave_plan`:
 
-```python
-from doc_curation.llm.proofreader import ProofreaderBackend, interleave_source_into_markdown
-
-backend = ProofreaderBackend(base_url="https://<tunnel>/v1")
-res = interleave_source_into_markdown(
-    host_md,
-    source_commentary_text,
-    author_label="भट्टभास्करः",
-    is_sarvash_tikah=is_sarvash_tikah,
-    backend=backend,
-)
-assert res["verification"]["ok"], res["verification"]
-updated_md = res["markdown"]
-withheld_viniyogas = res["withheld_viniyogas"]
+```rust
+use doc_curation::llm::proofreader::{ProofreaderBackend, interleave_source_into_markdown};
 ```
 
 ## Verification checklist

@@ -11,8 +11,8 @@ Load the llm-config skill and follow its workflow:
 
 2. After editing, run the sync to propagate to antigravity, copilot, kilo, muse, vibe:
    ```
-   ~/gitland/python_venv/bin/python -m doc_curation.llm.configurer sync --dry-run
-   ~/gitland/python_venv/bin/python -m doc_curation.llm.configurer sync
+   cargo run --manifest-path ~/gitland/sanskrit-coders/doc_curation/Cargo.toml --bin llm-configurer -- sync --dry-run
+   cargo run --manifest-path ~/gitland/sanskrit-coders/doc_curation/Cargo.toml --bin llm-configurer -- sync
    ```
 
 3. Verify the generated files, e.g. `data/antigravity/commands/<name>.toml` or `~/.config/opencode/commands/<name>.md`.

@@ -4,6 +4,7 @@
 
 use regex::Regex;
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::OnceLock;
 
 pub const CANONICAL_ORDER: &[&str] = &[
@@ -293,6 +294,214 @@ pub fn build_rebuild_commands(corpora: &[String], python_exe: &str) -> Result<Ve
     cmd.extend(prakrti_keys);
     cmds.push(cmd);
     Ok(cmds)
+}
+
+pub const DEFAULT_HUGO_BASE_DIR: &str = "/home/vvasuki/gitland/vishvAsa";
+pub const DEFAULT_DICT_CURATION_DIR: &str = "/home/vvasuki/gitland/indic-dict/dict_curation_projects";
+pub const DEFAULT_KAVYA_DICT_ROOT: &str = "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya";
+
+pub fn detect_corpora_for_path_fs(path: &str, inspect_embedded_padapatha: bool) -> Vec<String> {
+    let text = if inspect_embedded_padapatha && Path::new(path).is_file() {
+        std::fs::read_to_string(path).ok()
+    } else {
+        None
+    };
+    detect_corpora_for_path(path, text.as_deref())
+}
+
+pub fn detect_corpora_for_paths_fs(paths: &[String], inspect_embedded_padapatha: bool) -> Vec<String> {
+    let items: Vec<(String, Option<String>)> = paths
+        .iter()
+        .map(|p| {
+            let txt = if inspect_embedded_padapatha && Path::new(p).is_file() {
+                std::fs::read_to_string(p).ok()
+            } else {
+                None
+            };
+            (p.clone(), txt)
+        })
+        .collect();
+    detect_corpora_for_paths(&items)
+}
+
+pub fn collect_git_modified_paths(repos: Option<&[String]>) -> Vec<String> {
+    let default_repos = [
+        "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH",
+        "/home/vvasuki/gitland/vishvAsa/vedAH_Rk",
+        "/home/vvasuki/gitland/vishvAsa/vedAH",
+    ];
+    let repo_list: Vec<&str> = match repos {
+        Some(rs) => rs.iter().map(String::as_str).collect(),
+        None => default_repos.to_vec(),
+    };
+    let mut changed = Vec::new();
+    let mut seen = BTreeSet::new();
+    for repo in repo_list {
+        if !Path::new(repo).is_dir() {
+            continue;
+        }
+        let Ok(out) = std::process::Command::new("git")
+            .arg("-C")
+            .arg(repo)
+            .args(["status", "--porcelain"])
+            .output()
+        else {
+            continue;
+        };
+        if !out.status.success() {
+            continue;
+        }
+        for raw_line in String::from_utf8_lossy(&out.stdout).lines() {
+            if raw_line.len() < 4 {
+                continue;
+            }
+            let mut rel = raw_line[3..].trim();
+            if let Some((_, after)) = rel.rsplit_once(" -> ") {
+                rel = after.trim();
+            }
+            let rel = rel.trim_matches('"');
+            if !rel.ends_with(".md") {
+                continue;
+            }
+            let full = Path::new(repo).join(rel);
+            let full_str = full.to_string_lossy().into_owned();
+            if seen.insert(full_str.clone()) {
+                changed.push(full_str);
+            }
+        }
+    }
+    changed
+}
+
+pub fn rebuild_local_caches(corpora: &[String], force_unified_lexicon: bool) -> Result<Vec<String>, String> {
+    let mut rebuilt = Vec::new();
+    super::provenance::VedicCorpusCounter::load_or_build(None, None, None, true);
+    rebuilt.push("vedic_corpus_counts".to_string());
+
+    let mut need_lex = force_unified_lexicon;
+    for k in corpora {
+        let nk = normalize_corpus_key(k)?;
+        if corpus_spec(&nk).is_some_and(|s| s.updates_unified_lexicon) {
+            need_lex = true;
+        }
+    }
+    if need_lex {
+        super::shatapatha_solver::UnifiedVedicLexicon::load_or_build(false, true);
+        rebuilt.push("unified_vedic_lexicon".to_string());
+        super::shatapatha_solver::UnifiedVedicLexicon::load_or_build(true, true);
+        rebuilt.push("unified_vedic_lexicon_sbm".to_string());
+    }
+    Ok(rebuilt)
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct RebuildResult {
+    pub corpora: Vec<String>,
+    pub commands: Vec<Vec<String>>,
+    pub refreshed_containers: Vec<String>,
+    pub rebuilt_caches: Vec<String>,
+    pub dry_run: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn rebuild_svara_dicts_and_caches(
+    paths: &[String],
+    corpora: &[String],
+    from_git: bool,
+    sync_prefill: bool,
+    prefill_roots: &[String],
+    hugo_base_dir: &str,
+    dict_curation_dir: &str,
+    python_exe: &str,
+    skip_caches: bool,
+    dry_run: bool,
+    inspect_embedded_padapatha: bool,
+) -> Result<RebuildResult, String> {
+    let mut all_paths = paths.to_vec();
+    if from_git {
+        for p in collect_git_modified_paths(None) {
+            if !all_paths.contains(&p) {
+                all_paths.push(p);
+            }
+        }
+    }
+    let mut corpus_set = BTreeSet::new();
+    for c in corpora {
+        corpus_set.insert(normalize_corpus_key(c)?);
+    }
+    if !all_paths.is_empty() {
+        for c in detect_corpora_for_paths_fs(&all_paths, inspect_embedded_padapatha) {
+            corpus_set.insert(c);
+        }
+    }
+    let ordered_corpora: Vec<String> = CANONICAL_ORDER
+        .iter()
+        .filter(|k| corpus_set.contains(**k))
+        .map(|s| (*s).to_string())
+        .collect();
+    let commands = build_rebuild_commands(&ordered_corpora, python_exe)?;
+    let mut result = RebuildResult {
+        corpora: ordered_corpora.clone(),
+        commands: commands.clone(),
+        refreshed_containers: Vec::new(),
+        rebuilt_caches: Vec::new(),
+        dry_run,
+    };
+    if dry_run || ordered_corpora.is_empty() {
+        return Ok(result);
+    }
+    if sync_prefill && !all_paths.is_empty() {
+        let static_paths: Vec<String> = all_paths
+            .iter()
+            .filter(|p| p.replace('\\', "/").contains("/static/"))
+            .cloned()
+            .collect();
+        if !static_paths.is_empty() {
+            let existing_roots: Vec<String> = prefill_roots
+                .iter()
+                .filter(|r| Path::new(r.as_str()).is_dir())
+                .cloned()
+                .collect();
+            if let Ok(refreshed) =
+                md_curation::content_processor::include::transformer::surgical_prefill_transitive(
+                    &existing_roots,
+                    &static_paths,
+                    hugo_base_dir,
+                    &[],
+                    false,
+                    true,
+                    true,
+                    10,
+                    false,
+                )
+            {
+                let mut rc: Vec<String> = refreshed.into_iter().collect();
+                rc.sort();
+                result.refreshed_containers = rc;
+            }
+        }
+    }
+    let prev_pp = std::env::var("PYTHONPATH").unwrap_or_default();
+    let new_pp = if prev_pp.is_empty() {
+        dict_curation_dir.to_string()
+    } else {
+        format!("{dict_curation_dir}:{prev_pp}")
+    };
+    for cmd in &commands {
+        let st = std::process::Command::new(&cmd[0])
+            .args(&cmd[1..])
+            .current_dir(dict_curation_dir)
+            .env("PYTHONPATH", &new_pp)
+            .status()
+            .map_err(|e| e.to_string())?;
+        if !st.success() {
+            return Err(format!("Command {:?} failed with {st}", cmd));
+        }
+    }
+    if !skip_caches {
+        result.rebuilt_caches = rebuild_local_caches(&ordered_corpora, false)?;
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

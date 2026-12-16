@@ -38,7 +38,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
    - `gmail.send_email`, `gmail.send_manifest`, and the `send` / `send-manifest` CLIs therefore render Markdown (`**bold**`, `*italic*`, lists, blockquotes, tables) to Gmail-compatible **HTML with `font-size: large`** by default.
    - The message is `multipart/alternative` with a plain-text fallback (`gmail.markdown_to_gmail_html`).
    - Override with `--font-size` or `--plain-only` only when explicitly requested.
-6. Batch reply manifests (reconciled from archived mail streams via `doc_curation.mail_stream.reconciler`):
+6. Batch reply manifests (reconciled from archived mail streams via `doc_curation::mail_stream::reconciler`):
    - Dry-run validate: `python -m curation_utils.google.gmail send-manifest send_manifest.json --recipient-mode list-only|preserve-groups|self-only`
    - Live send (only after user approval): add `--execute --delay 6.0` (add `--only D01,D02` / `--skip ...` as needed).
    - Live sends are resumable via `sent_log.json` and rate-limited with 403/429 backoff.
@@ -108,7 +108,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
    - Pass `--state-file ...` to `messages` to list only fresh posts since the last checkpoint (override anytime with `--min-id` or `--after YYYY-MM-DD`).
    - Transfers are guarded by a stall watchdog (`--stall-timeout`, default 120s) and per-file `--retries`; a half-open connection can no longer hang a run forever.
 6. **Backfill an entire channel (dedupe + resume, e.g. Granthamala archive):**
-   - Command: `python -m doc_curation.scraping.telegram.channel_pdfs --chat Granthamala --out-dir ~/Downloads/granthamala --dedupe-dir /media/vvasuki/vData/text/granthasangrahaH --unique-by-size --index-file <msgs.json>`
+   - Command: `doc-curation telegram-pdfs --chat Granthamala --out-dir ~/Downloads/granthamala --dedupe-dir /media/vvasuki/vData/text/granthasangrahaH --unique-by-size --index-file <msgs.json>`
    - `--dedupe-dir` skips any file whose exact byte size already exists in the local library.
    - `--unique-by-size` keeps only the newest message id when the channel re-posts the same PDF.
    - `--log-file` (`download_log.jsonl`) makes runs resumable.

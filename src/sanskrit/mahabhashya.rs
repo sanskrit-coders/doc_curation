@@ -3017,6 +3017,49 @@ pub fn build_sarva_prastuti(cfg: &BuildConfig) -> Result<BuildReport> {
   })
 }
 
+pub fn ensure_hyphen_map(
+  cache_path: &Path,
+  ashtadhyayi_data_dir: &Path,
+  backup_dir: &Path,
+  min_len: usize,
+) -> Result<PathBuf> {
+  if cache_path.is_file() {
+    return Ok(cache_path.to_path_buf());
+  }
+  let bhashya_raw = fs::read_to_string(ashtadhyayi_data_dir.join("sutraani").join("bhashya.txt"))?;
+  let bhashya: HashMap<String, Value> = serde_json::from_str(&bhashya_raw)?;
+  let mut raw_texts: Vec<String> = bhashya
+    .values()
+    .filter_map(|v| v.as_str())
+    .map(clean_bhashya_mula)
+    .filter(|s| !s.trim().is_empty())
+    .collect();
+  let prat_path = backup_dir.join("02_pratyAhArAhnikam").join("_index.md");
+  if prat_path.is_file() {
+    raw_texts.push(fs::read_to_string(&prat_path)?);
+  }
+  let dev_tok_re = Regex::new(&format!(r"[\u{{0900}}-\u{{0963}}\u{{0966}}-\u{{097F}}]{{{},}}", min_len))
+    .map_err(|e| DocError::msg(e.to_string()))?;
+  let mut uniq: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+  for t in &raw_texts {
+    for m in dev_tok_re.find_iter(t) {
+      uniq.insert(m.as_str().to_string());
+    }
+  }
+  let mut hmap: BTreeMap<String, String> = BTreeMap::new();
+  for w in uniq {
+    let split = crate::sanskrit::hyphenator::hyphenate_word(&w);
+    if !split.is_empty() && split != w {
+      hmap.insert(w, split);
+    }
+  }
+  if let Some(parent) = cache_path.parent() {
+    fs::create_dir_all(parent)?;
+  }
+  fs::write(cache_path, serde_json::to_string_pretty(&hmap)?)?;
+  Ok(cache_path.to_path_buf())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

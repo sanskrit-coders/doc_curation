@@ -2370,3 +2370,126 @@ impl VedicCorpusCounter {
         built
     }
 }
+
+pub fn extract_js_include_url(tag_html: &str) -> Option<String> {
+    let u = md_curation::content_processor::include::seeker::extract_include_url_from_tag(tag_html)?;
+    if u.starts_with('/') { Some(u) } else { None }
+}
+
+pub fn resolve_veda_static_path(url: &str, hugo_base_dir: &str) -> Option<String> {
+    let clean = url.trim().split('#').next()?.split('?').next()?;
+    let rel_all = clean.strip_prefix('/')?;
+    let (repo, rel) = rel_all.split_once('/')?;
+    for sub in ["static", "content"] {
+        let cand = std::path::Path::new(hugo_base_dir).join(repo).join(sub).join(rel);
+        if cand.is_file() {
+            return Some(cand.to_string_lossy().into_owned());
+        }
+        let cand_md = std::path::PathBuf::from(format!("{}.md", cand.display()));
+        if cand_md.is_file() {
+            return Some(cand_md.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+fn strip_frontmatter_for_include(text: &str) -> &str {
+    if text.starts_with("+++") {
+        if let Some(idx) = text[3..].find("\n+++") {
+            return &text[3 + idx + 4..];
+        }
+    } else if text.starts_with("---") {
+        if let Some(idx) = text[3..].find("\n---") {
+            return &text[3 + idx + 4..];
+        }
+    }
+    text
+}
+
+pub fn collect_include_leaf_blocks(url: &str, hugo_base_dir: &str, depth: usize) -> Vec<(String, String, String)> {
+    if depth > 2 {
+        return Vec::new();
+    }
+    let Some(fp) = resolve_veda_static_path(url, hugo_base_dir) else {
+        return Vec::new();
+    };
+    let Ok(raw) = std::fs::read_to_string(&fp) else {
+        return Vec::new();
+    };
+    let body = strip_frontmatter_for_include(&raw);
+    let inc_spans = super::reconciler::find_js_include_spans(body);
+    let mut out = Vec::new();
+    let leafs = md_curation::content_processor::details::common::parse_details(
+        body, None, false, true, false, true,
+    )
+    .unwrap_or_default();
+    if !leafs.is_empty() {
+        for m in leafs {
+            out.push((m.title, m.body_raw, url.to_string()));
+        }
+    } else if inc_spans.is_empty() && url.contains("/vishvAsa-prastutiH/") {
+        let tag_re = Regex::new(r"</?(?:div|details|summary)[^>]*>").unwrap();
+        let clean = tag_re.replace_all(body, "").trim().to_string();
+        if !clean.is_empty() {
+            out.push(("विश्वास-प्रस्तुतिः".to_string(), clean, url.to_string()));
+        }
+    }
+    for (a, _) in inc_spans {
+        if let Some(rel_gt) = body[a..].find('>') {
+            if let Some(u) = extract_js_include_url(&body[a..a + rel_gt + 1]) {
+                out.extend(collect_include_leaf_blocks(&u, hugo_base_dir, depth + 1));
+            }
+        }
+    }
+    out
+}
+
+pub fn is_unqualified_sb_pp_header(pp_hdr: &str) -> bool {
+    if !pp_hdr.starts_with("पद-पाठः (यान्त्रिकः") {
+        return false;
+    }
+    let suffix = pp_hdr["पद-पाठः (यान्त्रिकः".len()..]
+        .trim_end_matches(')')
+        .trim();
+    Regex::new(r"^(?:\s*-\s*(?:\d+/\d+\s*व्यत्यस्त-स्वराः|यन्त्र-स्वरः))*$")
+        .unwrap()
+        .is_match(suffix)
+}
+
+pub fn include_block_matches_corpus(hdr: &str, src_url: &str, corpus: &str) -> bool {
+    if hdr.starts_with("विश्वास-प्रस्तुतिः") {
+        return !src_url.contains("/sarvASh_TIkAH/");
+    }
+    if hdr.starts_with("पद-पाठः (यान्त्रिकः") {
+        if matches!(corpus, "ŚB" | "SB-M") {
+            return hdr.contains("माध्यन्दिन")
+                || (src_url.contains("/shatapatha-brAhmaNam/")
+                    && !src_url.contains("/kANvam/")
+                    && is_unqualified_sb_pp_header(hdr));
+        }
+        if corpus == "SB-K" {
+            return hdr.contains("काण्व")
+                || (src_url.contains("/kANvam/")
+                    && !hdr.contains("माध्यन्दिन")
+                    && is_unqualified_sb_pp_header(hdr));
+        }
+        return hdr.contains(corpus);
+    }
+    if hdr.starts_with("मूलम्") {
+        if matches!(corpus, "ŚB" | "SB-M") {
+            return matches!(
+                hdr,
+                "मूलम् - Weber"
+                    | "मूलम् - श्रीधरादि"
+                    | "मूलम् - माध्यन्दिन-ब्राह्मणम्"
+                    | "मूलम् - माध्यन्दिनम्"
+            );
+        }
+        if corpus == "SB-K" {
+            return matches!(hdr, "मूलम् - काण्व-ब्राह्मणम्" | "मूलम् - काण्वम्")
+                || (src_url.contains("/shatapatha-brAhmaNam/")
+                    && matches!(hdr, "मूलम्" | "मूलम् - Weber"));
+        }
+    }
+    false
+}

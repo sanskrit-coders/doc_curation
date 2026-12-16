@@ -1,11 +1,29 @@
-//! Ports of `doc_curation.scraping.misc_sites` pure parsing/extraction helpers.
-//! HTTP fetching / selenium / playwright / pandoc orchestration stay in Python shells.
+//! Ports of `doc_curation.scraping.misc_sites`.
 
+pub mod aandhrab;
 pub mod advaita_shaaradaa;
 pub mod archive;
+pub mod brill;
+pub mod dvaita;
+pub mod ebhaarati;
+pub mod gp;
+pub mod gretil;
+pub mod iitk;
 pub mod indike;
+pub mod indike_batch;
 pub mod indike_builder;
 pub mod indike_epigraphy;
+pub mod iskcon_vedabase;
 pub mod koil;
+pub mod meghamaalaa;
+pub mod muktabodha;
+pub mod parankusha;
+pub mod prexaa;
+pub mod sambhashana_sandesha;
+pub mod sanskrit_documents;
+pub mod satsangadhaaraa;
 pub mod svarupa;
 pub mod titus;
+pub mod veda_com;
+pub mod vedanidhi;
+pub mod vedic_scriptures;

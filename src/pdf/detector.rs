@@ -432,6 +432,74 @@ pub fn is_double_page_image(
     .is_double_page
 }
 
+pub const RENDER_DPI: u32 = 150;
+pub const MAX_RENDER_DIM_PX: u32 = 2200;
+
+pub fn sample_page_indices(total_pages: usize, sample_size: Option<usize>) -> Vec<usize> {
+  let Some(ss) = sample_size else {
+    return (0..total_pages).collect();
+  };
+  if ss >= total_pages || total_pages == 0 {
+    return (0..total_pages).collect();
+  }
+  if ss <= 1 {
+    return vec![0];
+  }
+  let mut out = Vec::with_capacity(ss);
+  for i in 0..ss {
+    let idx = ((i as f64) * ((total_pages - 1) as f64) / ((ss - 1) as f64)).floor() as usize;
+    if out.last().copied() != Some(idx) {
+      out.push(idx);
+    }
+  }
+  out
+}
+
+pub fn get_double_page_pages(
+  pdf_path: &std::path::Path,
+  sample_size: Option<usize>,
+  dpi: u32,
+  min_half_content: f64,
+  min_aspect_ratio: f64,
+) -> std::result::Result<Vec<usize>, String> {
+  let total = crate::pdf::get_pdf_page_count(pdf_path)?;
+  let indices = sample_page_indices(total, sample_size);
+  let mut pages = Vec::new();
+  for idx in indices {
+    let gray = crate::pdf::render_pdf_page_gray(pdf_path, idx + 1, dpi, Some(MAX_RENDER_DIM_PX))?;
+    let (w, h) = (gray.width() as usize, gray.height() as usize);
+    if is_double_page_image(gray.as_raw(), h, w, min_half_content, min_aspect_ratio) {
+      pages.push(idx + 1);
+    }
+  }
+  Ok(pages)
+}
+
+pub fn is_double_page_pdf(
+  pdf_path: &std::path::Path,
+  sample_size: Option<usize>,
+  min_double_fraction: f64,
+  dpi: u32,
+  min_half_content: f64,
+  min_aspect_ratio: f64,
+) -> std::result::Result<bool, String> {
+  let total = crate::pdf::get_pdf_page_count(pdf_path)?;
+  if total == 0 {
+    return Ok(false);
+  }
+  let indices = sample_page_indices(total, sample_size);
+  let mut double_pages = 0usize;
+  for &idx in &indices {
+    let gray = crate::pdf::render_pdf_page_gray(pdf_path, idx + 1, dpi, Some(MAX_RENDER_DIM_PX))?;
+    let (w, h) = (gray.width() as usize, gray.height() as usize);
+    if is_double_page_image(gray.as_raw(), h, w, min_half_content, min_aspect_ratio) {
+      double_pages += 1;
+    }
+  }
+  let fraction = double_pages as f64 / indices.len().max(1) as f64;
+  Ok(fraction >= min_double_fraction)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

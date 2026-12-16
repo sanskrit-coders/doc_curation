@@ -55,13 +55,13 @@ Disambiguate with:
 ### Corpus provenance
 
 - After editing shared hosts, refresh transitive `js_include` prefills across `vishvAsa` repos (see the `website` skill).
-- Verify `VedicCorpusCounter` (`doc_curation.sanskrit.accent.provenance`, see the `accenting` skill) excludes foreign `मूलम् - <OtherŚākhā>` blocks when ingesting shared hosts.
+- Verify `VedicCorpusCounter` (`doc_curation::sanskrit::accent::provenance`, see the `accenting` skill) excludes foreign `मूलम् - <OtherŚākhā>` blocks when ingesting shared hosts.
 
 ## Sibling skills (canonical homes of shared rules)
 
 - **Vedic accents (`accenting` skill):**
   - `विश्वास-प्रस्तुतिः` always uses US accents (`accent.to_US_accents` / `to_us_accents_markdown(..., preserve_existing_us=True)`); `मूलम्` keeps the source's own notation.
-  - `[[OLD|NEW]]` svara suggestions, `पद-पाठः (यान्त्रिकः...)` provenance (valid corpora, never `*TA*`/`*EK*`), and the `validator` / `reconciler` / `auditor` run after accent or layout edits (`~/gitland/python_venv/bin/python -m doc_curation.sanskrit.accent.auditor <dirs...> --with-reconciler`) are all specified there.
+  - `[[OLD|NEW]]` svara suggestions, `पद-पाठः (यान्त्रिकः...)` provenance (valid corpora, never `*TA*`/`*EK*`), and the `validator` / `reconciler` / `auditor` run after accent or layout edits (`doc-curation accent audit <dirs...> --with-reconciler`) are all specified there.
   - See `grammar` skill §6 for padasvara/prakṛti-svara lookups.
   - Never embed `sarvASh_TIkAH/` or `पद-पाठः (यान्त्रिकः)` inside `vishvAsa-prastutiH/` files.
 - **Commentaries, translations & wrappers (`commentary-translation` skill):**

@@ -9,6 +9,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
+use lopdf::dictionary;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{DocError, Result};
@@ -328,6 +329,446 @@ pub fn summarize_state_jsonl(state_jsonl: &Path) -> Result<StateSummary> {
     }
   }
   Ok(summary)
+}
+
+pub const BACKUP_SUFFIX: &str = "-double";
+
+fn clone_page_into_doc(
+  src: &lopdf::Document,
+  src_page_id: lopdf::ObjectId,
+  dst: &mut lopdf::Document,
+  obj_map: &mut HashMap<lopdf::ObjectId, lopdf::ObjectId>,
+) -> std::result::Result<lopdf::ObjectId, String> {
+  fn copy_obj(
+    src: &lopdf::Document,
+    dst: &mut lopdf::Document,
+    obj: &lopdf::Object,
+    map: &mut HashMap<lopdf::ObjectId, lopdf::ObjectId>,
+    skip_parent: bool,
+  ) -> std::result::Result<lopdf::Object, String> {
+    match obj {
+      lopdf::Object::Reference(id) => {
+        if let Some(&new_id) = map.get(id) {
+          return Ok(lopdf::Object::Reference(new_id));
+        }
+        let orig = src.get_object(*id).map_err(|e| e.to_string())?.clone();
+        let placeholder_id = dst.new_object_id();
+        map.insert(*id, placeholder_id);
+        let cloned = copy_obj(src, dst, &orig, map, false)?;
+        dst.objects.insert(placeholder_id, cloned);
+        Ok(lopdf::Object::Reference(placeholder_id))
+      }
+      lopdf::Object::Array(arr) => {
+        let mut out = Vec::with_capacity(arr.len());
+        for item in arr {
+          out.push(copy_obj(src, dst, item, map, false)?);
+        }
+        Ok(lopdf::Object::Array(out))
+      }
+      lopdf::Object::Dictionary(dict) => {
+        let mut out = lopdf::Dictionary::new();
+        for (k, v) in dict.iter() {
+          if skip_parent && k == b"Parent" {
+            continue;
+          }
+          out.set(k.clone(), copy_obj(src, dst, v, map, false)?);
+        }
+        Ok(lopdf::Object::Dictionary(out))
+      }
+      lopdf::Object::Stream(st) => {
+        let mut out_dict = lopdf::Dictionary::new();
+        for (k, v) in st.dict.iter() {
+          out_dict.set(k.clone(), copy_obj(src, dst, v, map, false)?);
+        }
+        Ok(lopdf::Object::Stream(lopdf::Stream::new(out_dict, st.content.clone())))
+      }
+      other => Ok(other.clone()),
+    }
+  }
+
+  let orig_page = src.get_object(src_page_id).map_err(|e| e.to_string())?.clone();
+  let new_obj = copy_obj(src, dst, &orig_page, obj_map, true)?;
+  Ok(dst.add_object(new_obj))
+}
+
+fn get_inherited_page_box(doc: &lopdf::Document, page_id: lopdf::ObjectId, key: &[u8]) -> Option<[f64; 4]> {
+  crate::pdf::get_page_box(doc, page_id, key)
+}
+
+fn page_rotation(doc: &lopdf::Document, page_id: lopdf::ObjectId) -> i32 {
+  if let Ok(lopdf::Object::Dictionary(ref d)) = doc.get_object(page_id) {
+    if let Ok(r) = d.get(b"Rotate").and_then(|o| o.as_i64()) {
+      return (r as i32).rem_euclid(360);
+    }
+  }
+  0
+}
+
+pub fn split_double_page_pdf(
+  pdf_path: &Path,
+  backup_suffix: &str,
+  min_double_fraction: f64,
+  dpi: u32,
+  overwrite_backup: bool,
+) -> std::result::Result<Option<PathBuf>, String> {
+  let abs = fs::canonicalize(pdf_path).unwrap_or_else(|_| pdf_path.to_path_buf());
+  if !crate::pdf::detector::is_double_page_pdf(
+    &abs,
+    Some(20),
+    min_double_fraction,
+    dpi,
+    crate::pdf::detector::MIN_HALF_CONTENT,
+    crate::pdf::detector::MIN_ASPECT_RATIO,
+  )? {
+    return Ok(None);
+  }
+  let stem = abs.file_stem().and_then(|s| s.to_str()).unwrap_or("pdf");
+  let parent = abs.parent().unwrap_or_else(|| Path::new("."));
+  let backup_path = parent.join(format!("{stem}{backup_suffix}.pdf"));
+  if backup_path.exists() && !overwrite_backup {
+    return Err(format!("Backup already exists: {}", backup_path.display()));
+  }
+  let temp_path = PathBuf::from(format!("{}.single.tmp.pdf", abs.display()));
+  let _ = fs::remove_file(&temp_path);
+
+  let src = lopdf::Document::load(&abs).map_err(|e| e.to_string())?;
+  let mut dst = lopdf::Document::with_version("1.5");
+  let pages_id = dst.new_object_id();
+  let mut new_page_ids: Vec<lopdf::Object> = Vec::new();
+  let mut obj_map: HashMap<lopdf::ObjectId, lopdf::ObjectId> = HashMap::new();
+
+  let src_pages = src.get_pages();
+  let total = src_pages.len();
+  for pno in 1..=total {
+    let &src_pid = src_pages.get(&(pno as u32)).ok_or("missing page id")?;
+    let gray = crate::pdf::render_pdf_page_gray(&abs, pno, dpi, Some(crate::pdf::detector::MAX_RENDER_DIM_PX))?;
+    let layout = crate::pdf::detector::detect_double_page_layout(
+      gray.as_raw(),
+      gray.height() as usize,
+      gray.width() as usize,
+      crate::pdf::detector::MIN_HALF_CONTENT,
+      crate::pdf::detector::MIN_ASPECT_RATIO,
+    );
+    if !layout.is_double_page {
+      let npid = clone_page_into_doc(&src, src_pid, &mut dst, &mut obj_map)?;
+      if let Ok(lopdf::Object::Dictionary(ref mut d)) = dst.get_object_mut(npid) {
+        d.set("Parent", pages_id);
+      }
+      new_page_ids.push(lopdf::Object::Reference(npid));
+      continue;
+    }
+
+    let orig_rot = page_rotation(&src, src_pid);
+    let new_rot = (orig_rot + layout.rotation).rem_euclid(360);
+    let mb = get_inherited_page_box(&src, src_pid, b"MediaBox").unwrap_or([0.0, 0.0, 595.0, 842.0]);
+    let cb = get_inherited_page_box(&src, src_pid, b"CropBox").unwrap_or(mb);
+    let (bx0, by0, bx1, by1) = (cb[0].min(cb[2]), cb[1].min(cb[3]), cb[0].max(cb[2]), cb[1].max(cb[3]));
+    let bw = bx1 - bx0;
+    let bh = by1 - by0;
+
+    for left_half in [true, false] {
+      let npid = clone_page_into_doc(&src, src_pid, &mut dst, &mut obj_map)?;
+      // Visual left/right split mapped back to unrotated PDF user-space according to new_rot
+      let g = layout.gutter;
+      let crop_arr = match new_rot {
+        90 => {
+          let sy = by1 - bh * g;
+          if left_half { [bx0, sy, bx1, by1] } else { [bx0, by0, bx1, sy] }
+        }
+        180 => {
+          let sx = bx1 - bw * g;
+          if left_half { [sx, by0, bx1, by1] } else { [bx0, by0, sx, by1] }
+        }
+        270 => {
+          let sy = by0 + bh * g;
+          if left_half { [bx0, by0, bx1, sy] } else { [bx0, sy, bx1, by1] }
+        }
+        _ => {
+          let sx = bx0 + bw * g;
+          if left_half { [bx0, by0, sx, by1] } else { [sx, by0, bx1, by1] }
+        }
+      };
+      let clamped = [
+        crop_arr[0].max(mb[0].min(mb[2])),
+        crop_arr[1].max(mb[1].min(mb[3])),
+        crop_arr[2].min(mb[0].max(mb[2])),
+        crop_arr[3].min(mb[1].max(mb[3])),
+      ];
+      if let Ok(lopdf::Object::Dictionary(ref mut d)) = dst.get_object_mut(npid) {
+        d.set("Parent", pages_id);
+        d.set("Rotate", lopdf::Object::Integer(new_rot as i64));
+        d.set(
+          "CropBox",
+          lopdf::Object::Array(clamped.iter().map(|&v| lopdf::Object::Real(v)).collect()),
+        );
+      }
+      new_page_ids.push(lopdf::Object::Reference(npid));
+    }
+  }
+
+  let pages_dict = dictionary! {
+    "Type" => "Pages",
+    "Count" => new_page_ids.len() as i64,
+    "Kids" => new_page_ids,
+  };
+  dst.objects.insert(pages_id, lopdf::Object::Dictionary(pages_dict));
+  let catalog_id = dst.add_object(dictionary! {
+    "Type" => "Catalog",
+    "Pages" => pages_id,
+  });
+  dst.trailer.set("Root", catalog_id);
+  dst.compress();
+  dst.save(&temp_path).map_err(|e| e.to_string())?;
+  fs::rename(&abs, &backup_path).map_err(|e| e.to_string())?;
+  fs::rename(&temp_path, &abs).map_err(|e| e.to_string())?;
+  Ok(Some(abs))
+}
+
+pub fn inspect_pdf_spread(
+  pdf_path: &Path,
+  sample_size: usize,
+  min_double_fraction: f64,
+  dpi: u32,
+  min_half_content: f64,
+  min_aspect_ratio: f64,
+) -> InventoryRecord {
+  let p_str = pdf_path.to_string_lossy().into_owned();
+  let rects = match crate::pdf::get_pdf_page_rects(pdf_path) {
+    Ok(r) => r,
+    Err(e) => {
+      return InventoryRecord {
+        path: p_str,
+        status: "error".into(),
+        pages: 0,
+        sampled: 0,
+        landscape_sampled: 0,
+        double_pages: Vec::new(),
+        fraction: 0.0,
+        is_double: false,
+        rotation: None,
+        gutter: None,
+        size_bytes: 0,
+        error: Some(e),
+      };
+    }
+  };
+  let total = rects.len();
+  if total == 0 {
+    return InventoryRecord {
+      path: p_str,
+      status: "empty".into(),
+      pages: 0,
+      sampled: 0,
+      landscape_sampled: 0,
+      double_pages: Vec::new(),
+      fraction: 0.0,
+      is_double: false,
+      rotation: None,
+      gutter: None,
+      size_bytes: 0,
+      error: None,
+    };
+  }
+  let indices = crate::pdf::detector::sample_page_indices(total, Some(sample_size));
+  let sampled_rects: Vec<(f64, f64)> = indices.iter().map(|&i| rects[i]).collect();
+  if !should_scan_rects(&sampled_rects, min_aspect_ratio) {
+    return InventoryRecord {
+      path: p_str,
+      status: "portrait_only".into(),
+      pages: total,
+      sampled: indices.len(),
+      landscape_sampled: 0,
+      double_pages: Vec::new(),
+      fraction: 0.0,
+      is_double: false,
+      rotation: None,
+      gutter: None,
+      size_bytes: fs::metadata(pdf_path).map(|m| m.len()).unwrap_or(0),
+      error: None,
+    };
+  }
+  let mut double_pages = Vec::new();
+  let mut first_rot = None;
+  let mut first_gutter = None;
+  for &i in &indices {
+    let gray = match crate::pdf::render_pdf_page_gray(pdf_path, i + 1, dpi, Some(crate::pdf::detector::MAX_RENDER_DIM_PX)) {
+      Ok(g) => g,
+      Err(e) => {
+        return InventoryRecord {
+          path: p_str,
+          status: "error".into(),
+          pages: total,
+          sampled: 0,
+          landscape_sampled: 0,
+          double_pages: Vec::new(),
+          fraction: 0.0,
+          is_double: false,
+          rotation: None,
+          gutter: None,
+          size_bytes: 0,
+          error: Some(e),
+        };
+      }
+    };
+    let layout = crate::pdf::detector::detect_double_page_layout(
+      gray.as_raw(),
+      gray.height() as usize,
+      gray.width() as usize,
+      min_half_content,
+      min_aspect_ratio,
+    );
+    if layout.is_double_page {
+      double_pages.push(i + 1);
+      if first_rot.is_none() {
+        first_rot = Some(layout.rotation);
+        first_gutter = Some((layout.gutter * 10000.0).round() / 10000.0);
+      }
+    }
+  }
+  let fraction = double_pages.len() as f64 / indices.len().max(1) as f64;
+  InventoryRecord {
+    path: p_str,
+    status: "candidate".into(),
+    pages: total,
+    sampled: indices.len(),
+    landscape_sampled: sampled_rects.iter().filter(|&&(w, h)| is_landscape_rect(w, h, min_aspect_ratio)).count(),
+    double_pages,
+    fraction: (fraction * 1000.0).round() / 1000.0,
+    is_double: fraction >= min_double_fraction,
+    rotation: first_rot,
+    gutter: first_gutter,
+    size_bytes: fs::metadata(pdf_path).map(|m| m.len()).unwrap_or(0),
+    error: None,
+  }
+}
+
+pub fn inventory_double_page_pdfs(
+  dir_path: &Path,
+  sample_size: usize,
+  min_double_fraction: f64,
+  dpi: u32,
+  min_aspect_ratio: f64,
+  recursive: bool,
+  backup_suffix: &str,
+  exclude_dirs: &[String],
+  state_jsonl: Option<&Path>,
+  retry_errors: bool,
+) -> Result<serde_json::Value> {
+  let candidates = collect_candidate_pdfs(dir_path, recursive, backup_suffix, exclude_dirs)?;
+  let todo = pending_paths_from_state(&candidates, state_jsonl, retry_errors)?;
+  let mut recorded = Vec::new();
+  for p in todo {
+    let rec = inspect_pdf_spread(
+      Path::new(&p),
+      sample_size,
+      min_double_fraction,
+      dpi,
+      crate::pdf::detector::MIN_HALF_CONTENT,
+      min_aspect_ratio,
+    );
+    if let Some(sp) = state_jsonl {
+      let line = serde_json::to_string(&rec).map_err(|e| DocError::msg(e.to_string()))?;
+      append_jsonl_line(sp, &line)?;
+    }
+    recorded.push(rec);
+  }
+  if let Some(sp) = state_jsonl {
+    let sum = summarize_state_jsonl(sp)?;
+    return serde_json::to_value(sum).map_err(|e| DocError::msg(e.to_string()));
+  }
+  let doubles_count = recorded.iter().filter(|r| r.is_double).count();
+  Ok(serde_json::json!({
+    "scanned": recorded.len(),
+    "doubles_count": doubles_count,
+    "results": recorded,
+  }))
+}
+
+pub fn split_all_double_page_pdfs(
+  dir_path: &Path,
+  backup_suffix: &str,
+  recursive: bool,
+  min_double_fraction: f64,
+  dpi: u32,
+  overwrite_backup: bool,
+  exclude_dirs: &[String],
+  state_jsonl: Option<&Path>,
+  inventory_jsonl: Option<&Path>,
+  retry_errors: bool,
+) -> Result<Vec<String>> {
+  let candidates = match inventory_jsonl {
+    Some(inv) => double_paths_from_inventory(inv)?,
+    None => collect_candidate_pdfs(dir_path, recursive, backup_suffix, exclude_dirs)?,
+  };
+  let todo = pending_paths_from_state(&candidates, state_jsonl, retry_errors)?;
+  let mut split_paths = Vec::new();
+  for p_str in todo {
+    let p = Path::new(&p_str);
+    let size_before = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let pages_before = crate::pdf::get_pdf_page_count(p).unwrap_or(0);
+    let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("pdf");
+    let backup = p.parent().unwrap_or_else(|| Path::new(".")).join(format!("{stem}{backup_suffix}.pdf"));
+    let rec = match split_double_page_pdf(p, backup_suffix, min_double_fraction, dpi, overwrite_backup) {
+      Ok(Some(_)) => {
+        let pages_after = crate::pdf::get_pdf_page_count(p).unwrap_or(0);
+        let size_after = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+        split_paths.push(p_str.clone());
+        SplitRecord {
+          path: p_str,
+          status: "split".into(),
+          pages_before,
+          pages_after,
+          sampled: 0,
+          double_seen: 0,
+          size_before,
+          size_after,
+          backup: Some(backup.to_string_lossy().into_owned()),
+          error: None,
+        }
+      }
+      Ok(None) => SplitRecord {
+        path: p_str,
+        status: "skipped_not_double".into(),
+        pages_before,
+        pages_after: pages_before,
+        sampled: 0,
+        double_seen: 0,
+        size_before,
+        size_after: size_before,
+        backup: None,
+        error: None,
+      },
+      Err(e) if e.starts_with("Backup already exists") => SplitRecord {
+        path: p_str,
+        status: "skipped_backup_exists".into(),
+        pages_before,
+        pages_after: pages_before,
+        sampled: 0,
+        double_seen: 0,
+        size_before,
+        size_after: size_before,
+        backup: Some(backup.to_string_lossy().into_owned()),
+        error: None,
+      },
+      Err(e) => SplitRecord {
+        path: p_str,
+        status: "error".into(),
+        pages_before,
+        pages_after: pages_before,
+        sampled: 0,
+        double_seen: 0,
+        size_before,
+        size_after: size_before,
+        backup: None,
+        error: Some(e),
+      },
+    };
+    if let Some(sp) = state_jsonl {
+      let line = serde_json::to_string(&rec).map_err(|e| DocError::msg(e.to_string()))?;
+      append_jsonl_line(sp, &line)?;
+    }
+  }
+  Ok(split_paths)
 }
 
 #[cfg(test)]

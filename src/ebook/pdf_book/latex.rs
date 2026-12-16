@@ -93,6 +93,68 @@ pub fn from_md(content: &str, _appendix: Option<&str>) -> Result<String, String>
   Ok(c)
 }
 
+pub fn to_pdf(
+  latex_body: &str,
+  dest_path: &std::path::Path,
+  metadata: &std::collections::HashMap<String, String>,
+  paper_size: &str,
+) -> Result<(), String> {
+  let tmpl_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    .join("doc_curation/ebook/pdf_book/data/template.tex");
+  let tmpl = std::fs::read_to_string(&tmpl_path).map_err(|e| e.to_string())?;
+  let paper_geometry = format!(
+    "\\usepackage[{paper_size}paper,left=16mm,right=16mm,top=16mm,bottom=10mm]{{geometry}}"
+  );
+  let mut meta_str = format!(
+    "\\title{{{}}}",
+    metadata.get("title").map(String::as_str).unwrap_or("")
+  );
+  if let Some(a) = metadata.get("author") {
+    meta_str.push_str(&format!("\n\\author{{{a}}}"));
+  }
+  if let Some(d) = metadata.get("date") {
+    meta_str.push_str(&format!("\n\\date{{{d}}}"));
+  }
+  let tex_content = tmpl
+    .replace("__PAPER_GEOMETRY__", &paper_geometry)
+    .replace("__METADATA__", &meta_str)
+    .replace("__LATEX_BODY__", latex_body);
+
+  let tmp = tempfile::tempdir().map_err(|e| e.to_string())?;
+  let tex_path = tmp.path().join("doc.tex");
+  std::fs::write(&tex_path, &tex_content).map_err(|e| e.to_string())?;
+  for _ in 0..2 {
+    let _ = std::process::Command::new("xelatex")
+      .args(["-interaction=nonstopmode"])
+      .arg(&tex_path)
+      .current_dir(tmp.path())
+      .status()
+      .map_err(|e| e.to_string())?;
+  }
+  let doc_pdf = tmp.path().join("doc.pdf");
+  if !doc_pdf.is_file() {
+    return Err("PDF generation failed (xelatex produced no doc.pdf)".to_string());
+  }
+  let dest_str = dest_path.to_string_lossy();
+  if let Some(p) = dest_path.parent() {
+    std::fs::create_dir_all(p).map_err(|e| e.to_string())?;
+  }
+  let _ = curation_utils::file_helper::move_file_cross_device_safe(
+    &tex_path.to_string_lossy(),
+    &dest_str.replace(".pdf", ".tex"),
+  );
+  let _ = curation_utils::file_helper::move_file_cross_device_safe(
+    &tmp.path().join("doc.log").to_string_lossy(),
+    &dest_str.replace(".pdf", ".log"),
+  );
+  curation_utils::file_helper::move_file_cross_device_safe(
+    &doc_pdf.to_string_lossy(),
+    &dest_path.to_string_lossy(),
+  )
+  .map_err(|e| e.to_string())?;
+  Ok(())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

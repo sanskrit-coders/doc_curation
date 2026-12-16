@@ -3,7 +3,7 @@ name = "doc_curation"
 version = "0.1.4"
 edition = "2021"
 authors = ["Sanskrit programmers <sanskrit-programmers@googlegroups.com>"]
-description = "Sanskrit text curation core: accent audit/fix, hyphenation, proofreader transforms, Hugo site catalog, scraping/OCR helpers (Rust core, Python shell)."
+description = "Pure Rust crate and CLI binaries for Sanskrit text curation: accent audit/fix, hyphenation, proofreader transforms, Hugo site catalog, ebook generation, PDF/OCR and scraping helpers."
 homepage = "https://github.com/sanskrit-coders/doc_curation"
 repository = "https://github.com/sanskrit-coders/doc_curation"
 license = "MIT"
@@ -11,9 +11,6 @@ readme = "README.md"
 keywords = ["markdown", "hugo", "sanskrit", "accent", "curation"]
 categories = ["text-processing"]
 include = ["/src/**/*", "/Cargo.toml", "/README.md", "/LICENSE*", "/doc_curation/llm/proofreader/data/*.toml"]
-
-[workspace]
-members = ["python"]
 
 [dependencies]
 md_curation = "0.1.4"
@@ -61,6 +58,7 @@ html-escape = "0.2"
 percent-encoding = "2"
 csv = "1"
 sha2 = "0.10"
+flate2 = "1"
 
 [[bin]]
 name = "antigravity-quota"
@@ -69,6 +67,18 @@ path = "src/bin/antigravity_quota.rs"
 [[bin]]
 name = "hugo-site"
 path = "src/bin/hugo_site.rs"
+
+[[bin]]
+name = "llm-configurer"
+path = "src/bin/llm_configurer.rs"
+
+[[bin]]
+name = "verify-clean-ci"
+path = "src/bin/verify_clean_ci.rs"
+
+[[bin]]
+name = "doc-curation"
+path = "src/bin/doc_curation.rs"
 
 [profile.release]
 lto = true

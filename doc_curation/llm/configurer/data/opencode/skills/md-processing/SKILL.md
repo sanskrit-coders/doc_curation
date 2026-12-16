@@ -195,13 +195,14 @@ arrangement.fix_index_files(dir_path=dir_path, transliteration_target=sanscript.
 
 ## Conversion to epub/pdf
 
-Use `doc_curation.ebook.make_all`:
+Use `doc_curation::ebook::make_all`:
 
-```python
-from doc_curation import ebook
-ebook.make_all(source_dir=book_dir, out_path=out_dir, metadata={"author": "..."},
-               css_path=CSS_PATH, appendix=appendix_md, file_split_level=1,
-               detail_pattern_to_remove=r"मूलम्.*", booklets=["a4"])
+```rust
+doc_curation::ebook::make_all(
+    source_dir, out_dir, &metadata,
+    Some(css_path), Some(appendix_md), 1,
+    Some(r"मूलम्.*"), &["a4"],
+)
 ```
 
 `doc_curation_projects/ebooks/` holds the CSS path and worked examples (split by corpus, e.g. `vedAH_yajuH/ApastambaH/ekAgnikANDa`, `rAmAnujIyam`), including booklet page sizes and `split_locus`.

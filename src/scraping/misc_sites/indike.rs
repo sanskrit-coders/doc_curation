@@ -2192,6 +2192,107 @@ pub fn align_prose_translation_zero_drop(
     (out, st)
 }
 
+pub fn fetch_url_cached(
+    url: &str,
+    cache_path: Option<&std::path::Path>,
+    force: bool,
+    delay_s: f64,
+    min_bytes: usize,
+) -> Result<String, String> {
+    if let Some(cp) = cache_path {
+        if !force && cp.is_file() && std::fs::metadata(cp).map(|m| m.len() as usize).unwrap_or(0) >= min_bytes {
+            return std::fs::read_to_string(cp).map_err(|e| e.to_string());
+        }
+    }
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(30))
+        .user_agent("Mozilla/5.0 (doc_curation indike/pramana research)")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut last_err = String::new();
+    for attempt in 0..4usize {
+        match client.get(url).send() {
+            Ok(resp) => {
+                if matches!(resp.status().as_u16(), 408 | 425 | 429 | 500 | 502 | 503 | 504) && attempt < 3 {
+                    std::thread::sleep(std::time::Duration::from_secs_f64(1.5 * (attempt + 1) as f64));
+                    continue;
+                }
+                if !resp.status().is_success() {
+                    return Err(format!("HTTP {} for {url}", resp.status()));
+                }
+                let text = resp.text().map_err(|e| e.to_string())?;
+                if let Some(cp) = cache_path {
+                    if let Some(p) = cp.parent() {
+                        let _ = std::fs::create_dir_all(p);
+                    }
+                    let _ = std::fs::write(cp, &text);
+                }
+                if delay_s > 0.0 {
+                    std::thread::sleep(std::time::Duration::from_secs_f64(delay_s));
+                }
+                return Ok(text);
+            }
+            Err(e) => {
+                last_err = e.to_string();
+                if attempt < 3 {
+                    std::thread::sleep(std::time::Duration::from_secs_f64(1.5 * (attempt + 1) as f64));
+                }
+            }
+        }
+    }
+    Err(last_err)
+}
+
+pub fn list_node_children(doc_path_or_url: &str) -> Result<Vec<Value>, String> {
+    let path = doc_path_from_url(doc_path_or_url);
+    let quoted = if path.is_empty() {
+        "%2F".to_string()
+    } else {
+        percent_encoding::utf8_percent_encode(&path, percent_encoding::NON_ALPHANUMERIC)
+            .to_string()
+            .replace("%2E", ".")
+            .replace("%2A", "*")
+            .replace("%21", "!")
+            .replace("%7E", "~")
+            .replace("%40", "@")
+            .replace("%2D", "-")
+            .replace("%5F", "_")
+    };
+    let mut children = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut url = format!("https://indike.org/pramana/api/v1/nodes/{quoted}/children?limit=1000");
+        if let Some(ref c) = cursor {
+            let qc = percent_encoding::utf8_percent_encode(c, percent_encoding::NON_ALPHANUMERIC).to_string();
+            url.push_str(&format!("&cursor={qc}"));
+        }
+        let raw = fetch_url_cached(&url, None, true, 0.0, 2)?;
+        let payload: Value = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+        if let Some(arr) = payload.get("children").and_then(|v| v.as_array()) {
+            children.extend(arr.iter().cloned());
+        }
+        cursor = payload
+            .get("next_cursor")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if cursor.is_none() {
+            return Ok(children);
+        }
+    }
+}
+
+pub fn fetch_doc_json(doc_path_or_url: &str) -> Result<Value, String> {
+    let doc_path = doc_path_from_url(doc_path_or_url);
+    let cache_dir = crate::hugo_site::expanduser("~/.cache/doc_curation/indike_pramana");
+    let cp = std::path::PathBuf::from(cache_dir)
+        .join("json")
+        .join(format!("{}.json", doc_path.replace('/', "_")));
+    let url = api_content_url(&doc_path, "json");
+    let raw = fetch_url_cached(&url, Some(&cp), false, 0.12, 20)?;
+    serde_json::from_str(&raw).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

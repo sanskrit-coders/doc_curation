@@ -14,28 +14,15 @@ from md_curation.content_processor.details import maker
 from md_curation.file import MdFile
 ```
 
-These Python APIs are thin shells over the Rust cores (`md_curation/src/`, `doc_curation/src/llm/proofreader/block_splitter.rs` for the sense-unit splitter primitives); `text_to_vipra_mula_blocks` orchestration (hyphenator/LLM seams) remains Python.
+These APIs live in pure Rust (`md_curation`, `doc_curation::llm::proofreader::block_splitter`).
 
 ## Common non-details text
 In most cases, choose between plain sentence wrapping and local sense-unit + hyphenated block generation:
 
-```python
-# 1. Plain sentence-per-block wrapping (no hyphenation, uses doc_curation.sanskrit.split_to_sentences):
-library.apply_function(
-    fn=MdFile.transform, dir_path=dir_path,
-    content_transformer=lambda c, *args, **kwargs: maker.generic_sanskrit_vipra_mUla(c),
-)
-
-# 2. Sense-unit block splitting (Tests 1–5) + fast local SLP1 ONNX hyphenation on विश्वास-प्रस्तुतिः
-#    (preserves मूलम् verbatim, converts ॒/॑ -> US ᳓/᳙ in विश्वास-प्रस्तुतिः, <20 ms/block on CPU):
-from doc_curation.llm.proofreader import text_to_vipra_mula_blocks
-
-library.apply_function(
-    fn=MdFile.transform, dir_path=dir_path,
-    content_transformer=lambda c, *args, **kwargs: text_to_vipra_mula_blocks(
-        c, use_local_hyphenator=True, clause_newlines=True,
-    ),
-)
+```rust
+// 1. Plain sentence-per-block wrapping (no hyphenation, uses doc_curation::sanskrit::split_to_sentences)
+// 2. Sense-unit block splitting (Tests 1–5) + fast local SLP1 ONNX hyphenation on विश्वास-प्रस्तुतिः:
+doc_curation::llm::proofreader::text_to_vipra_mula_blocks(content, None, true, true, true, false, false, true);
 ```
 
 > **Tool-choice recommendation:**
@@ -51,16 +38,7 @@ library.apply_function(
 ## Common text in details blocks
 - **Parallel fine re-splitting of existing coarse clusters:**
   - Applies when existing `विश्वास-प्रस्तुतिः` + `सर्वाष् टीकाः` clusters (containing `मूलम्`, translations like `GPT*`/`Claude`, and optional numbered commentaries) are too coarse (e.g. long prose or multi-verse blocks).
-  - Use `doc_curation.llm.proofreader.cluster_splitter`:
-  ```python
-  from doc_curation.llm.proofreader import resplit_clusters_content, resplit_file_finely
-
-  # In-place file re-split (applies Tests 1–5 to मूलम्/VP, aligns translations in parallel,
-  # hoists leading headings, preserves [[P...]] markers & custom VP edits):
-  stats = resplit_file_finely(file_path, min_block_chars=500, dry_run=False)
-  # Or on Markdown text directly:
-  updated_md, stats = resplit_clusters_content(content, min_block_chars=500)
-  ```
+  - Use `doc_curation::llm::proofreader::cluster_splitter` (`resplit_clusters_content`, `resplit_file_finely`).
 - **Editorial glosses in `विश्वास-प्रस्तुतिः` (`+++(...)+++`):**
   - Always mask `+++(...)+++` when splitting on daṇḍas (`।`/`॥`).
   - If `विश्वास-प्रस्तुतिः` explicitly supplies an elliptical finite verb inside `+++(...)+++` (e.g. `+++(निरमिमीत)+++`, `+++(आदधाति)+++`, `+++(भवति)+++`), treat that segment as having its finite verb (self-contained).
@@ -238,25 +216,7 @@ Example:
 
 ## Specialist models (only when specifically requested)
 
-When explicitly asked to run `/text_to_blocks` with the local distilled SLP1 hyphenator or the fine-tuned `Qwen3-14B` LoRA (`doc_curation/data/models/qwen3-14b-sanskrit-lora/`), use `doc_curation.llm.proofreader.block_splitter` (never retypes `मूलम्`):
-
-```python
-from doc_curation.llm.proofreader import (
-    ProofreaderBackend,
-    group_sense_unit_blocks,
-    split_into_danda_segments,
-    text_to_vipra_mula_blocks,
-)
-
-# 1. Local distilled SLP1 model + deterministic Pāṇinian Tests 1–5 (converts ॒/॑ -> US ᳓/᳙ in VP, strips +++(...)+++ from मूलम्):
-out_md = text_to_vipra_mula_blocks(content, use_local_hyphenator=True, clause_newlines=True)
-
-# 2. Fine-tuned Qwen3-14B LoRA backend (adds zero-retyping JSON {"merge_after": [...]} translation-guided boundary resolution):
-backend = ProofreaderBackend(base_url="https://<tunnel>/v1")
-segs = split_into_danda_segments(sanskrit_para)
-units = group_sense_unit_blocks(segs, backend=backend, translation_hint=translation_para)
-out_md = text_to_vipra_mula_blocks(content, backend=backend, clause_newlines=True)
-```
+When explicitly asked to run `/text_to_blocks` with the local distilled SLP1 hyphenator or the fine-tuned `Qwen3-14B` LoRA (`doc_curation/data/models/qwen3-14b-sanskrit-lora/`), use `doc_curation::llm::proofreader::block_splitter` (`split_into_danda_segments`, `group_sense_unit_blocks`, `text_to_vipra_mula_blocks` with optional `ProofreaderBackend` — never retypes `मूलम्`).
 
 ## Report
 Report which section you ran and what changed.

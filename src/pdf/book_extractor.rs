@@ -235,6 +235,428 @@ pub fn relocate_early_footnote_defs(md_text: &str) -> (String, usize) {
   (format!("{}{}\n", fm, out_blocks.join("\n\n")), moved)
 }
 
+#[derive(Clone, Debug)]
+pub struct BodyLine {
+  pub pdf_page: usize,
+  pub printed_page: usize,
+  pub line: crate::pdf::font_decoder::ExtractedLine,
+}
+
+#[derive(Clone, Debug)]
+pub struct ChapterSpec {
+  pub rel_path: String,
+  pub title: String,
+  pub start_pdf_page: usize,
+  pub start_substr: String,
+}
+
+pub fn split_lines_into_chapters(
+  body_lines: &[BodyLine],
+  chapters: &[ChapterSpec],
+) -> Result<Vec<(ChapterSpec, Vec<BodyLine>)>, String> {
+  if chapters.is_empty() {
+    return Ok(Vec::new());
+  }
+  let mut starts = Vec::with_capacity(chapters.len());
+  let mut cursor = 0usize;
+  for spec in chapters {
+    let mut found = None;
+    for (i, bl) in body_lines.iter().enumerate().skip(cursor) {
+      if bl.pdf_page == spec.start_pdf_page && bl.line.text.trim().contains(&spec.start_substr) {
+        found = Some(i);
+        break;
+      }
+      if bl.pdf_page > spec.start_pdf_page {
+        break;
+      }
+    }
+    let idx = found.ok_or_else(|| {
+      format!(
+        "Chapter start not found for {} on PDF p.{}: {:?}",
+        spec.rel_path, spec.start_pdf_page, spec.start_substr
+      )
+    })?;
+    starts.push(idx);
+    cursor = idx + 1;
+  }
+  let mut result = Vec::with_capacity(chapters.len());
+  for (idx, spec) in chapters.iter().enumerate() {
+    let s_i = starts[idx];
+    let e_i = if idx + 1 < starts.len() { starts[idx + 1] } else { body_lines.len() };
+    result.push((spec.clone(), body_lines[s_i..e_i].to_vec()));
+  }
+  Ok(result)
+}
+
+pub fn format_sanskrit_chapter_markdown(title: &str, items: &[BodyLine]) -> String {
+  if items.is_empty() {
+    return format!("+++\ntitle = \"{title}\"\n+++\n");
+  }
+  let mut out = vec![
+    "+++".to_string(),
+    format!("title = \"{title}\""),
+    "+++".to_string(),
+    String::new(),
+    format!("[[P{}]]", items[0].printed_page),
+    String::new(),
+    format!("## {title}"),
+    String::new(),
+  ];
+  let mut cur_printed = items[0].printed_page;
+  let mut in_stanza = false;
+  for item in items {
+    if item.printed_page != cur_printed {
+      if in_stanza {
+        out.push(String::new());
+        in_stanza = false;
+      }
+      out.push(format!("[[P{}]]", item.printed_page));
+      out.push(String::new());
+      cur_printed = item.printed_page;
+    }
+    let (s, numbered) = normalize_devanagari_verse_line(&item.line.text, true, true, true, true);
+    if s.is_empty() {
+      continue;
+    }
+    if is_speaker_line(&s) {
+      if in_stanza {
+        out.push(String::new());
+        in_stanza = false;
+      }
+      out.push(format!("**{s}**"));
+      out.push(String::new());
+      continue;
+    }
+    if is_colophon_line(&s) {
+      if in_stanza {
+        out.push(String::new());
+        in_stanza = false;
+      }
+      out.push(format!("{s}  "));
+      continue;
+    }
+    if item.line.is_bold() && s.chars().count() >= 20 {
+      out.push(format!("**{s}**  "));
+    } else {
+      out.push(format!("{s}  "));
+    }
+    in_stanza = true;
+    if numbered {
+      out.push(String::new());
+      in_stanza = false;
+    }
+  }
+  let text = out.join("\n");
+  format!("{}\n", re_nl3().replace_all(&text, "\n\n").trim_end())
+}
+
+pub fn fix_devanagari_kerning_splits(text: &str) -> String {
+  FRegex::new(r"(?<!किमू)रू\s+प")
+    .unwrap()
+    .replace_all(text, "रूप")
+    .into_owned()
+}
+
+pub fn detect_font_size_footnote_start(
+  lines: &[crate::pdf::font_decoder::ExtractedLine],
+  min_y: f64,
+  max_x: f64,
+  max_num_size: f64,
+  max_body_size: f64,
+  ignore_font_substrings: &[&str],
+) -> Option<usize> {
+  for (idx, ln) in lines.iter().enumerate() {
+    if ln.bbox[1] < min_y || ln.bbox[0] >= max_x {
+      continue;
+    }
+    let Some(first_sp) = ln.spans.iter().find(|s| !s.text.trim().is_empty()) else {
+      continue;
+    };
+    let ft = first_sp.text.trim();
+    if first_sp.size <= max_num_size
+      && (1..=3).contains(&ft.len())
+      && ft.chars().all(|c| c.is_ascii_digit())
+    {
+      let other_sizes: Vec<f64> = ln
+        .spans
+        .iter()
+        .skip(1)
+        .filter(|s| {
+          !s.text.trim().is_empty()
+            && !ignore_font_substrings
+              .iter()
+              .any(|tok| s.font.to_lowercase().contains(tok))
+        })
+        .map(|s| s.size)
+        .collect();
+      if other_sizes.is_empty() || other_sizes.into_iter().fold(f64::INFINITY, f64::min) <= max_body_size {
+        return Some(idx);
+      }
+    }
+  }
+  None
+}
+
+pub fn parse_endnotes_lines(
+  lines: &[crate::pdf::font_decoder::ContentStreamLine],
+  max_num_x: f64,
+  max_sup_size: f64,
+  max_note_num: usize,
+) -> std::collections::BTreeMap<usize, String> {
+  let num_re = regex::Regex::new(r"^(\d{1,3})\s+(.+)$").unwrap();
+  let mut merged: Vec<(Option<usize>, String)> = Vec::new();
+  let mut i = 0usize;
+  while i < lines.len() {
+    let ln = &lines[i];
+    let t = ln.text.trim();
+    if t.is_empty() {
+      i += 1;
+      continue;
+    }
+    let x0 = ln.spans.first().map(|s| s.x).unwrap_or(0.0);
+    if ln.max_size() <= max_sup_size
+      && (1..=3).contains(&t.len())
+      && t.chars().all(|c| c.is_ascii_digit())
+      && x0 < max_num_x
+      && i + 1 < lines.len()
+      && (ln.y - lines[i + 1].y).abs() <= 12.0
+    {
+      merged.push((t.parse::<usize>().ok(), lines[i + 1].text.trim().to_string()));
+      i += 2;
+      continue;
+    }
+    if let Some(c) = num_re.captures(t) {
+      if x0 < max_num_x {
+        if let Ok(n) = c[1].parse::<usize>() {
+          if n <= max_note_num {
+            merged.push((Some(n), c[2].trim().to_string()));
+            i += 1;
+            continue;
+          }
+        }
+      }
+    }
+    merged.push((None, t.to_string()));
+    i += 1;
+  }
+
+  let mut defs: std::collections::BTreeMap<usize, String> = std::collections::BTreeMap::new();
+  let mut cur_num: Option<usize> = None;
+  for (num_opt, txt) in merged {
+    if txt.is_empty() {
+      continue;
+    }
+    if let Some(num) = num_opt {
+      if cur_num.is_none_or(|c| c < num && num <= c + 5) {
+        cur_num = Some(num);
+        defs.insert(num, txt);
+        continue;
+      }
+    }
+    if let Some(cn) = cur_num {
+      if let Some(prev) = defs.get_mut(&cn) {
+        if prev.ends_with('-') && !prev.ends_with(" -") && txt.chars().next().is_some_and(|c| c.is_lowercase()) {
+          prev.pop();
+          prev.push_str(&txt);
+        } else {
+          prev.push(' ');
+          prev.push_str(&txt);
+        }
+      }
+    }
+  }
+  defs
+}
+
+pub fn detect_vector_outlined_text_pages(
+  pdf_path: &std::path::Path,
+  min_curve_items: usize,
+  start_page: usize,
+  end_page: Option<usize>,
+) -> std::result::Result<std::collections::BTreeMap<usize, usize>, String> {
+  let doc = lopdf::Document::load(pdf_path).map_err(|e| e.to_string())?;
+  let pages = doc.get_pages();
+  let total = pages.len();
+  let last = end_page.unwrap_or(total).min(total);
+  let mut flagged = std::collections::BTreeMap::new();
+  for pno in start_page.max(1)..=last {
+    let Some(&pid) = pages.get(&(pno as u32)) else {
+      continue;
+    };
+    let raw_bytes = doc.get_page_content(pid);
+    let Ok(content) = lopdf::content::Content::decode(&raw_bytes) else {
+      continue;
+    };
+    let curves = content
+      .operations
+      .iter()
+      .filter(|op| matches!(op.operator.as_str(), "c" | "v" | "y"))
+      .count();
+    if curves >= min_curve_items {
+      flagged.insert(pno, curves);
+    }
+  }
+  Ok(flagged)
+}
+
+/// Detect horizontal footnote separator rule y-coordinate on a 1-based PDF page (top-down visual coords).
+pub fn detect_footnote_separator_y(
+  pdf_path: &std::path::Path,
+  page_1based: usize,
+  left_margin: f64,
+  min_width: f64,
+  max_height: f64,
+  x_tolerance: f64,
+  min_y: f64,
+  bottom_margin: f64,
+) -> std::result::Result<Option<f64>, String> {
+  let doc = lopdf::Document::load(pdf_path).map_err(|e| e.to_string())?;
+  let pages = doc.get_pages();
+  let Some(&pid) = pages.get(&(page_1based as u32)) else {
+    return Ok(None);
+  };
+  let ph = crate::pdf::get_page_box(&doc, pid, b"MediaBox")
+    .map(|mb| (mb[3] - mb[1]).abs())
+    .unwrap_or(842.0);
+  let max_y = ph - bottom_margin;
+  let raw_bytes = doc.get_page_content(pid);
+  let Ok(content) = lopdf::content::Content::decode(&raw_bytes) else {
+    return Ok(None);
+  };
+  let num = |o: &lopdf::Object| -> Option<f64> {
+    match o {
+      lopdf::Object::Integer(i) => Some(*i as f64),
+      lopdf::Object::Real(f) => Some(*f),
+      _ => None,
+    }
+  };
+  let mut ctm = [1.0f64, 0.0, 0.0, 1.0, 0.0, 0.0];
+  let mut stack: Vec<[f64; 6]> = Vec::new();
+  let mut cur_pt: Option<(f64, f64)> = None;
+  let mut ys: Vec<f64> = Vec::new();
+  let xf = |ctm: &[f64; 6], x: f64, y: f64| -> (f64, f64) {
+    (
+      x * ctm[0] + y * ctm[2] + ctm[4],
+      ph - (x * ctm[1] + y * ctm[3] + ctm[5]),
+    )
+  };
+  for op in &content.operations {
+    match op.operator.as_str() {
+      "q" => stack.push(ctm),
+      "Q" => {
+        if let Some(prev) = stack.pop() {
+          ctm = prev;
+        }
+      }
+      "cm" if op.operands.len() >= 6 => {
+        if let (Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)) = (
+          num(&op.operands[0]),
+          num(&op.operands[1]),
+          num(&op.operands[2]),
+          num(&op.operands[3]),
+          num(&op.operands[4]),
+          num(&op.operands[5]),
+        ) {
+          ctm = [
+            a * ctm[0] + b * ctm[2],
+            a * ctm[1] + b * ctm[3],
+            c * ctm[0] + d * ctm[2],
+            c * ctm[1] + d * ctm[3],
+            e * ctm[0] + f * ctm[2] + ctm[4],
+            e * ctm[1] + f * ctm[3] + ctm[5],
+          ];
+        }
+      }
+      "re" if op.operands.len() >= 4 => {
+        if let (Some(rx), Some(ry), Some(rw), Some(rh)) = (
+          num(&op.operands[0]),
+          num(&op.operands[1]),
+          num(&op.operands[2]),
+          num(&op.operands[3]),
+        ) {
+          let (vx0, vy0) = xf(&ctm, rx, ry);
+          let (vx1, vy1) = xf(&ctm, rx + rw, ry + rh);
+          let x0 = vx0.min(vx1);
+          let y0 = vy0.min(vy1);
+          let w = (vx1 - vx0).abs();
+          let h = (vy1 - vy0).abs();
+          if w >= min_width && h < max_height && x0 <= left_margin + x_tolerance && y0 > min_y && y0 < max_y {
+            ys.push(y0);
+          }
+        }
+      }
+      "m" if op.operands.len() >= 2 => {
+        if let (Some(x), Some(y)) = (num(&op.operands[0]), num(&op.operands[1])) {
+          cur_pt = Some(xf(&ctm, x, y));
+        }
+      }
+      "l" if op.operands.len() >= 2 => {
+        if let (Some(x), Some(y)) = (num(&op.operands[0]), num(&op.operands[1])) {
+          let p2 = xf(&ctm, x, y);
+          if let Some(p1) = cur_pt {
+            let x0 = p1.0.min(p2.0);
+            let y0 = p1.1.min(p2.1);
+            let w = (p2.0 - p1.0).abs();
+            let h = (p2.1 - p1.1).abs();
+            if w >= min_width && h < max_height && x0 <= left_margin + x_tolerance && y0 > min_y && y0 < max_y {
+              ys.push(y0);
+            }
+          }
+          cur_pt = Some(p2);
+        }
+      }
+      _ => {}
+    }
+  }
+  ys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+  Ok(ys.pop())
+}
+
+pub fn extract_body_lines(
+  pdf_path: &std::path::Path,
+  start_page: usize,
+  end_page: Option<usize>,
+  body_y_min: f64,
+  body_y_max: f64,
+  extra_font_dirs: &[&str],
+) -> Result<Vec<BodyLine>, String> {
+  let ext = crate::pdf::font_decoder::PdfFontExtractor::new(pdf_path, extra_font_dirs, Some(4.0));
+  let pages = ext.extract_pages(start_page, end_page)?;
+  let num_re = regex::Regex::new(r"^[0-9०-९]+$").unwrap();
+  let mut body = Vec::new();
+  for (pno, lines) in pages {
+    let mut printed = None;
+    for ln in &lines {
+      let y0 = ln.bbox[1];
+      let t = ln.text.trim();
+      if (y0 >= body_y_max || y0 < body_y_min) && num_re.is_match(t) {
+        let ascii: String = t
+          .chars()
+          .map(|c| match c {
+            '०'..='९' => char::from(b'0' + (c as u32 - '०' as u32) as u8),
+            _ => c,
+          })
+          .collect();
+        if let Ok(n) = ascii.parse::<usize>() {
+          printed = Some(n);
+          break;
+        }
+      }
+    }
+    let printed_page = printed.unwrap_or(pno);
+    for ln in lines {
+      if ln.bbox[1] >= body_y_min && ln.bbox[1] < body_y_max && !ln.text.trim().is_empty() {
+        body.push(BodyLine {
+          pdf_page: pno,
+          printed_page,
+          line: ln,
+        });
+      }
+    }
+  }
+  Ok(body)
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

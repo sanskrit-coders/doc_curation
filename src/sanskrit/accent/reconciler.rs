@@ -705,9 +705,9 @@ pub fn flatten_pp_syllables(items: &[PadapathaItem]) -> (Vec<(String,String)>, V
 }
 
 #[derive(Clone, Debug)]
-struct Op { tag: &'static str, i1: usize, i2: usize, j1: usize, j2: usize }
+pub(crate) struct Op { pub tag: &'static str, pub i1: usize, pub i2: usize, pub j1: usize, pub j2: usize }
 
-fn get_opcodes(a: &[(String,String)], b: &[(String,String)]) -> Vec<Op> {
+pub(crate) fn get_opcodes(a: &[(String,String)], b: &[(String,String)]) -> Vec<Op> {
     // Simple SequenceMatcher-like opcodes using LCS. Sufficient for small sequences.
     let n = a.len(); let m = b.len();
     // build matching blocks via greedy LCS (like difflib's approach simplified)
@@ -1528,4 +1528,1254 @@ pub fn fill_vp_accents_from_padapatha(vp_body: &str, items: &[PadapathaItem], al
 
 pub fn find_js_include_spans(markdown_text: &str) -> Vec<(usize, usize)> {
     md_curation::content_processor::details::common::get_js_include_spans(markdown_text)
+}
+
+fn is_direct_fill_vp_block(ps_stripped: &str, vp_body: &str, is_sb_cluster: bool) -> bool {
+    if vp_body.contains("[[") {
+        return false;
+    }
+    if ps_stripped.contains("स्वराः व्यत्यस्ताः") || ps_stripped.contains("यन्त्र-स्वरः") {
+        return true;
+    }
+    !is_sb_cluster && vp_vyat_summary_re().is_match(ps_stripped)
+}
+
+fn vp_vyat_summary_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"\((\d+/\d+\s+व्यत्यस्त-स्वराः)\)").unwrap())
+}
+
+fn reconcile_markdown_blocks_once(
+    markdown_text: &str,
+    extra_invalid_olds: &HashSet<String>,
+    skip_js_includes: bool,
+    allow_8_2_6_ekadesha_svarita: Option<bool>,
+    refill_direct_vp: bool,
+    refresh_pp_summaries: bool,
+    sync_vp_summaries: bool,
+) -> (String, Vec<String>) {
+    let dmatches = md_curation::content_processor::details::common::parse_details(
+        markdown_text,
+        None,
+        skip_js_includes,
+        true,
+        true,
+        true,
+    )
+    .unwrap_or_default();
+    let cmap = md_curation::charmap::CharMap::new(markdown_text);
+    let mut replacements: Vec<(usize, usize, String)> = Vec::new();
+    let mut all_logs: Vec<String> = Vec::new();
+
+    let has_kanva_sb_doc = markdown_text.contains('\u{1cd8}')
+        || markdown_text.contains("<summary>C R Swaminathan</summary>")
+        || markdown_text.contains("<summary>मूलम् - काण्व-ब्राह्मणम्</summary>");
+    let sb_mula_titles = [
+        "मूलम् - Weber",
+        "मूलम् - श्रीधरादि",
+        "मूलम् - माध्यन्दिन-ब्राह्मणम्",
+        "मूलम् - काण्व-ब्राह्मणम्",
+        "मूलम् - माध्यन्दिनम्",
+        "मूलम् - काण्वम्",
+    ];
+
+    for (i, m) in dmatches.iter().enumerate() {
+        let pp_hdr = m.title.as_str();
+        if !pp_hdr.starts_with("पद-पाठः (यान्त्रिकः") {
+            continue;
+        }
+        let (pp_sh_akha, _, _) = parse_padapatha_header(pp_hdr);
+        let items = parse_padapatha_items(&m.body);
+        let n_vyat = items.iter().filter(|it| it.vyat).count() as i32;
+        let p_total = items.len() as i32;
+        if refresh_pp_summaries && p_total > 0 {
+            let expected_pp_hdr = format_padapatha_summary(n_vyat, p_total, pp_sh_akha.as_deref());
+            if expected_pp_hdr != pp_hdr {
+                let pp_open = if m.attrs.to_lowercase().split_whitespace().any(|t| t == "open") {
+                    " open"
+                } else {
+                    ""
+                };
+                replacements.push((
+                    cmap.byte_index(m.start),
+                    cmap.byte_index(m.end),
+                    format!("<details{pp_open}><summary>{expected_pp_hdr}</summary>{}</details>", m.body_raw),
+                ));
+                all_logs.push(format!("PP_HDR: {pp_hdr} -> {expected_pp_hdr}"));
+            }
+        }
+
+        if pp_sh_akha.is_some() {
+            let lo = i.saturating_sub(6);
+            let hi = (i + 6).min(dmatches.len());
+            let has_primary_pp = (lo..hi).any(|k| {
+                k != i
+                    && dmatches[k].title.starts_with("पद-पाठः (यान्त्रिकः")
+                    && parse_padapatha_header(&dmatches[k].title).0.is_none()
+            });
+            if has_primary_pp {
+                continue;
+            }
+        }
+
+        let mut is_sb_cluster = false;
+        let lo = i.saturating_sub(12);
+        for j in (lo..i).rev() {
+            let ps = dmatches[j].title_raw.as_str();
+            if ps.starts_with("पद-पाठः (यान्त्रिकः") {
+                if parse_padapatha_header(ps).0.is_some() {
+                    continue;
+                }
+                break;
+            }
+            let gap = &markdown_text[cmap.byte_index(dmatches[j].end)..cmap.byte_index(m.start)];
+            if gap.contains("\n##") {
+                break;
+            }
+            if sb_mula_titles.contains(&ps.trim())
+                || (ps == "मूलम्" && (dmatches[j].body_raw.contains('\u{1cd8}') || has_kanva_sb_doc))
+            {
+                is_sb_cluster = true;
+            }
+            if ps.starts_with("विश्वास-प्रस्तुतिः") {
+                let vp_m = &dmatches[j];
+                let ps_stripped = vp_m.title.as_str();
+                let vp_body = vp_m.body_raw.as_str();
+                let allow_826 = allow_8_2_6_ekadesha_svarita.unwrap_or(is_sb_cluster);
+                if ps_stripped.contains("स्वराः पूर्याः") {
+                    break;
+                }
+                let open_attr = if vp_m.attrs.to_lowercase().split_whitespace().any(|t| t == "open") {
+                    " open"
+                } else {
+                    ""
+                };
+                let is_direct_vp = is_direct_fill_vp_block(ps_stripped, vp_body, is_sb_cluster);
+                if !is_direct_vp && has_us_accents(vp_body) {
+                    let (new_vp, vlogs) = reconcile_vp_suggestions(
+                        vp_body,
+                        &items,
+                        extra_invalid_olds,
+                        allow_826,
+                        false,
+                    );
+                    let mut new_ps = ps_stripped.to_string();
+                    let has_vyat_suffix = vp_vyat_summary_re().is_match(ps_stripped)
+                        || ps_stripped.contains("स्वराः व्यत्यस्ताः");
+                    if sync_vp_summaries
+                        && p_total > 0
+                        && !ps_stripped.contains("यन्त्र-स्वरः")
+                        && (is_sb_cluster || has_vyat_suffix || new_vp.contains("[["))
+                    {
+                        new_ps = format_suggested_vp_summary(ps_stripped, n_vyat, p_total);
+                    }
+                    if new_vp != vp_body || new_ps != ps_stripped {
+                        let hdr_out = if new_ps != ps_stripped { new_ps.as_str() } else { ps };
+                        replacements.push((
+                            cmap.byte_index(vp_m.start),
+                            cmap.byte_index(vp_m.end),
+                            format!("<details{open_attr}><summary>{hdr_out}</summary>{new_vp}</details>"),
+                        ));
+                        all_logs.extend(vlogs);
+                        if new_ps != ps_stripped {
+                            all_logs.push(format!("VP_HDR: {ps_stripped} -> {new_ps}"));
+                        }
+                    }
+                } else if refill_direct_vp && is_direct_vp {
+                    let (new_vp, unmapped) = fill_vp_accents_from_padapatha(vp_body, &items, allow_826, false);
+                    let new_ps = format_filled_vp_summary(
+                        ps_stripped,
+                        n_vyat,
+                        p_total,
+                        !ps_stripped.contains("यन्त्र-स्वरः"),
+                    );
+                    if unmapped.is_empty() && (new_vp != vp_body || new_ps != ps_stripped) {
+                        replacements.push((
+                            cmap.byte_index(vp_m.start),
+                            cmap.byte_index(vp_m.end),
+                            format!("<details{open_attr}><summary>{new_ps}</summary>{new_vp}</details>"),
+                        ));
+                        all_logs.push(format!("REFILLED_VP: {ps_stripped} -> {new_ps}"));
+                    }
+                }
+                break;
+            }
+        }
+    }
+
+    if replacements.is_empty() {
+        return (markdown_text.to_string(), Vec::new());
+    }
+    replacements.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    let mut out = markdown_text.to_string();
+    for (s, e, rep) in replacements {
+        out = format!("{}{rep}{}", &out[..s], &out[e..]);
+    }
+    (out, all_logs)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn reconcile_markdown_blocks(
+    markdown_text: &str,
+    extra_invalid_olds: &HashSet<String>,
+    skip_js_includes: bool,
+    allow_8_2_6_ekadesha_svarita: Option<bool>,
+    refill_direct_vp: bool,
+    refresh_pp_summaries: bool,
+    sync_vp_summaries: bool,
+    fixed_point: bool,
+    max_passes: usize,
+) -> (String, Vec<String>) {
+    let passes = if fixed_point { max_passes.max(1) } else { 1 };
+    let mut cur = markdown_text.to_string();
+    let mut combined_logs = Vec::new();
+    for _ in 0..passes {
+        let (nxt, logs) = reconcile_markdown_blocks_once(
+            &cur,
+            extra_invalid_olds,
+            skip_js_includes,
+            allow_8_2_6_ekadesha_svarita,
+            refill_direct_vp,
+            refresh_pp_summaries,
+            sync_vp_summaries,
+        );
+        combined_logs.extend(logs);
+        if nxt == cur {
+            break;
+        }
+        cur = nxt;
+    }
+    (cur, combined_logs)
+}
+
+pub fn reconcile_and_sync_markdown_blocks(
+    markdown_text: &str,
+    extra_invalid_olds: &HashSet<String>,
+    skip_js_includes: bool,
+) -> (String, Vec<String>) {
+    reconcile_markdown_blocks(
+        markdown_text,
+        extra_invalid_olds,
+        skip_js_includes,
+        None,
+        true,
+        true,
+        true,
+        true,
+        5,
+    )
+}
+
+pub fn sync_padapatha_summary_counts(
+    markdown_text: &str,
+    skip_js_includes: bool,
+) -> (String, Vec<String>) {
+    let dmatches = md_curation::content_processor::details::common::parse_details(
+        markdown_text,
+        None,
+        skip_js_includes,
+        true,
+        true,
+        true,
+    )
+    .unwrap_or_default();
+    let cmap = md_curation::charmap::CharMap::new(markdown_text);
+    let mut replacements: Vec<(usize, usize, String)> = Vec::new();
+    let mut logs: Vec<String> = Vec::new();
+    for m in dmatches {
+        let pp_hdr = m.title.as_str();
+        if !pp_hdr.starts_with("पद-पाठः (यान्त्रिकः") {
+            continue;
+        }
+        let (pp_sh_akha, _, _) = parse_padapatha_header(pp_hdr);
+        let items = parse_padapatha_items(&m.body);
+        if items.is_empty() {
+            continue;
+        }
+        let n_vyat = items.iter().filter(|it| it.vyat).count() as i32;
+        let expected = format_padapatha_summary(n_vyat, items.len() as i32, pp_sh_akha.as_deref());
+        if expected != pp_hdr {
+            let open_attr = if m.attrs.to_lowercase().split_whitespace().any(|t| t == "open") {
+                " open"
+            } else {
+                ""
+            };
+            replacements.push((
+                cmap.byte_index(m.start),
+                cmap.byte_index(m.end),
+                format!("<details{open_attr}><summary>{expected}</summary>{}</details>", m.body_raw),
+            ));
+            logs.push(format!("PP_HDR: {pp_hdr} -> {expected}"));
+        }
+    }
+    if replacements.is_empty() {
+        return (markdown_text.to_string(), Vec::new());
+    }
+    replacements.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    let mut out = markdown_text.to_string();
+    for (s, e, rep) in replacements {
+        out.replace_range(s..e, &rep);
+    }
+    (out, logs)
+}
+
+pub fn sync_vp_summary_counts(
+    markdown_text: &str,
+    skip_js_includes: bool,
+    prefer_inline_suggestions: bool,
+) -> (String, Vec<String>) {
+    let dmatches = md_curation::content_processor::details::common::parse_details(
+        markdown_text,
+        None,
+        skip_js_includes,
+        true,
+        true,
+        true,
+    )
+    .unwrap_or_default();
+    let cmap = md_curation::charmap::CharMap::new(markdown_text);
+    let has_kanva_sb_doc = markdown_text.contains('\u{1cd8}')
+        || markdown_text.contains("<summary>C R Swaminathan</summary>")
+        || markdown_text.contains("<summary>मूलम् - काण्व-ब्राह्मणम्</summary>");
+    let sb_mula_titles = [
+        "मूलम् - Weber",
+        "मूलम् - श्रीधरादि",
+        "मूलम् - माध्यन्दिन-ब्राह्मणम्",
+        "मूलम् - काण्व-ब्राह्मणम्",
+        "मूलम् - माध्यन्दिनम्",
+        "मूलम् - काण्वम्",
+    ];
+    let mut replacements: Vec<(usize, usize, String)> = Vec::new();
+    let mut logs: Vec<String> = Vec::new();
+
+    for (i, m) in dmatches.iter().enumerate() {
+        let hdr = m.title.as_str();
+        if !hdr.starts_with("विश्वास-प्रस्तुतिः")
+            || hdr.contains("यन्त्र-स्वरः")
+            || hdr.contains("स्वराः पूर्याः")
+        {
+            continue;
+        }
+        let n_sug = re_sug_span().find_iter(&m.body_raw).count() as i32;
+        let has_dm = re_vp_vyat_summary().is_match(hdr);
+        if !has_dm && n_sug == 0 {
+            continue;
+        }
+        let m_end_b = cmap.byte_index(m.end);
+        let mut pp_total: Option<i32> = None;
+        let mut pp_vyat: i32 = 0;
+        let mut is_sb_cluster = false;
+        let mut fallback_pp: Option<(i32, i32)> = None;
+        for dj in dmatches.iter().skip(i + 1).take(11) {
+            let nh = dj.title.as_str();
+            let dj_start_b = cmap.byte_index(dj.start);
+            if nh.starts_with("विश्वास-प्रस्तुतिः")
+                || (m_end_b <= dj_start_b && markdown_text[m_end_b..dj_start_b].contains("\n##"))
+            {
+                break;
+            }
+            if sb_mula_titles.contains(&nh)
+                || (nh == "मूलम्" && (dj.body_raw.contains('\u{1cd8}') || has_kanva_sb_doc))
+            {
+                is_sb_cluster = true;
+            }
+            if nh.starts_with("पद-पाठः (यान्त्रिकः") {
+                let (sh_akha, _, _) = parse_padapatha_header(nh);
+                let items = parse_padapatha_items(&dj.body);
+                if !items.is_empty() {
+                    let nv = items.iter().filter(|it| it.vyat).count() as i32;
+                    let nt = items.len() as i32;
+                    if sh_akha.is_none() {
+                        pp_total = Some(nt);
+                        pp_vyat = nv;
+                        break;
+                    }
+                    if fallback_pp.is_none() {
+                        fallback_pp = Some((nt, nv));
+                    }
+                }
+            }
+        }
+        if pp_total.is_none() {
+            if let Some((nt, nv)) = fallback_pp {
+                pp_total = Some(nt);
+                pp_vyat = nv;
+            }
+        }
+        let Some(denom) = pp_total.filter(|&d| d > 0) else {
+            continue;
+        };
+        let new_n = if prefer_inline_suggestions && n_sug > 0 {
+            if pp_vyat > 0 { pp_vyat } else { n_sug }
+        } else if prefer_inline_suggestions && (is_sb_cluster || pp_vyat == 0) {
+            0
+        } else {
+            pp_vyat
+        };
+        let expected = format_suggested_vp_summary(hdr, new_n, denom);
+        if expected != hdr {
+            let open_attr = if m.attrs.to_lowercase().split_whitespace().any(|t| t == "open") {
+                " open"
+            } else {
+                ""
+            };
+            replacements.push((
+                cmap.byte_index(m.start),
+                m_end_b,
+                format!("<details{open_attr}><summary>{expected}</summary>{}</details>", m.body_raw),
+            ));
+            logs.push(format!("VP_HDR: {hdr} -> {expected}"));
+        }
+    }
+    if replacements.is_empty() {
+        return (markdown_text.to_string(), Vec::new());
+    }
+    replacements.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    let mut out = markdown_text.to_string();
+    for (s, e, rep) in replacements {
+        out.replace_range(s..e, &rep);
+    }
+    (out, logs)
+}
+
+pub fn sync_padapatha_and_vp_summary_counts(
+    markdown_text: &str,
+    skip_js_includes: bool,
+    prefer_inline_suggestions: bool,
+) -> (String, Vec<String>) {
+    let (out1, mut logs1) = sync_padapatha_summary_counts(markdown_text, skip_js_includes);
+    let (out2, logs2) = sync_vp_summary_counts(&out1, skip_js_includes, prefer_inline_suggestions);
+    logs1.extend(logs2);
+    (out2, logs1)
+}
+
+pub const DUAL_ACCENT_COMPOUND_HYPHEN_MAP: &[(&str, &str)] = &[
+    ("बृ᳓हस्प᳓ति", "बृ᳓हस्-प᳓ति"),
+    ("बृ᳓हस्प᳓ती", "बृ᳓हस्-प᳓ती"),
+    ("बृ᳓हस्प᳓तय", "बृ᳓हस्-प᳓तय"),
+    ("बृ᳓हस्प᳓ते", "बृ᳓हस्-प᳓ते"),
+    ("व᳓नस्प᳓ति", "व᳓नस्-प᳓ति"),
+    ("व᳓नस्प᳓तय", "व᳓नस्-प᳓तय"),
+    ("व᳓नस्प᳓ती", "व᳓नस्-प᳓ती"),
+    ("व᳓नस्प᳓ते", "व᳓नस्-प᳓ते"),
+    ("द्या᳓वापृथिवी᳓", "द्या᳓वा-पृथिवी᳓"),
+    ("द्या᳓वापृथिव्योः᳓", "द्या᳓वा-पृथिव्योः᳓"),
+    ("द्या᳓वाक्षा᳓मा", "द्या᳓वा-क्षा᳓मा"),
+    ("मित्रा᳓व᳓रुण", "मित्रा᳓-व᳓रुण"),
+    ("न᳓राशं᳓स", "न᳓रा-शं᳓स"),
+    ("माता᳓पित᳓र", "माता᳓-पित᳓र"),
+    ("अग्नी᳓षो᳓म", "अग्नी᳓-षो᳓म"),
+    ("ब्र᳓ह्मणस्प᳓ति", "ब्र᳓ह्मणस्-प᳓ति"),
+    ("इ᳓न्द्रावि᳓ष्ण", "इ᳓न्द्रा-वि᳓ष्ण"),
+    ("इ᳓न्द्रावा᳓यु", "इ᳓न्द्रा-वा᳓यु"),
+    ("इ᳓न्द्राव᳓रुण", "इ᳓न्द्रा-व᳓रुण"),
+    ("इ᳓न्द्रासो᳓म", "इ᳓न्द्रा-सो᳓म"),
+    ("इ᳓न्द्रापू᳓ष", "इ᳓न्द्रा-पू᳓ष"),
+    ("इ᳓न्द्राबृ᳓हस्प᳓ति", "इ᳓न्द्रा-बृ᳓हस्-प᳓ति"),
+    ("उषा᳓सान᳓क्त", "उषा᳓सा-न᳓क्त"),
+    ("राय᳓स्पो᳓ष", "राय᳓स्-पो᳓ष"),
+    ("शु᳓नासी᳓र", "शु᳓ना-सी᳓र"),
+];
+
+pub fn hyphenate_dual_accent_bullets(
+    markdown_text: &str,
+    skip_js_includes: bool,
+) -> (String, usize) {
+    if !markdown_text.contains("पद-पाठः (यान्त्रिकः") {
+        return (markdown_text.to_string(), 0);
+    }
+    let mut total_changed = 0usize;
+    let transform_seg = |seg: &str, total: &mut usize| -> String {
+        let leaves = md_curation::content_processor::details::common::parse_details(
+            seg, None, false, true, true, true,
+        )
+        .unwrap_or_default();
+        let cmap = md_curation::charmap::CharMap::new(seg);
+        let mut edits: Vec<(usize, usize, String)> = Vec::new();
+        for blk in leaves {
+            if !blk.title.starts_with("पद-पाठः (यान्त्रिकः") {
+                continue;
+            }
+            let bs = cmap.byte_index(blk.body_start);
+            let be = cmap.byte_index(blk.close_start);
+            let body = &seg[bs..be];
+            let mut out_lines: Vec<String> = Vec::new();
+            let mut changed = 0usize;
+            for ln in body.split_inclusive('\n') {
+                let (line_core, eol) = if let Some(s) = ln.strip_suffix("\r\n") {
+                    (s, "\r\n")
+                } else if let Some(s) = ln.strip_suffix('\n') {
+                    (s, "\n")
+                } else {
+                    (ln, "")
+                };
+                if line_core.starts_with("- ") {
+                    let (head, tail) = match line_core.find('(') {
+                        Some(p) => (&line_core[..p], &line_core[p..]),
+                        None => (line_core, ""),
+                    };
+                    let mut new_head = head.to_string();
+                    for &(old_s, new_s) in DUAL_ACCENT_COMPOUND_HYPHEN_MAP {
+                        if new_head.contains(old_s) {
+                            new_head = new_head.replace(old_s, new_s);
+                        }
+                    }
+                    if new_head != head {
+                        changed += 1;
+                        out_lines.push(format!("{new_head}{tail}{eol}"));
+                        continue;
+                    }
+                }
+                out_lines.push(ln.to_string());
+            }
+            if changed > 0 {
+                *total += changed;
+                edits.push((bs, be, out_lines.concat()));
+            }
+        }
+        if edits.is_empty() {
+            return seg.to_string();
+        }
+        edits.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut out = seg.to_string();
+        for (a, b, rep) in edits {
+            out.replace_range(a..b, &rep);
+        }
+        out
+    };
+    let res = if skip_js_includes {
+        transform_outside_includes(markdown_text, |seg| transform_seg(seg, &mut total_changed))
+    } else {
+        transform_seg(markdown_text, &mut total_changed)
+    };
+    (res, total_changed)
+}
+
+pub fn transform_outside_includes<F>(text: &str, mut f: F) -> String
+where
+    F: FnMut(&str) -> String,
+{
+    let mut spans = find_js_include_spans(text);
+    if spans.is_empty() {
+        return f(text);
+    }
+    spans.sort_unstable();
+    let cmap = md_curation::charmap::CharMap::new(text);
+    let mut out = String::with_capacity(text.len());
+    let mut last_b = 0usize;
+    for (a_c, b_c) in spans {
+        let a = cmap.byte_index(a_c);
+        let b = cmap.byte_index(b_c);
+        if a > last_b {
+            out.push_str(&f(&text[last_b..a]));
+        }
+        if b > last_b {
+            let start = last_b.max(a);
+            out.push_str(&text[start..b]);
+            last_b = b;
+        }
+    }
+    if last_b < text.len() {
+        out.push_str(&f(&text[last_b..]));
+    }
+    out
+}
+
+fn split_toml_frontmatter(text: &str) -> (&str, &str) {
+    if text.starts_with("+++") {
+        if let Some(rel_end) = text[3..].find("+++") {
+            let split_at = 3 + rel_end + 3;
+            let tail = &text[split_at..];
+            let trimmed = tail.trim_start_matches('\n');
+            let nl_bytes = tail.len() - trimmed.len();
+            return (&text[..split_at + nl_bytes], trimmed);
+        }
+    }
+    ("", text)
+}
+
+fn non_mula_stage_re() -> &'static FRegex {
+    static R: OnceLock<FRegex> = OnceLock::new();
+    R.get_or_init(|| {
+        FRegex::new(r"\((?:उत्तरस्याम्|दक्षिणस्याम्|मध्ये|दश देवसेनाभ्यः)[^)]*\)|(?<!\[)\[[^\[\]]+\](?!\])").unwrap()
+    })
+}
+
+fn mask_non_mula_spans(
+    vp_body: &str,
+    mula_body: &str,
+    mask_stage_brackets: bool,
+) -> (String, Vec<(String, String)>) {
+    let mut masks: Vec<(String, String)> = Vec::new();
+    let mut spans = find_js_include_spans(vp_body);
+    spans.sort_unstable();
+    let cmap = md_curation::charmap::CharMap::new(vp_body);
+    let mut out = vp_body.to_string();
+    for (s_c, e_c) in spans.into_iter().rev() {
+        let s = cmap.byte_index(s_c);
+        let e = cmap.byte_index(e_c);
+        let tok = format!("\x01JSMASK{}\x02", masks.len());
+        masks.push((tok.clone(), out[s..e].to_string()));
+        out.replace_range(s..e, &tok);
+    }
+    if mask_stage_brackets {
+        let mula_bare = if mula_body.is_empty() {
+            String::new()
+        } else {
+            bare_devanagari(mula_body)
+        };
+        let mut matches: Vec<(usize, usize, String)> = Vec::new();
+        for m in non_mula_stage_re().find_iter(&out).flatten() {
+            let frag = m.as_str();
+            let frag_bare = bare_devanagari(frag);
+            if !frag_bare.is_empty() && !mula_bare.is_empty() && mula_bare.contains(&frag_bare) {
+                continue;
+            }
+            let tok = format!("\x01STMASK{}\x02", masks.len());
+            masks.push((tok.clone(), frag.to_string()));
+            matches.push((m.start(), m.end(), tok));
+        }
+        for (s, e, tok) in matches.into_iter().rev() {
+            out.replace_range(s..e, &tok);
+        }
+    }
+    (out, masks)
+}
+
+fn unmask_spans(text: &str, masks: &[(String, String)]) -> String {
+    let mut out = text.to_string();
+    for (tok, orig) in masks.iter().rev() {
+        out = out.replace(tok, orig);
+    }
+    out
+}
+
+fn slice_items_for_partial_vp(items: &[PadapathaItem], vp_masked: &str) -> Vec<PadapathaItem> {
+    let re_fm = Regex::new(r"(?s)\+\+\+.*?\+\+\+").unwrap();
+    let re_sg = Regex::new(r"\[\[([^|\]]+)\|([^\]]+)\]\]").unwrap();
+    let vp_clean = re_fm.replace_all(vp_masked, "");
+    let vp_clean = re_sg.replace_all(&vp_clean, "$1");
+    let vp_n = syllables_with_marks(&vp_clean).0.len();
+    if vp_n == 0 {
+        return Vec::new();
+    }
+    let item_syl = |it: &PadapathaItem| -> usize {
+        let q = if it.r#ref != "?" { &it.r#ref } else { &it.ar };
+        syllables_with_marks(q).0.len()
+    };
+    let pp_total: usize = items.iter().map(item_syl).sum();
+    if pp_total.saturating_sub(vp_n) <= 3 {
+        return items.to_vec();
+    }
+    let mut cum = 0usize;
+    let mut best_k = items.len();
+    let mut best_diff = pp_total.abs_diff(vp_n);
+    for (k, it) in items.iter().enumerate() {
+        cum += item_syl(it);
+        let diff = cum.abs_diff(vp_n);
+        if diff < best_diff {
+            best_diff = diff;
+            best_k = k + 1;
+        }
+    }
+    items[..best_k].to_vec()
+}
+
+pub fn reconcile_vprastuti_and_tiikaa_texts(
+    vprastuti_text: &str,
+    tiikaa_text: &str,
+    extra_invalid_olds: &HashSet<String>,
+    mask_stage_brackets: bool,
+) -> (String, Vec<String>) {
+    let tk_blocks = md_curation::content_processor::details::common::parse_details(
+        tiikaa_text,
+        None,
+        true,
+        true,
+        true,
+        true,
+    )
+    .unwrap_or_default();
+    let Some(m_pp) = tk_blocks.iter().find(|b| b.title.starts_with("पद-पाठः (यान्त्रिकः")) else {
+        return (vprastuti_text.to_string(), Vec::new());
+    };
+    let mula_body = tk_blocks
+        .iter()
+        .find(|b| b.title.starts_with("मूलम्"))
+        .map(|b| b.body_raw.as_str())
+        .unwrap_or("");
+    let (vp_hdr, vp_body) = split_toml_frontmatter(vprastuti_text);
+    let (vp_masked, masks) = mask_non_mula_spans(vp_body, mula_body, mask_stage_brackets);
+    if !has_us_accents(&vp_masked) {
+        return (vprastuti_text.to_string(), Vec::new());
+    }
+    let items = parse_padapatha_items(&m_pp.body);
+    let sub_items = slice_items_for_partial_vp(&items, &vp_masked);
+    if sub_items.is_empty() {
+        return (vprastuti_text.to_string(), Vec::new());
+    }
+    let (new_masked, logs) = reconcile_vp_suggestions(&vp_masked, &sub_items, extra_invalid_olds, false, false);
+    let new_vp_body = unmask_spans(&new_masked, &masks);
+    if new_vp_body == vp_body {
+        return (vprastuti_text.to_string(), Vec::new());
+    }
+    (format!("{vp_hdr}{new_vp_body}"), logs)
+}
+
+pub fn yantra_pure_voc_sg_set() -> &'static HashSet<&'static str> {
+    static S: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    S.get_or_init(|| {
+        [
+            "अग्ने", "इन्द्र", "वरुण", "देव", "राजन्", "जातवेदः", "बृहस्पते", "प्रजापते",
+            "पृथिवि", "सवितः", "वायो", "विष्णो", "सोम", "मघवन्", "शक्र", "रुद्र",
+            "ब्रह्मन्", "भगवन्", "अश्विन्", "पूषन्", "वाचस्पते", "वनस्पते", "गृहपते", "विश्वकर्मन्",
+            "देवि", "राज्ञि", "सरस्वति", "ओषधे", "अदिते", "इन्द्राणि", "वरुणानि", "अर्यमन्",
+            "पते", "नृपते", "गोपते", "विश्पते", "भूतपते", "पशुपते", "क्षेत्रपते",
+            "सखे", "ऋषे", "अद्रिवः", "हरिवः", "शचीवः", "वज्रिन्", "विभावसो",
+        ]
+        .into_iter()
+        .collect()
+    })
+}
+
+fn yantra_upasarga_set() -> &'static HashSet<&'static str> {
+    static S: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    S.get_or_init(|| {
+        [
+            "प्र", "परा", "अप", "सम्", "अनु", "अव", "निस्", "निर्", "निः", "दुस्", "दुर्", "दुः",
+            "वि", "आ", "नि", "अधि", "अपि", "अति", "सु", "उत्", "उद्", "अभि", "प्रति", "परि", "उप",
+        ]
+        .into_iter()
+        .collect()
+    })
+}
+
+fn yantra_gati_vp_regex(gati_bare: &str) -> String {
+    match gati_bare {
+        "सम्" => r"(?:स[᳓᳙]म्|सं[᳓᳙]|स[᳓᳙]ञ्|स[᳓᳙]न्)".to_string(),
+        "निः" => r"(?:नि[᳓᳙]ः|नि[᳓᳙]र्|नि[᳓᳙]ष्|नि[᳓᳙]स्|निः[᳓᳙])".to_string(),
+        "उत्" => r"(?:उ[᳓᳙]त्|उ[᳓᳙]द्|उ[᳓᳙]ज्|उ[᳓᳙]च्)".to_string(),
+        "अभि" => r"(?:अभि[᳓᳙]|अ᳓भि|अ᳓भ्य्)".to_string(),
+        "प्रति" => r"प्र[᳓᳙]ति".to_string(),
+        "परि" => r"(?:प[᳓᳙]रि|प᳓र्य्)".to_string(),
+        "अनु" => r"(?:अ[᳓᳙]नु|अ᳓न्व्)".to_string(),
+        "अति" => r"(?:अ[᳓᳙]ति|अ᳓त्य्)".to_string(),
+        "अधि" => r"(?:अ[᳓᳙]धि|अ᳓ध्य्)".to_string(),
+        "अप" => r"अ[᳓᳙]प".to_string(),
+        "अपि" => r"(?:अ[᳓᳙]पि|अ᳓प्य्)".to_string(),
+        "अव" => r"अ[᳓᳙]व".to_string(),
+        "उप" => r"उ[᳓᳙]प".to_string(),
+        "प्र" => r"प्र[᳓᳙]".to_string(),
+        "परा" => r"परा[᳓᳙]".to_string(),
+        "वि" => r"वि[᳓᳙]".to_string(),
+        "नि" => r"नि[᳓᳙]".to_string(),
+        "आ" => r"आ[᳓᳙]".to_string(),
+        _ => regex::escape(gati_bare),
+    }
+}
+
+fn yantra_verb_vp_regex(verb_bare: &str) -> String {
+    let suffixes = [
+        ("ताम्", r"(?:ताम्|तां)"),
+        ("न्ति", r"(?:न्ति|न्त्य्|न्त)"),
+        ("न्ते", r"(?:न्ते|न्त)"),
+        ("न्तु", r"(?:न्तु|न्त्व्)"),
+        ("स्व", r"(?:स्व|स्वा)"),
+        ("म्", r"(?:म्|ं|न्|ञ्|ङ्|ँ)"),
+        ("तु", r"(?:तु|त्व्)"),
+        ("ति", r"(?:ति|त्य्)"),
+        ("ते", r"(?:ते|त)"),
+        ("हे", r"(?:हे|ह)"),
+        ("वे", r"(?:वे|व)"),
+        ("सि", r"(?:सि|स्य्)"),
+        ("हि", r"(?:हि|ह्य्)"),
+        ("धि", r"(?:धि|ध्य्)"),
+    ];
+    let mut stem = verb_bare;
+    let mut tail_pat = "";
+    for (suf, pat) in suffixes {
+        if let Some(s) = verb_bare.strip_suffix(suf) {
+            stem = s;
+            tail_pat = pat;
+            break;
+        }
+    }
+    let mut chars_pat = String::new();
+    for ch in stem.chars() {
+        let mut buf = [0u8; 4];
+        chars_pat.push_str(&regex::escape(ch.encode_utf8(&mut buf)));
+        chars_pat.push_str("[᳓᳙]?");
+    }
+    if tail_pat.is_empty() {
+        chars_pat
+    } else {
+        format!("{chars_pat}{tail_pat}[᳓᳙]?")
+    }
+}
+
+pub fn sync_yantra_vp_block(
+    vp_body: &str,
+    pp_body: &str,
+    include_standalone_verbs: bool,
+    pure_voc_set: Option<&HashSet<String>>,
+) -> (String, HashMap<String, usize>) {
+    let mut stats: HashMap<String, usize> = [
+        ("vp_gati_verb_sync", 0usize),
+        ("vp_sub_gati_sync", 0),
+        ("vp_voc_exact_sync", 0),
+        ("vp_voc_sandhi_sync", 0),
+        ("vp_standalone_verb_sync", 0),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    let items = parse_padapatha_items(pp_body);
+    if items.is_empty() {
+        return (vp_body.to_string(), stats);
+    }
+
+    let mut unacc_vocs: HashSet<String> = HashSet::new();
+    let mut unacc_verbs_8128: HashSet<String> = HashSet::new();
+    let mut accented_padas: HashSet<String> = HashSet::new();
+    let mut noninit_accented_padas: HashSet<String> = HashSet::new();
+    let mut accented_sandhi_stems: HashSet<String> = HashSet::new();
+    let mut main_gati_verbs: Vec<(String, String)> = Vec::new();
+    let mut sub_gati_verbs: Vec<(String, String)> = Vec::new();
+
+    let is_voc_cand = |b: &str| -> bool {
+        match pure_voc_set {
+            Some(vs) => vs.contains(b),
+            None => yantra_pure_voc_sg_set().contains(b),
+        }
+    };
+
+    for (i, it) in items.iter().enumerate() {
+        let ref_s = it.r#ref.trim_matches(|c| c == '*' || c == ' ');
+        let bare = bare_devanagari(ref_s).replace('-', "");
+        let has_acc = ref_s.contains(US_UDATTA) || ref_s.contains(US_SVARITA);
+        if has_acc {
+            accented_padas.insert(bare.clone());
+            if let Some(stem) = bare.strip_suffix('ः') {
+                accented_sandhi_stems.insert(stem.to_string());
+            }
+            if i > 0 && !it.prov.contains("पादादि") && !it.prov.contains("वाक्यादि") {
+                noninit_accented_padas.insert(bare.clone());
+            }
+        }
+        if !has_acc && it.prov.contains("८.१.१९") && is_voc_cand(&bare) {
+            unacc_vocs.insert(bare.clone());
+        }
+        if !has_acc && it.prov.contains("८.१.२८") && !ref_s.contains('-') && !bare.is_empty() {
+            unacc_verbs_8128.insert(bare.clone());
+        }
+        if i + 1 < items.len() {
+            let nxt = &items[i + 1];
+            let nxt_ref = nxt.r#ref.trim_matches(|c| c == '*' || c == ' ');
+            let nxt_bare = bare_devanagari(nxt_ref).replace('-', "");
+            let nxt_acc = nxt_ref.contains(US_UDATTA) || nxt_ref.contains(US_SVARITA);
+            if yantra_upasarga_set().contains(bare.as_str())
+                && has_acc
+                && !nxt_acc
+                && nxt.prov.contains("८.१.२८")
+            {
+                main_gati_verbs.push((bare.clone(), nxt_bare));
+            } else if yantra_upasarga_set().contains(bare.as_str())
+                && !has_acc
+                && it.prov.contains("८.१.७१")
+                && nxt_acc
+            {
+                sub_gati_verbs.push((bare.clone(), nxt_bare));
+            }
+        }
+    }
+
+    let mut new_body = vp_body.to_string();
+    for (gati_b, verb_b) in &main_gati_verbs {
+        let pat = format!(
+            r"(?:^|(?<=[\s।॥]))({}\s*)({})(?=\s|[।॥,]|$)",
+            yantra_gati_vp_regex(gati_b),
+            yantra_verb_vp_regex(verb_b)
+        );
+        if let Ok(rx) = FRegex::new(&pat) {
+            let mut edits: Vec<(usize, usize, String)> = Vec::new();
+            for c in rx.captures_iter(&new_body).flatten() {
+                let (Some(m0), Some(g1), Some(g2)) = (c.get(0), c.get(1), c.get(2)) else {
+                    continue;
+                };
+                if g2.as_str().contains(US_UDATTA) {
+                    *stats.get_mut("vp_gati_verb_sync").unwrap() += 1;
+                    edits.push((
+                        m0.start(),
+                        m0.end(),
+                        format!("{}{}", g1.as_str(), g2.as_str().replace(US_UDATTA_STR, "")),
+                    ));
+                }
+            }
+            for (a, b, rep) in edits.into_iter().rev() {
+                new_body.replace_range(a..b, &rep);
+            }
+        }
+    }
+
+    for (gati_b, verb_b) in &sub_gati_verbs {
+        let pat = format!(
+            r"(?:^|(?<=[\s।॥]))({})(\s*{})(?=\s|[।॥,]|$)",
+            yantra_gati_vp_regex(gati_b),
+            yantra_verb_vp_regex(verb_b)
+        );
+        if let Ok(rx) = FRegex::new(&pat) {
+            let mut edits: Vec<(usize, usize, String)> = Vec::new();
+            for c in rx.captures_iter(&new_body).flatten() {
+                let (Some(m0), Some(g1), Some(g2)) = (c.get(0), c.get(1), c.get(2)) else {
+                    continue;
+                };
+                let gp = g1.as_str();
+                let vp = g2.as_str();
+                if (gp.contains(US_UDATTA) || gp.contains(US_SVARITA))
+                    && (vp.contains(US_UDATTA) || vp.contains(US_SVARITA))
+                {
+                    *stats.get_mut("vp_sub_gati_sync").unwrap() += 1;
+                    edits.push((
+                        m0.start(),
+                        m0.end(),
+                        format!(
+                            "{}{}",
+                            gp.replace(US_UDATTA_STR, "").replace(US_SVARITA_STR, ""),
+                            vp
+                        ),
+                    ));
+                }
+            }
+            for (a, b, rep) in edits.into_iter().rev() {
+                new_body.replace_range(a..b, &rep);
+            }
+        }
+    }
+
+    let safe_standalone_verbs: HashSet<String> = if include_standalone_verbs {
+        unacc_verbs_8128
+            .iter()
+            .filter(|v| !noninit_accented_padas.contains(*v) && !accented_sandhi_stems.contains(*v))
+            .cloned()
+            .collect()
+    } else {
+        HashSet::new()
+    };
+    if unacc_vocs.is_empty() && safe_standalone_verbs.is_empty() {
+        return (new_body, stats);
+    }
+
+    let mut verb_rxs: Vec<Regex> = safe_standalone_verbs
+        .iter()
+        .filter_map(|vb| Regex::new(&format!("^{}$", yantra_verb_vp_regex(vb))).ok())
+        .collect();
+    verb_rxs.shrink_to_fit();
+
+    let voc_sandhi_rules: &[(&str, &str, &[&str])] = &[
+        (r"^अ[᳓᳙]ग्न$", "अग्ने", &[]),
+        (r"^ओ[᳓᳙]षध$", "ओषधे", &[]),
+        (r"^म[᳓᳙]घवन्न्$", "मघवन्", &[]),
+        (r"^रा[᳓᳙]जन्न्$", "राजन्", &[]),
+        (r"^राज[᳓᳙]न्न्$", "राजन्", &[]),
+        (r"^स[᳓᳙]वित(?:र्|स्|ः)$", "सवितः", &[]),
+        (r"^सवित[᳓᳙](?:र्|स्|ः)$", "सवितः", &[]),
+        (r"^जा[᳓᳙]तवेद(?:ो|स्|ः|र्|)$", "जातवेदः", &[]),
+        (r"^बृ[᳓᳙]हस्पत$", "बृहस्पते", &[]),
+        (r"^प्र[᳓᳙]जापत$", "प्रजापते", &[]),
+        (r"^प्रजा[᳓᳙]पत$", "प्रजापते", &[]),
+        (r"^व[᳓᳙]नस्पत$", "वनस्पते", &[]),
+        (r"^वा[᳓᳙]चस्पत$", "वाचस्पते", &[]),
+        (r"^पृ[᳓᳙]थिव्य्$", "पृथिवि", &["पृथिवी", "पृथिवीः"]),
+        (r"^दे[᳓᳙]व्य्$", "देवि", &["देवी", "देवीः"]),
+        (r"^स[᳓᳙]रस्वत्य्$", "सरस्वति", &["सरस्वती", "सरस्वतीः"]),
+        (r"^अ[᳓᳙]दित$", "अदिते", &[]),
+    ];
+    let compiled_voc_rules: Vec<(Regex, &str, &[&str])> = voc_sandhi_rules
+        .iter()
+        .filter_map(|&(pat, canon, blockers)| Regex::new(pat).ok().map(|r| (r, canon, blockers)))
+        .collect();
+    let re_danda = Regex::new(r"[।॥]+").unwrap();
+    let re_ws = Regex::new(r"\s+").unwrap();
+    let re_tok = Regex::new(r"^([^\s।॥,.;!?]+)([।॥,.;!?]*)$").unwrap();
+    let re_indra = Regex::new(r"^इ᳓न्द्र(?:ा|ो|े|ै|ौ|र्)").unwrap();
+    let re_strip_m = Regex::new(r"[᳓᳙\-]").unwrap();
+    let indra_blockers = [
+        "इ᳓न्द्रेण",
+        "इ᳓न्द्रस्य",
+        "इ᳓न्द्राय",
+        "इ᳓न्द्रात्",
+        "इ᳓न्द्रम्",
+        "इ᳓न्द्राग्नि",
+        "इ᳓न्द्राग्नी",
+    ];
+
+    let mut out_lines: Vec<String> = Vec::new();
+    for ln in new_body.split_inclusive('\n') {
+        if !ln.contains(US_UDATTA) && !ln.contains(US_SVARITA) {
+            out_lines.push(ln.to_string());
+            continue;
+        }
+        let mut line_out = String::new();
+        let mut prev_end = 0usize;
+        let mut segs: Vec<(&str, bool)> = Vec::new();
+        for dm in re_danda.find_iter(ln) {
+            if dm.start() > prev_end {
+                segs.push((&ln[prev_end..dm.start()], false));
+            }
+            segs.push((dm.as_str(), true));
+            prev_end = dm.end();
+        }
+        if prev_end < ln.len() {
+            segs.push((&ln[prev_end..], false));
+        }
+        for (seg, is_danda) in segs {
+            if is_danda || seg.is_empty() {
+                line_out.push_str(seg);
+                continue;
+            }
+            let mut parts: Vec<String> = Vec::new();
+            let mut lp = 0usize;
+            for wm in re_ws.find_iter(seg) {
+                if wm.start() > lp {
+                    parts.push(seg[lp..wm.start()].to_string());
+                }
+                parts.push(wm.as_str().to_string());
+                lp = wm.end();
+            }
+            if lp < seg.len() {
+                parts.push(seg[lp..].to_string());
+            }
+            let mut word_idx = 0usize;
+            for part in parts.iter_mut() {
+                if part.is_empty() || part.chars().all(char::is_whitespace) {
+                    continue;
+                }
+                let is_first = word_idx == 0;
+                word_idx += 1;
+                if is_first
+                    || (!part.contains(US_UDATTA) && !part.contains(US_SVARITA))
+                    || part.contains("+++")
+                {
+                    continue;
+                }
+                let Some(caps) = re_tok.captures(part) else {
+                    continue;
+                };
+                let tok = caps.get(1).unwrap().as_str().to_string();
+                let punct = caps.get(2).unwrap().as_str().to_string();
+                let bare = re_strip_m.replace_all(&tok, "").into_owned();
+                if unacc_vocs.contains(&bare) {
+                    *part = format!(
+                        "{}{}",
+                        tok.replace(US_UDATTA_STR, "").replace(US_SVARITA_STR, ""),
+                        punct
+                    );
+                    *stats.get_mut("vp_voc_exact_sync").unwrap() += 1;
+                    continue;
+                }
+                let mut matched_sandhi = false;
+                for (rx, canon, blockers) in &compiled_voc_rules {
+                    if unacc_vocs.contains(*canon)
+                        && !blockers.iter().any(|b| accented_padas.contains(*b))
+                        && rx.is_match(&tok)
+                    {
+                        *part = format!(
+                            "{}{}",
+                            tok.replace(US_UDATTA_STR, "").replace(US_SVARITA_STR, ""),
+                            punct
+                        );
+                        *stats.get_mut("vp_voc_sandhi_sync").unwrap() += 1;
+                        matched_sandhi = true;
+                        break;
+                    }
+                }
+                if matched_sandhi {
+                    continue;
+                }
+                if unacc_vocs.contains("जातवेदः") && tok.starts_with("जा᳓तवेदो᳓") {
+                    *part = format!("जातवेदो᳓{}{}", &tok["जा᳓तवेदो᳓".len()..], punct);
+                    *stats.get_mut("vp_voc_sandhi_sync").unwrap() += 1;
+                    continue;
+                }
+                if unacc_vocs.contains("इन्द्र")
+                    && !accented_padas.contains("इन्द्रः")
+                    && !accented_padas.contains("इन्द्रा")
+                    && re_indra.is_match(&tok)
+                    && !indra_blockers.contains(&tok.as_str())
+                {
+                    *part = format!("इन्द्र{}{}", &tok["इ᳓न्द्र".len()..], punct);
+                    *stats.get_mut("vp_voc_sandhi_sync").unwrap() += 1;
+                    continue;
+                }
+                if !safe_standalone_verbs.is_empty()
+                    && tok.contains(US_UDATTA)
+                    && (safe_standalone_verbs.contains(&bare)
+                        || verb_rxs.iter().any(|rx| rx.is_match(&tok)))
+                {
+                    *part = format!("{}{}", tok.replace(US_UDATTA_STR, ""), punct);
+                    *stats.get_mut("vp_standalone_verb_sync").unwrap() += 1;
+                }
+            }
+            for p in parts {
+                line_out.push_str(&p);
+            }
+        }
+        out_lines.push(line_out);
+    }
+    (out_lines.concat(), stats)
+}
+
+fn resolve_include_url_local(url: &str, hugo_base_dir: &str) -> Option<std::path::PathBuf> {
+    let clean = url.trim().split('#').next()?.split('?').next()?;
+    if !clean.starts_with('/') {
+        return None;
+    }
+    let mut parts = clean.trim_start_matches('/').splitn(2, '/');
+    let repo = parts.next()?;
+    let rel = parts.next()?;
+    for sub in ["static", "content"] {
+        let cand = std::path::Path::new(hugo_base_dir).join(repo).join(sub).join(rel);
+        if cand.is_file() {
+            return Some(cand);
+        }
+        let cand_md = std::path::PathBuf::from(format!("{}.md", cand.display()));
+        if cand_md.is_file() {
+            return Some(cand_md);
+        }
+    }
+    None
+}
+
+pub fn sync_yantra_vp_markdown(
+    markdown_text: &str,
+    hugo_base_dir: &str,
+    static_text_cache: &mut HashMap<String, String>,
+    include_standalone_verbs: bool,
+    prefer_summary_substring: &str,
+) -> (String, HashMap<String, usize>) {
+    let mut totals: HashMap<String, usize> = [
+        ("vp_gati_verb_sync", 0usize),
+        ("vp_sub_gati_sync", 0),
+        ("vp_voc_exact_sync", 0),
+        ("vp_voc_sandhi_sync", 0),
+        ("vp_standalone_verb_sync", 0),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v))
+    .collect();
+    if !markdown_text.contains("यन्त्र-स्वरः") {
+        return (markdown_text.to_string(), totals);
+    }
+    let all_leaves = md_curation::content_processor::details::common::parse_details(
+        markdown_text,
+        None,
+        true,
+        true,
+        true,
+        true,
+    )
+    .unwrap_or_default();
+    let vp_matches: Vec<_> = all_leaves
+        .iter()
+        .filter(|b| b.title.contains("विश्वास-प्रस्तुतिः") && b.title.contains("यन्त्र-स्वरः"))
+        .collect();
+    if vp_matches.is_empty() {
+        return (markdown_text.to_string(), totals);
+    }
+    let inline_pps: Vec<_> = all_leaves
+        .iter()
+        .filter(|b| b.title.starts_with("पद-पाठः (यान्त्रिकः"))
+        .collect();
+    let cmap = md_curation::charmap::CharMap::new(markdown_text);
+    let mut replacements: Vec<(usize, usize, String)> = Vec::new();
+
+    for (vi, vm) in vp_matches.iter().enumerate() {
+        let w_start = cmap.byte_index(vm.end);
+        let w_end = if vi + 1 < vp_matches.len() {
+            cmap.byte_index(vp_matches[vi + 1].start)
+        } else {
+            markdown_text.len()
+        };
+        let mut pp_body: Option<String> = None;
+        for pm in &inline_pps {
+            let p_start = cmap.byte_index(pm.start);
+            if w_start <= p_start && p_start < w_end {
+                pp_body = Some(pm.body_raw.clone());
+                break;
+            }
+        }
+        if pp_body.is_none() && w_start <= w_end {
+            let incs = md_curation::content_processor::include::seeker::parse_js_includes(
+                &markdown_text[w_start..w_end],
+                true,
+                None,
+                None,
+                true,
+                false,
+            )
+            .unwrap_or_default();
+            for inc_blk in incs {
+                let url = inc_blk.url.as_str();
+                if url.is_empty() {
+                    continue;
+                }
+                let Some(resolved) = resolve_include_url_local(url, hugo_base_dir) else {
+                    continue;
+                };
+                let res_key = resolved.to_string_lossy().into_owned();
+                if !static_text_cache.contains_key(&res_key) {
+                    if let Ok(st) = std::fs::read_to_string(&resolved) {
+                        static_text_cache.insert(res_key.clone(), st);
+                    }
+                }
+                if let Some(stxt) = static_text_cache.get(&res_key) {
+                    let mut cand: Option<String> = None;
+                    for spm in md_curation::content_processor::details::common::parse_details(
+                        stxt, None, false, true, true, true,
+                    )
+                    .unwrap_or_default()
+                    {
+                        if spm.title.starts_with("पद-पाठः (यान्त्रिकः") {
+                            if !prefer_summary_substring.is_empty()
+                                && spm.title.contains(prefer_summary_substring)
+                            {
+                                cand = Some(spm.body_raw);
+                                break;
+                            }
+                            if cand.is_none() {
+                                cand = Some(spm.body_raw);
+                            }
+                        }
+                    }
+                    if cand.is_some() {
+                        pp_body = cand;
+                        break;
+                    }
+                }
+            }
+        }
+        let Some(pp_b) = pp_body else {
+            continue;
+        };
+        let (new_vp, st) = sync_yantra_vp_block(&vm.body_raw, &pp_b, include_standalone_verbs, None);
+        for (k, v) in st {
+            *totals.entry(k).or_insert(0) += v;
+        }
+        if new_vp != vm.body_raw {
+            replacements.push((
+                cmap.byte_index(vm.body_start),
+                cmap.byte_index(vm.close_start),
+                new_vp,
+            ));
+        }
+    }
+    if replacements.is_empty() {
+        return (markdown_text.to_string(), totals);
+    }
+    replacements.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut out = markdown_text.to_string();
+    for (a, b, rep) in replacements {
+        out.replace_range(a..b, &rep);
+    }
+    (out, totals)
 }

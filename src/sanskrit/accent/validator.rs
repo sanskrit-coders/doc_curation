@@ -1780,3 +1780,61 @@ pub fn validate_paired_vp_and_tk(
   for msg in find_vp_integrity_issues(&vp_outer) { issues.push(AccentValidationIssue { kind:"vp_integrity".into(), message: msg, line:String::new() }); }
   issues
 }
+
+pub fn validate_padapatha_block_auto(header: &str, pp_body: &str) -> Vec<AccentValidationIssue> {
+    validate_padapatha_block(
+        header,
+        pp_body,
+        "",
+        "",
+        None,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        true,
+        true,
+        true,
+        true,
+        Some(&super::kosha::is_vidyut_simplex_tinanta),
+        Some(&super::kosha::nominal_tin_homograph_check),
+    )
+}
+
+pub fn validate_accented_markdown_auto(text: &str) -> Vec<AccentValidationIssue> {
+    validate_accented_markdown(
+        text,
+        None,
+        true,
+        true,
+        true,
+        None,
+        None,
+        None,
+        false,
+        None,
+        Some(&super::kosha::is_vidyut_simplex_tinanta),
+        Some(&super::kosha::nominal_tin_homograph_check),
+    )
+}
+
+pub fn validate_paired_vp_and_tk_auto(vp_text: &str, tk_text: &str) -> Vec<AccentValidationIssue> {
+    validate_paired_vp_and_tk(
+        vp_text,
+        tk_text,
+        None,
+        true,
+        true,
+        None,
+        true,
+        false,
+        None,
+        Some(&super::kosha::is_vidyut_simplex_tinanta),
+        Some(&super::kosha::nominal_tin_homograph_check),
+    )
+}

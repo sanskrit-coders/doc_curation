@@ -19,13 +19,13 @@ Everything under `data/antigravity/`, `data/copilot/`, `data/kilo/`, `data/muse/
 ## After editing agents or commands
 
 ```bash
-~/gitland/python_venv/bin/python -m doc_curation.llm.configurer sync --dry-run
-~/gitland/python_venv/bin/python -m doc_curation.llm.configurer sync
+cargo run --manifest-path ~/gitland/sanskrit-coders/doc_curation/Cargo.toml --bin llm-configurer -- sync --dry-run
+cargo run --manifest-path ~/gitland/sanskrit-coders/doc_curation/Cargo.toml --bin llm-configurer -- sync
 ```
 
 `sync` converts agents for antigravity, copilot, kilo, muse and vibe, converts commands to Gemini-CLI-style TOML for antigravity, prunes stale output, and copies Muse agents to `~/.config/muse/agents` (Muse rejects a symlinked agent source and silently falls back to its built-ins).
 
-`symlinks` creates or repairs the per-harness links into `data/` (run it after adding a skill or a harness, or with `--prune` to drop unmanaged links). `python -m doc_curation.llm.configurer all` runs both. Both accept `--dry-run`.
+`symlinks` creates or repairs the per-harness links into `data/` (run it after adding a skill or a harness, or with `--prune` to drop unmanaged links). `llm-configurer all` runs both. Both accept `--dry-run`.
 
 **Skills need no sync**: every harness symlinks the whole `data/opencode/skills` directory, so a new skill directory is live immediately.
 
@@ -49,7 +49,7 @@ A skill that must not live in the public `doc_curation` repo (personal/family da
 ## Updating derived AI prompts
 
 `data/opencode/skills/proofreader-hyphenator/SKILL.md` is the canonical main copy of the proofreading and hyphenation rules.
-Two standalone prompts in `dyumatsyAH` (read by `doc_curation.llm.get_prompt(path, block_index=0)`) are derived from it and should be regenerated with an LLM coding agent whenever rules in `proofreader-hyphenator/SKILL.md` change:
+Two standalone prompts in `dyumatsyAH` (read by `doc_curation::llm::get_prompt(path, 0)`) are derived from it and should be regenerated with an LLM coding agent whenever rules in `proofreader-hyphenator/SKILL.md` change:
 
 - `~/gitland/vishvAsa/sanskrit/content/lekhanam/proofreader/llm/prompt/Sanskrit_devanAgarI_markdown.md`
 - `~/gitland/vishvAsa/sanskrit/content/lekhanam/proofreader/llm/prompt/bare-hyphenator.md`
@@ -73,48 +73,26 @@ Two standalone prompts in `dyumatsyAH` (read by `doc_curation.llm.get_prompt(pat
 
 #### Verify
 
-- Run `~/gitland/python_venv/bin/python` to confirm `doc_curation.llm.get_prompt(path)` extracts the full prompt cleanly (`block_index=0`) from both files without any coding-agent tool references.
+- Confirm via Rust tests / `doc_curation::llm::get_prompt(path, 0)` that the full prompt extracts cleanly (`block_index = 0`) from both files without any coding-agent tool references.
 
 ## Inspecting session transcripts and thought chains
 
-JetBrains Air exports agent sessions as `.airsession` archives (zip files containing `manifest.json` and `events.jsonl`, or extracted directories). `doc_curation.llm.session` parses them (including queued follow-up prompts from `FollowUpQueueMutationApplied`) to inspect the agent's thought chain, tool invocations, and interactions:
+JetBrains Air exports agent sessions as `.airsession` archives (zip files containing `manifest.json` and `events.jsonl`, or extracted directories). `doc_curation::llm::session` (`doc-curation llm-session`) parses them (including queued follow-up prompts from `FollowUpQueueMutationApplied`) to inspect the agent's thought chain, tool invocations, and interactions:
 
-- **CLI Usage**:
+- **CLI Usage (`doc-curation llm-session`):**
   ```bash
   # Fast high-level index of all user prompts (with turn/tool/thought counts):
-  ~/gitland/python_venv/bin/python -m doc_curation.llm.session /path/to/session.airsession --list-prompts
+  doc-curation llm-session /path/to/session.airsession --list-prompts
 
-  # Group turns by user prompt (with Prompt Index TOC) and filter by regex or prompt range:
-  ~/gitland/python_venv/bin/python -m doc_curation.llm.session /path/to/session.airsession \
-    --group-by-user --prompt-filter "intra word" --user --tools --no-agent
-  ~/gitland/python_venv/bin/python -m doc_curation.llm.session /path/to/session.airsession \
-    --group-by-user --turns "1,3-5" --user --tools --dest /path/to/transcript.md
+  # Filter by regex or transcribe to Markdown:
+  doc-curation llm-session /path/to/session.airsession \
+    --prompt-filter "intra word" --dest /path/to/transcript.md
 
   # Include everything (user, tool calls, thinking, and agent messages):
-  ~/gitland/python_venv/bin/python -m doc_curation.llm.session /path/to/session.airsession --dest /path/to/transcript.md --all
+  doc-curation llm-session /path/to/session.airsession --dest /path/to/transcript.md --all
   ```
 
-- **Python API**:
-  ```python
-  from doc_curation.llm import session
-
-  # Compact prompt index:
-  index_md = session.list_airsession_prompts("/path/to/session.airsession")
-
-  # Filtered, grouped transcript:
-  transcript = session.airsession_to_transcript(
-      session_path="/path/to/session.airsession",
-      dest_path="transcript.md",
-      include_user=True,
-      include_tool_calls=True,
-      include_thoughts=True,
-      include_agent=False,
-      group_by_user=True,
-      prompt_filter="intra word",  # optional case-insensitive regex
-      turns="1-5",                 # optional 1-based range/index spec
-      turn_ids=None,               # optional turnId or prefix list
-  )
-  ```
+- **Rust API (`doc_curation::llm::session`):** `list_airsession_prompts` and `airsession_to_transcript`.
 
 ## opencode-san Desktop plugin
 

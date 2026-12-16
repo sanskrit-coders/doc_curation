@@ -896,6 +896,12 @@ pub struct AuditReportData {
     pub qrem: usize,
 }
 
+impl AuditReportData {
+    pub fn ok(&self) -> bool {
+        (self.unbal + self.indent + self.empty + self.sup + self.bad + self.qrem) == 0
+    }
+}
+
 fn collect_md_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<(), String> {
     if !dir.exists() {
         return Ok(());
@@ -1153,6 +1159,97 @@ pub fn write_native_dir(
         fs::write(out_dir.join(format!("{idx:02}.md")), content).map_err(|e| e.to_string())?;
     }
     Ok(out_dir.to_path_buf())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_chunked_work_tree(
+    work_dir: &Path,
+    work_title: &str,
+    root_node: &str,
+    root_label: &str,
+    root_payload: &Value,
+    is_prakrit: bool,
+    chunk_size: usize,
+    chapter_word: &str,
+    max_auto_chapters: usize,
+) -> Result<AuditReportData, String> {
+    let mut units: Vec<(String, String)> = Vec::new();
+    if let Some(arr) = root_payload.get("passages").and_then(|v| v.as_array()) {
+        for p in arr {
+            let raw = p.get("text").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if raw.is_empty() {
+                continue;
+            }
+            let cleaned = if is_prakrit {
+                prakrit_deva(raw)?
+            } else {
+                let d = clean_sa_deva(raw)?;
+                let lines: Vec<&str> = d.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+                if lines.len() > 1 {
+                    lines.join("  \n")
+                } else {
+                    d.trim().to_string()
+                }
+            };
+            if !cleaned.trim().is_empty() {
+                let loc = match p.get("loc") {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(Value::Number(n)) => n.to_string(),
+                    _ => String::new(),
+                };
+                units.push((loc, cleaned.trim().to_string()));
+            }
+        }
+    }
+    fs::create_dir_all(work_dir).map_err(|e| e.to_string())?;
+    let idx = work_dir.join("_index.md");
+    if !idx.exists() {
+        let tq = serde_json::to_string(work_title).map_err(|e| e.to_string())?;
+        fs::write(&idx, format!("+++\ntitle = {tq}\nunicode_script = \"devanagari\"\n+++\n"))
+            .map_err(|e| e.to_string())?;
+    }
+    let sp_dir = work_dir.join("sarva-prastutiH");
+    write_root_index(
+        &sp_dir,
+        &[(root_node.to_string(), root_label.to_string(), root_payload.clone())],
+        "+सर्व-प्रस्तुतिः",
+    )?;
+    let mut by_ch: BTreeMap<usize, Vec<(String, String)>> = BTreeMap::new();
+    for (loc, mula) in &units {
+        if let Some((c0, _)) = loc.split_once('.') {
+            if let Ok(ch) = c0.parse::<usize>() {
+                if ch > 0 {
+                    by_ch.entry(ch).or_default().push((loc.clone(), mula.clone()));
+                }
+            }
+        }
+    }
+    let ch_count: usize = by_ch.values().map(|v| v.len()).sum();
+    if (2..=max_auto_chapters).contains(&by_ch.len()) && (ch_count as f64) >= (units.len() as f64) * 0.85 {
+        for (ch, items) in by_ch {
+            let ftitle = format!("{} {chapter_word} {}", to_deva_num(&format!("{ch:02}")), to_deva_num(&ch.to_string()));
+            let tq = serde_json::to_string(&ftitle).map_err(|e| e.to_string())?;
+            let mut parts = vec![format!("+++\ntitle = {tq}\nunicode_script = \"devanagari\"\n+++")];
+            for (loc, mula) in items {
+                parts.push(render_unit_core(&loc, &mula, &mula, &[], &[], Some(&to_deva_num(&loc))));
+            }
+            fs::write(sp_dir.join(format!("{ch:02}.md")), format!("{}\n", parts.join("\n\n"))).map_err(|e| e.to_string())?;
+        }
+    } else {
+        for (idx0, chunk) in units.chunks(chunk_size.max(1)).enumerate() {
+            let cnum = idx0 + 1;
+            let lo = to_deva_num(&chunk[0].0);
+            let hi = to_deva_num(&chunk[chunk.len() - 1].0);
+            let ftitle = format!("{} भागः {} ({lo}–{hi})", to_deva_num(&format!("{cnum:02}")), to_deva_num(&cnum.to_string()));
+            let tq = serde_json::to_string(&ftitle).map_err(|e| e.to_string())?;
+            let mut parts = vec![format!("+++\ntitle = {tq}\nunicode_script = \"devanagari\"\n+++")];
+            for (loc, mula) in chunk {
+                parts.push(render_unit_core(loc, mula, mula, &[], &[], Some(&to_deva_num(loc))));
+            }
+            fs::write(sp_dir.join(format!("{cnum:02}.md")), format!("{}\n", parts.join("\n\n"))).map_err(|e| e.to_string())?;
+        }
+    }
+    audit_markdown_tree(&sp_dir, false)
 }
 
 #[allow(dead_code)]

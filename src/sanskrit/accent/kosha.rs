@@ -8,9 +8,10 @@ use vidyut_kosha::entries::{PadaEntry, PratipadikaEntry};
 use vidyut_kosha::Kosha;
 use vidyut_prakriya::args::{Dhatu, Krt, Lakara, Purusha, Vacana};
 
-use super::reconciler::{has_us_accents, safe_anvadesha_2432, safe_enclitic_8118};
+use super::padapatha_fixer::{safe_anvadesha_2432, safe_enclitic_8118};
+use super::reconciler::has_us_accents;
 use super::sandhi_check::{devanagari_to_slp1, slp1_to_devanagari};
-use super::validator::UPASARGA_PREFIXES;
+use super::validator::upasarga_prefixes;
 
 pub const DEFAULT_VIDYUT_KOSHA: &str =
     "/home/vvasuki/gitland/ambuda-org/vidyut/vidyut-data/data/build/vidyut-latest/kosha";
@@ -280,7 +281,7 @@ pub fn nominal_tin_homograph_check(
     if subs.is_empty() || tins.is_empty() {
         return false;
     }
-    if UPASARGA_PREFIXES.contains(&prev_bare)
+    if upasarga_prefixes().contains(&prev_bare)
         && bare_w.starts_with('अ')
         && tins
             .iter()
@@ -328,5 +329,81 @@ pub fn kosha_stems_deva(bare_deva: &str) -> Vec<String> {
             }
         }
     }
+    out
+}
+
+pub fn kosha_all_stems_deva(bare_deva: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for ent in kosha_get_deva(bare_deva) {
+        let st_deva = match ent {
+            PadaEntry::Subanta(s) | PadaEntry::Avyaya(s) => slp1_to_devanagari(s.pratipadika_entry().lemma()),
+            _ => continue,
+        };
+        if !st_deva.is_empty() && seen.insert(st_deva.clone()) {
+            out.push(st_deva);
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct KoshaSubantaSummary {
+    pub krt_list: Vec<(String, String, String, String)>, // (dhatu_slp, krt_name, stem_deva, vibhakti_debug)
+    pub can_be_voc: bool,
+    pub only_voc: bool,
+    pub is_neuter_only: bool,
+    pub has_juhotyadi_satr: bool,
+}
+
+const SPURIOUS_KOSHA_DHATUS: &[&str] = &[
+    "stomi", "karti", "devi", "Iqi", "agni", "somi", "homi", "devI", "pati",
+    "mati", "gati", "ravi", "kavi", "mani", "hari", "muni", "rAti",
+];
+
+pub fn kosha_subanta_info_full(bare_deva: &str) -> KoshaSubantaSummary {
+    let mut out = KoshaSubantaSummary::default();
+    let mut has_voc = false;
+    let mut has_non_voc = false;
+    let mut lingas: Vec<String> = Vec::new();
+
+    for ent in kosha_get_deva(bare_deva) {
+        if let PadaEntry::Subanta(s) = ent {
+            let vib = format!("{:?}", s.vibhakti());
+            let lin = format!("{:?}", s.linga());
+            if !lin.is_empty() {
+                lingas.push(lin);
+            }
+            if vib.contains("Sambodhana") {
+                has_voc = true;
+            } else {
+                has_non_voc = true;
+            }
+            if let PratipadikaEntry::Krdanta(k) = s.pratipadika_entry() {
+                let dh_slp = k.dhatu_entry().clean_text().to_string();
+                let krt_name = format!("{:?}", k.krt());
+                let krt_short = krt_name
+                    .trim_start_matches("Base(")
+                    .trim_start_matches("Unadi(")
+                    .trim_end_matches(')')
+                    .to_string();
+                if krt_short.contains("Satf") {
+                    if let Dhatu::Mula(m) = k.dhatu_entry().dhatu() {
+                        if format!("{:?}", m.gana()).contains("Juhotyadi") {
+                            out.has_juhotyadi_satr = true;
+                        }
+                    }
+                }
+                if SPURIOUS_KOSHA_DHATUS.contains(&dh_slp.as_str()) {
+                    continue;
+                }
+                let st_deva = slp1_to_devanagari(s.pratipadika_entry().lemma());
+                out.krt_list.push((dh_slp, krt_short, st_deva, vib));
+            }
+        }
+    }
+    out.can_be_voc = has_voc;
+    out.only_voc = has_voc && !has_non_voc;
+    out.is_neuter_only = !lingas.is_empty() && lingas.iter().all(|l| l.contains("Napumsaka"));
     out
 }

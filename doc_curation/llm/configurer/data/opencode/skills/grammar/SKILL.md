@@ -18,14 +18,14 @@ The sources below are read-only reference corpora. Choose by question type, then
 
 ## 1. Pāṇini with commentaries
 
-Quick unified CLI (`doc_curation.sanskrit.grammar_lookup`, Rust core in `doc_curation/src/sanskrit/grammar_lookup.rs` behind the Python shell CLI) for sūtra/commentary lookup, Vedic `*svara*` Babylon dicts, Monier-Williams, and verifying Pāṇini sūtra citations in draft text:
+Quick unified CLI (`doc-curation grammar`, implemented in `doc_curation/src/sanskrit/grammar_lookup.rs`) for sūtra/commentary lookup, Vedic `*svara*` Babylon dicts, Monier-Williams, and verifying Pāṇini sūtra citations in draft text:
 
 ```bash
-~/gitland/python_venv/bin/python -m doc_curation.sanskrit.grammar_lookup sutra 6.1.223 ६.२.४९
-~/gitland/python_venv/bin/python -m doc_curation.sanskrit.grammar_lookup search "गतिरनन्तर"
-~/gitland/python_venv/bin/python -m doc_curation.sanskrit.grammar_lookup svara विष्णवे
-~/gitland/python_venv/bin/python -m doc_curation.sanskrit.grammar_lookup mw वार्त
-~/gitland/python_venv/bin/python -m doc_curation.sanskrit.grammar_lookup verify draft.txt
+doc-curation grammar sutra 6.1.223 ६.२.४९
+doc-curation grammar search "गतिरनन्तर"
+doc-curation grammar svara विष्णवे
+doc-curation grammar mw वार्त
+doc-curation grammar verify draft.txt
 ```
 
 `~/gitland/sanskrit/raw_etexts/vyAkaraNam/aShTAdhyAyI-com-data/` — the dataset behind ashtadhyayi.com (edit upstream via the website; don't edit here).

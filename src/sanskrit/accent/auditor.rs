@@ -82,7 +82,7 @@ fn upasarga_bare_set() -> &'static HashSet<&'static str> {
     static S: OnceLock<HashSet<&'static str>> = OnceLock::new();
     S.get_or_init(|| ["प्र","परा","अप","सम्","अनु","अव","निस्","निर्","दुस्","दुर्","वि","आ","नि","अधि","अपि","अति","सु","उत्","उद्","अभि","प्रति","परि","उप"].into_iter().collect())
 }
-fn pure_voc_sg_set() -> &'static HashSet<&'static str> {
+pub fn pure_voc_sg_set() -> &'static HashSet<&'static str> {
     static S: OnceLock<HashSet<&'static str>> = OnceLock::new();
     S.get_or_init(|| [
         "अग्ने","इन्द्र","वरुण","देव","राजन्","जातवेदः","बृहस्पते","प्रजापते","पृथिवि","सवितः","वायो","विष्णो","सोम","मघवन्","शक्र","रुद्र","ब्रह्मन्","भगवन्","अश्विन्","पूषन्","वाचस्पते","वनस्पते","गृहपते","विश्वकर्मन्","देवि","राज्ञि","सरस्वति","ओषधे","अदिते","इन्द्राणि","वरुणानि","अर्यमन्","पते","नृपते","गोपते","विश्पते","भूतपते","पशुपते","क्षेत्रपते","सखे","ऋषे","अद्रिवः","हरिवः","शचीवः","वज्रिन्","विभावसो"
@@ -619,6 +619,122 @@ fn same_clause_preceding_words(flat: &[(String, crate::sanskrit::accent::reconci
     }
     words
 }
+pub fn audit_padapatha_markdown_with_options(
+    markdown_text: &str,
+    path: &str,
+    paired_vp_text: Option<&str>,
+    include_validator_issues: bool,
+    include_reconciler_diffs: bool,
+    is_ekagnikandam: Option<bool>,
+    counter: Option<&dyn CounterLike>,
+    summary_include_substring: Option<&str>,
+) -> (Vec<AuditFinding>, usize) {
+    let mut findings: Vec<AuditFinding> = Vec::new();
+    let blocks = extract_canonical_padapatha_blocks(markdown_text, paired_vp_text, summary_include_substring);
+
+    if include_validator_issues {
+        if summary_include_substring.is_some() {
+            for blk in &blocks {
+                let val_issues = super::validator::validate_padapatha_block(
+                    &blk.pp_summary,
+                    &blk.pp_body,
+                    &blk.mula,
+                    "",
+                    None,
+                    true,
+                    true,
+                    true,
+                    true,
+                    false,
+                    false,
+                    true,
+                    true,
+                    false,
+                    true,
+                    true,
+                    true,
+                    true,
+                    Some(&super::kosha::is_vidyut_simplex_tinanta),
+                    Some(&super::kosha::nominal_tin_homograph_check),
+                );
+                for iss in val_issues {
+                    findings.push(AuditFinding {
+                        category: "validator_issue".into(),
+                        path: path.to_string(),
+                        line: if iss.line.is_empty() { iss.kind.clone() } else { iss.line },
+                        detail: format!("{}: {}", iss.kind, iss.message),
+                    });
+                }
+            }
+        } else {
+            let val_issues = if let Some(vp_txt) = paired_vp_text {
+                super::validator::validate_paired_vp_and_tk_auto(vp_txt, markdown_text)
+            } else {
+                super::validator::validate_accented_markdown_auto(markdown_text)
+            };
+            for iss in val_issues {
+                findings.push(AuditFinding {
+                    category: "validator_issue".into(),
+                    path: path.to_string(),
+                    line: if iss.line.is_empty() { iss.kind.clone() } else { iss.line },
+                    detail: format!("{}: {}", iss.kind, iss.message),
+                });
+            }
+        }
+    }
+
+    if include_reconciler_diffs {
+        let empty = HashSet::new();
+        if let Some(vp_txt) = paired_vp_text {
+            let (new_vp, logs) = super::reconciler::reconcile_vprastuti_and_tiikaa_texts(
+                vp_txt,
+                markdown_text,
+                &empty,
+                true,
+            );
+            if new_vp != vp_txt {
+                findings.push(AuditFinding {
+                    category: "reconciler_diff".into(),
+                    path: path.to_string(),
+                    line: format!("{} VP ops", logs.len()),
+                    detail: logs.into_iter().take(3).collect::<Vec<_>>().join("; "),
+                });
+            }
+        } else if markdown_text.contains("विश्वास-प्रस्तुतिः") {
+            let (new_md, logs) = super::reconciler::reconcile_markdown_blocks(
+                markdown_text,
+                &empty,
+                true,
+                None,
+                true,
+                true,
+                false,
+                false,
+                1,
+            );
+            if new_md != markdown_text {
+                findings.push(AuditFinding {
+                    category: "reconciler_diff".into(),
+                    path: path.to_string(),
+                    line: format!("{} inline VP ops", logs.len()),
+                    detail: logs.into_iter().take(3).collect::<Vec<_>>().join("; "),
+                });
+            }
+        }
+    }
+
+    let (heur_findings, n_blocks) = audit_padapatha_markdown(
+        markdown_text,
+        path,
+        paired_vp_text,
+        is_ekagnikandam,
+        counter,
+        summary_include_substring,
+    );
+    findings.extend(heur_findings);
+    (findings, n_blocks)
+}
+
 pub fn audit_padapatha_markdown(
     markdown_text: &str,
     path: &str,
@@ -1229,6 +1345,26 @@ pub fn audit_directory_trees(
     counter: Option<&dyn CounterLike>,
     summary_include_substring: Option<String>,
 ) -> CorpusAuditReport {
+    audit_directory_trees_with_options(
+        roots,
+        true,
+        false,
+        check_vp_tiikaa_includes,
+        base_dir,
+        counter,
+        summary_include_substring,
+    )
+}
+
+pub fn audit_directory_trees_with_options(
+    roots: Vec<String>,
+    include_validator_issues: bool,
+    include_reconciler_diffs: bool,
+    check_vp_tiikaa_includes: bool,
+    base_dir: Option<String>,
+    counter: Option<&dyn CounterLike>,
+    summary_include_substring: Option<String>,
+) -> CorpusAuditReport {
     let mut report = CorpusAuditReport::default();
     let mut seen: HashSet<String> = HashSet::new();
     let mut candidates: Vec<String> = Vec::new();
@@ -1282,10 +1418,12 @@ pub fn audit_directory_trees(
         let vp_path = paired_vp_path(&ap);
         let vp_txt = vp_path.as_ref().and_then(|p| fs::read_to_string(p).ok());
         report.files_scanned += 1;
-        let (mut file_findings, n_blocks) = audit_padapatha_markdown(
+        let (mut file_findings, n_blocks) = audit_padapatha_markdown_with_options(
             &txt,
             &rel,
             vp_txt.as_deref(),
+            include_validator_issues,
+            include_reconciler_diffs,
             Some(ap.replace('\\', "/").contains("/ekAgnikANDam/")),
             counter,
             summary_include_substring.as_deref(),

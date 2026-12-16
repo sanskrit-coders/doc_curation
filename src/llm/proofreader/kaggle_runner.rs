@@ -39,17 +39,7 @@ fn find_kaggle_bin() -> String {
 }
 
 fn kaggle_worker_infer_batch() -> PathBuf {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for rel in [
-        "data/kaggle_workers/infer_batch.py",
-        "doc_curation/llm/proofreader/kaggle_jobs/infer_batch.py",
-    ] {
-        let cand = manifest.join(rel);
-        if cand.is_file() {
-            return cand;
-        }
-    }
-    manifest.join("doc_curation/llm/proofreader/kaggle_jobs/infer_batch.py")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("data/kaggle_workers/infer_batch.py")
 }
 
 pub fn stage_batch_dataset(

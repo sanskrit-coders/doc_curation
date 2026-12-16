@@ -23,7 +23,7 @@ Before converting any PDF, check whether the work is already ingested **anywhere
 
 ### Acquiring the PDF
 
-1. If the source is a Google Drive share/view-only link (or bare file id), download it with `doc_curation.pdf.drive_viewonly.download_drive_pdf(...)`.
+1. If the source is a Google Drive share/view-only link (or bare file id), download it with `doc-curation pdf drive-download <url-or-id> <out.pdf>` (`doc_curation::pdf::drive_viewonly::download_drive_pdf`).
    - It tries direct download first and falls back to the viewer-preview image protocol for view-only files.
 2. Save the PDF under an appropriate topic subdirectory of `/media/vvasuki/vData/text/granthasangrahaH/` when mounted.
    - Subdirs are e.g. `purANam/`, `stotram/`, `vedAH/`, `kAvyam/`, `AgamaH/`; pick the best-matching existing subdir and create a new one only when needed.
@@ -69,7 +69,7 @@ Example block (adapt the bullets to the work):
 ### Proofreading, Hyphenation, and Validation
 
 Hand the extracted Markdown to the `proofreader-hyphenator` skill:
-- Hyphenate **Sanskrit only** (never English, Hindi, Kannada, or Tamil prose/verses), and spot-check `doc_curation.sanskrit.hyphenator.hyphene` output before proofreading.
+- Hyphenate **Sanskrit only** (never English, Hindi, Kannada, or Tamil prose/verses), and spot-check `doc-curation hyphenate` (`doc_curation::sanskrit::hyphenator::hyphene`) output before proofreading.
 - Proofread with Gemini 4 Hydrogen (keeping concurrency ≤ 2 subagents within RAM budget) and record `proofreader = ["Gemini 4 Hydrogen"]` in frontmatter (maintaining `<details><summary>LLM proofreading state</summary>` in `_index.md` for multi-volume/multi-Kāṇḍa checkpoints and removing it upon completion).
   - If that paid pass is deferred, follow `Pending paid-LLM proofreading` above instead of stamping it.
 - Validate every converted file and directory with `md_curation.content_processor.ocr_helper.audit_proofread_dir(..., strict_markers=True, check_headings=True)` and `audit_cross_file_pages(...)` before committing and pushing to the target `~/gitland/vishvAsa/` repository.

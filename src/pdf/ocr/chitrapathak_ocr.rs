@@ -170,6 +170,200 @@ pub fn unwrap_chitrapathak_page(text: &str) -> String {
   out.join("\n\n")
 }
 
+pub const DEFAULT_CHITRAPATHAK_MODEL: &str = "krutrim-ai-labs/Chitrapathak-2";
+pub const DEFAULT_CHITRAPATHAK_DATASET_ID: &str = "vishvasvasuki/chitrapathak-ocr-batch";
+pub const DEFAULT_CHITRAPATHAK_KERNEL_ID: &str = "vishvasvasuki/chitrapathak-ocr-infer";
+pub const DEFAULT_MAX_PIXELS: usize = 1_500_000;
+pub const DEFAULT_MAX_NEW_TOKENS: usize = 3072;
+pub const DEFAULT_RESULTS_NAME: &str = "chitrapathak_ocr_results.jsonl";
+pub const DEFAULT_PROMPT: &str = "Extract all text from this document page accurately.";
+
+pub fn clean_ocr_text(raw: &str) -> String {
+  raw
+    .replace("<|im_end|>", "")
+    .replace("<|endoftext|>", "")
+    .trim()
+    .to_string()
+}
+
+pub fn has_repeat_loop(text: &str) -> bool {
+  super::sansar_ocr::detect_repeat_loop(text, 4)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn stage_chitrapathak_ocr_dataset(
+  targets: &[super::kaggle_common::PdfPageTarget],
+  staging_dir: &std::path::Path,
+  dataset_id: &str,
+  model_id: &str,
+  prompt: &str,
+  dpi: u32,
+  split_two_column: bool,
+  max_pixels: usize,
+  max_new_tokens: usize,
+  push: bool,
+  wait_ready: bool,
+  version_msg: &str,
+) -> Result<std::path::PathBuf, String> {
+  if staging_dir.exists() {
+    std::fs::remove_dir_all(staging_dir).map_err(|e| e.to_string())?;
+  }
+  std::fs::create_dir_all(staging_dir.join("pages")).map_err(|e| e.to_string())?;
+
+  let mut items = Vec::new();
+  let mut save_page = |mut im: image::RgbImage, page_id: &str, doc_id: &str, pno: Option<usize>, side: &str| -> Result<(), String> {
+    let (w, h) = (im.width() as usize, im.height() as usize);
+    if w * h > max_pixels {
+      let sc = (max_pixels as f64 / (w * h) as f64).sqrt();
+      let nw = (((w as f64 * sc) / 28.0).round() as u32 * 28).max(28);
+      let nh = (((h as f64 * sc) / 28.0).round() as u32 * 28).max(28);
+      im = image::imageops::resize(&im, nw, nh, image::imageops::FilterType::Lanczos3);
+    }
+    let rel = format!("pages/{page_id}.jpg");
+    im.save_with_format(staging_dir.join(&rel), image::ImageFormat::Jpeg)
+      .map_err(|e| e.to_string())?;
+    items.push(serde_json::json!({
+      "page_id": page_id,
+      "doc_id": doc_id,
+      "page": pno,
+      "side": side,
+      "image_rel": rel,
+    }));
+    Ok(())
+  };
+
+  for (base_id, doc_id, pno, rgb) in super::kaggle_common::render_target_images(targets, dpi)? {
+    if split_two_column {
+      let (l, r) = super::kaggle_common::split_two_column_rgb(rgb);
+      save_page(l, &format!("{base_id}_L"), &doc_id, pno, "left")?;
+      save_page(r, &format!("{base_id}_R"), &doc_id, pno, "right")?;
+    } else {
+      save_page(rgb, &base_id, &doc_id, pno, "full")?;
+    }
+  }
+
+  let manifest = serde_json::json!({
+    "model_id": model_id,
+    "prompt": prompt,
+    "max_pixels": max_pixels,
+    "max_new_tokens": max_new_tokens,
+    "items": items,
+  });
+  std::fs::write(
+    staging_dir.join("manifest.json"),
+    serde_json::to_string_pretty(&manifest).unwrap(),
+  )
+  .map_err(|e| e.to_string())?;
+  super::kaggle_common::write_dataset_metadata(staging_dir, dataset_id, "CC0-1.0")?;
+  if push {
+    super::kaggle_common::upsert_kaggle_dataset(staging_dir, dataset_id, version_msg, wait_ready, 180)?;
+  }
+  Ok(staging_dir.to_path_buf())
+}
+
+pub fn push_chitrapathak_kernel(
+  kernel_stage_dir: &std::path::Path,
+  dataset_id: &str,
+  kernel_id: &str,
+  machine_shape: &str,
+  push: bool,
+) -> Result<std::path::PathBuf, String> {
+  let dir = super::kaggle_common::kaggle_workers_dir();
+  super::kaggle_common::stage_kaggle_kernel(
+    kernel_stage_dir,
+    &dir.join("infer_chitrapathak_ocr.py"),
+    &dir.join("chitrapathak-ocr-kernel-metadata.json"),
+    dataset_id,
+    kernel_id,
+    machine_shape,
+    push,
+  )
+}
+
+pub fn run_chitrapathak_interactive(
+  out_dir: &std::path::Path,
+  kernel_id: &str,
+  machine_shape: &str,
+  poll_interval_s: f64,
+  max_wait_s: f64,
+  auto_cancel: bool,
+) -> Result<serde_json::Value, String> {
+  let worker = super::kaggle_common::kaggle_workers_dir().join("infer_chitrapathak_ocr.py");
+  crate::remote_jobs::run_on_kaggle_interactive(
+    kernel_id,
+    &worker,
+    out_dir,
+    &[DEFAULT_RESULTS_NAME.to_string()],
+    &std::collections::BTreeMap::new(),
+    machine_shape,
+    "chitrapathak_ocr.log",
+    poll_interval_s,
+    max_wait_s,
+    auto_cancel,
+  )
+}
+
+pub fn load_chitrapathak_ocr_results(results_jsonl_path: &std::path::Path) -> Result<Vec<serde_json::Value>, String> {
+  let raw = std::fs::read_to_string(results_jsonl_path).map_err(|e| e.to_string())?;
+  let mut rows = Vec::new();
+  for ln in raw.lines().map(str::trim).filter(|l| !l.is_empty()) {
+    let mut rec: serde_json::Value = serde_json::from_str(ln).map_err(|e| e.to_string())?;
+    if rec["status"].as_str() == Some("ok") {
+      let cleaned = clean_ocr_text(
+        rec["text"]
+          .as_str()
+          .or_else(|| rec["raw"].as_str())
+          .unwrap_or(""),
+      );
+      let rep = rec["repeat_loop"].as_bool().unwrap_or(false) || has_repeat_loop(&cleaned);
+      rec["clean_text"] = serde_json::Value::String(cleaned);
+      rec["repeat_loop"] = serde_json::Value::Bool(rep);
+    }
+    rows.push(rec);
+  }
+  Ok(rows)
+}
+
+pub fn export_results_to_markdown(
+  results_jsonl_path: &std::path::Path,
+  dest_md: &std::path::Path,
+  title: Option<&str>,
+  include_page_markers: bool,
+  flag_repeat_loops: bool,
+  unwrap_lines: bool,
+) -> Result<std::path::PathBuf, String> {
+  let rows = load_chitrapathak_ocr_results(results_jsonl_path)?;
+  let mut parts = Vec::new();
+  if let Some(t) = title {
+    parts.push(format!("+++\ntitle = \"{t}\"\n+++"));
+  }
+  for r in rows {
+    if r["status"].as_str() != Some("ok") {
+      continue;
+    }
+    if include_page_markers {
+      if let Some(pno) = r["page"].as_u64() {
+        parts.push(format!("[[P{pno:03}]]"));
+      }
+    }
+    let mut txt = r["clean_text"].as_str().unwrap_or("").trim().to_string();
+    if unwrap_lines && !txt.is_empty() {
+      txt = unwrap_chitrapathak_page(&txt);
+    }
+    if flag_repeat_loops && r["repeat_loop"].as_bool().unwrap_or(false) {
+      txt = format!("<!-- REPEAT_LOOP -->\n{txt}");
+    }
+    if !txt.is_empty() {
+      parts.push(txt);
+    }
+  }
+  if let Some(parent) = dest_md.parent() {
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+  }
+  std::fs::write(dest_md, format!("{}\n", parts.join("\n\n"))).map_err(|e| e.to_string())?;
+  Ok(dest_md.to_path_buf())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

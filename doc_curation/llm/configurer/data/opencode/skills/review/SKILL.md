@@ -20,7 +20,7 @@ Review the current changes. List findings in severity order with file and line r
 - **Optional extras isolation**:
   - Heavy or optional packages listed in `extras.txt` (e.g. `pypdf`, `scipy`, `google-api-python-client`, `google_auth_oauthlib`, `google-genai`, `pymupdf`, `cv2`, `kraken`) must **never** be imported at module top-level.
   - Import them lazily inside the specific functions/methods that use them, ensuring that importing any module under a clean base environment does not fail with `ModuleNotFoundError`.
-  - Run the optional-deps test (`tests/optional_deps_test`, which sweeps all modules in the repo (`doc_curation` or `md_curation`), `pytest --collect-only`, `__init__` structure, syntax, and packaging), and run `scripts/verify_clean_ci.py` when packaging/dependencies change.
+  - Run the optional-deps test (`tests/optional_deps_test`, which sweeps all modules in `md_curation` / `curation_utils`), `pytest --collect-only`, `__init__` structure, syntax, and packaging, and run `scripts/verify_clean_ci.py` (or `cargo run --bin verify-clean-ci` for pure-Rust `doc_curation`) when packaging/dependencies change.
 - **Test environment isolation**:
   - Tests must never assume local-only resources (e.g. `~/gitland/...` checkouts, `vidyut.kosha` FST data, local LLM/ONNX weights).
   - Any test that depends on local data or optional packages must be guarded with `@pytest.mark.skipif(...)` (e.g. `needs_local_data`, `@needs_vidyut_kosha`) or `pytest.importorskip(...)`.
@@ -77,7 +77,7 @@ Tools are installed editable in `~/gitland/python_venv/bin/` (web bundles live a
   - Shows `विश्वास-प्रस्तुतिः` and selected commentary blocks (default stacked layout; `Alt+W` toggles side-by-side; drag-reorderable commentary picker).
   - Presents subtree files in a collapsible LCP directory tree (`Ctrl+PgUp`/`PgDn`).
   - Saves edits surgically back into canonical/static/included files, refreshing host `js_include` prefills, with 409 conflict checks.
-  - Optional local `hyphene` (`Alt+H`, when the `doc_curation.sanskrit.hyphenator` ONNX model is installed).
+  - Optional local `hyphene` (`Alt+H`, when the `doc_curation::sanskrit::hyphenator` ONNX model is installed).
   - Find: codepoint-exact (`Ctrl+F`, `Ctrl+G`/`Ctrl+Shift+G` across textareas & headings); `स्|स` virama cursor stepping in Devanagari conjuncts.
   - Links: GoldenDict (`Alt+G`), IntelliJ IDEA / VS Code; launches `local-diff-san` in its dedicated `--app` browser container (`Alt+D`).
 
@@ -209,7 +209,7 @@ Board: <https://github.com/vishvAsa/dyumatsyAH/discussions>.
 
 #### 6. Run systematic checks
 
-Use `doc_curation.sanskrit.proofread_check` (Rust-backed) on every touched file, before reading prose. One check per task:
+Use `doc-curation proofread-check` (`doc_curation::sanskrit::proofread_check`) on every touched file, before reading prose. One check per task:
 
 1. Footnote labels: duplicate `[^n]:` definitions, dangling refs, unused definitions, refs paired to the wrong definition after renumbering.
 2. `[[P…]]` page/leaf markers: sequence, duplicates across files, out-of-order, mid-sentence placement, deleted/renumbered markers.

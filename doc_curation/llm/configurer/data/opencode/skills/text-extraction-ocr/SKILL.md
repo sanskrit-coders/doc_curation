@@ -1,6 +1,6 @@
 ---
 name: text-extraction-ocr
-description: Extracts text from PDFs and scans — first via font/content-stream decoders (doc_curation.pdf.font_decoder, PdfContentStreamExtractor), falling back to OCR when extraction yields garbage or scans must be read visually (Google Drive OCR by default; custom or bulk VLM OCR unattended on Kaggle, never locally or on Colab unless asked; platform/quota mechanics in the remote-execution skill). Use whenever text must be extracted or OCR'd from a PDF or scan, standalone or as part of pdf-to-md.
+description: Extracts text from PDFs and scans — first via font/content-stream decoders (doc_curation::pdf::font_decoder, PdfContentStreamExtractor), falling back to OCR when extraction yields garbage or scans must be read visually (Google Drive OCR by default; custom or bulk VLM OCR unattended on Kaggle, never locally or on Colab unless asked; platform/quota mechanics in the remote-execution skill). Use whenever text must be extracted or OCR'd from a PDF or scan, standalone or as part of pdf-to-md.
 ---
 
 Extract text from the PDF or scan you are given. Always inspect the embedded text layer and fonts first before falling back to OCR. Use `~/gitland/python_venv/bin/python` for all Python tools below.
@@ -9,20 +9,20 @@ Extract text from the PDF or scan you are given. Always inspect the embedded tex
 
 ### 1. Audit PDF Fonts, Hidden Glyphs, and Layout
 - Run `pdfinfo` / `pdftotext` for a quick sanity check on plain Unicode PDFs.
-- Audit embedded fonts and producers with `doc_curation.pdf.book_extractor.inspect_pdf_fonts(pdf_path)` and `scan_decodable_pdfs(root_dir)`.
+- Audit embedded fonts and producers with `doc-curation pdf inspect-fonts <pdf>` / `doc-curation pdf scan-decodable <dir>` (`doc_curation::pdf::font_decoder`).
 - **Stale / embedded OCR layers (`GlyphLessFont`, `HiddenHorzOCR`, `V6X_OCR`, or noisy OCR over page scans):**
   - An existing text layer on a scanned PDF is very often old, low-accuracy, or drops diacritics/Indic conjuncts.
   - Do **not** blindly trust an embedded OCR text layer — inspect sample pages, and whenever the embedded OCR is unsatisfactory, run **fresh OCR** (passing `detext=True` to `drive_ocr` so the stale embedded text layer is stripped before OCR and cannot fool the engine; or skip if strictly operating in a zero-OCR pass).
-- Check for hidden non-empty glyphs mapped to `U+0020` (space) in broken `ToUnicode` CMaps (common in `Mangal`/`Latha` subsets) with `doc_curation.pdf.font_decoder.detect_hidden_space_glyphs(pdf_path)`.
+- Check for hidden non-empty glyphs mapped to `U+0020` (space) in broken `ToUnicode` CMaps (common in `Mangal`/`Latha` subsets) with `doc_curation::pdf::font_decoder::detect_hidden_space_glyphs`.
 - **Faux-bold / overprint stuttering (`word\nword\nword`, `: : : :`, repeated English phrases, broken Devanāgarī conjunct/mātrā wraps):**
   - Word/LibreOffice/press PDFs frequently fake boldface by overprinting the same glyph/word 2×–4× at a slight `x`/`y` offset, causing naive `pdftotext`/PyMuPDF dumps to stutter (`धर्मस्य\nधर्मस्य\nधर्मस्य`, `कालनियम: : : :`, `it is not that...` × 3).
   - Run `md_curation.content_processor.ocr_helper.detect_faux_bold_stuttering(sample_text)` during audit:
   - When extracting from the source PDF, **switch immediately** from `pdftotext` to geometric deduplication: `PdfFontExtractor` with `dedupe_overlapping_spans` / `dedupe_fake_bold_lines` or `PdfContentStreamExtractor(..., dedup_fake_bold=True)`.
   - When repairing already-extracted text where the source PDF is unavailable, run `md_curation.content_processor.ocr_helper.clean_faux_bold_stuttering(text)` (collapses faux-bold punctuation, 3×+ token/newline-2× repeats, 3+-word phrase stutters, and broken Devanāgarī conjunct/mātrā wraps while preserving genuine single-line 2× Sanskrit *vīpsā* like `यदा यदा`).
-- Detect pages with text lines converted to vector curves (invisible to text extraction, common in press PDFs) with `doc_curation.pdf.book_extractor.detect_vector_outlined_text_pages(pdf_path)`.
-- Detect two-up spread layouts with `doc_curation.pdf.detector.detect_double_page_layout(...)` / `find_page_gutter(...)`.
+- Detect pages with text lines converted to vector curves (invisible to text extraction, common in press PDFs) with `doc_curation::pdf::book_extractor::detect_vector_outlined_text_pages`.
+- Detect two-up spread layouts with `doc_curation::pdf::detector::{detect_double_page_layout,find_page_gutter}`.
 
-### 2. Font-Aware Extraction (`doc_curation.pdf.font_decoder`)
+### 2. Font-Aware Extraction (`doc_curation::pdf::font_decoder`)
 
 #### `PdfFontExtractor` / `extract_pdf_text`
 
@@ -71,13 +71,13 @@ Extract text from the PDF or scan you are given. Always inspect the embedded tex
 - Deduplicates fake-bold overprinting (`dedup_fake_bold=True`).
 - Marks superscripts via median-baseline detection (`format_superscript=lambda s: f"[^{s}]"`).
 
-#### Layout & cleanup helpers (`doc_curation.pdf.font_decoder` & `doc_curation.pdf.book_extractor`)
+#### Layout & cleanup helpers (`doc_curation::pdf::{font_decoder,book_extractor}`)
 
 - `merge_same_y_lines`, `dedupe_overlapping_spans` & `dedupe_fake_bold_lines` (Word/LibreOffice drop-shadow & fake-bold overprinted title spans), `unwrap_two_up_lines`, `merge_orphan_superscript_lines`, `fold_overprinted_latin_diacritics`, `reattach_walkman_chanakya_overprints`, `reattach_tex_cm_overprints`.
 - `reattach_latex_floating_accents`: handles LaTeX/dvips CMR floating diacritics including lowercase vowel macrons, OUP `AdvP*`/`AdvPi3`, and Springer `AdvP4C4E51`/`AdvP4C4E59` `:` underdots + `AdvPSMP` `Æ` bullets.
 - `extract_rawdict_with_gap_spaces`: reconstructs inter-word spaces on tightly kerned / justified PDFs such as EB Garamond where PyMuPDF glues adjacent words.
 - `build_missing_tounicode_glyf_maps`: recovers TrueType subsets missing `/ToUnicode` by matching flattened `glyf` outlines against working subsets in the same PDF.
-- `doc_curation.pdf.book_extractor`: `BodyLine`, `ChapterSpec`, `split_lines_into_chapters` (monotonic chapter slicing with line-coverage checks), header/footer `y`-band filtering, and Sanskrit verse-line cleanup.
+- `doc_curation::pdf::book_extractor`: `BodyLine`, `ChapterSpec`, `split_lines_into_chapters` (monotonic chapter slicing with line-coverage checks), header/footer `y`-band filtering, and Sanskrit verse-line cleanup.
 
 ##### Watermarks
 
@@ -103,10 +103,10 @@ Fall back to fresh OCR whenever text extraction yields garbage or scans must be 
 - When a PDF already carries an unsatisfactory embedded OCR layer, strip it first (`detext=True` in `drive_ocr`, or render page images directly for VLM OCR) so stale embedded text does not corrupt fresh OCR.
 
 In case you have a 2-page scan, or multi-column pages, consider splitting before OCR:
-- Single file or tree via `doc_curation.pdf.splitter` (Rust-backed inventory/prefilter/state in `src/pdf/splitter.rs` + Rust layout detection in `src/pdf/detector.rs`, saving with `garbage=4` so shared XObjects don't double file size):
-  - `python -m doc_curation.pdf.splitter inventory <dir> --state-jsonl <path> --exclude-dir <name>` (read-only resumable scan, geometry prefilter skips portrait-only books, isolates worker crashes per file).
-  - `python -m doc_curation.pdf.splitter split <dir|file> [--inventory-jsonl <path>] [--state-jsonl <path>]` (writes split 1-up PDF back to `<name>.pdf`, keeps `<name>-double.pdf` backup).
-  - Follow up with `python -m doc_curation.pdf.compressor clean-doubles <dir> --tsv-path .../map.tsv` once verified to remove obsolete `*-double.pdf` backups and migrate `map.tsv` entries.
+- Single file or tree via `doc_curation::pdf::splitter` (Rust layout detection in `src/pdf/detector.rs` + splitter in `src/pdf/splitter.rs`):
+  - `doc-curation pdf inventory-doubles <dir> --state-jsonl <path> --exclude-dir <name>` (read-only resumable scan, geometry prefilter skips portrait-only books).
+  - `doc-curation pdf split-doubles <dir|file> [--inventory-jsonl <path>] [--state-jsonl <path>]` (writes split 1-up PDF back to `<name>.pdf`, keeps `<name>-double.pdf` backup).
+  - Follow up with `doc-curation pdf clean-doubles <dir> --tsv-path .../map.tsv` once verified to remove obsolete `*-double.pdf` backups and migrate `map.tsv` entries.
 - Image-level column splits: `md_curation.content_processor.ocr_helper.split_two_column_image` / `split_two_column_images` for cropping two-column page images around the whitespace gutter.
 
 **Default: Google Drive OCR via `doc_curation`'s `pdf/drive_ocr`.** OCR yourself only if explicitly directed otherwise — never run custom OCR jobs on the local machine.
@@ -116,13 +116,11 @@ In case you have a 2-page scan, or multi-column pages, consider splitting before
 
 Split large PDFs into small chunks before OCR — Drive's OCR quality degrades on long files:
 
-```python
-from doc_curation.pdf import drive_ocr
-
-drive_ocr.split_and_ocr_all(dir_path=..., small_pdf_pages=10, file_pattern=r"(?!.*-double\.pdf$)[^_].*\.pdf")
+```bash
+doc-curation pdf drive-ocr /path/to/book.pdf --google-key /path/to/ocr_app_oauth.json --small-pdf-pages 10
 ```
 
-- `split_and_ocr_all(dir_path=...)` handles a whole directory; `split_and_ocr_on_drive(pdf_path=...)` a single file.
+- `doc_curation::pdf::drive_ocr::split_and_ocr_all` handles a whole directory; `split_and_ocr_on_drive` (and `doc-curation pdf drive-ocr`) a single file.
 - `small_pdf_pages` defaults to 25; pass 10 for better Drive OCR quality on dense or long books.
 - `detext=True` strips an existing text layer first — text in the input can fool the OCR. It defaults to `False` in `split_and_ocr_all` and `None` in `split_and_ocr_on_drive`; leave it unset when the text layer is sound.
 - `google_key` defaults to the local `ocr_app_oauth.json`; OCR fails when that credential is missing or unauthorized.
@@ -150,7 +148,7 @@ Numbers there are our own measurements unless marked *vendor*; `-` means the mod
 
 #### Option 1: Google Drive OCR (default first pass)
 
-- Tool: `doc_curation.pdf.drive_ocr`: At `2.9–7.7 s/page` (`4.77%` All7, `9.38%` All15, zero GPU quota), always try `drive_ocr` first (`small_pdf_pages=10`).
+- Tool: `doc-curation pdf drive-ocr <pdf> --google-key <key>` (`doc_curation::pdf::drive_ocr`): At `2.9–7.7 s/page` (`4.77%` All7, `9.38%` All15, zero GPU quota), always try `drive_ocr` first (`small_pdf_pages=10`).
 - Escalate to Kaggle VLM OCR when Drive drops short inline Devanāgarī, strips Roman IAST diacritics (`36%`), misses archaic Telugu/Kannada curled nakāra-pollu (`46%`), or struggles on degraded scans.
 
 #### Option 2: Chitrapathak-2 (best open-weights multi-script Indic OCR)
@@ -158,16 +156,14 @@ Numbers there are our own measurements unless marked *vendor*; `-` means the mod
 - Model/spec: #1 measured open-weights multi-script Indic OCR — [`krutrim-ai-labs/Chitrapathak-2`](https://huggingface.co/krutrim-ai-labs/Chitrapathak-2) (`3B`, `Qwen2.5-VL` Indic SFT, Krutrim Community / research-only license, `1×T4`)
 - **Beats every other open-weights model and Drive OCR across all 15 hard pages** (`3.62%` All15, `2.67%` All7, `2.77%` All9, `0` loops, `109 s/pg` on T4).
 - Per-script CER: `2.34%` pure Devanāgarī, `2.86%` mixed, `2.17%` inline Devanāgarī, `2.86%` Tamil (ahead of `tadeva` on `sub_p087`), `2.96%` Kannada (3 pp), `7.94%` Telugu (2 pp), and `3.64%` Kane (all 3 pp incl. 2-col index `p1312` at `4.35%`, zero copyright blocks).
-- CLI (`doc_curation.pdf.ocr.chitrapathak_ocr`):
+- CLI (`doc-curation ocr chitrapathak-*`, `doc_curation::pdf::ocr::chitrapathak_ocr`):
 
 ```bash
-~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.chitrapathak_ocr stage \
+doc-curation ocr chitrapathak-stage \
   --doc-id book --source /path/to/book.pdf --pages 1-20 --staging-dir /tmp/opencode/chitra_stage --push
-~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.chitrapathak_ocr push-kernel \
+doc-curation ocr chitrapathak-push-kernel \
   --kernel-dir /tmp/opencode/chitra_kernel --dry-run   # or omit --dry-run for batch push
-~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.chitrapathak_ocr run-interactive \
-  --out-dir /tmp/opencode/chitra_out   # unattended Kaggle interactive T4 (bypasses stuck batch queues)
-~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.chitrapathak_ocr export \
+doc-curation ocr chitrapathak-export \
   --jsonl /tmp/opencode/chitra_out/chitrapathak_ocr_results.jsonl --dest /tmp/opencode/book.md
 ```
 
@@ -198,7 +194,7 @@ Numbers there are our own measurements unless marked *vendor*; `-` means the mod
 #### Option 6: sansar-ocr-2b (pure printed Devanāgarī Sanskrit/Hindi books)
 
 - Model/spec: Pure printed Devanāgarī Sanskrit/Hindi books — [`MuseMesh/sansar-ocr-2b`](https://huggingface.co/MuseMesh/sansar-ocr-2b) (`2.2B` `Qwen/Qwen3.5-2B`, `CC BY-NC 4.0`, `1×T4`)
-- `2.61%` CER on Charudev Sanskrit+Hindi (`1.05%` median letter CER on 54 held-out Archive.org Sanskrit pages) with ready-to-use `doc_curation.pdf.ocr.sansar_ocr` (`revision="v0.1.0"`, `~115–130 s/page` on `T4`).
+- `2.61%` CER on Charudev Sanskrit+Hindi (`1.05%` median letter CER on 54 held-out Archive.org Sanskrit pages) with ready-to-use `doc_curation::pdf::ocr::sansar_ocr` (`revision="v0.1.0"`, `~115–130 s/page` on `T4`).
 - *Strict scope:* **Pure printed Devanāgarī ONLY.** Never run on English-mixed, IAST, or Tamil scans (`270%` CER on Subrahmanya Sastri, repeat loops). Frequently omits running heads, page numbers, footnotes, and Vedic accents (`0%`).
 
 #### Option 7: tadevaOCR (bulk Devanāgarī + Tamil Maṇipravāḷa)
@@ -237,7 +233,7 @@ Numbers there are our own measurements unless marked *vendor*; `-` means the mod
 #### Option 8: Qwen3-VL (English + Roman IAST scholarly text, footnote/layout diff QA)
 
 - Model/spec: #4 English + Roman IAST scholarly text, footnote/layout diff QA — `Qwen/Qwen3-VL` (`llama-server`)
-- Via `doc_curation.pdf.ocr.qwen_vl` (`infer_qwen_vl`) or `doc_curation/llm/proofreader/kaggle_jobs/infer_vlm_footnotes` (`unsloth/Qwen3-VL-30B-A3B-Instruct-GGUF` `Q4_K_M` on `2×T4` at `~39–125 s/page`; `unsloth/Qwen3-VL-8B-Instruct-GGUF` `Q4_K_M` on `1×T4` at `~55 s/page`).
+- Via `doc_curation::pdf::ocr::qwen_vl` (`data/kaggle_workers/infer_qwen_vl.py`) or `data/kaggle_workers/infer_vlm_footnotes.py` (`unsloth/Qwen3-VL-30B-A3B-Instruct-GGUF` `Q4_K_M` on `2×T4` at `~39–125 s/page`; `unsloth/Qwen3-VL-8B-Instruct-GGUF` `Q4_K_M` on `1×T4` at `~55 s/page`).
 - Best Roman IAST diacritic fidelity (`82–92%` recall) and fast `llama-server` throughput — ideal for **English+IAST verification, footnote recovery, and scan-diff QA**, **not** primary Devanāgarī (`7.3–10.3%` pure / `17–23%` inline CER) or Tamil (`36%` at `8B Q4_K_M`).
   - **Never quantize below `Q4_K_M` on Indic scans** (`30B UD-Q2_K_XL` hallucinated Devanāgarī over Tamil = `100%` CER). (`diabolic6045/Sanskrit-Qwen2.5-VL-7B-Instruct-OCR` reports `13.6%` CER on HF and is superseded by `surya-ocr-2` / `sansar-ocr-2b`.)
 
@@ -245,8 +241,8 @@ Numbers there are our own measurements unless marked *vendor*; `-` means the mod
 
 - Model/spec: Historical manuscripts, graphic Vedic svaras, & cloud fallbacks
 - *Curved-baseline Devanāgarī manuscripts:* `tadad/midf-sanskrit-ocr` (Kraken BLLA v1.2 + PP-OCRv6, `3.45%` CER on `M00638`).
-- *Printed Vedic svaras:* **All open-weights VLMs scored `0%` on Vedic accent marks** — always use `doc_curation.pdf.ocr.vedic_accent_cv` for printed udātta/svarita bars (`|`, `||`) and anudātta underlines (`_`).
-- *Hosted fallbacks:* `doc_curation.pdf.google_vision_pdf` or proprietary **Sarvam Vision** API (22 Indian languages + English; no open weights).
+- *Printed Vedic svaras:* **All open-weights VLMs scored `0%` on Vedic accent marks** — always use `doc_curation::pdf::ocr::vedic_accent_cv` for printed udātta/svarita bars (`|`, `||`) and anudātta underlines (`_`).
+- *Hosted fallbacks:* `doc_curation::pdf::google_vision` or proprietary **Sarvam Vision** API (22 Indian languages + English; no open weights).
 
 #### Option 10: Avoid for Sanskrit / mixed Indic (PaddleOCR-VL-1.5, GLM-OCR, BharatGen Patram)
 
@@ -262,7 +258,7 @@ Numbers there are our own measurements unless marked *vendor*; `-` means the mod
 - **Page provenance** (source PDFs, PDF/printed page numbers, dpi, the 0-based Kannada indices) is tabulated in the comparison page: `~/gitland/sanskrit-coders/llm-eval/content/ocr/comparison.md` → <https://sanskrit-coders.github.io/llm-eval/ocr/comparison/>.
 - Render with `pymupdf`: `doc[pno - 1].get_pixmap(dpi=220).save(...)`; for the Kannada pages `doc[idx].get_pixmap(dpi=200, colorspace=pymupdf.csRGB)`.
 - Score: `~/gitland/python_venv/bin/python ~/gitland/sanskrit-coders/llm-eval/ocr/score_eval.py out1.jsonl out2.jsonl …`; each JSONL row is `{model, file, status, elapsed_s, text}` (`elapsed_s` → `s/pg`).
-- **Adding a model:** copy `run_surya2()` (model id + `log_row`) in `hf_eval/eval_hf_models` and add it to the `for fn in (...)` loop, or stage it with `python -m doc_curation.pdf.ocr.datalab_ocr stage --model <hf-id>` (unknown ids fall through to the surya prompt). Then add or refresh the row in the relevant TOML (see *Choosing an open-weights vision / OCR model* above).
+- **Adding a model:** copy `run_surya2()` (model id + `log_row`) in `hf_eval/eval_hf_models` and add it to the `for fn in (...)` loop, or stage it with `doc-curation ocr datalab-stage --model <hf-id>` (unknown ids fall through to the surya prompt). Then add or refresh the row in the relevant TOML (see *Choosing an open-weights vision / OCR model* above).
 
 ### Token-limited / paid vision models (Gemini vs. Muse vs. Claude — ordered by empirical benchmark)
 
@@ -270,7 +266,7 @@ Evaluated head-to-head on **9 hard pages** (`~/gitland/sanskrit-coders/llm-eval/
 
 - 5 Subrahmanya Sastri mixed English+IAST+inline Devanāgarī+svara+Tamil) **plus** 2 *Sāracandrikā* Kannada pages (`kn_smk_p030.png` prose+Sanskrit quotes, `kn_smk_p050.png` Kannada-script Sanskrit ślokas; Drive OCR baseline on all 9: `4.77%` `All7` / `5.16%` `All9` / `6.63%` Kannada).
 
-- Use these for **targeted hard pages, Vedic-accented scans, or paragraph-level repair** (`doc_curation.pdf.ocr.gemini_repair` sends only garbled paragraphs) rather than burning quotas on bulk 500-page books.
+- Use these for **targeted hard pages, Vedic-accented scans, or paragraph-level repair** (`doc_curation::pdf::ocr::gemini_repair` sends only garbled paragraphs) rather than burning quotas on bulk 500-page books.
 
 **The full 17-row table (All9/All7 CER, per-script CER, cost, `s/pg`, `agy` CLI ids and caveats) is the TOML spreadsheet `~/gitland/sanskrit-coders/llm-eval/content/ocr/paid-vision-models.toml`, rendered in `content/ocr/comparison.md` → <https://sanskrit-coders.github.io/llm-eval/ocr/comparison/>.** Refresh rows there after a run.
 
@@ -296,35 +292,35 @@ Evaluated head-to-head on **9 hard pages** (`~/gitland/sanskrit-coders/llm-eval/
 
 ### Kaggle execution
 
-**Recommended (`surya-ocr-2` / `chandra-ocr-2` via `doc_curation.pdf.ocr.datalab_ocr`):**
+**Recommended (`surya-ocr-2` / `chandra-ocr-2` via `doc_curation::pdf::ocr::datalab_ocr`):**
 Tries `vllm` first on Kaggle `2×T4` for fast `qwen3_5` inference and automatically falls back to HF `transformers>=5.18` with bbox/block-repeat deduplication; `export` strips `Page-Header`/`Page-Footer` layout blocks automatically. Generic push/status/output mechanics and quota: `remote-execution` skill.
 
 ```bash
 # 1. stage pages + push dataset (waits automatically until dataset status is 'ready')
-~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.datalab_ocr stage \
+doc-curation ocr datalab-stage \
   --model surya --doc-id my_book --source /path/to/book.pdf --pages 12-50 \
   --staging-dir /tmp/datalab_stage --push
 # (pass --model chandra when Roman IAST diacritics + Devanāgarī + layout all matter;
 #  pass --model buddhist-nlp/mitra-sanskrit-ocr for printed Sanskrit/IAST books — same prompt/output)
 
 # 2. push GPU kernel & pull results
-~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.datalab_ocr push-kernel --kernel-dir /tmp/datalab_kernel
+doc-curation ocr datalab-push-kernel --kernel-dir /tmp/datalab_kernel
 ~/.local/bin/kaggle kernels status vishvasvasuki/datalab-ocr-infer
 ~/.local/bin/kaggle kernels output vishvasvasuki/datalab-ocr-infer -p /tmp/datalab_out
 
 # 3. export clean Markdown (headers/footers stripped via layout labels)
-~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.datalab_ocr export \
+doc-curation ocr datalab-export \
   --jsonl /tmp/datalab_out/datalab_ocr_results.jsonl --dest /path/to/output.md --title "My Book"
 ```
 
-**Pure printed Devanāgarī Sanskrit (`sansar-ocr-2b` via `doc_curation.pdf.ocr.sansar_ocr`):**
+**Pure printed Devanāgarī Sanskrit (`sansar-ocr-2b` via `doc_curation::pdf::ocr::sansar_ocr`):**
 
 ```bash
 # 1. stage pages + push the dataset; 2. stage/push the GPU kernel; 3. pull results
-~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.sansar_ocr stage \
+doc-curation ocr sansar-stage \
   --doc-id my_book --source /path/to/book.pdf --pages 12,13 \
   --staging-dir /tmp/sansar_stage --push
-~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.sansar_ocr push-kernel --kernel-dir /tmp/sansar_kernel
+doc-curation ocr sansar-push-kernel --kernel-dir /tmp/sansar_kernel
 
 ~/.local/bin/kaggle kernels status vishvasvasuki/sansar-ocr-2b-infer
 ~/.local/bin/kaggle kernels output vishvasvasuki/sansar-ocr-2b-infer -p /tmp/sansar_out
@@ -332,26 +328,15 @@ Tries `vllm` first on Kaggle `2×T4` for fast `qwen3_5` inference and automatica
 
 ### Colab execution (only if explicitly requested by the user)
 
-Do **not** package or upload Colab notebooks by default (Colab requires manual user intervention). Only use `doc_curation.remote_jobs` / `--colab` when the user explicitly asks to run interactively on Colab:
-
-```bash
-# stage + zip + notebook (add --drive-upload to put both in Drive via curation_utils.google.drive)
-~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.sansar_ocr stage \
-  --doc-id my_book --source /path/to/book.pdf --pages 12,13 \
-  --staging-dir /tmp/sansar_stage --colab --drive-upload
-
-# …or package a batch staged earlier (e.g. for Kaggle)
-~/gitland/python_venv/bin/python -m doc_curation.pdf.ocr.sansar_ocr package-colab \
-  --staging-dir /tmp/sansar_stage --drive-upload
-```
+Do **not** package or upload Colab notebooks by default (Colab requires manual user intervention). Only use `doc_curation::remote_jobs` / Colab helpers (`sansar_ocr::stage_sansar_ocr_dataset`, `package_sansar_colab_batch`) when the user explicitly asks to run interactively on Colab:
 
 - This writes `sansar_ocr_batch.zip` + `sansar_ocr_colab.ipynb`; open the notebook in Colab (**Runtime → Change runtime type → T4 GPU**), make the zip available (Drive copy from `--drive-upload`, or drag it into the **Files** pane), and **Run all**.
-  - The notebook gates on `nvidia-smi`/`torch.cuda.is_available()`, unpacks to `/content`, runs `infer_sansar_ocr … --resume` with `--out-dir` under `MyDrive/sansar_ocr/<batch>` (so finished pages survive a disconnect), then zips the results as `<batch>_results.zip` into `MyDrive/sansar_ocr/` and offers a download.
-- `infer_sansar_ocr` is platform-neutral (manifest auto-discovered under `/kaggle/input`, `/content`, `/content/drive/MyDrive`, or given explicitly; `--out-dir` defaults to `/kaggle/working` or cwd) and flushes one JSONL row per page, so a dropped session resumes without redoing GPU work.
-- Load results locally with `load_colab_results_zip("/path/<batch>_results.zip")` (or `load_sansar_ocr_results(jsonl)`), which also tags `has_repeat_loop`.
-- The zip/notebook/Drive plumbing is shared via `doc_curation.remote_jobs` — see the `remote-execution` skill ("Colab runs"), which also covers the proofreader batch's reuse of it.
-- The same pattern covers Qwen3-VL: `python -m doc_curation.pdf.ocr.qwen_vl stage … --colab --drive-upload` (or `package-colab`) writes `qwen_vl_batch.zip` + `qwen_vl_colab.ipynb`; `infer_qwen_vl` takes `--out-dir`/`--resume` and drops to the 8B model on a single T4. `doc_curation.pdf.ocr.qwen_vl.load_colab_results_zip()` loads its results.
-- Other bulk VLM/`llama.cpp` footnote jobs (`doc_curation/llm/proofreader/kaggle_jobs/infer_vlm_footnotes`) now find a staged `audit_manifest.json` under `/content` too, but their tensor split is tuned for **2×T4**; keep those on Kaggle (`remote-execution` skill, "Platform choice").
+  - The notebook gates on `nvidia-smi`/`torch.cuda.is_available()`, unpacks to `/content`, runs `data/kaggle_workers/infer_sansar_ocr.py … --resume` with `--out-dir` under `MyDrive/sansar_ocr/<batch>` (so finished pages survive a disconnect), then zips the results as `<batch>_results.zip` into `MyDrive/sansar_ocr/` and offers a download.
+- `infer_sansar_ocr.py` is platform-neutral (manifest auto-discovered under `/kaggle/input`, `/content`, `/content/drive/MyDrive`, or given explicitly; `--out-dir` defaults to `/kaggle/working` or cwd) and flushes one JSONL row per page, so a dropped session resumes without redoing GPU work.
+- Load results locally with `sansar_ocr::load_colab_results_zip` (or `load_sansar_ocr_results`), which also tags `has_repeat_loop`.
+- The zip/notebook/Drive plumbing is shared via `doc_curation::remote_jobs` — see the `remote-execution` skill ("Colab runs"), which also covers the proofreader batch's reuse of it.
+- The same pattern covers Qwen3-VL (`doc_curation::pdf::ocr::qwen_vl::{stage_qwen_vl_dataset,package_qwen_vl_colab_batch,load_colab_results_zip}`): writes `qwen_vl_batch.zip` + `qwen_vl_colab.ipynb`; `data/kaggle_workers/infer_qwen_vl.py` takes `--out-dir`/`--resume` and drops to the 8B model on a single T4.
+- Other bulk VLM/`llama.cpp` footnote jobs (`data/kaggle_workers/infer_vlm_footnotes.py`) find a staged `audit_manifest.json` under `/content` too, but their tensor split is tuned for **2×T4**; keep those on Kaggle (`remote-execution` skill, "Platform choice").
 
 ## Report
 

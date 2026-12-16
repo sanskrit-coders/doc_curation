@@ -11,7 +11,7 @@ Run heavy work remotely. This skill is the canonical home for platform choice, q
 ## Platform choice
 
 - **Kaggle batch (default for unattended work):** `kaggle kernels push` runs with nobody in the loop; `1×T4` or `2×T4` per kernel metadata.
-- **Kaggle interactive session:** only to bypass a stuck batch queue (below); still unattended — driven locally via `doc_curation.remote_jobs`.
+- **Kaggle interactive session:** only to bypass a stuck batch queue (below); still unattended — driven locally via `doc-curation remote-jobs` (`doc_curation::remote_jobs`).
 - **Colab:** only when the user explicitly asks, or the job is a live interactive tunnel the user is driving.
   - Manual "Run all", single free T4, dies after ~90 min idle / ~12 h.
 - **Jobs tuned for `2×T4` are not Colab drop-ins:** Colab's single free T4 is no substitute; keep those batches on Kaggle.
@@ -137,25 +137,24 @@ A daily pair of OpenCode **shell** automations watches for newly announced OpenC
 
 ### If the batch queue sticks
 
-- **Bypassing a stuck Kaggle batch queue (unattended):** if `kaggle kernels push` stays `QUEUED` despite available GPU quota (`kagglesdk` batch-scheduler incident), run the script unattended via Kaggle's interactive session API (`create_kernel_session` + Jupyter REST/WebSocket) using `doc_curation.remote_jobs`:
+- **Bypassing a stuck Kaggle batch queue (unattended):** if `kaggle kernels push` stays `QUEUED` despite available GPU quota (`kagglesdk` batch-scheduler incident), run the script unattended via Kaggle's interactive session API (`create_kernel_session` + Jupyter REST/WebSocket) using `doc-curation remote-jobs` (`doc_curation::remote_jobs`):
 
 ```bash
-~/gitland/python_venv/bin/python -m doc_curation.remote_jobs kaggle-run \
+doc-curation remote-jobs kaggle-run \
   --slug vishvasvasuki/<kernel-slug> --script path/to/run \
-  --out-dir /tmp/opencode/out --output-file results.jsonl
+  --out-dir /tmp/opencode/out --output-files results.jsonl
 ```
 
-- It uploads the script, launches it detached, polls PID liveness (acting as keepalive) while snapshotting `run.log` + `--output-file`s every 60 s, and always cancels the GPU session in `finally`.
-- Flags (see `--help`): `--machine-shape NvidiaTeslaT4|NvidiaTeslaP100|Tpu1VmV38`, `--poll-interval`, `--max-wait`, `--no-cancel`.
-- `--no-cancel` leaves the session running on exit: use only when deliberately resuming/monitoring later, and report the session id.
-- Manual cleanup: `~/gitland/python_venv/bin/python -m doc_curation.remote_jobs kaggle-cancel --session-id <id>`
+- It uploads the script, launches it detached, polls PID liveness (acting as keepalive) while snapshotting `run.log` + `--output-files` every 60 s, and always cancels the GPU session in `finally`.
+- Flags (see `--help`): `--machine-shape NvidiaTeslaT4|NvidiaTeslaP100|Tpu1VmV38`, `--poll-interval`, `--max-wait`.
+- Manual cleanup: `doc-curation remote-jobs kaggle-cancel --session-id <id>`
 - Always cancel queued sessions before `kaggle kernels delete`, so Kaggle doesn't retain phantom sessions.
 
 ## Colab runs (explicit/manual only)
 
 - Do **not** package or upload Colab notebooks by default (Colab requires manual user intervention).
 - User steps: open the notebook, **Runtime → Change runtime type → T4 GPU**, make the batch zip available (Drive copy, or drag into the **Files** pane), then **Run all**.
-- Shared plumbing lives in `doc_curation.remote_jobs`: `prepare_colab_batch` (= `zip_batch` + `build_colab_notebook` + `upload_to_drive`), plus `unpack_results`.
+- Shared plumbing lives in `doc_curation::remote_jobs`: `prepare_colab_batch` (= `zip_batch` + `build_colab_notebook` + `upload_to_drive`), plus `unpack_results`.
   - Reuse it for any new Colab job instead of writing another notebook generator; API details in the module docstring.
 - Mount Drive *before* the batch and write results under `MyDrive/…`: `/content` and pip installs are lost each session, Drive output survives.
 - Flush results per item (and use the domain tool's `--resume` where it has one) so a dropped session continues without redoing GPU work; stage a session-sized slice per run, not the whole job.

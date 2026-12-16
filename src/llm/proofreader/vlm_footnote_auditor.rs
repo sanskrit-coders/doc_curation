@@ -601,14 +601,11 @@ pub fn parse_vlm_json(raw: &str) -> Value {
 
 pub fn stage_and_push_vlm_kernel(kernel_stage_dir: &Path, push: bool) -> Result<PathBuf, String> {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let meta_src = manifest.join("doc_curation/llm/proofreader/kaggle_jobs/vlm-footnote-kernel-metadata.json");
-    let worker_src = [
-        manifest.join("data/kaggle_workers/infer_vlm_footnotes.py"),
-        manifest.join("doc_curation/llm/proofreader/kaggle_jobs/infer_vlm_footnotes.py"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
-    .ok_or_else(|| "Missing infer_vlm_footnotes.py".to_string())?;
+    let meta_src = manifest.join("data/kaggle_workers/vlm-footnote-kernel-metadata.json");
+    let worker_src = manifest.join("data/kaggle_workers/infer_vlm_footnotes.py");
+    if !worker_src.is_file() {
+        return Err(format!("Missing {}", worker_src.display()));
+    }
     fs::create_dir_all(kernel_stage_dir).map_err(|e| e.to_string())?;
     fs::copy(meta_src, kernel_stage_dir.join("kernel-metadata.json")).map_err(|e| e.to_string())?;
     fs::copy(worker_src, kernel_stage_dir.join("infer_vlm_footnotes.py")).map_err(|e| e.to_string())?;
