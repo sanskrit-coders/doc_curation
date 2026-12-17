@@ -616,6 +616,291 @@ pub fn run_symlinks(
   Ok(())
 }
 
+pub const STALE_SKILL_IDS: &[&str] = &["commentary_translation", "session-attribution"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SkillIssue {
+  pub file: PathBuf,
+  pub line: Option<usize>,
+  pub kind: &'static str,
+  pub message: String,
+}
+
+fn deep_nesting_re() -> &'static Regex {
+  static R: OnceLock<Regex> = OnceLock::new();
+  R.get_or_init(|| Regex::new(r"^ {4,}(?:[-*]|[0-9]+\.) ").unwrap())
+}
+
+fn fence_prefix(trimmed: &str) -> Option<char> {
+  if trimmed.starts_with("```") {
+    Some('`')
+  } else if trimmed.starts_with("~~~") {
+    Some('~')
+  } else {
+    None
+  }
+}
+
+pub fn check_skill_file(
+  skill_dir_name: &str,
+  skill_md: &Path,
+  max_line_len: usize,
+  max_desc_len: usize,
+  stale_ids: &[&str],
+) -> Vec<SkillIssue> {
+  let mut issues = Vec::new();
+  let raw = match fs::read_to_string(skill_md) {
+    Ok(s) => s,
+    Err(e) => {
+      issues.push(SkillIssue {
+        file: skill_md.to_path_buf(),
+        line: None,
+        kind: "read_error",
+        message: format!("failed to read {}: {e}", skill_md.display()),
+      });
+      return issues;
+    }
+  };
+
+  let src = skill_md.to_string_lossy().into_owned();
+  let (fm_text, body) = match split_frontmatter(&raw, &src) {
+    Ok(parts) => parts,
+    Err(e) => {
+      issues.push(SkillIssue {
+        file: skill_md.to_path_buf(),
+        line: Some(1),
+        kind: "frontmatter",
+        message: e,
+      });
+      return issues;
+    }
+  };
+
+  match serde_yaml::from_str::<serde_yaml::Value>(&fm_text) {
+    Ok(serde_yaml::Value::Mapping(map)) => {
+      let name = map
+        .get(serde_yaml::Value::String("name".into()))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+      if name != skill_dir_name {
+        issues.push(SkillIssue {
+          file: skill_md.to_path_buf(),
+          line: Some(1),
+          kind: "frontmatter_name",
+          message: format!("frontmatter name {name:?} != directory {skill_dir_name:?}"),
+        });
+      }
+      let desc = map
+        .get(serde_yaml::Value::String("description".into()))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+      if desc.is_empty() {
+        issues.push(SkillIssue {
+          file: skill_md.to_path_buf(),
+          line: Some(1),
+          kind: "frontmatter_description",
+          message: "frontmatter description is empty".to_string(),
+        });
+      } else {
+        let dlen = desc.chars().count();
+        if dlen > max_desc_len {
+          issues.push(SkillIssue {
+            file: skill_md.to_path_buf(),
+            line: Some(1),
+            kind: "frontmatter_description",
+            message: format!("description length {dlen} > {max_desc_len} chars"),
+          });
+        }
+      }
+    }
+    Ok(_) => issues.push(SkillIssue {
+      file: skill_md.to_path_buf(),
+      line: Some(1),
+      kind: "frontmatter",
+      message: "frontmatter is not a YAML mapping".to_string(),
+    }),
+    Err(e) => issues.push(SkillIssue {
+      file: skill_md.to_path_buf(),
+      line: Some(1),
+      kind: "frontmatter",
+      message: format!("invalid YAML frontmatter: {e}"),
+    }),
+  }
+
+  let body_start_offset = raw.len().saturating_sub(body.len());
+  let body_start_line = raw[..body_start_offset].matches('\n').count() + 1;
+  let mut active_fence: Option<char> = None;
+
+  for (idx, line) in body.lines().enumerate() {
+    let ln = body_start_line + idx;
+    let trimmed = line.trim_start();
+    if let Some(fc) = active_fence {
+      if let Some(c) = fence_prefix(trimmed) {
+        if c == fc {
+          active_fence = None;
+        }
+      }
+    } else if let Some(fc) = fence_prefix(trimmed) {
+      active_fence = Some(fc);
+    } else if deep_nesting_re().is_match(line) {
+      issues.push(SkillIssue {
+        file: skill_md.to_path_buf(),
+        line: Some(ln),
+        kind: "deep_nesting",
+        message: "list nested 3+ levels (promote to ###/#### subsection)".to_string(),
+      });
+    }
+
+    let char_len = line.chars().count();
+    if char_len > max_line_len {
+      issues.push(SkillIssue {
+        file: skill_md.to_path_buf(),
+        line: Some(ln),
+        kind: "long_line",
+        message: format!("line length {char_len} > {max_line_len} chars"),
+      });
+    }
+
+    for &stale in stale_ids {
+      if line.contains(stale) {
+        issues.push(SkillIssue {
+          file: skill_md.to_path_buf(),
+          line: Some(ln),
+          kind: "stale_skill_id",
+          message: format!("stale skill id {stale:?}"),
+        });
+      }
+    }
+  }
+
+  issues
+}
+
+pub fn check_skills_and_refs(
+  data_dir: &Path,
+  skills_filter: &[String],
+  max_line_len: usize,
+  max_desc_len: usize,
+  stale_ids: &[&str],
+) -> Result<(usize, Vec<SkillIssue>), String> {
+  let opencode_dir = data_dir.join("opencode");
+  let skills_dir = opencode_dir.join("skills");
+  if !skills_dir.is_dir() {
+    return Err(format!("skills directory missing: {}", skills_dir.display()));
+  }
+
+  let mut dirs: Vec<PathBuf> = fs::read_dir(&skills_dir)
+    .map_err(|e| format!("readdir {}: {e}", skills_dir.display()))?
+    .filter_map(|e| e.ok().map(|x| x.path()))
+    .collect();
+  dirs.sort();
+
+  let mut checked = 0usize;
+  let mut issues = Vec::new();
+
+  for entry in dirs {
+    let fname = entry
+      .file_name()
+      .and_then(|s| s.to_str())
+      .unwrap_or("")
+      .to_string();
+    if fname.is_empty() || fname.starts_with('.') {
+      continue;
+    }
+    if !skills_filter.is_empty() && !skills_filter.iter().any(|s| s == &fname) {
+      continue;
+    }
+    // Skip dangling symlinks (e.g. private skills absent on clean CI).
+    if is_symlink(&entry) && !entry.exists() {
+      continue;
+    }
+    if !entry.is_dir() {
+      continue;
+    }
+    checked += 1;
+    let skill_md = entry.join("SKILL.md");
+    if !skill_md.is_file() {
+      issues.push(SkillIssue {
+        file: skill_md,
+        line: None,
+        kind: "missing_skill_md",
+        message: format!("missing SKILL.md in skill dir {fname:?}"),
+      });
+      continue;
+    }
+    issues.extend(check_skill_file(
+      &fname,
+      &skill_md,
+      max_line_len,
+      max_desc_len,
+      stale_ids,
+    ));
+  }
+
+  if skills_filter.is_empty() && !stale_ids.is_empty() {
+    let mut extra_files = Vec::new();
+    let agents_md = opencode_dir.join("AGENTS.md");
+    if agents_md.is_file() {
+      extra_files.push(agents_md);
+    }
+    for sub in ["agents", "commands"] {
+      if let Ok(files) = sorted_files_with_ext(&opencode_dir.join(sub), "md") {
+        extra_files.extend(files);
+      }
+    }
+    for path in extra_files {
+      if let Ok(raw) = fs::read_to_string(&path) {
+        for (idx, line) in raw.lines().enumerate() {
+          for &stale in stale_ids {
+            if line.contains(stale) {
+              issues.push(SkillIssue {
+                file: path.clone(),
+                line: Some(idx + 1),
+                kind: "stale_skill_id",
+                message: format!("stale skill id {stale:?}"),
+              });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  Ok((checked, issues))
+}
+
+pub fn run_skill_review(
+  data_dir: Option<&Path>,
+  skills: &[String],
+  max_line_len: usize,
+  max_desc_len: usize,
+) -> Result<(), String> {
+  let ddir = data_dir.map(PathBuf::from).unwrap_or_else(default_data_dir);
+  let (checked, issues) = check_skills_and_refs(
+    &ddir,
+    skills,
+    max_line_len,
+    max_desc_len,
+    STALE_SKILL_IDS,
+  )?;
+  for iss in &issues {
+    match iss.line {
+      Some(ln) => eprintln!("  [{}] {}:{}: {}", iss.kind, iss.file.display(), ln, iss.message),
+      None => eprintln!("  [{}] {}: {}", iss.kind, iss.file.display(), iss.message),
+    }
+  }
+  if issues.is_empty() {
+    println!("skill-review: checked {checked} skills, 0 issues");
+    Ok(())
+  } else {
+    Err(format!(
+      "skill-review: checked {checked} skills, found {} issue(s)",
+      issues.len()
+    ))
+  }
+}
+
 pub fn run_sync(data_dir: Option<&Path>, harnesses: &[String], dry_run: bool) -> Result<(), String> {
   let ddir = data_dir.map(PathBuf::from).unwrap_or_else(default_data_dir);
   let canonical_agents = ddir.join("opencode/agents");
@@ -732,5 +1017,53 @@ mod tests {
     create_symlink(&elsewhere, &link3).unwrap();
     assert_eq!(update_private_symlink(&link3, &target, false).unwrap(), "updated");
     assert_eq!(fs::canonicalize(&link3).unwrap(), fs::canonicalize(&target).unwrap());
+  }
+
+  #[test]
+  fn test_skill_review_checks() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ddir = tmp.path().join("data");
+    let skills = ddir.join("opencode/skills");
+
+    // 1. Clean skill (including fenced code block with 4-space indent inside a list — allowed)
+    let ok_dir = skills.join("clean-skill");
+    fs::create_dir_all(&ok_dir).unwrap();
+    fs::write(
+      ok_dir.join("SKILL.md"),
+      "---\nname: clean-skill\ndescription: Short valid description.\n---\n\n- Top item\n  - Nested bullet\n  ```bash\n    echo ok\n  ```\n",
+    )
+    .unwrap();
+    let (checked, issues) = check_skills_and_refs(&ddir, &[], 400, 700, STALE_SKILL_IDS).unwrap();
+    assert_eq!(checked, 1);
+    assert!(issues.is_empty(), "unexpected issues: {issues:?}");
+
+    // 2. Broken skill: name mismatch, long description, long line, 3rd-level nesting, stale id
+    let bad_dir = skills.join("bad-skill");
+    fs::create_dir_all(&bad_dir).unwrap();
+    let long_desc = "x".repeat(710);
+    let long_line = "y".repeat(410);
+    fs::write(
+      bad_dir.join("SKILL.md"),
+      format!(
+        "---\nname: wrong-name\ndescription: {long_desc}\n---\n\n{long_line}\n    - too deep\nUse commentary_translation.\n"
+      ),
+    )
+    .unwrap();
+    let (checked2, issues2) = check_skills_and_refs(&ddir, &["bad-skill".into()], 400, 700, STALE_SKILL_IDS).unwrap();
+    assert_eq!(checked2, 1);
+    let kinds: Vec<&str> = issues2.iter().map(|i| i.kind).collect();
+    assert!(kinds.contains(&"frontmatter_name"), "{kinds:?}");
+    assert!(kinds.contains(&"frontmatter_description"), "{kinds:?}");
+    assert!(kinds.contains(&"long_line"), "{kinds:?}");
+    assert!(kinds.contains(&"deep_nesting"), "{kinds:?}");
+    assert!(kinds.contains(&"stale_skill_id"), "{kinds:?}");
+  }
+
+  #[test]
+  fn test_repo_skills_pass_skill_review() {
+    let ddir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("doc_curation/llm/configurer/data");
+    let (checked, issues) = check_skills_and_refs(&ddir, &[], 400, 700, STALE_SKILL_IDS).unwrap();
+    assert!(checked >= 20, "expected >=20 public skills, got {checked}");
+    assert!(issues.is_empty(), "repo skill-review issues: {issues:#?}");
   }
 }

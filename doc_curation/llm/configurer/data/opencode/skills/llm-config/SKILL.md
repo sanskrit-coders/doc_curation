@@ -149,11 +149,6 @@ The **`opencode-san`** plugin (`~/gitland/sanskrit-coders/opencode-san`, GitHub 
 - One rule or fact per bullet; a bullet over ~400 characters must be split.
 - Move run-on explanations into short follow-up bullets: *what*, then *why*, then *exception*.
 - No wall-of-text table cells; tables hold short facts only.
-- Mechanical check (lines over 400 characters):
-
-  ```bash
-  awk 'length>400{print FILENAME":"FNR": "length}' ~/gitland/sanskrit-coders/doc_curation/doc_curation/llm/configurer/data/opencode/skills/<name>/SKILL.md
-  ```
 
 ### 3. Subsections over deep nesting
 
@@ -161,11 +156,6 @@ The **`opencode-san`** plugin (`~/gitland/sanskrit-coders/opencode-san`, GitHub 
 - When a bullet needs sub-bullets that themselves need sub-bullets, promote it to a `###`/`####` subsection (heading + flat list).
 - Procedures: one `###`/`####` heading per step, with a flat numbered list of the atomic tasks inside it. Refer to steps by heading name or number.
 - Headings must be descriptive enough to navigate by (they are the table of contents for humans).
-- Mechanical check (list items indented 4+ spaces, i.e. third level or deeper; fenced code inside a list is fine):
-
-  ```bash
-  grep -nE '^ {4,}([-*]|[0-9]+\.) ' ~/gitland/sanskrit-coders/doc_curation/doc_curation/llm/configurer/data/opencode/skills/<name>/SKILL.md
-  ```
 
 ### 4. Scope and size
 
@@ -198,6 +188,12 @@ The **`opencode-san`** plugin (`~/gitland/sanskrit-coders/opencode-san`, GitHub 
 ### 10. After the review
 
 - Fix every violation found in the same task.
+- Run the Rust checker (also enforced in `verify-clean-ci`):
+
+  ```bash
+  cargo run --manifest-path ~/gitland/sanskrit-coders/doc_curation/Cargo.toml --bin llm-configurer -- skill-review --skills <name>
+  ```
+
 - Skills need no `sync` (see above); re-read the file once to confirm it renders and the frontmatter is intact.
 
 ## Gotchas

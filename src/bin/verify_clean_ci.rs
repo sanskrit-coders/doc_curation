@@ -50,6 +50,7 @@ fn check_assets(repo_root: &Path) -> Result<(), String> {
     if repo_root.join("python").exists() || repo_root.join("pyproject.toml").exists() {
         return Err("Python packaging artifacts (python/ or pyproject.toml) still present".into());
     }
+    doc_curation::llm::configurer::run_skill_review(None, &[], 400, 700)?;
     Ok(())
 }
 
