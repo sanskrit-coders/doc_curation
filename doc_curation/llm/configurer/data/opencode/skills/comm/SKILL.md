@@ -155,7 +155,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 
 #### YouTube: saved conversations archive
 
-- **Location:** `/home/vvasuki/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/_index.md` and topic subdirectories (`AchAraH/`, `gauDIyAH/`, `jyotiSham/`, `kaulam/`, `mAdhvam/`, `ramAnujIyam/`, `shAnkaras/`, `ten-vaDa-kalais/`, `misc/`).
+- **Location:** `/home/vvasuki/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/_index.md` and its topic subdirectories (`ls` that dir).
 - Files follow the site convention: `<div class="videoEmbed" caption="Video" src="https://youtu.be/<id>"></div>` / `Source: [TW](https://youtu.be/<id>)`.
 - Optional timestamped `<details><summary>विस्तारः (द्रष्टुं नोद्यम्)</summary>` outline.
 - Q&A sections quote viewer comments (`> ... - @handle`) followed by Vishvas's response.
@@ -259,28 +259,9 @@ When the user asks whether a book has been read, what shelf/rating it has, or re
 4. For rāmānujīya texts from the sheet, check whether the specific text/edition already exists on Goodreads before suggesting the user add/shelve it.
 5. Propose a Goodreads book addition only where no suitable edition exists.
 
-#### Goodreads Librarians addition requests — and attending to replies
+#### Goodreads Librarians addition requests
 
-When a read text has no suitable Goodreads edition, request it in the **Goodreads Librarians Group** (group 220), folder **Adding New Books & Editions**.
-
-- Folder id `120471`; completed requests are later moved to `[Closed] Added Books/Editions`.
-- New-topic form: `https://www.goodreads.com/topic/new?context_id=220-goodreads-librarians-group&context_type=Group`, fields `topic[title]`, `topic[folder_id]`, `comment[body_usertext]`.
-- Template (from Vishvas's own successful Aug 2025 post, topic 23205571, which got श्रीमद्-रहस्य-त्रय-सार-संस्कृतानुवादः added as book 245800664): `Title` / `* Author(s) name(s)` / `* ISBN (or ASIN)` (or "Doesn't exist.") / `* Publisher` / `* Publication Date Year/Month/Day` / `* Page count` / `* Format` / `* Description` / `* Language` / `* Link`.
-- Show the exact drafts to the user and get approval before posting.
-- **The Link is mandatory and must be a non-bookseller source** verifying *all* details incl. the cover.
-  - Acceptable: publisher/author/archive.org scan page; Amazon is the only bookseller exception.
-  - Librarians (e.g. Brad) bounce requests without it — an ISBN alone is not enough.
-  - Exact-edition archive.org scans and OpenLibrary edition pages have worked.
-  - If no public source exists (print-only small-press edition), reply saying so with full title-page transcription and ask what source is acceptable.
-- **Rate limit:** only ~2–3 new topics per burst succeed.
-  - Further posts are rejected with “prohibited this topic… Please try again later” for roughly an hour.
-  - Post in bursts of ≤3 with exponential backoff (60s doubling, cap ~900s) between retries, driving the chrome-agent session below.
-- **Attend to replies:**
-  1. Periodically re-open each topic and check for librarian messages (a “message 2:” by a librarian).
-  2. Reply promptly with the missing link/source or corrected metadata, politely and briefly (no attribution line — group etiquette, matching the user's own posts).
-  3. When a librarian posts the added book link (`/book/show/<id>`), record it.
-  4. Shelve the book as **Read** and rate it in the same session (the user's standing preference for these traditional texts is **5 stars**), and reply thanks.
-  5. Mirror the outcome in the text-log bookkeeping (e.g. the session inventory), rather than relying on chat memory.
+When a read text has no suitable Goodreads edition, follow the full **Goodreads Librarians Playbook** at `~/gitland/vishvAsa/notes/content/skills/communication/goodreads-librarians.md` (form/template, mandatory non-bookseller link rule, ≤3-topic rate-limit backoff via `chrome-agent`, and reply/5-star shelving follow-up; show drafts for approval before posting).
 
 ## Video log
 

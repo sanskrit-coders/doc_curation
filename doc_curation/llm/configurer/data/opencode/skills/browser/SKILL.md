@@ -8,7 +8,9 @@ description: All browser work — in-app OpenCode desktop browser (tools.browser
 Three surfaces, picked by login needs:
 
 1. **In-app browser** (`tools.browser.*` in OpenCode desktop): unauthenticated/separate profile. Good for reading public pages, screenshots, console/network inspection, and verifying/reloading local UIs (like `diff_san` servers). Load the harness browser skill before first use, and **always close any tab opened by the agent after use** (`tools.browser.tabs.close({ tabID })` in a `try`/`finally`).
-2. **Agent-driven Chrome** (`chrome-agent` CDP + Playwright, below): the logged-in surface. Use when a site needs the user's session (Kaggle, Colab, Drive OAuth, MF Central, Ally, Goodreads, GitHub UI edits…) with **no API** available. The user completes sign-in/2FA interactively in the agent Chrome window; the agent never enters, asks for, or stores passwords. Close any tab opened by the agent (`page.close()`) once finished unless parked for interactive user sign-in.
+2. **Agent-driven Chrome** (`chrome-agent` CDP + Playwright, below): the logged-in surface for sites needing the user's session (Kaggle, Colab, Drive OAuth, MF Central, Ally, Goodreads, GitHub UI edits…) with **no API** available.
+   - The user completes sign-in/2FA interactively in the agent Chrome window; the agent never enters, asks for, or stores passwords.
+   - Close any tab opened by the agent (`page.close()`) once finished unless parked for interactive user sign-in.
 3. **User's own Chrome + Tampermonkey**: customization of the user's main profile (below) — agent stages, user pastes/saves.
 
 ## Agent-driven Chrome — chrome-agent + Playwright (canonical mechanics)

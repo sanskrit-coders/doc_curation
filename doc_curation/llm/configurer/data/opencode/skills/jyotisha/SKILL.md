@@ -57,14 +57,9 @@ Options:
   - Why: Southern almanacs dropped kṣaya-expunction after Śaka 828/831 (≈ 905–908 CE).
 - **Northern Bārhaspatya (exact columns in every row):**
   - Columns: `barhaspatya_samvatsara` (auto = Sewell Table I convention), `barhaspatya_samvatsara_surya/_surya_bija/_arya/_brihatsamhita`, and `barhaspatya_kshaya_expunged` (name or empty).
-  - Northern almanacs follow mean Jupiter with a kṣaya (expunged) saṃvatsara roughly every 85–86 years.
-  - So northern names run ahead of southern ones (≈ +13 in 1971, ≈ +14 in 2026; e.g. 2026 North **रौद्रः** = South **पराभवः**).
-- **Web page:** pick the reckoning from the **Saṃvatsara system** dropdown.
-  - `southern` matches `lunar_samvatsara` exactly.
-  - `northern` matches the query exactly against all five Bārhaspatya label columns.
-  - Kṣaya-expunged names are listed in a separate expunction report, since they label no year.
-  - Pre-≈906 CE table names are a proleptic Southern back-projection, not contemporary historical names.
-- **CLI:** same choice via `--samvatsara-system southern|northern` on `samvatsara` and `search`.
+- Southern (`lunar_samvatsara`) vs. Northern Bārhaspatya (`barhaspatya_samvatsara*` + `barhaspatya_kshaya_expunged`): Northern skips a saṃvatsara roughly every 85–86 years (currently ≈ +14 ahead of South); full historical explanation lives in `~/gitland/jyotisham/jyotishar/hugo-source/content/lookup.md` ("Notes for historical dating").
+- **Web page / CLI:** choose `southern` or `northern` via the **Saṃvatsara system** dropdown or `--samvatsara-system southern|northern`.
+- When a source names a saṃvatsara without region/convention, query **both** `southern` and `northern`.
 
 ### Accurate Bārhaspatya (northern) computation in Python
 
@@ -108,34 +103,11 @@ Our pre-generated current and historical calendar tables are **TSV files** (one 
 - **Cached annual JSONs** (full `Panchaanga` objects used by `jyotisha.panchaanga.spatio_temporal.annual`): `~/Documents/jyotisha/`
 - **Jyotiṣa background notes** (Kauṇḍinyāyana, adhika-māsa, weekday history, etc.): `~/gitland/vishvAsa/jyotiSham/content/kAla-mAnam/`
 
-### Pre-generated coverage inventory
+### Pre-generated coverage & viewers
 
-| City | Computation system | Summary `.tsv` years | `.ics` years | Notes |
-|---|---|---|---|---|
-| `Ujjain` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `200..1299` | — | Classical / early-medieval Central/South amānta (`no_fests=True`, no negative pre-622 Hijri dates) |
-| `Ujjain` | `..._ADHIKA_PURNIMANTA__CHITRA_AT_180` | `200..923` | — | Classical / early-medieval North/Central pūrṇimānta (continues into Delhi `924..2049`) |
-| `Hampi` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `1300..1624` | — | Vijayanagara / Deccan amānta |
-| `Pune` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `1625..1849` | — | Maratha / Deccan amānta (continues directly from Hampi!) |
-| `Mysore` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `1730..1949` | — | Includes `lunar_month_tipu` & `lunar_year (maudUdI)` in Tipu-era dumps (`1740..1809`); see gotcha below on `1730/1850/1910` |
-| `sahakAra nagar, bengaLUru` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `1950..2026` | `2020..2026` | Modern amānta (South) |
-| `sahakAra nagar, bengaLUru` | `SOLSTICE_POST_DARK_10_ADHIKA__CHITRA_AT_180` | `2010..2026` | `2020..2026` | Kauṇḍinyāyana / ārtava-cāndra |
-| `Chennai` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `2023..2026` | `2020..2021, 2023..2026` | Modern amānta (Tamil/South) |
-| `Dallas` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `2026` | `2026` | US timezone |
-| `Delhi` | `..._ADHIKA_AMAANTA__CHITRA_AT_180` | `850..1250` (missing `1149`) | — | Early medieval amānta |
-| `Delhi` | `..._ADHIKA_PURNIMANTA__CHITRA_AT_180` | `924..2049` | — | North Indian pūrṇimānta (has `lunar_year (vikrama)` throughout) |
-| `Delhi` | `MULTI_FULL_MOON_SIDEREAL_MONTH_ADHIKA__CHITRA_AT_180` | `850..2099` | — | Full-moon adhika variant |
-
-*(Full prefix for `..._` above is `MULTI_NEW_MOON_SIDEREAL_MONTH_`.)*
-
-Day and year `.md` pages were retired. Browse any year or day through the site's [year-summary](https://jyotisham.github.io/jyotishar/year-summary/) and [day-details](https://jyotisham.github.io/jyotishar/day-details/) viewers, which read the same `.tsv` files:
-
-- Year: `?city=<slug>&system=<full>&year=`
-- Day: `?city=<slug>&system=<full>&date=YYYY-MM-DD`
-
-**Watch city handoffs!**
-
-- South/Deccan amānta coverage of the **1600s** is split across **Hampi (`1600..1624`)** and **Pune (`1625..1699`)** — querying only Pune misses `1601–1602`!
-- For a single unbroken tree across `924..2049`, `Delhi/..._PURNIMANTA__CHITRA_AT_180` is contiguous, but remember amānta vs. pūrṇimānta differences (Section 4).
+- The full city × computation-system coverage table (`Ujjain`, `Hampi`, `Pune`, `Mysore`, `sahakAra nagar, bengaLUru`, `Chennai`, `Dallas`, `Delhi`; years `200..2099`) lives in `~/gitland/jyotisham/jyotishar/hugo-source/content/lookup.md` ("Pre-generated coverage inventory").
+- Viewers reading the same `.tsv` files: [year-summary](https://jyotisham.github.io/jyotishar/year-summary/) (`?city=<slug>&system=<full>&year=`) and [day-details](https://jyotisham.github.io/jyotishar/day-details/) (`?city=<slug>&system=<full>&date=YYYY-MM-DD`).
+- **Watch city handoffs!** South/Deccan amānta coverage of the **1600s** splits across `Hampi` (`1600..1624`) and `Pune` (`1625..1699`); for an unbroken `924..2049` tree, `Delhi/..._PURNIMANTA__CHITRA_AT_180` is contiguous (remember amānta vs. pūrṇimānta differences).
 
 ## 2. Schema of each TSV row in `<YYYY>.tsv` (header names)
 
@@ -222,10 +194,6 @@ for shaka, grp in groupby(rows, key=lambda x: x[1].get("lunar_year (shaka)")):
           f"Greg {first['gregorian']}..{last['gregorian']} | "
           f"Jul {first.get('julian')}..{last.get('julian')} ({len(g)} days)")
 ```
-
-For *"which year in 1600s is plava"*, this immediately yields both 60-year-cycle occurrences:
-- **1601–1602 CE** (Śaka 1523, Vikrama 1658, Kali 4702): amānta `1601-04-04` to `1602-03-23` (Julian `1601-03-25` to `1602-03-13`); pūrṇimānta `1601-03-19` to `1602-03-08`.
-- **1661–1662 CE** (Śaka 1583, Vikrama 1718, Kali 4762): amānta `1661-03-31` to `1662-03-20` (Julian `1661-03-21` to `1662-03-10`); pūrṇimānta `1661-03-16` to `1662-03-04`.
 
 ### B. Narrow down an exact historical date from partial clues
 

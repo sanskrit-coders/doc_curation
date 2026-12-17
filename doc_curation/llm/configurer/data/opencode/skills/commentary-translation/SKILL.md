@@ -162,7 +162,7 @@ What it does:
 
 - Slices source text quote-safely (never cutting inside `"..."`, `“...”`, Sanskrit `'...'`, `(...)`, or `+++...+++`).
 - Extracts sandhi-restored pratīkas (`**bold**`, unquoted `... इति`, dash lead-ins, opening headwords, stem-IDF overlap), while masking `'...' इति` sūtra citations.
-- Classifies `/commentary_translation` roles: `heading`, `viniyoga` + *kalpa* continuations, `avatarika` (including multi-ṛk *chandas* & edition notes), `tika` (including single-ṛk *chandas* notes), `translation`, `note`, `viniyoga_sangraha`.
+- Classifies `/commentary-translation` roles: `heading`, `viniyoga` + *kalpa* continuations, `avatarika` (including multi-ṛk *chandas* & edition notes), `tika` (including single-ṛk *chandas* notes), `translation`, `note`, `viniyoga_sangraha`.
 - Solves a global Monotonic Viterbi DP, and runs the 6-point verification checklist automatically:
 
 ```rust
@@ -359,12 +359,11 @@ That allows another file to selectively embed individual verses via `<div class=
 Keep trailing verse summaries in `<details><summary>विनियोगसङ्ग्रहः</summary>`.
 
 #### Footnotes & endnotes inside `<details>` blocks
-**`footnote_helper.define_footnotes_near_use` is preferred** (`from md_curation.content_processor.footnote import helper as footnote_helper`; Rust core `md_curation/src/content_processor/footnote/helper.rs`):
 
-- Keep standard Markdown footnote syntax (`[^id]` references and `[^id]: ...` definitions) inside the owning `<details><summary>...</summary>...</details>` block (or section/anuvāka intro `<details>` block) and run `define_footnotes_near_use(..., preserve_ids=True)` so each `[^id]: ...` definition sits immediately below the paragraph referencing it.
-- Do **not** strip `^` from `[^id]` to `[id]`, and **never undo existing `define_footnotes_near_use` placement** when transforming, splitting, or extracting `*- अवतारिका` blocks (do not move unrelated `[^id]: ...` definitions to the bottom of the block or duplicate numeric variants).
-- When extracting a sub-slice (such as a leading/trailing `*- अवतारिका`), move only footnote definitions referenced exclusively inside that extracted slice and bind them near use inside the extracted block (`define_footnotes_near_use(..., preserve_ids=True)`).
-- Longer notes may be placed in an adjacent `<details><summary><TranslatorName/ CommentatorName> - Note</summary>` block.
+- Use `footnote_helper.define_footnotes_near_use(..., preserve_ids=True)` (`md-processing` skill).
+- Keep standard Markdown footnote syntax (`[^id]` references and `[^id]: ...` definitions) inside the owning `<details>` block (do **not** strip `^`, and never undo existing near-use placement).
+- When extracting a sub-slice (e.g. `*- अवतारिका`), move only footnote definitions referenced exclusively inside that slice and bind them near use inside the extracted block.
+- Longer notes may sit in an adjacent `<details><summary><TranslatorName/ CommentatorName> - Note</summary>` block.
 
 ### Include directives
 
@@ -377,8 +376,7 @@ Applies to `js_include` targets (`vishvAsa-prastutiH` / `sarvASh_TIkAH` / shared
 - **Exceptions:** nested inside another `vishvAsa-prastutiH` file/block or quoted `quote="1"` inside a `<details>` note; there `includetitle="false"` with no `title` attribute is used.
 - Include `sarvASh_TIkAH/` files with `title="सर्वाष् टीकाः"` (typically `class="js_include collapsed"`).
 - Include combined `sarva-prastutiH/` files (which already contain both inner `<details>` blocks) with `includetitle="false"`.
-- Bulk-normalize existing trees via `md_curation.content_processor.include.fix_include_titles(..., enforce_sarva_vp_title_id_only=True)` (with `propagate_transitive=True` when propagating prefills upward).
-- Explicitly audit any remaining violations via `include.audit_vp_include_titles(...)`.
+- Bulk-normalize and audit `title` / `includeTitle` / `collapsed` on `vishvAsa-prastutiH` includes via `include.fix_include_titles(..., enforce_sarva_vp_title_id_only=True)` and `include.audit_vp_include_titles(...)` (details in the `website` skill).
 
 #### Selective verse inclusion from `sarva-prastutiH/` / `vishvAsa-prastutiH/`
 
@@ -423,7 +421,7 @@ Applies to `js_include` targets (`vishvAsa-prastutiH` / `sarvASh_TIkAH` / shared
 
 ## Specialist model (only when specifically requested)
 
-When explicitly asked to run `/commentary_translation` with the fine-tuned `Qwen3-14B` Sanskrit interleaver LoRA (`doc_curation/data/models/qwen3-14b-sanskrit-lora/`, Kaggle: `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`; remote mechanics: `remote-execution`), use `ProofreaderBackend` and `interleave_helper` — both operate strictly by **0-based JSON indices ("no retyping, ever")**:
+When explicitly asked to run `/commentary-translation` with the fine-tuned `Qwen3-14B` Sanskrit interleaver LoRA (`doc_curation/data/models/qwen3-14b-sanskrit-lora/`, Kaggle: `vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora`; remote mechanics: `remote-execution`), use `ProofreaderBackend` and `interleave_helper` — both operate strictly by **0-based JSON indices ("no retyping, ever")**:
 
 ### 1. Plain translation streams (`doc_curation::llm::translation_matcher`)
 

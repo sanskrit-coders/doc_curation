@@ -54,7 +54,8 @@ Escaped jobs (PPID=1, ~100% CPU, tiny RSS, `python -`/`grep -rn`/`find`) come fr
 ## OOM protection
 
 - **VS Code**: `/etc/systemd/system/protect-code-oom.{service,timer}` sets `oom_score_adj=-900` for `/usr/share/code/code` every 30 s (not `-1000`, to avoid hangs under extreme pressure).
-- **earlyoom** (active: `-m 10 -s 80 -r 60 --avoid ^(cinnamon|Xorg|…|agy|antigravity)$` in `/etc/default/earlyoom`): `--avoid` matches process name (`comm`) only — per-Chrome-tab exclusion isn't native (all renderers are `chrome`). Options: exclude all Chrome (broad — it's 8–15 GiB here); per-renderer `oom_score_adj=-1000` watchdog using PIDs from `chrome://task-manager` (Process ID column; PIDs change on reload); or put Gmail/WhatsApp/Telegram in Firefox/Chromium and add that name to `--avoid` (separate Chrome *profile* doesn't help).
+- **earlyoom** (active: `-m 10 -s 80 -r 60 --avoid ^(cinnamon|Xorg|…|agy|antigravity)$` in `/etc/default/earlyoom`): `--avoid` matches process name (`comm`) only — per-Chrome-tab exclusion isn't native (all renderers are `chrome`).
+  - Options: exclude all Chrome (broad — 8–15 GiB here); per-renderer `oom_score_adj=-1000` watchdog using PIDs from `chrome://task-manager` (PIDs change on reload); or run Gmail/WhatsApp/Telegram in Firefox/Chromium and add that name to `--avoid` (separate Chrome *profile* doesn't help).
 
 ## Reporting format
 

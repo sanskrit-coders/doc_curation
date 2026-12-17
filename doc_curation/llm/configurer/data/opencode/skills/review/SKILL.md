@@ -14,16 +14,7 @@ Review the current changes. List findings in severity order with file and line r
 - **Function size**: Functions should not be too big — severity increases every 100 lines. Split into smaller functions.
 - **Module size**: Modules should not be too big — severity increases every 10 functions. Convert into a package with multiple modules.
 - **Data externalization**: Any significantly large data should be externalized into TOML files and such.
-- **Cross-package dependencies & sister-repo release discipline**:
-  - When changes depend on newly added or modified code in a sister repository (`curation_utils`, `chandas`), verify that the sister repo's `version` in `pyproject.toml` (and `Cargo.toml` for Rust crates) has been bumped, its CI has passed, and the new package version has been published to PyPI (`curl -s https://pypi.org/pypi/<package>/json | jq .info.version`).
-  - Bump the minimum required version in `requirements.txt` (e.g. `curation_utils>=0.2.12`). Never commit/push consumer changes that rely on unreleased sister-package APIs while pinning an older release.
-- **Optional extras isolation**:
-  - Heavy or optional packages listed in `extras.txt` (e.g. `pypdf`, `scipy`, `google-api-python-client`, `google_auth_oauthlib`, `google-genai`, `pymupdf`, `cv2`, `kraken`) must **never** be imported at module top-level.
-  - Import them lazily inside the specific functions/methods that use them, ensuring that importing any module under a clean base environment does not fail with `ModuleNotFoundError`.
-  - Run the optional-deps test (`tests/optional_deps_test`, which sweeps all modules in `md_curation` / `curation_utils`), `pytest --collect-only`, `__init__` structure, syntax, and packaging, and run `scripts/verify_clean_ci.py` (or `cargo run --bin verify-clean-ci` for pure-Rust `doc_curation`) when packaging/dependencies change.
-- **Test environment isolation**:
-  - Tests must never assume local-only resources (e.g. `~/gitland/...` checkouts, `vidyut.kosha` FST data, local LLM/ONNX weights).
-  - Any test that depends on local data or optional packages must be guarded with `@pytest.mark.skipif(...)` (e.g. `needs_local_data`, `@needs_vidyut_kosha`) or `pytest.importorskip(...)`.
+- **Cross-package dependencies, optional extras & test isolation**: follow `AGENTS.md` ("Environment & Dependency Hygiene"); verify PyPI releases with `curl -s https://pypi.org/pypi/<package>/json | jq .info.version`.
 
 ## Sanskrit & code diff tools (`~/gitland/sanskrit-coders/diff_san`)
 
@@ -206,6 +197,7 @@ Board: <https://github.com/vishvAsa/dyumatsyAH/discussions>.
 
 1. `gh pr diff <n> --repo <owner/repo>` for the diff.
 2. Fetch the head version of each touched file at `headRefOid` (raw.githubusercontent from the fork) for exact line numbers.
+3. Before finalizing or submitting an existing draft, re-check commits pushed to `headRefOid` since the draft was created.
 
 #### 6. Run systematic checks
 
@@ -213,19 +205,19 @@ Use `doc-curation proofread-check` (`doc_curation::sanskrit::proofread_check`) o
 
 1. Footnote labels: duplicate `[^n]:` definitions, dangling refs, unused definitions, refs paired to the wrong definition after renumbering.
 2. `[[P…]]` page/leaf markers: sequence, duplicates across files, out-of-order, mid-sentence placement, deleted/renumbered markers.
-3. Unresolved `[[OLD|NEW]]` or stray `[[??]]` left in touched regions.
+3. Unresolved `[[OLD|NEW]]` or stray `[[??]]` left in touched commentary blocks.
 4. For every `[[??]]` in touched files: whether its source picture exists on <https://github.com/vishvAsa/dyumatsyAH/discussions> or is linked in the PR thread (missing picture = draft finding).
 5. Changes made inside `<div class="js_include" ...>...</div>` blocks instead of the included canonical files (`find_js_include_edits`).
 6. OCR junk lines (lone `""`, `A`, `HODAI`).
 7. Deletions/moves of lines or blocks versus base.
-8. Keep only findings on or near the lines the PR added/changed (plus untouched-region leftovers worth one comment).
+8. Scope findings to the lines and commentary `<details>` block(s) the PR actually edits — never flag untouched `[[OLD|NEW]]` or `(यान्त्रिक-पाठः)` inside sibling commentaries (`व्याख्यानान्तरम्`).
 
 #### 7. Judge against the rules
 
-1. Read the instruction sources above and the **General errors** section of the team profile (`~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md`; site: <https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/#general-errors-all-contributors>).
-2. Read the contributor's own profile page (links below).
+1. Read the instruction sources above and the **General errors** + **Agent review mistakes & calibration notes** sections of the team profile (`~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md`; site: <https://vishvasa.github.io/dyumatsyAH/prakriyA/profiles/#general-errors-all-contributors>).
+2. Read the contributor's own profile page — both `Mistakes` and `Agent review mistakes & calibration notes` (links below) — so known false positives are not repeated.
 3. Confident findings are internal: format-rule violations, duplicated/garbled text, suggestion markup resolved to the wrong side or to neither, footnote/page-marker breakage, deletions and reordering visible in the diff.
-4. Doubtful readings cannot be confirmed without the source scan: phrase as "verify against the source image; if not certain, mark `[[??]]` and attach the image" — never invent a scan reading.
+4. Doubtful readings or unusual print-like punctuation (e.g. `!।`) cannot be confirmed without the source scan: phrase as "verify against the source image; if not certain, mark `[[??]]` and attach the image" — never invent a scan reading or assert a literal print quirk as a typo.
 
 #### 8. Draft the findings
 
@@ -322,14 +314,15 @@ Run this **every time an LLM review is ordered** (including the agent reviews in
 
 1. Prepend a row per new mistake (date, PR link, short evidence quote).
 2. Merge duplicates into the existing row — one row per mistake; bump its date to the most recent occurrence.
-3. Keep rows recent-first.
-4. Update the page's "Last updated" line.
+3. Keep rows recent-first and update the "Last updated" line.
+4. Update `Agent review mistakes & calibration notes` whenever contributor replies or maintainer edits reveal an agent false positive or calibration rule.
 
 #### P4. Update the overall team error profile (`~/gitland/vishvAsa/dyumatsyAH/content/prakriyA/profiles/_index.md`)
 
 1. Mistakes table (same style as the individual pages): one row per mistake type aggregated across all contributors, recent-first; add date, PR links, contributor names, short evidence; merge duplicates; bump dates.
 2. **General errors section** (the single canonical copy; the skill only refers to it): add any new recurring cross-contributor fault, or add evidence/PR refs to an existing one.
-3. Update its "Last updated" lines and keep its contributor link list current.
+3. **Agent review mistakes & calibration notes**: record cross-contributor calibration rules (linking to individual pages).
+4. Update its "Last updated" lines and keep its contributor link list current.
 
 #### P5. New profile pages
 
@@ -363,8 +356,8 @@ Workers clock in via the dyumatsyAH Shift Clock (<https://vishvasa.github.io/dyu
 #### Sheets API details (use the API first, not the Sheets UI)
 
 - Google Sheets API v4 on spreadsheet `1QxaP2bOIECnTphgmYgjxlD1tVyZA1zbHJKx4b78VKl0`, tab `Personnel`.
-- Credentials: the drive OAuth user token `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/tokens.json` (scopes `spreadsheets` + `drive`).
-- Use `google.oauth2.credentials.Credentials.from_authorized_user_file(token, [spreadsheets, drive])` + `googleapiclient.discovery.build("sheets", "v4", credentials=creds)` in `~/gitland/python_venv/bin/python`.
+- Credentials: the drive OAuth user token `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/tokens.json` (carries `drive` scope).
+- Use `google.oauth2.credentials.Credentials.from_authorized_user_file(token)` (do not pass extra `scopes`, or refresh raises `invalid_scope`) + `googleapiclient.discovery.build("sheets", "v4", credentials=creds)` in `~/gitland/python_venv/bin/python`.
 - Never print/log the token or `pw` values — at most pw-set booleans.
 
 #### Setting or restoring the value

@@ -159,9 +159,7 @@ archive_utility.update_item(
 )
 ```
 
-- `audio_curation.scraping.youtube.get_all()` wraps `yt-dlp`:
-  - `FFmpegExtractAudio` → 32 kbps MP3, `ST_%(upload_date)s_%(title).50s` filenames, `playlistreverse`, `restrictfilenames`, 60–90 s randomized sleep intervals.
-  - It tracks downloaded IDs incrementally in `<dest_dir>/ytdl-archive.txt`.
+- `audio_curation.scraping.youtube.get_all()` wraps `yt-dlp` and tracks IDs in `<dest_dir>/ytdl-archive.txt`; settings and classic cookie failure modes live in `~/gitland/sanskrit-coders/audio_curation/README.md` ("YouTube scraping & cookies").
 - Project runners like `shaastra_audio/archive_yt` group channels/playlists into functions supporting `actions=["download", "upload"]` and regex filtering (`channel_pattern` / `playlist_pattern`).
   - Add new channels/playlists there so periodic syncs stay centralized.
 - **Archive.org new-item spam filter gotcha:**
@@ -169,33 +167,20 @@ archive_utility.update_item(
   - Seed the new item first with a single file and clean ASCII metadata (`mediatype:audio`, `collection:opensource_audio`, `title`, `description`) via `ia upload`.
   - After that, `archive_utility.update_item()` uploads smoothly.
 
-### YouTube auth / anti-bot settings
+### YouTube auth & refreshing cookies
 
-- Settings live in `audio_curation/scraping/youtube`.
-- `COOKIE_FILE` is `audio_curation/scraping/.yt_cookies.local`, auto-used by `get_all()` when the file exists.
-- `extractor-args` use `youtube:player-client=tv_embedded`.
-- Update `yt-dlp` frequently if YouTube blocks extraction.
-
-### Refreshing YouTube cookies
-
-Needed when `Sign in to confirm you're not a bot` errors return. Stale cookies fail exactly like no cookies; do NOT trust file age/expiry dates — verify with a `skip_download` test on a failing video ID.
+- Settings (`COOKIE_FILE = audio_curation/scraping/.yt_cookies.local`, `extractor-args`) and the two classic failure modes (`secretstorage` missing vs logged-out Chrome profile) live in `audio_curation/README.md`.
+- Update `yt-dlp` frequently if YouTube blocks extraction; stale cookies fail like no cookies — never trust file age/expiry dates without a `--skip-download` test.
 
 #### Step 1: log into YouTube in system Chrome
 
-1. Log into YouTube in **system `google-chrome`** on this machine (`DISPLAY :1`).
-2. Logins in the OpenCode in-app browser use a separate profile and do NOT land in `~/.config/google-chrome`.
-3. After logging in, **open `youtube.com` in that same profile and confirm the avatar shows logged in**.
-4. Session cookies like `LOGIN_INFO` are only set on a youtube.com visit; a bare Google/Gmail login is not enough.
+1. Log into YouTube in **system `google-chrome`** on this machine (`DISPLAY :1`) — the OpenCode in-app browser uses a separate profile.
+2. Open `youtube.com` in that same profile and confirm the avatar shows logged in (`LOGIN_INFO` is only set on a youtube.com visit).
 
-#### Step 2: pick the right Chrome profile
+#### Step 2: extract cookies
 
-1. Chrome has multiple profiles (`Default`, `Profile 1`, ... — see `Local State`).
-2. Work in the profile that actually holds the YouTube login.
-
-#### Step 3: extract the cookies
-
-1. Most reliable is the **cookie-export extension** (avoids profile-guessing): in system chrome, install the **"Get cookies.txt LOCALLY"** extension, open `youtube.com` (avatar logged in), export, and save the file (e.g. `/tmp/opencode/yt_cookies_youtube.txt`).
-2. Fallback CLI extraction from a specific profile (modern yt-dlp copies the locked SQLite DB, so quitting chrome first is usually unnecessary — quit only on `could not copy` errors):
+1. Most reliable: install the **"Get cookies.txt LOCALLY"** extension in Chrome, export from logged-in `youtube.com`, and save to `audio_curation/scraping/.yt_cookies.local`.
+2. Fallback CLI extraction from a specific Chrome profile (`Default`, `Profile 1`, …):
 
 ```bash
 ~/gitland/python_venv/bin/python -c '
@@ -207,21 +192,10 @@ for c in extract_cookies_from_browser("chrome", "Default"):
 jar.save(ignore_discard=True, ignore_expires=True)'
 ```
 
-#### Step 4: confirm authenticated cookies
+#### Step 3: verify authenticated cookies
 
-1. Confirm the new file contains authenticated cookies (`SAPISID`, `LOGIN_INFO`, `SID` for `.youtube.com`).
-2. A logged-out profile exports ~17 youtube cookies with none of these.
-
-#### Step 5: verify before restarting syncs
-
-1. Verify with `yt-dlp --cookies <file> --skip-download <failing-video-URL>` before restarting any sync job.
-
-#### Two classic cookie failure modes
-
-1. `secretstorage` missing from the venv → yt-dlp cannot unlock the GNOME keyring, Chrome `v11` cookies silently export as garbage, and every video 403s; fix with `pip install secretstorage` (declared in `audio_curation/requirements.txt`).
-2. Logged-out/stale profile → export has names but no real `SAPISID`/`LOGIN_INFO`/`SID` values.
-
-Always verify values, not just names.
+1. Confirm the exported file has real `SAPISID`, `LOGIN_INFO`, and `SID` values for `.youtube.com` (logged-out exports omit them).
+2. Verify with `yt-dlp --cookies <file> --skip-download <failing-video-URL>` before restarting any sync job.
 
 ### Direct archive.org audio item management
 
@@ -260,11 +234,8 @@ Pure-stdlib Python CLI in `~/gitland/sanskrit-coders/audio_curation/audio_curati
 
 #### Podcasts catalog spreadsheet
 
-Whenever adding a new podcast feed or archive.org audio collection, update the Google Sheet `https://docs.google.com/spreadsheets/d/1KMhtMaHCQpucqxH3aVcmYmPvQyV9vmunvckV2ARvD4M/edit?gid=0#gid=0`.
-
-- Tab `Podcast-आवली`, columns `A:Q`: name, Base feed, Apple, Play, Stitcher, Tunein, File store, Archive publisher, Play Maintainer, Apple maintainer, Feed-generation site, Topic, Language, Videos, Last updated, YT conversion command, update command.
-- Read/write via Google Sheets API v4 using the OAuth token `/home/vvasuki/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/tokens.json`.
-- Use `google.oauth2.credentials.Credentials.from_authorized_user_file(...)` + `googleapiclient.discovery.build("sheets", "v4", credentials=creds)`.
+- Whenever adding a new podcast feed or archive.org audio collection, update tab `Podcast-आवली` of `https://docs.google.com/spreadsheets/d/1KMhtMaHCQpucqxH3aVcmYmPvQyV9vmunvckV2ARvD4M/edit?gid=0#gid=0`.
+- Column schema (`A:Q`) lives in `~/gitland/sanskrit-coders/rss-feeds/README.md` ("Podcasts catalog spreadsheet"); access via Google Sheets API v4 using `tokens.json` (`money` skill).
 
 ## Blog and mail-stream archives
 

@@ -140,7 +140,8 @@ Class names are `cl-*`; the page CSS inlines them per page.
 
 ## Includes (`js_include`) and prefilling
 
-Full attribute docs for `<div class="js_include">`, `<div class="spreadsheet">`, `<div class="audioEmbed">`, and `<div class="videoEmbed">` (including `newLevelForH1`, `includeTitle`, `title`, `quote`, `fieldNames`, `metadataDetailName`, `collapsed`) live in `themes/sanskrit-documentation-theme-hugo/README.md`.
+Full attribute docs for `<div class="js_include">`, `<div class="spreadsheet">`, `<div class="audioEmbed">`, and `<div class="videoEmbed">` (`newLevelForH1`, `includeTitle`, `title`, `quote`, `fieldNames`, `metadataDetailName`, `collapsed`) live in `themes/sanskrit-documentation-theme-hugo/README.md`.
+- For `md_curation`'s `include` primitive list and "never hand-parse" rules, see the `md-processing` skill.
 
 ### Source of truth and path resolution
 

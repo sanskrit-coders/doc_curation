@@ -59,17 +59,9 @@ Disambiguate with:
 
 ## Sibling skills (canonical homes of shared rules)
 
-- **Vedic accents (`accenting` skill):**
-  - `विश्वास-प्रस्तुतिः` always uses US accents (`accent.to_US_accents` / `to_us_accents_markdown(..., preserve_existing_us=True)`); `मूलम्` keeps the source's own notation.
-  - `[[OLD|NEW]]` svara suggestions, `पद-पाठः (यान्त्रिकः...)` provenance (valid corpora, never `*TA*`/`*EK*`), and the `validator` / `reconciler` / `auditor` run after accent or layout edits (`doc-curation accent audit <dirs...> --with-reconciler`) are all specified there.
+- **Vedic accents (`accenting` skill):** US accent notation (`विश्वास-प्रस्तुतिः`) vs source notation (`मूलम्`), `[[OLD|NEW]]` svara suggestions, `पद-पाठः (यान्त्रिकः...)` provenance, `validator`/`reconciler`/`auditor` (`doc-curation accent audit`), and never embedding `sarvASh_TIkAH/` inside `vishvAsa-prastutiH/`.
   - See `grammar` skill §6 for padasvara/prakṛti-svara lookups.
-  - Never embed `sarvASh_TIkAH/` or `पद-पाठः (यान्त्रिकः)` inside `vishvAsa-prastutiH/` files.
-- **Commentaries, translations & wrappers (`commentary-translation` skill):**
-  - Alignment of `*विनियोगः`, `*- अवतारिका`, `विश्वास-प्रस्तुतिः`, translations, `मूलम्`, `*-टीका`.
-  - Wrapping non-`विश्वास-प्रस्तुतिः` blocks into `सर्वाष् टीकाः` / `सर्वा अवतारिकाः`.
-  - `js_include` `title` rules (`title="विश्वास-प्रस्तुतिः"` / `विश्वास-प्रस्तुतिः - <ID>` / `सर्वाष् टीकाः`, the nested/quoted `includetitle="false"` exception, `include.audit_vp_include_titles`) and never wrapping single-layer `static/` files.
-- **Markdown structure & bulk transforms (`md-processing` skill):** `js_include` divs are atomic boundaries; preserve `<details>` invariants; run `MdFile` bulk transforms.
-- **Sense-unit block creation/splitting (`text_to_blocks` skill):** paired `विश्वास-प्रस्तुतिः` / `मूलम्` clusters, with `मूलम्` verbatim and `विश्वास-प्रस्तुतिः` in US accents.
-- **Includes & prefills (`website` skill):**
-  - `include.resolve_include_file_path` and `include.surgical_prefill_transitive`.
-  - Selective `detailsPattern` regexes via `doc_curation_projects.veda.suutra_includer.make_details_pattern`: omit volatile `(यन्त्र-स्वरः)` / `(N/P व्यत्यस्त-स्वराः)` tags and invalid JS `/u` escapes (see also `commentary-translation`).
+- **Commentaries, translations & wrappers (`commentary-translation` skill):** alignment of `*विनियोगः`, `*- अवतारिका`, `विश्वास-प्रस्तुतिः`, translations, `मूलम्`, `*-टीका`; `सर्वाष् टीकाः` / `सर्वा अवतारिकाः` wrapping; `js_include` `title` rules (`audit_vp_include_titles`).
+- **Markdown structure & bulk transforms (`md-processing` skill):** `js_include` divs as atomic boundaries, `<details>` invariants, and `include.*` / `MdFile` APIs.
+- **Sense-unit block creation/splitting (`text_to_blocks` skill):** paired `विश्वास-प्रस्तुतिः` / `मूलम्` clusters.
+- **Includes, prefills & selective patterns (`website` and `commentary-translation` skills):** URL path resolution, `surgical_prefill_transitive` refreshes, and `suutra_includer.make_details_pattern` regex rules.

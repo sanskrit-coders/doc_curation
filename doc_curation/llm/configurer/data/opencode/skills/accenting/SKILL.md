@@ -240,19 +240,11 @@ Whenever an accent, pada-split, sandhi, OCR, or Pāṇinian-rule error is found 
 
 - Run `surgical_prefill_transitive` over `[vedAH_yajuH/content, vedAH_yajuH/static, vedAH/content, vedAH/static, vedAH_Rk/content, vedAH_Rk/static, vedAH_sAma/content, devaH/content]` (`only_if_prefilled=True, require_balanced_tags=True`) **before** rebuilding dictionaries, because the `TB`/`TK`/`MS`/`KS`/`VS`/`ŚB` builders read from `content/.../sarva-prastutiH/`.
 
-##### 4. Regenerate resultant svara `.babylon` dictionaries (`dictionary` skill rules)
+##### 4. Regenerate resultant svara `.babylon` dictionaries (`dictionary` skill)
 
-- Run the affected builder(s) from `~/gitland/indic-dict/dict-curation/` using `~/gitland/python_venv/bin/python`, writing **only** `<dict>.babylon` (and `README.md`) to the main clone `~/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/` (**never** generate `.babylon_final` manually; **never** write to read-only `~/gitland/sanskrit/raw_etexts/koshaH/indic-dict/`).
-- Run the `padasvara` builder first and then `prakrti_svara` for every affected corpus:
-  - **`TS`:** `python -m dict_curation_projects.conversion.babylon.dict_specific.veda.taittiriya` → `...veda.prakrti_svara ts` (`kyv-ts-padasvara`, `kyv-ts-prakRti-svara`)
-  - **`TB` / `TK`:** `python -m dict_curation_projects.conversion.babylon.dict_specific.veda.taittiriya_brahmana --corpus {tb|tk|all}` → `...veda.prakrti_svara tb tk` (`kyv-{tb,tk}-pada-svara`, `kyv-{tb,tk}-prakRti-svara`)
-  - **`MS` / `KS`:** `python -m dict_curation_projects.conversion.babylon.dict_specific.veda.krishna_yajur_ks_ms --corpus {ms|ks|all}` → `...veda.prakrti_svara ms ks` (`kyv-{ms,ks}-pada-svara`, `kyv-{ms,ks}-prakRti-svara`; automatically excludes machine-accented KS `(यन्त्र-स्वरः)` blocks)
-  - **`RV`:** `python -m dict_curation_projects.conversion.babylon.dict_specific.veda.rgveda` → `...veda.prakrti_svara rv` (`rv-padasvara-dev`, `rv-prakRti-svara-dev`)
-  - **`AV`:** `python -m dict_curation_projects.conversion.babylon.dict_specific.veda.atharva` → `...veda.prakrti_svara av` (`av-padasvara`, `av-prakRti-svara`)
-  - **`VS-M` / `VS-K`:** `python -m dict_curation_projects.conversion.babylon.dict_specific.veda.madhyandina --recension {madhyandina|kanva|all}` → `...veda.prakrti_svara vs-m vs-k` (`syv-vs-{m,k}-padasvara`, `syv-vs-{m,k}-prakRti-svara`)
-  - **`ŚB-M` / `ŚB-K`:** `python -m dict_curation_projects.conversion.babylon.dict_specific.veda.shatapatha --recension {madhyandina|kanva|all}` → `...veda.prakrti_svara sb sb-k` (`syv-sb-{m,k}-pada-svara`, `syv-sb-{m,k}-prakRti-svara`)
-  - *One-command wrapper (`doc_curation::sanskrit::accent::rebuild_dicts`):* maps modified native and cross-śākhā hosted files to the affected `padasvara` + batched `prakrti_svara` builders, validates the rebuilt `.babylon` dicts, and refreshes local caches (`~/.cache/doc_curation/*.json`).
-  - *(`TA`, `EK`, Vaikhānasa Mantra-saṁhitā, Śākala Khila, Āśvalāyanī adhika-mantrāḥ, Āyuṣya-ghṛta-sūkta, Paippalāda, and unaccented KS `(यन्त्र-स्वरः)` blocks intentionally have no attested svara Babylon dictionaries — never feed dubious or machine-accented blocks into attested svara dicts.)*
+- One-command wrapper (`doc_curation::sanskrit::accent::rebuild_dicts`): maps modified native and cross-śākhā hosted files to the affected `padasvara` + batched `prakrti_svara` builders, validates the rebuilt `.babylon` dicts, and refreshes local caches (`~/.cache/doc_curation/*.json`).
+- Per-corpus Python builder commands (`dict_curation_projects/.../veda/`), `.babylon`-only output, main-clone destination, and automatic `.babylon_final`/release rules live in the `dictionary` skill ("Vedic svara generators" and "Build & maintenance rules").
+- Exclusion rule: `TA`, `EK`, Vaikhānasa Mantra-saṁhitā, Śākala Khila, Āśvalāyanī adhika-mantrāḥ, Āyuṣya-ghṛta-sūkta, Paippalāda, and unaccented KS `(यन्त्र-स्वरः)` blocks intentionally have no attested svara Babylon dictionaries — never feed dubious or machine-accented blocks into attested svara dicts.
 
 ##### 5. Rebuild derived local accent caches
 
@@ -612,7 +604,7 @@ Never apply mechanical `पा॰ ६.१.२२३` *antodātta* or single-memb
   - pre-filter candidate files via `rg -l` before `--with-corpus-counter` scans
 - Never include `sarvASh_TIkAH/` or embed `पद-पाठः (यान्त्रिकः)` blocks inside `vishvAsa-prastutiH/` files.
 - `vedAH_yajuH/static` and `vedAH_yajuH/content` can be separate git repos.
-- After editing included `static/` files, refresh downstream prefilled containers via `md_curation.content_processor.include.transformer.surgical_prefill_transitive([content_dir, static_dir], changed_paths, only_if_prefilled=True)` (distinguishing śākhā-specific `पद-पाठः` headers like `SB-M` vs `SB-K` across `js_include`s).
+- After editing included `static/` files, refresh downstream prefilled containers (`website` skill, `surgical_prefill_transitive` with `only_if_prefilled=True`; distinguish śākhā-specific `पद-पाठः` headers like `SB-M` vs `SB-K`).
 - Whenever an accent, split, or textual error is fixed in **any** corpus, also propagate the fix across de-novo accented corpora & de-novo `पद-पाठः (यान्त्रिकः...)` blocks and regenerate the affected svara `.babylon` dictionaries + local caches (see *Cross-corpus propagation & svara-dictionary regeneration* below).
 
 #### Attestation priority, Taittirīya normalization, & multi-accent homographs
@@ -648,4 +640,6 @@ Never apply mechanical `पा॰ ६.१.२२३` *antodātta* or single-memb
 - Used automatically by `doc_curation::sanskrit::accent::samasa::decompose_samasa_for_padasvara` (see the bullets below), and can be called directly (`hyphene(vp_text, true)` or `doc-curation hyphenate`) on CPU in `~3–16 ms`/sentence.
   - alongside `<2 ms` memory-mapped FST lexicon lookup in `src/sanskrit/hyphenator/` and `src/sanskrit/accent/samasa.rs` (pure Rust via `ort` and `fst`).
 
-2. **Fine-tuned `Qwen3-14B` LoRA `पद-पाठः (यान्त्रिकः)` draft assistant (`doc_curation::llm::proofreader::accent_helper`, only when specifically requested):** Grounds `doc_curation/data/models/qwen3-14b-sanskrit-lora/` (`~46.5%` draft char similarity) with retrieved `*RV*`/`*TS*`/`*AV*`/`*MW*` Babylon candidates — always run the deterministic sandhi/accent validators afterward (`sandhi_check::verify_mantra_sandhi`, `validator::validate_accented_markdown`, `reconciler::reconcile_markdown_blocks`, `auditor::audit_directory_trees`).
+2. **Fine-tuned `Qwen3-14B` LoRA `पद-पाठः (यान्त्रिकः)` draft assistant (`doc_curation::llm::proofreader::accent_helper`, only when specifically requested):**
+   - Grounds `doc_curation/data/models/qwen3-14b-sanskrit-lora/` (`~46.5%` draft char similarity) with retrieved `*RV*`/`*TS*`/`*AV*`/`*MW*` Babylon candidates.
+   - Always run the deterministic sandhi/accent validators afterward (`sandhi_check::verify_mantra_sandhi`, `validator::validate_accented_markdown`, `reconciler::reconcile_markdown_blocks`, `auditor::audit_directory_trees`).
