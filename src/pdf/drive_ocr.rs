@@ -130,6 +130,32 @@ fn prepare_pdf(detext: bool, pdf_path: &Path) -> Result<PathBuf, String> {
     Ok(altered)
 }
 
+fn ocr_file_with_retry(
+    client: &DriveClient,
+    src: &Path,
+    dest: &Path,
+) -> Result<(), String> {
+    let mut last_err = String::new();
+    for attempt in 0..4 {
+        match client.ocr_file(src, Some(dest)) {
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                last_err = e.to_string();
+                let transient = last_err.contains("status: 500")
+                    || last_err.contains("status: 502")
+                    || last_err.contains("status: 503")
+                    || last_err.contains("status: 429")
+                    || last_err.contains("timed out");
+                if !transient || attempt == 3 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(2u64.pow(attempt + 1)));
+            }
+        }
+    }
+    Err(last_err)
+}
+
 fn ocr_pdf_segments(google_key: &Path, pdf_segments: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let client = DriveClient::new(Some(google_key), None).map_err(|e| e.to_string())?;
     let mut sorted_segs = pdf_segments.to_vec();
@@ -138,7 +164,7 @@ fn ocr_pdf_segments(google_key: &Path, pdf_segments: &[PathBuf]) -> Result<Vec<P
     for seg in &sorted_segs {
         let txt_path = PathBuf::from(format!("{}.txt", seg.display()));
         if !txt_path.exists() {
-            client.ocr_file(seg, Some(&txt_path)).map_err(|e| e.to_string())?;
+            ocr_file_with_retry(&client, seg, &txt_path)?;
             std::thread::sleep(Duration::from_secs(1));
         }
         let _ = fs::remove_file(seg);
