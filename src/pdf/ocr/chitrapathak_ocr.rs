@@ -177,6 +177,9 @@ pub const DEFAULT_MAX_PIXELS: usize = 1_500_000;
 pub const DEFAULT_MAX_NEW_TOKENS: usize = 3072;
 pub const DEFAULT_RESULTS_NAME: &str = "chitrapathak_ocr_results.jsonl";
 pub const DEFAULT_PROMPT: &str = "Extract all text from this document page accurately.";
+pub const COLAB_NOTEBOOK_NAME: &str = "chitrapathak_ocr_colab.ipynb";
+pub const DEFAULT_COLAB_ZIP_NAME: &str = "chitrapathak_ocr_batch.zip";
+pub const COLAB_DRIVE_DIR: &str = "chitrapathak_ocr";
 
 pub fn clean_ocr_text(raw: &str) -> String {
   raw
@@ -364,6 +367,129 @@ pub fn export_results_to_markdown(
   Ok(dest_md.to_path_buf())
 }
 
+pub fn zip_staged_dataset(
+  staging_dir: &std::path::Path,
+  zip_path: Option<&std::path::Path>,
+) -> Result<std::path::PathBuf, String> {
+  let mut extra = std::collections::BTreeMap::new();
+  extra.insert(
+    "infer_chitrapathak_ocr.py".to_string(),
+    super::kaggle_common::kaggle_workers_dir().join("infer_chitrapathak_ocr.py"),
+  );
+  crate::remote_jobs::zip_batch(
+    staging_dir,
+    zip_path,
+    DEFAULT_COLAB_ZIP_NAME,
+    &extra,
+    &std::collections::BTreeMap::new(),
+    &[".zip", ".ipynb"],
+    &["infer_chitrapathak_ocr.py"],
+  )
+}
+
+pub fn build_colab_notebook(
+  dest_path: &std::path::Path,
+  batch_name: &str,
+  zip_name: &str,
+  n_pages: usize,
+  model_id: &str,
+) -> Result<std::path::PathBuf, String> {
+  let slug = crate::remote_jobs::batch_slug(batch_name, "chitrapathak_ocr_batch");
+  let args = vec![
+    "--input-dir".into(),
+    "{BATCH}".into(),
+    "--out-dir".into(),
+    "{OUT}".into(),
+  ];
+  let summary = format!("`{n_pages}` page(s) · model `{model_id}` · archive `{zip_name}`");
+  let out_dir = format!("/content/drive/MyDrive/{COLAB_DRIVE_DIR}/{slug}");
+  let results_zip = format!("{slug}_results.zip");
+  let drive_dir = format!("MyDrive/{COLAB_DRIVE_DIR}");
+  let notes = vec![
+    "Each page is flushed immediately to Drive (`chitrapathak_ocr_results.jsonl`) and resumed automatically on restart.".into(),
+    "3B FP16 weights (~6 GB VRAM) fit comfortably on a single free Colab T4.".into(),
+  ];
+  crate::remote_jobs::build_colab_notebook(
+    dest_path,
+    &format!("Chitrapathak-2 OCR — `{batch_name}`"),
+    "infer_chitrapathak_ocr.py",
+    &args,
+    Some(batch_name),
+    &summary,
+    zip_name,
+    &out_dir,
+    Some(&results_zip),
+    &[],
+    &notes,
+    &drive_dir,
+  )
+}
+
+pub fn prepare_colab_batch(
+  staging_dir: &std::path::Path,
+  batch_name: Option<&str>,
+  drive_upload: bool,
+  drive_key: Option<&str>,
+) -> Result<crate::remote_jobs::ColabBatch, String> {
+  if !staging_dir.is_dir() {
+    return Err(format!("Missing staging dir {}", staging_dir.display()));
+  }
+  let manifest_fp = staging_dir.join("manifest.json");
+  let manifest = if manifest_fp.is_file() {
+    std::fs::read_to_string(&manifest_fp)
+      .ok()
+      .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+      .unwrap_or_else(|| serde_json::json!({}))
+  } else {
+    serde_json::json!({})
+  };
+    let n_pages = manifest["items"].as_array().map(|a| a.len()).unwrap_or(0);
+    let model_id = manifest["model_id"].as_str().unwrap_or(DEFAULT_CHITRAPATHAK_MODEL);
+    let bname = batch_name
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            staging_dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("chitrapathak-ocr-batch")
+                .to_string()
+        });
+    let zip_name = match batch_name {
+        Some(bn) => format!("{}_batch.zip", crate::remote_jobs::batch_slug(bn, "chitrapathak_ocr")),
+        None => DEFAULT_COLAB_ZIP_NAME.to_string(),
+    };
+    let zp = zip_staged_dataset(staging_dir, Some(&staging_dir.join(&zip_name)))?;
+    let nb = build_colab_notebook(
+        &staging_dir.join(COLAB_NOTEBOOK_NAME),
+        &bname,
+        zp.file_name().and_then(|s| s.to_str()).unwrap_or(DEFAULT_COLAB_ZIP_NAME),
+        n_pages,
+        model_id,
+    )?;
+  let drive_file_ids = if drive_upload {
+    let key = drive_key
+      .map(str::to_string)
+      .unwrap_or_else(crate::remote_jobs::default_google_key);
+    crate::remote_jobs::upload_to_drive(&[zp.clone(), nb.clone()], Some(std::path::Path::new(&key)))?
+  } else {
+    Vec::new()
+  };
+  Ok(crate::remote_jobs::ColabBatch {
+    staging_dir: staging_dir.to_path_buf(),
+    zip_path: zp,
+    notebook_path: nb,
+    drive_file_ids,
+  })
+}
+
+pub fn load_colab_results_zip(
+  zip_path: &std::path::Path,
+  dest_dir: Option<&std::path::Path>,
+) -> Result<Vec<serde_json::Value>, String> {
+  let out_dir = crate::remote_jobs::unpack_results(zip_path, dest_dir)?;
+  load_chitrapathak_ocr_results(&out_dir.join(DEFAULT_RESULTS_NAME))
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -389,5 +515,36 @@ I\n\
     assert!(out.contains("sentence of the Mahābhāṣyakāra and it is non-eternal"));
     assert!(out.contains("संज्ञासंप्रत्ययार्थः"));
     assert!(out.contains("\n\nI\n\nअथ शब्दानुशासनम्"));
+  }
+
+  #[test]
+  fn test_chitrapathak_stage_and_colab() {
+    let tmp = tempfile::tempdir().unwrap();
+    let img_fp = tmp.path().join("page.png");
+    image::RgbImage::from_pixel(1200, 1600, image::Rgb([245, 245, 245]))
+      .save(&img_fp)
+      .unwrap();
+    let st = stage_chitrapathak_ocr_dataset(
+      &[super::super::kaggle_common::PdfPageTarget {
+        doc_id: "sample".into(),
+        source_path: img_fp,
+        pages: vec![],
+      }],
+      &tmp.path().join("stage"),
+      DEFAULT_CHITRAPATHAK_DATASET_ID,
+      DEFAULT_CHITRAPATHAK_MODEL,
+      DEFAULT_PROMPT,
+      220,
+      false,
+      DEFAULT_MAX_PIXELS,
+      DEFAULT_MAX_NEW_TOKENS,
+      false,
+      false,
+      "msg",
+    )
+    .unwrap();
+    let batch = prepare_colab_batch(&st, Some("chitra p1"), false, None).unwrap();
+    assert!(batch.zip_path.is_file());
+    assert_eq!(batch.notebook_path.file_name().unwrap(), COLAB_NOTEBOOK_NAME);
   }
 }

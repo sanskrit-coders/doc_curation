@@ -18,6 +18,9 @@ pub const DEFAULT_DATALAB_KERNEL_ID: &str = "vishvasvasuki/datalab-ocr-infer";
 pub const DEFAULT_MAX_PIXELS: usize = 1_800_000;
 pub const DEFAULT_MAX_NEW_TOKENS: usize = 3072;
 pub const DEFAULT_RESULTS_NAME: &str = "datalab_ocr_results.jsonl";
+pub const COLAB_NOTEBOOK_NAME: &str = "datalab_ocr_colab.ipynb";
+pub const DEFAULT_COLAB_ZIP_NAME: &str = "datalab_ocr_batch.zip";
+pub const COLAB_DRIVE_DIR: &str = "datalab_ocr";
 
 pub fn resolve_model_id(model: &str) -> String {
     match model.trim().to_lowercase().as_str() {
@@ -275,6 +278,129 @@ pub fn export_results_to_markdown(
     Ok(dest_md.to_path_buf())
 }
 
+pub fn zip_staged_dataset(staging_dir: &Path, zip_path: Option<&Path>) -> Result<PathBuf, String> {
+    let mut extra = std::collections::BTreeMap::new();
+    extra.insert(
+        "infer_datalab_ocr.py".to_string(),
+        kaggle_workers_dir().join("infer_datalab_ocr.py"),
+    );
+    crate::remote_jobs::zip_batch(
+        staging_dir,
+        zip_path,
+        DEFAULT_COLAB_ZIP_NAME,
+        &extra,
+        &std::collections::BTreeMap::new(),
+        &[".zip", ".ipynb"],
+        &["infer_datalab_ocr.py"],
+    )
+}
+
+pub fn build_colab_notebook(
+    dest_path: &Path,
+    batch_name: &str,
+    zip_name: &str,
+    n_pages: usize,
+    model_id: &str,
+) -> Result<PathBuf, String> {
+    let slug = crate::remote_jobs::batch_slug(batch_name, "datalab_ocr_batch");
+    let args = vec![
+        "{BATCH}/manifest.json".into(),
+        "--out-dir".into(),
+        "{OUT}".into(),
+        "--resume".into(),
+    ];
+    let summary = format!("`{n_pages}` page(s) · model `{model_id}` · archive `{zip_name}`");
+    let out_dir = format!("/content/drive/MyDrive/{COLAB_DRIVE_DIR}/{slug}");
+    let results_zip = format!("{slug}_results.zip");
+    let drive_dir = format!("MyDrive/{COLAB_DRIVE_DIR}");
+    let mut notes = vec![
+        "Each page is flushed immediately to Drive (`datalab_ocr_results.jsonl`) and resumed via `--resume`.".into(),
+    ];
+    if model_id.to_lowercase().contains("chandra") {
+        notes.push("Warning: `chandra-ocr-2` (~5.3B) is tuned for Kaggle 2xT4; prefer `surya-ocr-2` or `mitra-sanskrit-ocr` on a single Colab T4.".into());
+    }
+    crate::remote_jobs::build_colab_notebook(
+        dest_path,
+        &format!("Datalab OCR — `{batch_name}`"),
+        "infer_datalab_ocr.py",
+        &args,
+        Some(batch_name),
+        &summary,
+        zip_name,
+        &out_dir,
+        Some(&results_zip),
+        &[],
+        &notes,
+        &drive_dir,
+    )
+}
+
+pub fn prepare_colab_batch(
+    staging_dir: &Path,
+    batch_name: Option<&str>,
+    drive_upload: bool,
+    drive_key: Option<&str>,
+) -> Result<crate::remote_jobs::ColabBatch, String> {
+    if !staging_dir.is_dir() {
+        return Err(format!("Missing staging dir {}", staging_dir.display()));
+    }
+    let manifest_fp = staging_dir.join("manifest.json");
+    let manifest = if manifest_fp.is_file() {
+        fs::read_to_string(&manifest_fp)
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .unwrap_or_else(|| json!({}))
+    } else {
+        json!({})
+    };
+    let n_pages = manifest["items"].as_array().map(|a| a.len()).unwrap_or(0);
+    let model_id = manifest["model_id"].as_str().unwrap_or(DEFAULT_DATALAB_MODEL);
+    let bname = batch_name
+        .map(str::to_string)
+        .unwrap_or_else(|| {
+            staging_dir
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("datalab-ocr-batch")
+                .to_string()
+        });
+    let zip_name = match batch_name {
+        Some(bn) => format!("{}_batch.zip", crate::remote_jobs::batch_slug(bn, "datalab_ocr")),
+        None => DEFAULT_COLAB_ZIP_NAME.to_string(),
+    };
+    let zp = zip_staged_dataset(staging_dir, Some(&staging_dir.join(&zip_name)))?;
+    let nb = build_colab_notebook(
+        &staging_dir.join(COLAB_NOTEBOOK_NAME),
+        &bname,
+        zp.file_name().and_then(|s| s.to_str()).unwrap_or(DEFAULT_COLAB_ZIP_NAME),
+        n_pages,
+        model_id,
+    )?;
+    let drive_file_ids = if drive_upload {
+        let key = drive_key
+            .map(str::to_string)
+            .unwrap_or_else(crate::remote_jobs::default_google_key);
+        crate::remote_jobs::upload_to_drive(&[zp.clone(), nb.clone()], Some(Path::new(&key)))?
+    } else {
+        Vec::new()
+    };
+    Ok(crate::remote_jobs::ColabBatch {
+        staging_dir: staging_dir.to_path_buf(),
+        zip_path: zp,
+        notebook_path: nb,
+        drive_file_ids,
+    })
+}
+
+pub fn load_colab_results_zip(
+    zip_path: &Path,
+    dest_dir: Option<&Path>,
+    skip_headers_footers: bool,
+) -> Result<Vec<Value>, String> {
+    let out_dir = crate::remote_jobs::unpack_results(zip_path, dest_dir)?;
+    load_datalab_ocr_results(&out_dir.join(DEFAULT_RESULTS_NAME), skip_headers_footers)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -341,6 +467,9 @@ mod tests {
         let manifest: Value = serde_json::from_str(&fs::read_to_string(st.join("manifest.json")).unwrap()).unwrap();
         assert_eq!(manifest["model_id"], "datalab-to/chandra-ocr-2");
         assert!(manifest["prompt"].as_str().unwrap().contains("OCR this image to HTML, arranged as layout blocks"));
+        let batch = prepare_colab_batch(&st, Some("datalab p1"), false, None).unwrap();
+        assert!(batch.zip_path.is_file());
+        assert_eq!(batch.notebook_path.file_name().unwrap(), COLAB_NOTEBOOK_NAME);
     }
 }
 

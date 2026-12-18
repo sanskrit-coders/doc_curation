@@ -117,17 +117,31 @@ fn prepare_pdf(detext: bool, pdf_path: &Path) -> Result<PathBuf, String> {
     let (dpi, _) = crate::pdf::get_max_dpi(pdf_path, 10)?;
     if dpi > 300.0 && !altered.exists() {
         crate::pdf::compress_with_gs(pdf_path, Some(&altered), "ebook")?;
-    } else {
+    } else if !altered.exists() {
         altered = pdf_path.to_path_buf();
     }
     if detext {
         let detexted = PathBuf::from(s.replace(".pdf", "_detexted.pdf"));
         if !detexted.exists() {
-            crate::pdf::detext_via_jpg(pdf_path, Some(&detexted))?;
+            crate::pdf::detext_via_jpg(&altered, Some(&detexted))?;
         }
         altered = detexted;
     }
     Ok(altered)
+}
+
+/// True when `path` exists, is non-empty, and does not contain a cached `OCR_TIMEOUT` sentinel.
+pub fn is_valid_ocr_segment_txt(path: &Path) -> bool {
+    let Ok(meta) = fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() || meta.len() == 0 {
+        return false;
+    }
+    match fs::read_to_string(path) {
+        Ok(txt) => !txt.contains("OCR_TIMEOUT"),
+        Err(_) => false,
+    }
 }
 
 fn ocr_file_with_retry(
@@ -135,10 +149,19 @@ fn ocr_file_with_retry(
     src: &Path,
     dest: &Path,
 ) -> Result<(), String> {
+    if dest.exists() && !is_valid_ocr_segment_txt(dest) {
+        let _ = fs::remove_file(dest);
+    }
     let mut last_err = String::new();
     for attempt in 0..4 {
         match client.ocr_file(src, Some(dest)) {
-            Ok(_) => return Ok(()),
+            Ok(_) => {
+                if is_valid_ocr_segment_txt(dest) {
+                    return Ok(());
+                }
+                let _ = fs::remove_file(dest);
+                last_err = format!("Empty or OCR_TIMEOUT output for {}", src.display());
+            }
             Err(e) => {
                 last_err = e.to_string();
                 let transient = last_err.contains("status: 500")
@@ -156,19 +179,155 @@ fn ocr_file_with_retry(
     Err(last_err)
 }
 
-fn ocr_pdf_segments(google_key: &Path, pdf_segments: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+/// OCR a single segment, falling back to 1-page sub-PDFs if a multi-page PDF segment
+/// fails after retries (recording `[[?? OCR_TIMEOUT <name>]]` for any stuck single page).
+pub fn ocr_segment_with_fallback(
+    client: &DriveClient,
+    seg: &Path,
+    txt_path: &Path,
+) -> Result<(), String> {
+    if is_valid_ocr_segment_txt(txt_path) {
+        return Ok(());
+    }
+    if txt_path.exists() {
+        let _ = fs::remove_file(txt_path);
+    }
+    if let Ok(()) = ocr_file_with_retry(client, seg, txt_path) {
+        return Ok(());
+    }
+    let is_pdf = seg
+        .extension()
+        .and_then(|s| s.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    let pages = if is_pdf {
+        crate::pdf::get_pdf_page_count(seg).unwrap_or(1)
+    } else {
+        1
+    };
+    if !is_pdf || pages <= 1 {
+        let name = seg.file_name().and_then(|s| s.to_str()).unwrap_or("segment");
+        fs::write(txt_path, format!("\n[[?? OCR_TIMEOUT {name}]]\n")).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let stem = seg.file_stem().and_then(|s| s.to_str()).unwrap_or("seg");
+    let sub_dir = seg
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(format!("{stem}_1p"));
+    let sub_segs = crate::pdf::split_into_small_pdfs(seg, Some(&sub_dir), 1, None, 1)?;
+    let mut sub_txts = Vec::with_capacity(sub_segs.len());
+    for ss in &sub_segs {
+        let st = PathBuf::from(format!("{}.txt", ss.display()));
+        if !is_valid_ocr_segment_txt(&st) {
+            if st.exists() {
+                let _ = fs::remove_file(&st);
+            }
+            if let Err(e) = ocr_file_with_retry(client, ss, &st) {
+                let name = ss.file_name().and_then(|s| s.to_str()).unwrap_or("page");
+                eprintln!("ERR 1p {name}: {e}");
+                fs::write(&st, format!("\n[[?? OCR_TIMEOUT {name}]]\n")).map_err(|ioe| ioe.to_string())?;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let _ = fs::remove_file(ss);
+        sub_txts.push(st);
+    }
+    file_helper::concatenate_files(&sub_txts, txt_path, false).map_err(|e| e.to_string())?;
+    let _ = fs::remove_dir_all(&sub_dir);
+    Ok(())
+}
+
+pub fn ocr_pdf_segments_with_options(
+    google_key: &Path,
+    pdf_segments: &[PathBuf],
+    keep_splits: bool,
+) -> Result<Vec<PathBuf>, String> {
     let client = DriveClient::new(Some(google_key), None).map_err(|e| e.to_string())?;
     let mut sorted_segs = pdf_segments.to_vec();
     sorted_segs.sort();
     let mut ocr_segments = Vec::with_capacity(sorted_segs.len());
     for seg in &sorted_segs {
         let txt_path = PathBuf::from(format!("{}.txt", seg.display()));
-        if !txt_path.exists() {
-            ocr_file_with_retry(&client, seg, &txt_path)?;
-            std::thread::sleep(Duration::from_secs(1));
+        if !is_valid_ocr_segment_txt(&txt_path) {
+            ocr_segment_with_fallback(&client, seg, &txt_path)?;
+            std::thread::sleep(Duration::from_millis(500));
         }
-        let _ = fs::remove_file(seg);
+        if !keep_splits {
+            let _ = fs::remove_file(seg);
+        }
         ocr_segments.push(txt_path);
+    }
+    Ok(ocr_segments)
+}
+
+fn ocr_pdf_segments(google_key: &Path, pdf_segments: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    ocr_pdf_segments_with_options(google_key, pdf_segments, false)
+}
+
+pub fn expand_segment_paths(inputs: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let mut out = Vec::new();
+    for inp in inputs {
+        if inp.is_dir() {
+            let mut entries: Vec<PathBuf> = fs::read_dir(inp)
+                .map_err(|e| format!("Failed reading {}: {e}", inp.display()))?
+                .filter_map(|e| e.ok().map(|x| x.path()))
+                .filter(|p| {
+                    p.is_file()
+                        && p.extension()
+                            .and_then(|s| s.to_str())
+                            .is_some_and(|ext| {
+                                matches!(ext.to_ascii_lowercase().as_str(), "pdf" | "jpg" | "jpeg" | "png")
+                            })
+                })
+                .collect();
+            entries.sort();
+            out.extend(entries);
+        } else if inp.is_file() {
+            out.push(inp.clone());
+        } else {
+            return Err(format!("Segment path not found: {}", inp.display()));
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+pub fn ocr_segment_paths(
+    google_key: &Path,
+    inputs: &[PathBuf],
+    keep_splits: bool,
+    concat_out: Option<&Path>,
+) -> Result<Vec<PathBuf>, String> {
+    let segs = expand_segment_paths(inputs)?;
+    let ocr_segments = ocr_pdf_segments_with_options(google_key, &segs, keep_splits)?;
+    if let Some(out) = concat_out {
+        file_helper::concatenate_files(&ocr_segments, out, false).map_err(|e| e.to_string())?;
+        file_helper::clear_bad_chars_in_file(out, false).map_err(|e| e.to_string())?;
+    }
+    Ok(ocr_segments)
+}
+
+pub fn split_and_ocr_on_drive_with_options(
+    pdf_path: &Path,
+    google_key: &Path,
+    small_pdf_pages: usize,
+    start_page: usize,
+    end_page: Option<usize>,
+    detext: bool,
+    keep_splits: bool,
+    assemble: bool,
+) -> Result<Vec<PathBuf>, String> {
+    let final_ocr = PathBuf::from(format!("{}.txt", pdf_path.display()));
+    if assemble && final_ocr.exists() {
+        return Ok(vec![final_ocr]);
+    }
+    let altered = prepare_pdf(detext, pdf_path)?;
+    let pdf_segments = crate::pdf::split_into_small_pdfs(&altered, None, start_page, end_page, small_pdf_pages)?;
+    let ocr_segments = ocr_pdf_segments_with_options(google_key, &pdf_segments, keep_splits)?;
+    if assemble {
+        file_helper::concatenate_files(&ocr_segments, &final_ocr, false).map_err(|e| e.to_string())?;
+        file_helper::clear_bad_chars_in_file(&final_ocr, false).map_err(|e| e.to_string())?;
     }
     Ok(ocr_segments)
 }
@@ -181,15 +340,16 @@ pub fn split_and_ocr_on_drive(
     end_page: Option<usize>,
     detext: bool,
 ) -> Result<(), String> {
-    let final_ocr = PathBuf::from(format!("{}.txt", pdf_path.display()));
-    if final_ocr.exists() {
-        return Ok(());
-    }
-    let altered = prepare_pdf(detext, pdf_path)?;
-    let pdf_segments = crate::pdf::split_into_small_pdfs(&altered, None, start_page, end_page, small_pdf_pages)?;
-    let ocr_segments = ocr_pdf_segments(google_key, &pdf_segments)?;
-    file_helper::concatenate_files(&ocr_segments, &final_ocr, false).map_err(|e| e.to_string())?;
-    file_helper::clear_bad_chars_in_file(&final_ocr, false).map_err(|e| e.to_string())?;
+    split_and_ocr_on_drive_with_options(
+        pdf_path,
+        google_key,
+        small_pdf_pages,
+        start_page,
+        end_page,
+        detext,
+        false,
+        true,
+    )?;
     Ok(())
 }
 
@@ -212,8 +372,10 @@ pub fn split_to_images_and_ocr(pdf_path: &Path, google_key: &Path) -> Result<(),
     let mut ocr_segments = Vec::with_capacity(imgs.len());
     for img in &imgs {
         let txt_path = PathBuf::from(format!("{}.txt", img.display()));
-        client.ocr_file(img, Some(&txt_path)).map_err(|e| e.to_string())?;
-        std::thread::sleep(Duration::from_secs(1));
+        if !is_valid_ocr_segment_txt(&txt_path) {
+            ocr_segment_with_fallback(&client, img, &txt_path)?;
+            std::thread::sleep(Duration::from_millis(500));
+        }
         ocr_segments.push(txt_path);
     }
     file_helper::concatenate_files(&ocr_segments, &final_ocr, false).map_err(|e| e.to_string())?;
@@ -231,9 +393,9 @@ pub fn ocr_all(dir_path: &Path, google_key: &Path) -> Result<(), String> {
     files.sort();
     for p in files {
         let txt_path = PathBuf::from(format!("{}.txt", p.display()));
-        if !txt_path.exists() {
-            client.ocr_file(&p, Some(&txt_path)).map_err(|e| e.to_string())?;
-            std::thread::sleep(Duration::from_secs(1));
+        if !is_valid_ocr_segment_txt(&txt_path) {
+            ocr_segment_with_fallback(&client, &p, &txt_path)?;
+            std::thread::sleep(Duration::from_millis(500));
         }
     }
     Ok(())
@@ -310,5 +472,32 @@ mod tests {
         let raw = "नमस्ते தமிழ்";
         let out = clean_drive_ocr_markdown(raw, true, false, &[], true);
         assert!(out.starts_with("नमस्ते"));
+    }
+
+    #[test]
+    fn test_expand_segment_paths() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        fs::write(d.join("seg_0011-0020.pdf"), b"%PDF").unwrap();
+        fs::write(d.join("seg_0001-0010.pdf"), b"%PDF").unwrap();
+        fs::write(d.join("seg_0001-0010.pdf.txt"), b"done").unwrap();
+        let segs = expand_segment_paths(&[d.to_path_buf(), d.join("seg_0001-0010.pdf")]).unwrap();
+        assert_eq!(segs, vec![d.join("seg_0001-0010.pdf"), d.join("seg_0011-0020.pdf")]);
+    }
+
+    #[test]
+    fn test_is_valid_ocr_segment_txt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("missing.txt");
+        assert!(!is_valid_ocr_segment_txt(&missing));
+        let empty = tmp.path().join("empty.txt");
+        fs::write(&empty, "").unwrap();
+        assert!(!is_valid_ocr_segment_txt(&empty));
+        let poisoned = tmp.path().join("poisoned.txt");
+        fs::write(&poisoned, "text\n[[?? OCR_TIMEOUT seg_001.pdf]]\n").unwrap();
+        assert!(!is_valid_ocr_segment_txt(&poisoned));
+        let good = tmp.path().join("good.txt");
+        fs::write(&good, "Valid OCR output.").unwrap();
+        assert!(is_valid_ocr_segment_txt(&good));
     }
 }

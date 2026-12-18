@@ -1,11 +1,36 @@
-# Sansar OCR 2B remote runner — Kaggle & Colab (`doc_curation.pdf.ocr.sansar_ocr`)
+# Remote OCR Runners — Kaggle & Colab (`doc_curation::pdf::ocr`)
 
-Runs [`MuseMesh/sansar-ocr-2b`](https://huggingface.co/MuseMesh/sansar-ocr-2b) (`v0.1.0`, `CC BY-NC 4.0`) on a **remote GPU** — Kaggle (`NvidiaTeslaT4` kernel) or a free **Google Colab T4** — for printed Devanāgarī Sanskrit scan pages. Never run it on the local machine.
+Runs VLM OCR models on a **remote GPU** — Kaggle (`NvidiaTeslaT4` / `2×T4`) or a free **Google Colab `1×T4`** — never on the local machine.
 
-- **Kaggle dataset ID:** `vishvasvasuki/sansar-ocr-2b-batch`
-- **Kaggle kernel ID:** `vishvasvasuki/sansar-ocr-2b-infer` (`infer_sansar_ocr.py`, `kernel-metadata.json`)
-- **Colab artifacts:** `sansar_ocr_batch.zip` + `sansar_ocr_colab.ipynb`, both written into the staging dir by `package-colab`
-- **Qwen3-VL dataset / kernel (`doc_curation.pdf.ocr.qwen_vl`):** `vishvasvasuki/qwen-vl-ocr-batch` · `vishvasvasuki/qwen-vl-ocr-infer` (`infer_qwen_vl.py`, `qwen-vl-kernel-metadata.json`)
+- **Chitrapathak-2 (`doc_curation::pdf::ocr::chitrapathak_ocr`):** `vishvasvasuki/chitrapathak-ocr-batch` · `vishvasvasuki/chitrapathak-ocr-infer` (`infer_chitrapathak_ocr.py`, `3B` FP16 fits `1×T4`)
+- **Datalab Surya/Chandra (`doc_curation::pdf::ocr::datalab_ocr`):** `vishvasvasuki/datalab-ocr-batch` · `vishvasvasuki/datalab-ocr-infer` (`infer_datalab_ocr.py`, `surya-ocr-2` `0.65B` / `mitra-sanskrit-ocr` fit `1×T4`; `chandra-ocr-2` needs `2×T4`)
+- **Sansar OCR 2B (`doc_curation::pdf::ocr::sansar_ocr`):** `vishvasvasuki/sansar-ocr-2b-batch` · `vishvasvasuki/sansar-ocr-2b-infer` (`infer_sansar_ocr.py`, pure printed Devanāgarī only, `1×T4`)
+- **Qwen3-VL (`doc_curation::pdf::ocr::qwen_vl`):** `vishvasvasuki/qwen-vl-ocr-batch` · `vishvasvasuki/qwen-vl-ocr-infer` (`infer_qwen_vl.py`, auto-downshifts from `30B-A3B` to `8B` on `1×T4`)
+
+## CLI Staging & Colab Packaging (`doc-curation ocr`)
+
+```bash
+# Single PDF or multi-PDF targets JSON -> Colab zip + .ipynb (optional --drive-upload)
+doc-curation ocr chitrapathak-stage \
+  --targets-json /path/to/targets.json \
+  --staging-dir /tmp/opencode/chitra_stage \
+  --colab --batch-name grantha_pilot --drive-upload
+
+doc-curation ocr datalab-stage \
+  --model surya \
+  --targets-json /path/to/targets.json \
+  --staging-dir /tmp/opencode/surya_stage \
+  --colab --batch-name grantha_pilot --drive-upload
+
+doc-curation ocr qwen-vl-stage \
+  --targets-json /path/to/targets.json \
+  --staging-dir /tmp/opencode/qwen_stage \
+  --colab --batch-name grantha_pilot --drive-upload
+```
+
+Tracked target specs in this directory:
+- `grantha_pilot_targets.json`: 10-page cross-script pilot (2 pp each across `visheSha-sUktAni_ta`, `dvAdasha-sUktam`, `taptachakrAnkana-vijaya-tUlAvatUlA`, `vedAnta-kaustubhaH`, and handwritten `shArIraka-dIpikA_grantha`) to benchmark `Chitrapathak-2` vs `surya-ocr-2` vs `Qwen3-VL-8B` on Grantha prints/manuscripts before running full books.
+- `grantha_vaikhanasa_targets.json`: full 141-page Vaikhānasa Grantha batch (`visheSha-sUktAni_ta` 31p + `dvAdasha-sUktam` 53p + `taptachakrAnkana-vijaya-tUlAvatUlA` 57p).
 
 ## C. Qwen3-VL Mixed-Script OCR & Scan QA (Kaggle `2×T4` / `1×T4`)
 

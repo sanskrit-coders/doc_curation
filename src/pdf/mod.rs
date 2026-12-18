@@ -570,3 +570,68 @@ pub fn crop_pdf_with_json(
     doc.save(output_pdf_path).map_err(|e| e.to_string())?;
     Ok(())
 }
+
+/// True if `pdftotext` over the first `sample_pages` yields more than `min_chars`
+/// non-whitespace characters (used to detect embedded/stale OCR text layers).
+pub fn has_text_layer(pdf_path: &Path, sample_pages: usize, min_chars: usize) -> bool {
+    let last_page = sample_pages.max(1).to_string();
+    let Ok(out) = Command::new("pdftotext")
+        .args(["-f", "1", "-l", &last_page])
+        .arg(pdf_path)
+        .arg("-")
+        .output()
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.chars().filter(|c| !c.is_whitespace()).count() > min_chars
+}
+
+/// Combine consecutive pairs of pages `(1,2), (3,4), ...` side-by-side horizontally
+/// into a rasterized (detexted) PDF — useful for 2-up slide exports before Drive OCR.
+pub fn stitch_two_up_pdf(
+    pdf_path: &Path,
+    output_path: Option<&Path>,
+    dpi: u32,
+    jpeg_quality: u8,
+) -> Result<PathBuf, String> {
+    let total = get_pdf_page_count(pdf_path)?;
+    if total == 0 {
+        return Err(format!("Empty PDF: {}", pdf_path.display()));
+    }
+    let out = output_path.map(PathBuf::from).unwrap_or_else(|| {
+        let stem = pdf_path.file_stem().and_then(|s| s.to_str()).unwrap_or("pdf");
+        pdf_path.with_file_name(format!("{stem}_stitched.pdf"))
+    });
+    let mut page_bytes: Vec<Vec<u8>> = Vec::with_capacity(total.div_ceil(2));
+    let mut pno = 1usize;
+    while pno <= total {
+        let left = render_pdf_page_rgb(pdf_path, pno, dpi, None)?;
+        let combined = if pno + 1 <= total {
+            let right = render_pdf_page_rgb(pdf_path, pno + 1, dpi, None)?;
+            let w = left.width() + right.width();
+            let h = left.height().max(right.height());
+            let mut canvas = RgbImage::from_pixel(w, h, image::Rgb([255, 255, 255]));
+            image::imageops::overlay(&mut canvas, &left, 0, 0);
+            image::imageops::overlay(&mut canvas, &right, left.width() as i64, 0);
+            canvas
+        } else {
+            left
+        };
+        let mut jpeg_buf = Vec::new();
+        {
+            let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(
+                Cursor::new(&mut jpeg_buf),
+                jpeg_quality.clamp(30, 98),
+            );
+            enc.encode_image(&combined).map_err(|e| e.to_string())?;
+        }
+        page_bytes.push(jpeg_buf);
+        pno += 2;
+    }
+    image_bytes_list_to_pdf(&page_bytes, &out)?;
+    Ok(out)
+}

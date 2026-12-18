@@ -3,8 +3,13 @@
 use clap::{Parser, Subcommand};
 use doc_curation::llm::configurer::{run_symlinks, run_sync};
 use doc_curation::llm::session::{airsession_to_transcript, list_airsession_prompts};
+use doc_curation::llm::proofreader::guards::{
+    rejoin_merger_violations_in_dir, rejoin_merger_violations_in_pair,
+};
 use doc_curation::pdf::compressor::{clean_obsolete_double_pdfs, downsize_directory, find_exact_duplicate_pdfs};
-use doc_curation::pdf::drive_ocr::split_and_ocr_on_drive;
+use doc_curation::pdf::drive_ocr::{
+    ocr_segment_paths, split_and_ocr_on_drive_with_options, DEFAULT_DRIVE_OAUTH_KEY,
+};
 use doc_curation::pdf::drive_viewonly::{download_drive_pdf, extract_file_id};
 use doc_curation::pdf::font_decoder::{inspect_pdf_fonts, scan_decodable_pdfs};
 use doc_curation::pdf::ocr::{
@@ -68,6 +73,31 @@ enum Commands {
         text_or_path: String,
         #[arg(long)]
         clause_newlines: bool,
+    },
+    /// Rejoin accidental dīrgha/guṇa/vṛddhi sandhi merger splits in proofread outputs using raw inputs
+    RejoinMergers {
+        /// Batch directory containing paired output files (and raw files unless --raw-dir is given)
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Optional separate directory containing raw input files
+        #[arg(long)]
+        raw_dir: Option<PathBuf>,
+        #[arg(long, default_value = "in_")]
+        raw_prefix: String,
+        #[arg(long, default_value = ".txt")]
+        raw_ext: String,
+        #[arg(long, default_value = "out_")]
+        out_prefix: String,
+        #[arg(long, default_value = ".md")]
+        out_ext: String,
+        /// Single raw input file (pair with --out)
+        #[arg(long)]
+        raw: Option<PathBuf>,
+        /// Single proofread output file (pair with --raw)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Vedic accent audit & corpus backfill
     Accent {
@@ -177,12 +207,53 @@ enum PdfCommands {
     },
     DriveOcr {
         pdf_path: PathBuf,
-        #[arg(long)]
+        #[arg(long, default_value = DEFAULT_DRIVE_OAUTH_KEY)]
         google_key: String,
         #[arg(long)]
         dest_md: Option<PathBuf>,
         #[arg(long, default_value_t = 10)]
         small_pdf_pages: usize,
+        #[arg(long, default_value_t = 1)]
+        start_page: usize,
+        #[arg(long)]
+        end_page: Option<usize>,
+        #[arg(long)]
+        detext: bool,
+        /// Automatically detext if pdftotext finds an existing embedded text layer
+        #[arg(long)]
+        auto_detext: bool,
+        /// Stitch consecutive pairs of pages horizontally before OCR (for 2-up slides)
+        #[arg(long)]
+        stitch_two_up: bool,
+        /// Keep intermediate split PDFs (recommended for resumable large-book runs)
+        #[arg(long)]
+        keep_splits: bool,
+        /// Skip writing <pdf>.txt (useful when OCR'ing a partial page range)
+        #[arg(long)]
+        no_assemble: bool,
+    },
+    /// Combine consecutive pairs of pages (1,2), (3,4), ... side-by-side into a detexted PDF
+    StitchTwoUp {
+        pdf_path: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long, default_value_t = 150)]
+        dpi: u32,
+        #[arg(long, default_value_t = 82)]
+        jpeg_quality: u8,
+    },
+    /// Batch Google Drive OCR over existing split PDFs/images or a _splits directory without deleting splits
+    DriveOcrSegments {
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        #[arg(long, default_value = DEFAULT_DRIVE_OAUTH_KEY)]
+        google_key: String,
+        /// Delete segment files after OCR (default preserves segments for resumability)
+        #[arg(long)]
+        delete_splits: bool,
+        /// Optional path to concatenate all segment .txt outputs into
+        #[arg(long)]
+        concat_out: Option<PathBuf>,
     },
     DriveDownload {
         url_or_id: String,
@@ -200,11 +271,13 @@ enum PdfCommands {
 enum OcrCommands {
     ChitrapathakStage {
         #[arg(long)]
-        doc_id: String,
+        doc_id: Option<String>,
         #[arg(long)]
-        source: PathBuf,
+        source: Option<PathBuf>,
         #[arg(long)]
         pages: Option<String>,
+        #[arg(long)]
+        targets_json: Option<PathBuf>,
         #[arg(long)]
         staging_dir: PathBuf,
         #[arg(long, default_value = chitrapathak_ocr::DEFAULT_CHITRAPATHAK_DATASET_ID)]
@@ -215,6 +288,12 @@ enum OcrCommands {
         split_two_column: bool,
         #[arg(long)]
         push: bool,
+        #[arg(long)]
+        colab: bool,
+        #[arg(long)]
+        batch_name: Option<String>,
+        #[arg(long)]
+        drive_upload: bool,
     },
     ChitrapathakPushKernel {
         #[arg(long)]
@@ -238,19 +317,31 @@ enum OcrCommands {
     },
     DatalabStage {
         #[arg(long)]
-        doc_id: String,
+        doc_id: Option<String>,
         #[arg(long)]
-        source: PathBuf,
+        source: Option<PathBuf>,
         #[arg(long)]
         pages: Option<String>,
+        #[arg(long)]
+        targets_json: Option<PathBuf>,
         #[arg(long, default_value = "surya")]
         model: String,
         #[arg(long)]
         staging_dir: PathBuf,
         #[arg(long, default_value = datalab_ocr::DEFAULT_DATALAB_DATASET_ID)]
         dataset_id: String,
+        #[arg(long, default_value_t = 250)]
+        dpi: u32,
+        #[arg(long)]
+        split_two_column: bool,
         #[arg(long)]
         push: bool,
+        #[arg(long)]
+        colab: bool,
+        #[arg(long)]
+        batch_name: Option<String>,
+        #[arg(long)]
+        drive_upload: bool,
     },
     DatalabPushKernel {
         #[arg(long)]
@@ -289,6 +380,12 @@ enum OcrCommands {
         split_two_column: bool,
         #[arg(long)]
         push: bool,
+        #[arg(long)]
+        colab: bool,
+        #[arg(long)]
+        batch_name: Option<String>,
+        #[arg(long)]
+        drive_upload: bool,
     },
     SansarPushKernel {
         #[arg(long)]
@@ -304,15 +401,25 @@ enum OcrCommands {
     },
     QwenVlStage {
         #[arg(long)]
-        task_id: String,
+        task_id: Option<String>,
         #[arg(long)]
-        source: PathBuf,
+        source: Option<PathBuf>,
         #[arg(long)]
         pages: Option<String>,
+        #[arg(long)]
+        targets_json: Option<PathBuf>,
+        #[arg(long)]
+        prompt: Option<String>,
         #[arg(long)]
         staging_dir: PathBuf,
         #[arg(long)]
         push: bool,
+        #[arg(long)]
+        colab: bool,
+        #[arg(long)]
+        batch_name: Option<String>,
+        #[arg(long)]
+        drive_upload: bool,
     },
 }
 
@@ -440,6 +547,46 @@ fn run(cli: Cli) -> Result<(), String> {
             };
             println!("{}", hyphene(&input, clause_newlines));
             Ok(())
+        }
+        Commands::RejoinMergers {
+            dir,
+            raw_dir,
+            raw_prefix,
+            raw_ext,
+            out_prefix,
+            out_ext,
+            raw,
+            out,
+            dry_run,
+        } => {
+            if let (Some(r), Some(o)) = (raw.as_ref(), out.as_ref()) {
+                let changed = rejoin_merger_violations_in_pair(r, o, dry_run)?;
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&serde_json::json!({
+                        "checked_files": 1,
+                        "modified_files": usize::from(changed),
+                        "modified_paths": if changed { vec![o] } else { vec![] },
+                        "dry_run": dry_run,
+                    }))
+                    .unwrap()
+                );
+                Ok(())
+            } else if let Some(d) = dir.as_ref() {
+                let rep = rejoin_merger_violations_in_dir(
+                    d,
+                    raw_dir.as_deref(),
+                    &raw_prefix,
+                    &raw_ext,
+                    &out_prefix,
+                    &out_ext,
+                    dry_run,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+                Ok(())
+            } else {
+                Err("Pass either --dir <DIR> or both --raw <FILE> --out <FILE>".to_string())
+            }
         }
         Commands::Accent { cmd } => match cmd {
             AccentCommands::Audit {
@@ -571,16 +718,76 @@ fn run(cli: Cli) -> Result<(), String> {
                 google_key,
                 dest_md: _,
                 small_pdf_pages,
+                start_page,
+                end_page,
+                detext,
+                auto_detext,
+                stitch_two_up,
+                keep_splits,
+                no_assemble,
             } => {
-                split_and_ocr_on_drive(
-                    &pdf_path,
+                let effective_detext = detext
+                    || (auto_detext && doc_curation::pdf::has_text_layer(&pdf_path, 10, 80));
+                let input_pdf = if stitch_two_up {
+                    doc_curation::pdf::stitch_two_up_pdf(&pdf_path, None, 150, 82)?
+                } else {
+                    pdf_path.clone()
+                };
+                let segs = split_and_ocr_on_drive_with_options(
+                    &input_pdf,
                     PathBuf::from(&google_key).as_path(),
                     small_pdf_pages,
-                    1,
-                    None,
-                    false,
+                    start_page,
+                    end_page,
+                    effective_detext && !stitch_two_up,
+                    keep_splits,
+                    !no_assemble,
                 )?;
-                println!("{}.txt", pdf_path.display());
+                if stitch_two_up && !no_assemble {
+                    let stitched_txt = PathBuf::from(format!("{}.txt", input_pdf.display()));
+                    let final_txt = PathBuf::from(format!("{}.txt", pdf_path.display()));
+                    if stitched_txt.is_file() {
+                        fs::rename(&stitched_txt, &final_txt).map_err(|e| e.to_string())?;
+                    }
+                    if !keep_splits {
+                        let _ = fs::remove_file(&input_pdf);
+                    }
+                }
+                if !no_assemble {
+                    println!("{}.txt", pdf_path.display());
+                } else {
+                    println!("OCR'd {} segment(s)", segs.len());
+                }
+                Ok(())
+            }
+            PdfCommands::StitchTwoUp {
+                pdf_path,
+                out,
+                dpi,
+                jpeg_quality,
+            } => {
+                let dest = doc_curation::pdf::stitch_two_up_pdf(
+                    &pdf_path,
+                    out.as_deref(),
+                    dpi,
+                    jpeg_quality,
+                )?;
+                println!("{}", dest.display());
+                Ok(())
+            }
+            PdfCommands::DriveOcrSegments {
+                inputs,
+                google_key,
+                delete_splits,
+                concat_out,
+            } => {
+                let segs = ocr_segment_paths(
+                    PathBuf::from(&google_key).as_path(),
+                    &inputs,
+                    !delete_splits,
+                    concat_out.as_deref(),
+                )?;
+                println!("Processed {} segment(s)", segs.len());
                 Ok(())
             }
             PdfCommands::DriveDownload { url_or_id, out_pdf } => {
@@ -605,19 +812,30 @@ fn run(cli: Cli) -> Result<(), String> {
                 doc_id,
                 source,
                 pages,
+                targets_json,
                 staging_dir,
                 dataset_id,
                 dpi,
                 split_two_column,
                 push,
+                colab,
+                batch_name,
+                drive_upload,
             } => {
-                let tgt = PdfPageTarget {
-                    doc_id,
-                    source_path: source,
-                    pages: parse_pages_usize(pages.as_deref()),
+                let targets = if let Some(tj) = targets_json.as_ref() {
+                    let raw = fs::read_to_string(tj).map_err(|e| e.to_string())?;
+                    serde_json::from_str::<Vec<PdfPageTarget>>(&raw).map_err(|e| e.to_string())?
+                } else {
+                    let doc_id = doc_id.ok_or("Pass --doc-id or --targets-json")?;
+                    let source = source.ok_or("Pass --source or --targets-json")?;
+                    vec![PdfPageTarget {
+                        doc_id,
+                        source_path: source,
+                        pages: parse_pages_usize(pages.as_deref()),
+                    }]
                 };
                 let p = chitrapathak_ocr::stage_chitrapathak_ocr_dataset(
-                    &[tgt],
+                    &targets,
                     &staging_dir,
                     &dataset_id,
                     chitrapathak_ocr::DEFAULT_CHITRAPATHAK_MODEL,
@@ -630,7 +848,17 @@ fn run(cli: Cli) -> Result<(), String> {
                     true,
                     "Stage scan pages for Chitrapathak-2 Vision OCR",
                 )?;
-                println!("{}", p.display());
+                if colab {
+                    let batch = chitrapathak_ocr::prepare_colab_batch(
+                        &p,
+                        batch_name.as_deref(),
+                        drive_upload,
+                        None,
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&batch).unwrap());
+                } else {
+                    println!("{}", p.display());
+                }
                 Ok(())
             }
             OcrCommands::ChitrapathakPushKernel {
@@ -666,24 +894,37 @@ fn run(cli: Cli) -> Result<(), String> {
                 doc_id,
                 source,
                 pages,
+                targets_json,
                 model,
                 staging_dir,
                 dataset_id,
+                dpi,
+                split_two_column,
                 push,
+                colab,
+                batch_name,
+                drive_upload,
             } => {
-                let tgt = PdfPageTarget {
-                    doc_id,
-                    source_path: source,
-                    pages: parse_pages_usize(pages.as_deref()),
+                let targets = if let Some(tj) = targets_json.as_ref() {
+                    let raw = fs::read_to_string(tj).map_err(|e| e.to_string())?;
+                    serde_json::from_str::<Vec<PdfPageTarget>>(&raw).map_err(|e| e.to_string())?
+                } else {
+                    let doc_id = doc_id.ok_or("Pass --doc-id or --targets-json")?;
+                    let source = source.ok_or("Pass --source or --targets-json")?;
+                    vec![PdfPageTarget {
+                        doc_id,
+                        source_path: source,
+                        pages: parse_pages_usize(pages.as_deref()),
+                    }]
                 };
                 let p = datalab_ocr::stage_datalab_ocr_dataset(
-                    &[tgt],
+                    &targets,
                     &staging_dir,
                     &dataset_id,
                     &model,
                     "auto",
-                    250,
-                    false,
+                    dpi,
+                    split_two_column,
                     datalab_ocr::DEFAULT_MAX_PIXELS,
                     datalab_ocr::DEFAULT_MAX_NEW_TOKENS,
                     8192,
@@ -691,7 +932,17 @@ fn run(cli: Cli) -> Result<(), String> {
                     true,
                     "Stage scan pages for Datalab Vision OCR",
                 )?;
-                println!("{}", p.display());
+                if colab {
+                    let batch = datalab_ocr::prepare_colab_batch(
+                        &p,
+                        batch_name.as_deref(),
+                        drive_upload,
+                        None,
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&batch).unwrap());
+                } else {
+                    println!("{}", p.display());
+                }
                 Ok(())
             }
             OcrCommands::DatalabPushKernel {
@@ -735,6 +986,9 @@ fn run(cli: Cli) -> Result<(), String> {
                 dataset_id,
                 split_two_column,
                 push,
+                colab,
+                batch_name,
+                drive_upload,
             } => {
                 let tgt = PdfPageTarget {
                     doc_id,
@@ -755,7 +1009,17 @@ fn run(cli: Cli) -> Result<(), String> {
                     push,
                     "Stage Devanagari scan pages for Sansar OCR 2B",
                 )?;
-                println!("{}", p.display());
+                if colab {
+                    let batch = sansar_ocr::prepare_colab_batch(
+                        &p,
+                        batch_name.as_deref(),
+                        drive_upload,
+                        None,
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&batch).unwrap());
+                } else {
+                    println!("{}", p.display());
+                }
                 Ok(())
             }
             OcrCommands::SansarPushKernel {
@@ -779,20 +1043,44 @@ fn run(cli: Cli) -> Result<(), String> {
                 task_id,
                 source,
                 pages,
+                targets_json,
+                prompt,
                 staging_dir,
                 push,
+                colab,
+                batch_name,
+                drive_upload,
             } => {
-                let t = qwen_vl::QwenVlTask {
-                    task_id,
-                    source_path: source,
-                    pages: parse_pages_usize(pages.as_deref()),
-                    prompt: qwen_vl::DEFAULT_OCR_PROMPT.to_string(),
-                    system_prompt: String::new(),
-                    json_mode: false,
-                    include_horizontal_halves: false,
+                let prompt_str = prompt.unwrap_or_else(|| qwen_vl::DEFAULT_OCR_PROMPT.to_string());
+                let tasks = if let Some(tj) = targets_json.as_ref() {
+                    let raw = fs::read_to_string(tj).map_err(|e| e.to_string())?;
+                    let tgts = serde_json::from_str::<Vec<PdfPageTarget>>(&raw).map_err(|e| e.to_string())?;
+                    tgts.into_iter()
+                        .map(|tgt| qwen_vl::QwenVlTask {
+                            task_id: tgt.doc_id,
+                            source_path: tgt.source_path,
+                            pages: tgt.pages,
+                            prompt: prompt_str.clone(),
+                            system_prompt: String::new(),
+                            json_mode: false,
+                            include_horizontal_halves: false,
+                        })
+                        .collect::<Vec<_>>()
+                } else {
+                    let task_id = task_id.ok_or("Pass --task-id or --targets-json")?;
+                    let source = source.ok_or("Pass --source or --targets-json")?;
+                    vec![qwen_vl::QwenVlTask {
+                        task_id,
+                        source_path: source,
+                        pages: parse_pages_usize(pages.as_deref()),
+                        prompt: prompt_str,
+                        system_prompt: String::new(),
+                        json_mode: false,
+                        include_horizontal_halves: false,
+                    }]
                 };
                 let p = qwen_vl::stage_qwen_vl_dataset(
-                    &[t],
+                    &tasks,
                     &staging_dir,
                     qwen_vl::DEFAULT_QWEN_VL_DATASET_ID,
                     300,
@@ -804,9 +1092,19 @@ fn run(cli: Cli) -> Result<(), String> {
                     3072,
                     "42,58",
                     push,
-                    "Stage scan images for Kaggle Qwen3-VL OCR/QA",
+                    "Stage scan images for Kaggle/Colab Qwen3-VL OCR/QA",
                 )?;
-                println!("{}", p.display());
+                if colab {
+                    let batch = qwen_vl::prepare_colab_batch(
+                        &p,
+                        batch_name.as_deref(),
+                        drive_upload,
+                        None,
+                    )?;
+                    println!("{}", serde_json::to_string_pretty(&batch).unwrap());
+                } else {
+                    println!("{}", p.display());
+                }
                 Ok(())
             }
         },

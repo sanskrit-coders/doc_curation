@@ -214,7 +214,6 @@ pub fn prepare_colab_batch(
     } else {
         0
     };
-    let zp = zip_staged_dataset(staging_dir, None)?;
     let bname = batch_name
         .map(str::to_string)
         .unwrap_or_else(|| {
@@ -224,6 +223,11 @@ pub fn prepare_colab_batch(
                 .unwrap_or("qwen-vl-batch")
                 .to_string()
         });
+    let zip_name = match batch_name {
+        Some(bn) => format!("{}_batch.zip", batch_slug(bn, "qwen_vl")),
+        None => DEFAULT_COLAB_ZIP_NAME.to_string(),
+    };
+    let zp = zip_staged_dataset(staging_dir, Some(&staging_dir.join(&zip_name)))?;
     let nb = build_colab_notebook(
         &staging_dir.join(COLAB_NOTEBOOK_NAME),
         &bname,
