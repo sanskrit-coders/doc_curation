@@ -1,6 +1,6 @@
 ---
 name: text-extraction-ocr
-description: Extracts text from PDFs and scans — first via font/content-stream decoders (doc_curation::pdf::font_decoder, PdfContentStreamExtractor), falling back to OCR when extraction yields garbage or scans must be read visually (Google Drive OCR by default; custom or bulk VLM OCR unattended on Kaggle, never locally or on Colab unless asked; platform/quota mechanics in the remote-execution skill). Use whenever text must be extracted or OCR'd from a PDF or scan, standalone or as part of pdf-to-md.
+description: Extracts text from PDFs and scans — first via font/content-stream decoders (doc_curation::pdf::font_decoder, PdfContentStreamExtractor), falling back to OCR when extraction yields garbage or scans must be read visually (Google Drive OCR by default; custom or bulk VLM OCR on Kaggle with Colab fallback when quota is exhausted, and vice versa — never locally; platform/quota mechanics in the remote-execution skill). Use whenever text must be extracted or OCR'd from a PDF or scan, standalone or as part of pdf-to-md.
 ---
 
 Extract text from the PDF or scan you are given. Always inspect the embedded text layer and fonts first before falling back to OCR. Use `~/gitland/python_venv/bin/python` for all Python tools below.
@@ -126,9 +126,9 @@ doc-curation pdf drive-ocr /path/to/book.pdf --google-key /path/to/ocr_app_oauth
 - `google_key` defaults to the local `ocr_app_oauth.json`; OCR fails when that credential is missing or unauthorized.
 - Segment files, tmp intermediates and `clear_tmp_files(base_dir=...)` cleanup live beside the source PDFs.
 
-## Special tools — custom / bulk VLM OCR (Kaggle)
+## Special tools — custom / bulk VLM OCR (Kaggle / Colab)
 
-Run custom or Kaggle VLM OCR when explicitly directed or when Drive/PDF extraction needs vision OCR. Custom (Tesseract, Kraken) and VLM OCR batch jobs run **unattended on a Kaggle GPU** (`NvidiaTeslaT4`, `2×T4`), never on the local machine.
+Run custom or Kaggle/Colab VLM OCR when explicitly directed or when Drive/PDF extraction needs vision OCR. Custom (Tesseract, Kraken) and VLM OCR batch jobs run on a **Kaggle GPU** (`NvidiaTeslaT4`, `2×T4`) with **Colab** fallback when Kaggle GPU quota is exhausted (and vice versa — see the `remote-execution` skill), never on the local machine.
 
 - Platform choice, quota check (before launch), Kaggle dataset readiness, stuck-queue bypass and session cleanup: see the `remote-execution` skill — the canonical home for remote mechanics.
 - Execution commands specific to each OCR model below stay here.
@@ -256,9 +256,9 @@ doc-curation ocr sansar-push-kernel --kernel-dir /tmp/sansar_kernel
 ~/.local/bin/kaggle kernels output vishvasvasuki/sansar-ocr-2b-infer -p /tmp/sansar_out
 ```
 
-### Colab execution (only if explicitly requested by the user)
+### Colab execution (when Kaggle is exhausted or requested)
 
-Do **not** package or upload Colab notebooks by default (Colab requires manual user intervention). Only use `doc_curation::remote_jobs` / Colab helpers (`sansar_ocr::stage_sansar_ocr_dataset`, `package_sansar_colab_batch`) when the user explicitly asks to run interactively on Colab:
+Use `doc_curation::remote_jobs` / Colab helpers (`sansar_ocr::stage_sansar_ocr_dataset`, `package_sansar_colab_batch`) when Kaggle GPU quota is exhausted (`remote-execution` skill, "Platform choice" and "Colab runs") or when Colab is explicitly requested:
 
 - This writes `sansar_ocr_batch.zip` + `sansar_ocr_colab.ipynb`; open the notebook in Colab (**Runtime → Change runtime type → T4 GPU**), make the zip available (Drive copy from `--drive-upload`, or drag it into the **Files** pane), and **Run all**.
   - The notebook gates on `nvidia-smi`/`torch.cuda.is_available()`, unpacks to `/content`, runs `data/kaggle_workers/infer_sansar_ocr.py … --resume` with `--out-dir` under `MyDrive/sansar_ocr/<batch>` (so finished pages survive a disconnect), then zips the results as `<batch>_results.zip` into `MyDrive/sansar_ocr/` and offers a download.

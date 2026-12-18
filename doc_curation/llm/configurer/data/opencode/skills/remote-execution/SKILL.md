@@ -1,6 +1,6 @@
 ---
 name: remote-execution
-description: "Runs heavy, batch or GPU work off-machine on Kaggle (default unattended), Colab (explicit/manual only) or Drive-backed staging, with quota checks before launch. Use whenever a job goes to Kaggle/Colab, a remote batch or tunnel is staged or monitored, a kernel/session needs cleanup, or any quota (Kaggle/Colab/LLM provider) is asked. Domain commands and model choice stay in the consuming skill (text-extraction-ocr, proofreader-hyphenator, …)."
+description: "Runs heavy, batch or GPU work off-machine on Kaggle (default unattended), Google Colab, or Drive-backed staging, with quota checks before launch and bidirectional Kaggle↔Colab fallback when either platform's GPU quota is exhausted. Use whenever a job goes to Kaggle/Colab, a remote batch or tunnel is staged or monitored, a kernel/session needs cleanup, or any quota (Kaggle/Colab/LLM provider) is asked. Domain commands and model choice stay in the consuming skill (text-extraction-ocr, proofreader-hyphenator, …)."
 ---
 
 Run heavy work remotely. This skill is the canonical home for platform choice, quota checks, packaging and cleanup.
@@ -10,11 +10,13 @@ Run heavy work remotely. This skill is the canonical home for platform choice, q
 
 ## Platform choice
 
-- **Kaggle batch (default for unattended work):** `kaggle kernels push` runs with nobody in the loop; `1×T4` or `2×T4` per kernel metadata.
+- **Kaggle batch (default for unattended work):** `kaggle kernels push` runs unattended; `1×T4` or `2×T4` per kernel metadata.
 - **Kaggle interactive session:** only to bypass a stuck batch queue (below); still unattended — driven locally via `doc-curation remote-jobs` (`doc_curation::remote_jobs`).
-- **Colab:** only when the user explicitly asks, or the job is a live interactive tunnel the user is driving.
-  - Manual "Run all", single free T4, dies after ~90 min idle / ~12 h.
-- **Jobs tuned for `2×T4` are not Colab drop-ins:** Colab's single free T4 is no substitute; keep those batches on Kaggle.
+- **Bidirectional fallback (Kaggle ↔ Colab):**
+  - **Kaggle → Colab:** If Kaggle GPU quota is exhausted (`0.00h` remaining or estimated runtime exceeds `remaining` before `refreshAt`), continue on **Colab** (single free `T4`, dies after ~90 min idle / ~12 h; stage with Drive persistence so dropped sessions resume cleanly).
+  - **Colab → Kaggle:** If Colab throttles/refuses GPU allocation (`nvidia-smi` fails), exhausts its session/daily GPU allowance, or requires `2×T4`, switch back to **Kaggle** (checking Kaggle quota first).
+  - Also use **Colab** directly for a live interactive tunnel or when explicitly requested.
+- **Model sizing on `1×T4` Colab fallback:** Colab's single free T4 is no substitute for `2×T4`-only workloads; either downshift to a `1×T4` variant (`Chitrapathak-2`, `surya-ocr-2`, `sansar-ocr-2b`, `Qwen3-VL-8B`) when falling back to Colab, or defer `2×T4`-only batches until Kaggle `refreshAt`.
 
 ## Quota check
 
@@ -26,7 +28,7 @@ Run before staging or pushing anything, before launching a quota-heavy LLM wave,
   - Prints weekly accelerator quota per resource (GPU and TPU are separate pools): used, remaining, total, `refreshAt`.
   - `--format json` (or `csv`) for machine-readable output.
 - Estimate first: items × measured per-item rate from the consuming skill (e.g. s/page) plus model-load/staging overhead; compare against `remaining`.
-- If the estimate exceeds `remaining`: split into shorter runs, reduce the item set, or defer until after `refreshAt`. Do not push and hope.
+- If the estimate exceeds `remaining`: split into shorter runs, fall back to **Colab** (per "Platform choice" and "Colab runs"), or defer until after `refreshAt`. Do not push and hope.
 - Interactive sessions burn quota while alive, including keepalive polling: keep runs short and always cancel (see "If the batch queue sticks").
 
 ### Colab
@@ -34,8 +36,8 @@ Run before staging or pushing anything, before launching a quota-heavy LLM wave,
 - No quota CLI and no pre-flight dashboard number: the session itself is the check.
 - Confirm the GPU runtime *before* loading weights: `!nvidia-smi`, `torch.cuda.is_available()`.
   - The default runtime is CPU; loading weights onto it wastes the session.
-- Free tier throttles/refuses GPU allocation at busy times.
-  - If `nvidia-smi` fails repeatedly, switch to Kaggle or retry later — do not retry the job loop.
+- Free tier throttles/refuses GPU allocation at busy times or after sustained GPU use.
+  - If `nvidia-smi` fails or GPU quota is exhausted, switch back to **Kaggle** (per "Platform choice") or retry later — do not retry the job loop.
 
 ### Other remote quotas
 
@@ -150,10 +152,10 @@ doc-curation remote-jobs kaggle-run \
 - Manual cleanup: `doc-curation remote-jobs kaggle-cancel --session-id <id>`
 - Always cancel queued sessions before `kaggle kernels delete`, so Kaggle doesn't retain phantom sessions.
 
-## Colab runs (explicit/manual only)
+## Colab runs
 
-- Do **not** package or upload Colab notebooks by default (Colab requires manual user intervention).
-- User steps: open the notebook, **Runtime → Change runtime type → T4 GPU**, make the batch zip available (Drive copy, or drag into the **Files** pane), then **Run all**.
+- Use Colab when Kaggle GPU quota is exhausted (per "Platform choice"), for a live interactive tunnel, or when explicitly requested.
+- Launch steps: open the staged notebook, **Runtime → Change runtime type → T4 GPU**, make the batch zip available (Drive copy, or upload into the **Files** pane), then **Run all** (either the user runs it manually or the agent drives it via `chrome-agent` CDP in the `browser` skill once signed in).
 - Shared plumbing lives in `doc_curation::remote_jobs`: `prepare_colab_batch` (= `zip_batch` + `build_colab_notebook` + `upload_to_drive`), plus `unpack_results`.
   - Reuse it for any new Colab job instead of writing another notebook generator; API details in the module docstring.
 - Mount Drive *before* the batch and write results under `MyDrive/…`: `/content` and pip installs are lost each session, Drive output survives.
