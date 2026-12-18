@@ -506,14 +506,14 @@ enum RemoteJobsCommands {
         staging_dir: PathBuf,
         #[arg(long)]
         batch_name: Option<String>,
-        #[arg(long, default_value = "unsloth/Qwen3-8B-bnb-4bit")]
+        #[arg(long, default_value = "unsloth/Qwen3-14B-bnb-4bit")]
         base_model: String,
         /// Language mode: en (non-Sanskrit English+IAST), hi (Hindi/Nepali+Sanskrit), sa (Sanskrit LoRA)
         #[arg(long, default_value = "en")]
         language: String,
         #[arg(long)]
         no_adapter: bool,
-        #[arg(long, default_value_t = 2400)]
+        #[arg(long, default_value_t = 1500)]
         max_chunk_chars: usize,
         #[arg(long, default_value_t = 2048)]
         max_new_tokens: usize,

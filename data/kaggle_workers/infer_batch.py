@@ -204,42 +204,50 @@ def build_chunk_runner(
         raise
 
   if use_vllm:
-    import torch
-    from vllm import LLM, SamplingParams
-    from transformers import AutoTokenizer
+    try:
+      import torch
+      from vllm import LLM, SamplingParams
+      from transformers import AutoTokenizer
 
-    tp = torch.cuda.device_count() if "32B" in base_model else 1
-    awq_model = base_model if "AWQ" in base_model else f"{base_model}-AWQ"
-    tokenizer = AutoTokenizer.from_pretrained(awq_model, trust_remote_code=True)
-    llm_kwargs = dict(
-      model=awq_model,
-      dtype="float16",
-      quantization="awq",
-      tensor_parallel_size=max(1, tp),
-      max_model_len=4096,
-      speculative_config={"method": "ngram", "num_speculative_tokens": 5, "prompt_lookup_max": 4},
-    )
-    lora_req = None
-    if adapter_dir is not None:
-      from vllm.lora.request import LoRARequest
-      llm_kwargs["enable_lora"] = True
-      llm_kwargs["max_lora_rank"] = 32
-      lora_req = LoRARequest("sanskrit-lora", 1, str(adapter_dir))
-    llm = LLM(**llm_kwargs)
-    sampling = SamplingParams(temperature=0.0, max_tokens=max_new_tokens)
+      tp = torch.cuda.device_count() if "32B" in base_model else 1
+      awq_model = base_model if "AWQ" in base_model else f"{base_model}-AWQ"
+      tokenizer = AutoTokenizer.from_pretrained(awq_model, trust_remote_code=True)
+      llm_kwargs = dict(
+        model=awq_model,
+        dtype="float16",
+        quantization="awq",
+        tensor_parallel_size=max(1, tp),
+        max_model_len=4096,
+        gpu_memory_utilization=0.92,
+        enforce_eager=True,
+        speculative_config={"method": "ngram", "num_speculative_tokens": 5, "prompt_lookup_max": 4},
+      )
+      lora_req = None
+      if adapter_dir is not None:
+        from vllm.lora.request import LoRARequest
+        llm_kwargs["enable_lora"] = True
+        llm_kwargs["max_lora_rank"] = 32
+        lora_req = LoRARequest("sanskrit-lora", 1, str(adapter_dir))
+      llm = LLM(**llm_kwargs)
 
-    def _run_vllm(chunks: list[str]) -> list[str]:
-      prompts = [
-        tokenizer.apply_chat_template(
-          [{"role": "system", "content": sys_prompt}, {"role": "user", "content": c}],
-          tokenize=False, add_generation_prompt=True, enable_thinking=False,
-        )
-        for c in chunks
-      ]
-      outs = llm.generate(prompts, sampling, lora_request=lora_req) if lora_req else llm.generate(prompts, sampling)
-      return [o.outputs[0].text.strip() for o in outs]
+      def _run_vllm(chunks: list[str], extra_sys: str = "", rep_penalty: float = 1.06) -> list[str]:
+        sp = f"{sys_prompt}\n\n{extra_sys}" if extra_sys else sys_prompt
+        sampling = SamplingParams(temperature=0.0, max_tokens=max_new_tokens, repetition_penalty=rep_penalty)
+        prompts = [
+          tokenizer.apply_chat_template(
+            [{"role": "system", "content": sp}, {"role": "user", "content": c}],
+            tokenize=False, add_generation_prompt=True, enable_thinking=False,
+          )
+          for c in chunks
+        ]
+        outs = llm.generate(prompts, sampling, lora_request=lora_req) if lora_req else llm.generate(prompts, sampling)
+        return [o.outputs[0].text.strip() for o in outs]
 
-    return _run_vllm
+      return _run_vllm
+    except Exception as e:
+      if engine == "vllm":
+        raise
+      print(f"[vllm] Falling back to peft ({e})", flush=True)
 
   for pkg in ("bitsandbytes", "accelerate"):
     try:
@@ -285,15 +293,16 @@ def build_chunk_runner(
   first_dev = next(model.parameters()).device
   eos_ids = sorted({t for t in (tokenizer.eos_token_id, tokenizer.convert_tokens_to_ids("<|im_end|>"), tokenizer.convert_tokens_to_ids("<|endoftext|>")) if isinstance(t, int) and t >= 0})
 
-  def _run_peft(chunks: list[str]) -> list[str]:
+  def _run_peft(chunks: list[str], extra_sys: str = "", rep_penalty: float = 1.06) -> list[str]:
     results = []
     bs = max(1, int(batch_size))
+    sp = f"{sys_prompt}\n\n{extra_sys}" if extra_sys else sys_prompt
     i = 0
     while i < len(chunks):
       sub = chunks[i : i + bs]
       prompts = [
         tokenizer.apply_chat_template(
-          [{"role": "system", "content": sys_prompt}, {"role": "user", "content": c}],
+          [{"role": "system", "content": sp}, {"role": "user", "content": c}],
           tokenize=False, add_generation_prompt=True, enable_thinking=False,
         )
         for c in sub
@@ -309,6 +318,7 @@ def build_chunk_runner(
             **inp,
             max_new_tokens=max_new_tokens,
             do_sample=False,
+            repetition_penalty=rep_penalty,
             pad_token_id=tokenizer.pad_token_id,
             eos_token_id=eos_ids,
           )
@@ -328,6 +338,105 @@ def build_chunk_runner(
     return results
 
   return _run_peft
+
+
+_WORD_RE = re.compile(r"[A-Za-z\u0900-\u097F]{4,}")
+
+
+def check_chunk_integrity(cin: str, cout: str) -> tuple[bool, str]:
+  c_nws = re.sub(r"\s+", "", cin)
+  o_nws = re.sub(r"\s+", "", cout)
+  if not o_nws:
+    return False, "empty"
+  ratio = len(o_nws) / max(1, len(c_nws))
+  if ratio < 0.78:
+    return False, f"truncated(ratio={ratio:.2f})"
+  if ratio > 1.32 and len(o_nws) - len(c_nws) > 150:
+    return False, f"bloated(ratio={ratio:.2f})"
+
+  # Repetition-loop check on lines and 50-char windows
+  from collections import Counter
+  long_lines = [ln.strip() for ln in cout.splitlines() if len(ln.strip()) > 25]
+  if long_lines:
+    _, top_cnt = Counter(long_lines).most_common(1)[0]
+    if top_cnt >= 4:
+      return False, f"line_repeat(x{top_cnt})"
+  if len(o_nws) > 300:
+    step = 50
+    slices = [o_nws[j : j + 45] for j in range(0, len(o_nws) - 45, step)]
+    if slices:
+      _, top_sc = Counter(slices).most_common(1)[0]
+      if top_sc >= 4:
+        return False, f"substr_repeat(x{top_sc})"
+
+  # Opening/closing word anchors (catch silent drops at chunk boundaries)
+  in_clean = re.sub(r"<<MULAM_\d+>>", "", cin)
+  out_norm = re.sub(r"[*_`\[\]|]", "", cout).lower()
+  head_words = [w.lower() for w in _WORD_RE.findall(in_clean[:140])[:3]]
+  if head_words:
+    out_head = out_norm[:280]
+    hits = sum(1 for w in head_words if w in out_head)
+    if hits < min(2, len(head_words)):
+      return False, f"dropped_head(hits={hits}/{len(head_words)})"
+  tail_words = [w.lower() for w in _WORD_RE.findall(in_clean[-140:])[-3:]]
+  if tail_words:
+    out_tail = out_norm[-280:]
+    hits = sum(1 for w in tail_words if w in out_tail)
+    if hits < min(2, len(tail_words)):
+      return False, f"dropped_tail(hits={hits}/{len(tail_words)})"
+
+  return True, "ok"
+
+
+def _split_chunk_half(cin: str) -> list[str]:
+  paras = [p.strip() for p in re.split(r"\n\s*\n+", cin.strip()) if p.strip()]
+  if len(paras) >= 2:
+    mid = len(paras) // 2
+    return ["\n\n".join(paras[:mid]), "\n\n".join(paras[mid:])]
+  lines = cin.splitlines()
+  if len(lines) >= 2:
+    mid = len(lines) // 2
+    return ["\n".join(lines[:mid]), "\n".join(lines[mid:])]
+  return [cin]
+
+
+def run_verified_chunks(chunks: list[str], run_fn) -> list[str]:
+  if not chunks:
+    return []
+  outs = run_fn(chunks)
+  verified = []
+  strict_note = (
+    "CRITICAL: Output EVERY SINGLE sentence and word from the very first line to the very last line "
+    "without dropping opening/closing fragments, summarizing, or repeating."
+  )
+  for idx, (cin, cout) in enumerate(zip(chunks, outs), 1):
+    ok, reason = check_chunk_integrity(cin, cout)
+    if ok:
+      verified.append(cout)
+      continue
+    print(f"  [guard] Chunk {idx}/{len(chunks)} failed ({reason}); retrying...", flush=True)
+    if len(cin) > 1000:
+      halves = _split_chunk_half(cin)
+      if len(halves) == 2:
+        sub_outs = []
+        for h in halves:
+          ho = run_fn([h], extra_sys=strict_note, rep_penalty=1.10)[0]
+          hok, hreason = check_chunk_integrity(h, ho)
+          if hok:
+            sub_outs.append(ho)
+          else:
+            print(f"  [guard] Sub-chunk failed ({hreason}); preserving raw span.", flush=True)
+            sub_outs.append(f"<!-- TODO: proofread guard failed ({hreason}) -->\n{h}")
+        verified.append("\n\n".join(sub_outs))
+        continue
+    retry_out = run_fn([cin], extra_sys=strict_note, rep_penalty=1.10)[0]
+    ok2, reason2 = check_chunk_integrity(cin, retry_out)
+    if ok2:
+      verified.append(retry_out)
+    else:
+      print(f"  [guard] Chunk {idx} retry failed ({reason2}); preserving raw span.", flush=True)
+      verified.append(f"<!-- TODO: proofread guard failed ({reason2}) -->\n{cin}")
+  return verified
 
 
 def main():
@@ -376,8 +485,8 @@ def main():
     body = raw[fm_m.end():] if fm_m else raw
 
     masked_body, masks = mask_mulam(body)
-    chunks = split_chunks(masked_body, max_chars=int(cfg.get("max_chunk_chars", 2200)))
-    out_chunks = run_chunks(chunks) if chunks else []
+    chunks = split_chunks(masked_body, max_chars=int(cfg.get("max_chunk_chars", 1600)))
+    out_chunks = run_verified_chunks(chunks, run_chunks) if chunks else []
     restored = restore_mulam("\n\n".join(out_chunks), masks)
 
     dest.parent.mkdir(parents=True, exist_ok=True)

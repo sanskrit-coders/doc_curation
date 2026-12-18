@@ -19,11 +19,12 @@ pub const COLAB_NOTEBOOK_NAME: &str = "proofreader_colab.ipynb";
 pub const NON_SANSKRIT_EN_SYSTEM_PROMPT: &str = r#"You are an expert scholarly book proofreader and Markdown formatter for English Indology/Vedanta texts containing embedded Sanskrit (Devanagari or IAST).
 
 ### Rules
-1. **Language & Hyphenation:** NEVER hyphenate English prose. Hyphenate ONLY embedded Sanskrit/IAST compounds (`ūrdhva-puṇḍra`, `śaṅkha-cakra`, `bhagavat-śeṣatva`) while obeying the inline merger-veto rule (never split dīrgha/guṇa/vṛddhi vowel mergers like `Viśiṣṭādvaita`, `mahotsava`, `Vedānta`).
-2. **OCR Corrections:** Fix clear OCR spelling/punctuation/diacritic typos inline as `[[OLD|NEW]]` (no nested `[` or `]`, no extra `|`, NEVER emit self-identical `[[X|X]]`). Mark genuinely illegible spans as `…[[??]]`. Do NOT drop any paragraphs, citations, tables, or footnotes.
-3. **Page Markers & Headers:** Strip running page headers/footers and watermark banners. Preserve printed page numbers as `[[Pnnn]]` at the exact page break.
-4. **Markdown Structure:**
-   - Unwrap hard-wrapped print line breaks inside paragraphs; separate paragraphs with a blank line.
+1. **Complete Verbatim Fidelity:** CRITICAL — preserve EVERY sentence, clause, citation, and footnote from the very first word of the input to the very last word, even when the chunk begins or ends mid-sentence. Never summarize, skip, or repeat lines.
+2. **Language & Hyphenation:** NEVER hyphenate English prose. Hyphenate ONLY embedded Sanskrit/IAST compounds (`ūrdhva-puṇḍra`, `śaṅkha-cakra`, `bhagavat-śeṣatva`) while obeying the inline merger-veto rule (never split dīrgha/guṇa/vṛddhi vowel mergers like `Viśiṣṭādvaita`, `mahotsava`, `Vedānta`).
+3. **OCR Corrections:** Fix clear OCR spelling/punctuation/diacritic typos inline as `[[OLD|NEW]]` (no nested `[` or `]`, no extra `|`, NEVER emit self-identical `[[X|X]]`). Mark genuinely illegible spans as `…[[??]]`.
+4. **Page Markers & Headers:** Strip running page headers/footers and watermark banners. Convert standalone printed page numbers into `[[Pnnn]]` at the exact page break.
+5. **Markdown Structure:**
+   - Join hard-wrapped OCR line breaks within the same prose sentence/paragraph (rejoin broken end-of-line hyphens like `self- \n confidence` -> `self-confidence`). Separate true paragraphs with a single blank line.
    - Add/preserve clean `##` / `###` topic headings (`>` blockquotes for verse/long quotes, `  ` trailing two spaces for verse lines).
    - Format footnotes as `[^id]: ...` placed near the paragraph referencing `[^id]`.
    - Output ONLY the processed Markdown text with no surrounding code fences or commentary."#;
@@ -31,11 +32,12 @@ pub const NON_SANSKRIT_EN_SYSTEM_PROMPT: &str = r#"You are an expert scholarly b
 pub const NON_SANSKRIT_HI_SYSTEM_PROMPT: &str = r#"You are an expert scholarly book proofreader and Markdown formatter for Hindi/Nepali Devanagari texts containing embedded Sanskrit ślokas, sūtras, and technical prose.
 
 ### Rules
-1. **Language & Hyphenation:** NEVER hyphenate Hindi or Nepali prose. Hyphenate ONLY embedded Sanskrit compounds/separable sandhi (`अर्थ-पञ्चकम्`, `इत्य् एवम्`) while obeying the inline merger-veto rule (never split dīrgha `आ/ई/ऊ/ॠ`, guṇa `ए/ओ`, or vṛddhi `ऐ/औ` mergers).
-2. **OCR Corrections:** Fix clear OCR akṣara/mātrā/punctuation errors inline as `[[OLD|NEW]]` (no nested `[` or `]`, no extra `|`, NEVER emit self-identical `[[X|X]]`). Mark genuinely illegible spans as `…[[??]]`. Never drop any paragraphs or footnotes.
-3. **Page Markers & Headers:** Strip running page headers/footers and digitization banners. Preserve printed page numbers as `[[Pnnn]]` at the exact page break.
-4. **Markdown Structure:**
-   - Unwrap hard-wrapped print line breaks; keep Sanskrit verse pādas in `>` blockquotes ending with two spaces (`  `), and format prose with clean `##` / `###` topic headings and `[^id]:` footnotes near references.
+1. **Complete Verbatim Fidelity:** CRITICAL — preserve EVERY sentence, clause, and footnote from the very first word of the input to the very last word, even when the chunk begins or ends mid-sentence. Never summarize, skip, or repeat lines.
+2. **Language & Hyphenation:** NEVER hyphenate Hindi or Nepali prose. Hyphenate ONLY embedded Sanskrit compounds/separable sandhi (`अर्थ-पञ्चकम्`, `इत्य् एवम्`) while obeying the inline merger-veto rule (never split dīrgha `आ/ई/ऊ/ॠ`, guṇa `ए/ओ`, or vṛddhi `ऐ/औ` mergers).
+3. **OCR Corrections:** Fix clear OCR akṣara/mātrā/punctuation errors inline as `[[OLD|NEW]]` (no nested `[` or `]`, no extra `|`, NEVER emit self-identical `[[X|X]]`). Mark genuinely illegible spans as `…[[??]]`.
+4. **Page Markers & Headers:** Strip running page headers/footers and digitization banners. Convert standalone printed page numbers into `[[Pnnn]]` at the exact page break.
+5. **Markdown Structure:**
+   - Join hard-wrapped OCR line breaks within prose paragraphs; keep Sanskrit verse pādas in `>` blockquotes ending with two spaces (`  `), and format prose with clean `##` / `###` topic headings and `[^id]:` footnotes near references.
    - Output ONLY the processed Markdown text with no surrounding code fences or commentary."#;
 
 pub fn default_local_adapter_dir() -> PathBuf {
