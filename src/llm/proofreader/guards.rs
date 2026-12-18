@@ -1,5 +1,8 @@
 use fancy_regex::Regex as FRegex;
 use regex::Regex;
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use md_curation::content_processor::details::common::{self as md_details, DetailBlock};
@@ -408,6 +411,85 @@ pub fn rejoin_merger_violations(raw_input: &str, output_text: &str) -> String {
     parts.join("")
 }
 
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct RejoinBatchReport {
+    pub checked_files: usize,
+    pub modified_files: usize,
+    pub modified_paths: Vec<PathBuf>,
+    pub skipped_missing_raw: usize,
+}
+
+/// Apply `rejoin_merger_violations` to a single `(raw_path, out_path)` file pair.
+/// Returns `Ok(true)` if the output changed (and writes it unless `dry_run` is true).
+pub fn rejoin_merger_violations_in_pair(
+    raw_path: &Path,
+    out_path: &Path,
+    dry_run: bool,
+) -> Result<bool, String> {
+    let raw = fs::read_to_string(raw_path)
+        .map_err(|e| format!("Failed reading raw file {}: {e}", raw_path.display()))?;
+    let out = fs::read_to_string(out_path)
+        .map_err(|e| format!("Failed reading output file {}: {e}", out_path.display()))?;
+    let fixed = rejoin_merger_violations(&raw, &out);
+    if fixed == out {
+        return Ok(false);
+    }
+    if !dry_run {
+        fs::write(out_path, &fixed)
+            .map_err(|e| format!("Failed writing output file {}: {e}", out_path.display()))?;
+    }
+    Ok(true)
+}
+
+/// Batch `rejoin_merger_violations` across paired chunk files in `out_dir` (and `raw_dir`,
+/// defaulting to `out_dir`). By default pairs `out_NNN.md` with `in_NNN.txt`; customizable
+/// via prefixes and extensions (including empty prefix to pair `<stem><out_ext>` with `<stem><raw_ext>`).
+pub fn rejoin_merger_violations_in_dir(
+    out_dir: &Path,
+    raw_dir: Option<&Path>,
+    raw_prefix: &str,
+    raw_ext: &str,
+    out_prefix: &str,
+    out_ext: &str,
+    dry_run: bool,
+) -> Result<RejoinBatchReport, String> {
+    if !out_dir.is_dir() {
+        return Err(format!("Not a directory: {}", out_dir.display()));
+    }
+    let raw_base = raw_dir.unwrap_or(out_dir);
+    if !raw_base.is_dir() {
+        return Err(format!("Raw directory does not exist: {}", raw_base.display()));
+    }
+    let mut out_files: Vec<PathBuf> = fs::read_dir(out_dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(|e| e.ok().map(|x| x.path()))
+        .filter(|p| {
+            p.is_file()
+                && p.file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|n| n.starts_with(out_prefix) && n.ends_with(out_ext) && n.len() > out_prefix.len() + out_ext.len())
+        })
+        .collect();
+    out_files.sort();
+
+    let mut report = RejoinBatchReport::default();
+    for out_path in out_files {
+        let fname = out_path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        let stem_id = &fname[out_prefix.len()..fname.len() - out_ext.len()];
+        let raw_path = raw_base.join(format!("{raw_prefix}{stem_id}{raw_ext}"));
+        if !raw_path.is_file() {
+            report.skipped_missing_raw += 1;
+            continue;
+        }
+        report.checked_files += 1;
+        if rejoin_merger_violations_in_pair(&raw_path, &out_path, dry_run)? {
+            report.modified_files += 1;
+            report.modified_paths.push(out_path);
+        }
+    }
+    Ok(report)
+}
+
 #[derive(Clone)]
 struct WordMatch {
     start: usize, // char offset in output_text
@@ -636,5 +718,27 @@ mod tests {
         let reverted = enforce_post_guards(raw, silent_out, false);
         assert!(reverted.contains("तषमपि"));
         assert!(!reverted.contains("[["));
+    }
+
+    #[test]
+    fn test_rejoin_merger_violations_in_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        fs::write(d.join("in_001.txt"), "धर्मार्थकामाः महोत्सवः").unwrap();
+        fs::write(d.join("out_001.md"), "धर्म-अर्थ-कामाः महा-उत्सवः").unwrap();
+        fs::write(d.join("in_002.txt"), "मध्वरिः").unwrap();
+        fs::write(d.join("out_002.md"), "मध्व्-अरिः").unwrap();
+        fs::write(d.join("out_003.md"), "orphan").unwrap();
+
+        let dry = rejoin_merger_violations_in_dir(d, None, "in_", ".txt", "out_", ".md", true).unwrap();
+        assert_eq!(dry.checked_files, 2);
+        assert_eq!(dry.modified_files, 1);
+        assert_eq!(dry.skipped_missing_raw, 1);
+        assert_eq!(fs::read_to_string(d.join("out_001.md")).unwrap(), "धर्म-अर्थ-कामाः महा-उत्सवः");
+
+        let applied = rejoin_merger_violations_in_dir(d, None, "in_", ".txt", "out_", ".md", false).unwrap();
+        assert_eq!(applied.modified_files, 1);
+        assert_eq!(fs::read_to_string(d.join("out_001.md")).unwrap(), "धर्मार्थ-कामाः महोत्सवः");
+        assert_eq!(fs::read_to_string(d.join("out_002.md")).unwrap(), "मध्व्-अरिः");
     }
 }
