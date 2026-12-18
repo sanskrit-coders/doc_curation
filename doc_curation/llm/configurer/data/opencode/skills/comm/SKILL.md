@@ -1,6 +1,6 @@
 ---
 name: comm
-description: Handles external communication — Gmail, Google Groups (groups I own/manage; own/member subscription toggles), Telegram MTProto (chats/channels/PDFs, e.g. Granthamala), LinkedIn, X, Instagram, YouTube Studio comments, WhatsApp/Telegram Status drafts — plus local logs (Supr/Vajr education log, ghaTanAH family events, Goodreads/Letterboxd lookups). Use for mailing-list threads, listing/managing Google Groups and their member subscriptions, Telegram reads/PDF downloads, YouTube comment moderation or saving YT conversations, OAuth/MTProto auth, drafting/posting announcements, logging a class change or family event, or checking whether a book/film was read/watched.
+description: Handles external communication — Gmail, Google Groups (own/manage; subscription toggles), Telegram MTProto (chats/channels/PDFs), LinkedIn, X, Instagram, YouTube (uploads, subtitles, playlists, end screens, comments, saved conversations), WhatsApp/Telegram Status drafts — plus local logs (Supr/Vajr education, ghaTanAH events, Goodreads/Letterboxd). Use for mailing-list threads, Google Groups management, Telegram reads/PDFs, YouTube publishing/moderation/archives, OAuth/MTProto auth, announcements, family/class logs, or Goodreads/Letterboxd lookups.
 ---
 
 Inspect and publish external communications cleanly in `~/gitland/python_venv`.
@@ -17,7 +17,7 @@ All paths below `kunchikA/` are under `~/gitland/vvasuki-git/sysconf/` (`tokens.
 | **X (`x.com`)** | Draft-only by default (`curation_utils.social.x_post`) | Posting needs paid API credits — see the X section |
 | **Instagram** | `curation_utils.social.instagram` | `[instagram]` in `tokens.toml`; token `kunchikA/social/instagram_tokens.json`; Business/Creator account + public `https://` media URL required |
 | **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (Telethon MTProto) | `[telegram]` in `tokens.toml`; session `kunchikA/social/telegram.session` (`0o600`); see the Telegram section |
-| **YouTube** (comments, moderation, mentions) | Rust `video_curation` CLI; `chrome-agent` + Playwright for Viewer posts & Mentions | Channel `@vishvasv`; see the YouTube section |
+| **YouTube** (uploads, subtitles, playlists, comments, mentions) | Rust `video_curation` CLI; `chrome-agent` + Playwright for End screens, Viewer posts & Mentions | Channel `@vishvasv`; see the YouTube section |
 | **WhatsApp / Telegram Status** | Draft-only | No supported personal-account posting API here — prepare concise status text/links |
 | **GitHub** (issues, PRs, comments) | `gh` CLI | Prepend the attribution line (see Safety & Attribution Rules) |
 | **Goodreads** (book log) | Public web — no `curation_utils` tooling/API | Read-only by default; see the Book log section |
@@ -25,9 +25,7 @@ All paths below `kunchikA/` are under `~/gitland/vvasuki-git/sysconf/` (`tokens.
 
 Never print, log, or commit `tokens.toml` values or cached OAuth token JSON contents.
 
-## Workflows (invoke with `~/gitland/python_venv/bin/python`)
-
-### Gmail (`curation_utils.google.gmail`)
+## Gmail (`curation_utils.google.gmail`)
 
 1. Authorize: `python -m curation_utils.google.gmail auth`
 2. Inspect latest thread: `python -m curation_utils.google.gmail latest --q "to:sanskrit-programmers@googlegroups.com OR list:sanskrit-programmers.googlegroups.com" --limit 5`
@@ -44,7 +42,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
    - Live sends are resumable via `sent_log.json` and rate-limited with 403/429 backoff.
    - `bvparishat` is excluded by default.
 
-### Google Groups (groups I own/manage; member subscriptions)
+## Google Groups (groups I own/manage; member subscriptions)
 
 - **API first; browser only where the API cannot reach.** Try the official APIs below; fall back to the chrome-agent UI only on documented API ineligibility (account/domain type), never for convenience.
 - Setup (done; re-check before API use): APIs `admin.googleapis.com` + `groupssettings.googleapis.com` enabled in proofing project `921715142953` (`gcloud services enable admin.googleapis.com groupssettings.googleapis.com --project=921715142953`).
@@ -60,14 +58,14 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 - The UI procedures below are the fallback for personal `@googlegroups.com` groups (logged-in `chrome-agent`, see "Logged-in browser automation"); verify the signed-in account button first.
 - Listing is read-only and free; any subscription toggle (own or a member's) needs the exact group/member and current → new values shown, plus explicit approval, then a reload-and-verify.
 
-#### List groups I own/manage
+### List groups I own/manage
 
 1. Open `https://groups.google.com/` in chrome-agent, click the search combobox, then click the suggestion chip **Groups that I own/manage**.
 2. Read the `1–N of N` count and rows (name, group address, joining date, own subscription).
 - The chip result is authoritative for own/manage; `https://groups.google.com/my-groups` lists every joined group, so confirm manage status there via the group's About page (Owners/Managers).
 - Automation gotcha: row text lists all four subscription options regardless of state; the current value is the `aria-selected="true"` option in the `Subscription mode` listbox.
 
-#### Toggle a member's subscription (owner/manager)
+### Toggle a member's subscription (owner/manager)
 
 1. Open `https://groups.google.com/g/<group>/members` — table: Member | Role | Joining date | Subscription | Posting (paginated; `Export list` downloads the roster).
 2. Locate the member's row and read its current Subscription value.
@@ -75,14 +73,14 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 4. Leave Role and Posting untouched unless asked; reload the page and verify the row now shows the new value.
 - Values on this page: **All email** (= **Each email** elsewhere), **Digest**, **Abridged**, **No email**.
 
-#### Toggle my own subscription
+### Toggle my own subscription
 
 1. Quickest: the Subscription dropdown on the group's row at `https://groups.google.com/my-groups`.
 2. Or direct: `https://groups.google.com/g/<group>/membership` → Subscription → **Save changes**.
 - **Digest** bundles up to 25 complete messages daily; **Abridged** sends daily summaries of up to 150; both need the group's conversation history on.
 - Verify after saving by reloading and re-reading the selected option (see the `aria-selected` gotcha above).
 
-### Telegram (`curation_utils.social.telegram`, Telethon MTProto)
+## Telegram (`curation_utils.social.telegram`, Telethon MTProto)
 
 > **Why MTProto instead of `botfather_http` (`jyotir_bot`):** Bot API tokens cannot read personal chats, private/subscribed channel histories (such as **Granthamala**), or files > 20 MB. `curation_utils.social.telegram` uses Telethon MTProto with a personal user session (`telethon` in `~/gitland/python_venv`) and downloads PDFs up to 2 GB.
 
@@ -115,7 +113,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
    - Failed ids go to `<out-dir>/failed_ids.jsonl`.
 7. **Send a message (only after `--dry-run` + user approval):** `python -m curation_utils.social.telegram send --chat ... --body-file msg.md --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
 
-### LinkedIn (`curation_utils.social.linkedin`)
+## LinkedIn (`curation_utils.social.linkedin`)
 
 1. App setup:
    - Enable **Share on LinkedIn** (`w_member_social`) and **Sign In with LinkedIn using OpenID Connect** (`openid`, `profile`).
@@ -125,7 +123,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 3. Preview: `python -m curation_utils.social.linkedin post --body-file msg.txt --llm-name ... --prompt ... --dry-run`
 4. Post (after user approval): drop `--dry-run`.
 
-### X (`x.com`, draft-only unless paid API credits exist)
+## X (`x.com`, draft-only unless paid API credits exist)
 
 > **X API posting requires payment.** By default, do **not** run live `x_post post`.
 
@@ -138,14 +136,14 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 3. Authorize: `python -m curation_utils.social.x_post auth`
 4. Preview & post: `python -m curation_utils.social.x_post post --body-file msg.txt --dry-run` (omit `--llm-name`/`--prompt` for short posts; drop `--dry-run` after user approval).
 
-### Instagram (`curation_utils.social.instagram`)
+## Instagram (`curation_utils.social.instagram`)
 
 1. Use a Business/Creator Instagram account with a Meta app (**Instagram API with Instagram Login**, scopes `instagram_business_basic,instagram_business_content_publish`).
 2. Set `[instagram].app_id`, `[instagram].app_secret` (and `redirect_uri`) in `tokens.toml`.
 3. Authorize: `python -m curation_utils.social.instagram auth` (or `exchange --code <CODE>` if Meta uses an HTTPS callback).
 4. Preview & post (requires public `https://` image URL): `python -m curation_utils.social.instagram post --image-url https://... --body-file caption.txt --dry-run`
 
-### YouTube (Rust `video_curation` CLI + `chrome-agent` for Viewer posts/Mentions)
+## YouTube (Rust `video_curation` CLI + `chrome-agent` for Viewer posts/Mentions)
 
 - **Primary channel:** `Vishvas Vasuki (विश्वासः)` (`@vishvasv`, channel ID `UCaW_zLS-hoBprSNfSnbkJ1w`).
   - Secondary channels on the same Google account: `@sampige-shrinivasa7104`, `@samskritabharatisf`.
@@ -153,7 +151,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 - **Approval policy:** read-only checks freely; get approval before moderating/replying.
 - **Moderation & replies:** Follow the **Safety & Attribution Rules** below before moderating (`Approve` / `Remove` / `Report` / `Hide user`) or posting any reply.
 
-#### YouTube: saved conversations archive
+### YouTube: saved conversations archive
 
 - **Location:** `/home/vvasuki/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/_index.md` and its topic subdirectories (`ls` that dir).
 - Files follow the site convention: `<div class="videoEmbed" caption="Video" src="https://youtu.be/<id>"></div>` / `Source: [TW](https://youtu.be/<id>)`.
@@ -161,7 +159,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 - Q&A sections quote viewer comments (`> ... - @handle`) followed by Vishvas's response.
 - Check for an existing topic/video file (e.g. `rg <VIDEO_ID> ~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT`) before creating a new file or replying.
 
-#### YouTube: Data API v3 via `video_curation`
+### YouTube: Data API v3 via `video_curation`
 
 - **Binary:** pure Rust `video_curation` at `~/gitland/sanskrit-coders/video_curation/target/release/video_curation`.
 - **Credentials:** OAuth client `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/ocr_app_oauth.json`; token cache `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/youtube_tokens.json` (scope `youtube.force-ssl`).
@@ -172,15 +170,36 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
   3. Preview moderation / reply with `--dry-run` first, and wait for user approval (commands below).
 - **Moderate:** `video_curation comments moderate --id <COMMENT_ID> --status published|rejected|heldForReview [--ban-author] --dry-run`
 - **Reply:** `video_curation comments reply --parent-id <COMMENT_ID> --body-file reply.md --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
+- **Upload, schedule, playlist & captions:** `video_curation videos upload` (run `--dry-run` first; `--help` for all flags), `video_curation playlists add-video`, and `video_curation captions upload`.
 
-#### YouTube: daily held-comments notifier
+### YouTube: publishing audio/slide videos, subtitles & end screens
+
+1. **Slide & image rendering (`video_curation slide-clip`):**
+   - Render slides with Pillow (`ImageFont.Layout.RAQM`) using `NotoSerifDevanagari-Bold.ttf` / `TiroDevanagariSanskrit_Regular.ttf` so Devanagari conjuncts shape cleanly, leaving bottom margin (~56px) clear for captions.
+   - Use `1280x720` (`30 fps`) when mixing slides with phone/social clips, or `640x360` (`--fps 10`) for static audio-only slide videos.
+2. **Indian-accented slide voiceovers (`gemini-3.8-flash-tts`):**
+   - Use `SpeechConfig(language_code="ta-IN", prebuilt_voice_config=...(voice_name="Charon"))` and pass only the target sentence in `contents` (no `system_instruction` or style preambles, which `3.8-flash-tts` reads aloud).
+   - Write Indic words in native Devanagari/Tamil script (`दिव्य-प्रबन्धा`, `शास्त्र`, `शूद्र`, `भागवतास्`, `நம்மாழ்வார்`, `தென்கலை`, `வடகலை`) instead of ASCII phonetics; trim edge silence (`ffmpeg silenceremove`), audit pronunciation with `gemini-3-flash-preview`, then pass to `slide-clip`.
+3. **Orientation-fixing & multi-clip concatenation:**
+   - Inspect baked-in orientation on WhatsApp/X clips (`ffprobe` + single-frame check) and pass `:ccw90`/`:cw90`/`:180` to `video_curation concat` to normalize mixed portrait/landscape clips cleanly (`1280x720`, `30 fps`, `48 kHz` stereo).
+   - For homogeneous chronological `.ogg` voice-note discussions, `ffmpeg -f concat -c copy` remains lossless and fast.
+4. **SRT transcription, separation & validation (`video_curation srt`):**
+   - Transcribe/translate `<=60 s` audio chunks with Gemini (`gemini-3-flash-preview` / `gemini-3.8-flash`, cross-checking clean speech with `gemini-3.5-transcribe`), verifying each chunk's `last_end` covers clip duration.
+   - When foreground speech is masked by loud chanting/chorus, separate tracks remotely via `speechbrain/sepformer-whamr` on Kaggle CPU (`enable_gpu: false`) and feed video + foreground WAV to `gemini-3.8-flash` to transcribe only the foreground speaker.
+   - Merge, wrap, and validate cues via `video_curation srt merge-chunks` and `srt validate` (plus `ffmpeg -v error -i <file>.en.srt -f srt -`).
+5. **API upload & scheduling (`video_curation videos upload`):** Pass `--publish-in-hours` (or `--publish-at`, which forces `privacy=private` as required by Data API v3), `--category-id 27` (Education), `--default-audio-language`, `--default-language`, `--made-for-kids false`, `--playlist-id`, and `--caption-file` / `--caption-lang`.
+   - Common channel defaults (`mAdhva-bodhanam माध्व-बोधनम्`): playlist `PL63uIhJxWbgi9mhhziDbVu5ggd0fUeW1_`, tags `saMskRRitam,sanskrit,संस्कृतम्`.
+6. **End screen via `chrome-agent` (no API exists):** Open `https://studio.youtube.com/video/<ID>/edit`, wait until SD processing finishes (`#endscreen-editor-link` loses `disabled`, Visibility leaves `Pending`), click `#endscreen-editor-link` → **Import from video** (e.g. `AXDS6wP2NxU` for `mAdhva-bodhanam`) → **Save**, then verify on `.../editor`.
+7. **Archive uploaded media:** Move the uploaded video and `.srt` files into the matching topic subfolder under `/media/vvasuki/vData/video/yt-uploads/` (e.g., `mAdhva/`, `rAmAnujIyam/`, `shAnkaras/`, `sv-kalai/`, `tantrAMsha-parichayaH/`).
+
+### YouTube: daily held-comments notifier
 
 - **Automation id:** `aut_275184da9001TRQjjPyXlZl2Gp`.
 - Cron `15 8 * * *` (`Asia/Kolkata`).
 - Runs `video_curation comments list --moderation-status heldForReview --limit 50 --markdown`.
 - Emails self (`curation_utils.google.gmail send --to self --mark-unread`) only when non-empty.
 
-#### YouTube: Studio via `chrome-agent` + Playwright
+### YouTube: Studio via `chrome-agent` + Playwright
 
 Use for Viewer posts & Mentions not in Data API v3, or as a fallback if OAuth isn't authorized yet.
 

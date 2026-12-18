@@ -7,15 +7,21 @@ description: All browser work — in-app OpenCode desktop browser (tools.browser
 
 Three surfaces, picked by login needs:
 
-1. **In-app browser** (`tools.browser.*` in OpenCode desktop): unauthenticated/separate profile. Good for reading public pages, screenshots, console/network inspection, and verifying/reloading local UIs (like `diff_san` servers). Load the harness browser skill before first use, and **always close any tab opened by the agent after use** (`tools.browser.tabs.close({ tabID })` in a `try`/`finally`).
+1. **In-app browser** (`tools.browser.*` in OpenCode desktop): unauthenticated/separate profile for public pages, screenshots, console/network inspection, and local UIs (like `diff_san`).
+   - Load the harness browser skill before first use and pass `focus: false` to `tools.browser.tabs.open` so tabs stay in the background without stealing focus (unless explicitly showing an artifact).
+   - Always close any tab opened by the agent after use (`tools.browser.tabs.close({ tabID })` in a `try`/`finally`).
 2. **Agent-driven Chrome** (`chrome-agent` CDP + Playwright, below): the logged-in surface for sites needing the user's session (Kaggle, Colab, Drive OAuth, MF Central, Ally, Goodreads, GitHub UI edits…) with **no API** available.
-   - The user completes sign-in/2FA interactively in the agent Chrome window; the agent never enters, asks for, or stores passwords.
+   - Runs **headless by default (`--headless=new`)** so it never opens a window or steals focus; switch to `--headed` only when interactive user sign-in/2FA is needed, then switch back to `--headless`.
    - Close any tab opened by the agent (`page.close()`) once finished unless parked for interactive user sign-in.
 3. **User's own Chrome + Tampermonkey**: customization of the user's main profile (below) — agent stages, user pastes/saves.
 
 ## Agent-driven Chrome — chrome-agent + Playwright (canonical mechanics)
 
-- Launch (idempotent; no-ops if already listening): `~/.local/bin/chrome-agent` — uses `--user-data-dir=~/.config/google-chrome-agent`, `--remote-debugging-port=9222`, `--remote-debugging-address=127.0.0.1`, `DISPLAY=:1` (log: `/tmp/opencode/chrome-agent.log`). Verify with `curl -s http://127.0.0.1:9222/json/version`. It is pre-seeded with Google/Kaggle session state from `Default`.
+- **Never steal window focus:**
+  - Launch (idempotent; no-ops if already listening): `~/.local/bin/chrome-agent` — defaults to **`--headless=new`** (`--user-data-dir=~/.config/google-chrome-agent`, `--remote-debugging-port=9222`, `--remote-debugging-address=127.0.0.1`; log: `/tmp/opencode/chrome-agent.log`), mapping no X11 window.
+  - Verify with `curl -s http://127.0.0.1:9222/json/version`; it is pre-seeded with Google/Kaggle session state from `Default`.
+  - **Never** call `page.bring_to_front()`, `/json/activate`, or `Page.bringToFront` during headless or background automation.
+  - Only pass `--headed` (`~/.local/bin/chrome-agent --headed`) when interactive login/2FA/captcha is required; once login completes, return it to headless (`~/.local/bin/chrome-agent --headless`).
 - Connect from `~/gitland/python_venv/bin/python`:
   ```python
   from playwright.sync_api import sync_playwright
@@ -25,9 +31,11 @@ Three surfaces, picked by login needs:
       page = ctx.new_page()
       page.goto(url, timeout=60000)
   ```
-  Reuse existing pages by URL match before opening new ones; `bring_to_front()` when parking a tab for the user to sign in, and **always close tabs opened by the agent (`page.close()`) after use** once the task/verification completes.
+  Reuse existing pages by URL match before opening new ones, and **always close tabs opened by the agent (`page.close()`) after use** once the task/verification completes.
 - **Never** pass `--remote-debugging-port` against `~/.config/google-chrome` (the user's main profile) or interrupt their main browsing windows. Never scrape cookies/passwords from other profiles.
-- Login pattern: open the target login page, tell the user to sign in + complete 2FA/OTP/captcha *in that window* (never relay OTPs/passwords through chat), poll `page.url`/page content until the login flow is left, then verify logged-in state visibly (avatar/username, dashboard URL) before acting. Dismiss session-timeout popups (“Okay”) when they block the form.
+- Login pattern: if unauthenticated, restart `chrome-agent --headed`, open the login page (`bring_to_front()`), and tell the user to sign in + complete 2FA/OTP/captcha *in that window* (never relay OTPs/passwords through chat).
+  - Poll `page.url`/content until login completes, verify logged-in state visibly (avatar/username, dashboard URL), then restart `~/.local/bin/chrome-agent --headless` so focus is not stolen later.
+  - Dismiss session-timeout popups (“Okay”) when they block the form.
 - Downloads: set/observe the browser download dir (`~/Downloads` by default), then file the artifact into its vault location with the consuming skill's naming convention (e.g. money skill: MF Central exports → `trade/mfcentral/`, Ally statements → `trade/ally/YYYY_MM_statement.pdf`).
 - Screenshots: `page.screenshot(path="/tmp/opencode/<name>.png")`, then `read()` it (mind the 1-in-5 vision budget from AGENTS.md). Some sites (PayPal/Xoom) hang >170 s under automation (bot-checks) — fall back to the user's own browser + `--sort-downloads` filing scripts.
 - Publishing actions done through this browser still need the consuming skill's approval gates (exact action/text shown, explicit approval, verify result on page).
