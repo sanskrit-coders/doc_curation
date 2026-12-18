@@ -206,7 +206,19 @@ ZIP_NAME = "__ZIP__"
 BATCH = Path("/content/__SLUG__")
 DRIVE = Path("/content/drive/MyDrive")
 
-src = next((p for p in (Path("/content") / ZIP_NAME, DRIVE / ZIP_NAME) if p.is_file()), None)
+src = next(
+    (
+        p
+        for p in (
+            Path("/content") / ZIP_NAME,
+            DRIVE / ZIP_NAME,
+            DRIVE / "artha अर्थ" / "ocr-test" / ZIP_NAME,
+            DRIVE / "proofreader" / ZIP_NAME,
+        )
+        if p.is_file()
+    ),
+    None,
+)
 if src is None and DRIVE.is_dir():
     src = next(iter(sorted(DRIVE.rglob(ZIP_NAME))[:1]), None)
 assert src is not None, f"Upload {ZIP_NAME} to /content (left Files pane) and rerun this cell."
@@ -219,6 +231,7 @@ print("Batch:", src, "->", BATCH)
 "#;
 
 const RUN_TMPL: &str = r#"#@title __TITLE_N__ Run __ENTRYPOINT__
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -226,10 +239,23 @@ from pathlib import Path
 OUT = Path("__OUT_DIR__")
 OUT.mkdir(parents=True, exist_ok=True)
 ARGS = [a.format(BATCH=str(BATCH), OUT=str(OUT)) for a in __ARGS__]
-cmd = [sys.executable, str(BATCH / "__ENTRYPOINT__"), *ARGS]
+cmd = [sys.executable, "-u", str(BATCH / "__ENTRYPOINT__"), *ARGS]
 print(" ".join(cmd), flush=True)
-proc = subprocess.run(cmd)
-assert proc.returncode == 0, f"Remote job failed with exit code {proc.returncode}"
+env = os.environ.copy()
+env["PYTHONUNBUFFERED"] = "1"
+proc = subprocess.Popen(
+    cmd,
+    stdout=subprocess.PIPE,
+    stderr=subprocess.STDOUT,
+    text=True,
+    bufsize=1,
+    env=env,
+)
+assert proc.stdout is not None
+for line in proc.stdout:
+    print(line, end="", flush=True)
+rc = proc.wait()
+assert rc == 0, f"Remote job failed with exit code {rc}"
 "#;
 
 const COLLECT_TMPL: &str = r#"#@title __TITLE_N__ Hand the results back

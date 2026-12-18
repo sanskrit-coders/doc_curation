@@ -192,6 +192,7 @@ def build_chunk_runner(
   adapter_dir: Path | None,
   sys_prompt: str,
   max_new_tokens: int = 2048,
+  batch_size: int = 4,
 ):
   use_vllm = False
   if engine in ("auto", "vllm"):
@@ -244,48 +245,86 @@ def build_chunk_runner(
     try:
       __import__(pkg)
     except ImportError:
+      print(f"[peft] Installing {pkg}...", flush=True)
       subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-U", pkg])
   if adapter_dir is not None:
     try:
       __import__("peft")
     except ImportError:
+      print("[peft] Installing peft...", flush=True)
       subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-U", "peft"])
   import torch
   from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
   tok_src = str(adapter_dir) if adapter_dir is not None else base_model
+  print(f"[peft] Loading tokenizer from {tok_src}...", flush=True)
   tokenizer = AutoTokenizer.from_pretrained(tok_src, trust_remote_code=True)
+  tokenizer.padding_side = "left"
   if tokenizer.pad_token_id is None:
     tokenizer.pad_token = tokenizer.eos_token
-  bnb_cfg = BitsAndBytesConfig(
-    load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.float16,
+  load_kwargs = dict(
+    device_map="auto",
+    attn_implementation="sdpa",
+    trust_remote_code=True,
+    low_cpu_mem_usage=True,
   )
-  base = AutoModelForCausalLM.from_pretrained(
-    base_model, quantization_config=bnb_cfg, dtype=torch.float16, device_map="auto", attn_implementation="sdpa", trust_remote_code=True,
-  )
+  if "bnb-4bit" not in base_model.lower():
+    load_kwargs["quantization_config"] = BitsAndBytesConfig(
+      load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.float16,
+    )
+    load_kwargs["dtype"] = torch.float16
+  print(f"[peft] Loading model {base_model}...", flush=True)
+  base = AutoModelForCausalLM.from_pretrained(base_model, **load_kwargs)
   if adapter_dir is not None:
     from peft import PeftModel
     model = PeftModel.from_pretrained(base, str(adapter_dir))
   else:
     model = base
   model.eval()
+  print(f"[peft] Model ready on {next(model.parameters()).device} (batch_size={batch_size})", flush=True)
   first_dev = next(model.parameters()).device
   eos_ids = sorted({t for t in (tokenizer.eos_token_id, tokenizer.convert_tokens_to_ids("<|im_end|>"), tokenizer.convert_tokens_to_ids("<|endoftext|>")) if isinstance(t, int) and t >= 0})
 
   def _run_peft(chunks: list[str]) -> list[str]:
     results = []
-    for c in chunks:
-      p = tokenizer.apply_chat_template(
-        [{"role": "system", "content": sys_prompt}, {"role": "user", "content": c}],
-        tokenize=False, add_generation_prompt=True, enable_thinking=False,
-      )
-      inp = {k: v.to(first_dev) for k, v in tokenizer(p, return_tensors="pt", add_special_tokens=False).items()}
-      with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.float16):
-        gen = model.generate(**inp, max_new_tokens=max_new_tokens, do_sample=False, pad_token_id=tokenizer.pad_token_id, eos_token_id=eos_ids)
-      txt = tokenizer.decode(gen[0][inp["input_ids"].shape[1]:], skip_special_tokens=True).strip()
-      if txt.startswith("<think>") and "</think>" in txt:
-        txt = txt.split("</think>", 1)[1].strip()
-      results.append(txt)
+    bs = max(1, int(batch_size))
+    i = 0
+    while i < len(chunks):
+      sub = chunks[i : i + bs]
+      prompts = [
+        tokenizer.apply_chat_template(
+          [{"role": "system", "content": sys_prompt}, {"role": "user", "content": c}],
+          tokenize=False, add_generation_prompt=True, enable_thinking=False,
+        )
+        for c in sub
+      ]
+      try:
+        inp = {
+          k: v.to(first_dev)
+          for k, v in tokenizer(prompts, return_tensors="pt", padding=True, add_special_tokens=False).items()
+        }
+        in_len = inp["input_ids"].shape[1]
+        with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.float16):
+          gen = model.generate(
+            **inp,
+            max_new_tokens=max_new_tokens,
+            do_sample=False,
+            pad_token_id=tokenizer.pad_token_id,
+            eos_token_id=eos_ids,
+          )
+        for row in gen:
+          txt = tokenizer.decode(row[in_len:], skip_special_tokens=True).strip()
+          if txt.startswith("<think>") and "</think>" in txt:
+            txt = txt.split("</think>", 1)[1].strip()
+          results.append(txt)
+        i += len(sub)
+      except torch.OutOfMemoryError:
+        torch.cuda.empty_cache()
+        if bs > 1:
+          bs = 1
+          print("[peft] OOM at batch_size>1; falling back to batch_size=1", flush=True)
+        else:
+          raise
     return results
 
   return _run_peft
@@ -316,12 +355,13 @@ def main():
     adapter_dir = None
   base_model = cfg.get("base_model", args.base_model)
   max_new_tokens = int(cfg.get("max_new_tokens", 2048))
+  batch_size = int(cfg.get("batch_size", 4))
   sys_prompt = cfg.get("custom_system_prompt") or build_prompt_from_cfg(cfg)
 
   md_files = sorted(p for p in input_dir.rglob("*.md") if p.name != "_index.md")
   print(f"[batch] Found {len(md_files)} .md files in {input_dir}; model={base_model}; adapter={adapter_dir}", flush=True)
   os.makedirs(args.out_dir, exist_ok=True)
-  run_chunks = build_chunk_runner(args.engine, base_model, adapter_dir, sys_prompt, max_new_tokens=max_new_tokens)
+  run_chunks = build_chunk_runner(args.engine, base_model, adapter_dir, sys_prompt, max_new_tokens=max_new_tokens, batch_size=batch_size)
 
   for idx, md_path in enumerate(md_files, 1):
     rel = md_path.relative_to(input_dir)

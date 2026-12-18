@@ -29,7 +29,7 @@ use doc_curation::sanskrit::accent::backfill::backfill_corpora_in_directories;
 use doc_curation::sanskrit::grammar_lookup;
 use doc_curation::sanskrit::hyphenator::hyphene;
 use doc_curation::sanskrit::proofread_check::check_markdown;
-use doc_curation::scraping::misc_sites::{indike, indike_batch};
+use doc_curation::scraping::misc_sites::{indike, indike_batch, meghamaalaa};
 use doc_curation::scraping::telegram::channel_pdfs::{download_channel_pdfs, DEFAULT_EXTENSIONS};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -147,6 +147,11 @@ enum Commands {
     Indike {
         #[command(subcommand)]
         cmd: IndikeCommands,
+    },
+    /// Scrape and match srivaishnavan.com Meghamala texts against vishvAsa
+    Meghamaalaa {
+        #[command(subcommand)]
+        cmd: MeghamaalaaCommands,
     },
     /// Convert a .docx file to Markdown and extract/optimize embedded images as JPEGs
     DocxToMd {
@@ -501,7 +506,7 @@ enum RemoteJobsCommands {
         staging_dir: PathBuf,
         #[arg(long)]
         batch_name: Option<String>,
-        #[arg(long, default_value = "Qwen/Qwen3-8B")]
+        #[arg(long, default_value = "unsloth/Qwen3-8B-bnb-4bit")]
         base_model: String,
         /// Language mode: en (non-Sanskrit English+IAST), hi (Hindi/Nepali+Sanskrit), sa (Sanskrit LoRA)
         #[arg(long, default_value = "en")]
@@ -537,6 +542,50 @@ enum IndikeCommands {
     },
     FetchJson {
         node: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum MeghamaalaaCommands {
+    MatchVishvasa {
+        #[arg(long)]
+        catalog: PathBuf,
+        #[arg(long)]
+        posts: PathBuf,
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa")]
+        vishvasa_root: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    DumpText {
+        url: String,
+        dest: PathBuf,
+        #[arg(long, default_value = "devanagari")]
+        source_script: String,
+        #[arg(long)]
+        overwrite: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    DumpSeries {
+        url: String,
+        dest: PathBuf,
+        #[arg(long)]
+        start_index: Option<usize>,
+        #[arg(long)]
+        end_index: Option<usize>,
+        #[arg(long, default_value = "devanagari")]
+        source_script: String,
+        #[arg(long)]
+        overwrite: bool,
+    },
+    DumpFromPosts {
+        #[arg(long)]
+        posts: PathBuf,
+        #[arg(long)]
+        spec: PathBuf,
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -1352,6 +1401,76 @@ fn run(cli: Cli) -> Result<(), String> {
             IndikeCommands::FetchJson { node } => {
                 let v = indike::fetch_doc_json(&node)?;
                 println!("{}", serde_json::to_string_pretty(&v).unwrap());
+                Ok(())
+            }
+        },
+        Commands::Meghamaalaa { cmd } => match cmd {
+            MeghamaalaaCommands::MatchVishvasa {
+                catalog,
+                posts,
+                vishvasa_root,
+                out,
+            } => {
+                let rep = meghamaalaa::match_catalog_against_vishvasa(
+                    &catalog,
+                    &posts,
+                    &vishvasa_root,
+                )?;
+                if let Some(p) = out.parent() {
+                    fs::create_dir_all(p).map_err(|e| e.to_string())?;
+                }
+                fs::write(&out, serde_json::to_string_pretty(&rep).unwrap())
+                    .map_err(|e| e.to_string())?;
+                for b in &rep {
+                    let st = if b.matched == b.non_empty && b.non_empty > 0 {
+                        "FULL"
+                    } else if b.matched > 0 {
+                        "PART"
+                    } else {
+                        "MISS"
+                    };
+                    let dirs = b
+                        .top_dirs
+                        .iter()
+                        .map(|(d, c)| format!("{d} ({c})"))
+                        .collect::<Vec<_>>()
+                        .join("; ");
+                    println!(
+                        "[{st}] {:62} | {:3}/{:3} | {dirs}",
+                        b.bucket, b.matched, b.non_empty
+                    );
+                }
+                Ok(())
+            }
+            MeghamaalaaCommands::DumpText {
+                url,
+                dest,
+                source_script,
+                overwrite,
+                dry_run,
+            } => meghamaalaa::dump_text(&url, &dest, &source_script, overwrite, dry_run),
+            MeghamaalaaCommands::DumpSeries {
+                url,
+                dest,
+                start_index,
+                end_index,
+                source_script,
+                overwrite,
+            } => meghamaalaa::dump_series(
+                &url,
+                &dest,
+                start_index,
+                end_index,
+                &source_script,
+                overwrite,
+            ),
+            MeghamaalaaCommands::DumpFromPosts {
+                posts,
+                spec,
+                dry_run,
+            } => {
+                let n = meghamaalaa::dump_from_posts_json(&posts, &spec, dry_run)?;
+                println!("Dumped {n} file(s)");
                 Ok(())
             }
         },

@@ -441,6 +441,9 @@ pub fn prepare_colab_batch(
     let mut extra_files = BTreeMap::new();
     extra_files.insert("infer_batch.py".to_string(), kaggle_worker_infer_batch());
 
+    let batch_zip_name = format!("proofreader_{slug}.zip");
+    let notebook_name = format!("proofreader_{slug}.ipynb");
+
     remote_jobs::prepare_colab_batch(
         staging_dir,
         "infer_batch.py",
@@ -448,8 +451,8 @@ pub fn prepare_colab_batch(
         "Proofreader batch",
         Some(bn),
         &summary,
-        COLAB_BATCH_ZIP,
-        COLAB_NOTEBOOK_NAME,
+        &batch_zip_name,
+        &notebook_name,
         &format!("/content/drive/MyDrive/{COLAB_DRIVE_DIR}/{slug}/out_md"),
         Some(&format!("{slug}_results.zip")),
         &setup_cells,
