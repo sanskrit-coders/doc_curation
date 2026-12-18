@@ -1,6 +1,6 @@
 //! Local Kaggle/Colab staging & result application (`doc_curation.llm.proofreader.kaggle_jobs.kaggle_runner`).
 
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,28 @@ pub const DEFAULT_ADAPTER_DATASET: &str = "vishvasvasuki/qwen3-14b-sanskrit-proo
 pub const COLAB_DRIVE_DIR: &str = "proofreader";
 pub const COLAB_BATCH_ZIP: &str = "proofreader_batch.zip";
 pub const COLAB_NOTEBOOK_NAME: &str = "proofreader_colab.ipynb";
+
+pub const NON_SANSKRIT_EN_SYSTEM_PROMPT: &str = r#"You are an expert scholarly book proofreader and Markdown formatter for English Indology/Vedanta texts containing embedded Sanskrit (Devanagari or IAST).
+
+### Rules
+1. **Language & Hyphenation:** NEVER hyphenate English prose. Hyphenate ONLY embedded Sanskrit/IAST compounds (`ūrdhva-puṇḍra`, `śaṅkha-cakra`, `bhagavat-śeṣatva`) while obeying the inline merger-veto rule (never split dīrgha/guṇa/vṛddhi vowel mergers like `Viśiṣṭādvaita`, `mahotsava`, `Vedānta`).
+2. **OCR Corrections:** Fix clear OCR spelling/punctuation/diacritic typos inline as `[[OLD|NEW]]` (no nested `[` or `]`, no extra `|`, NEVER emit self-identical `[[X|X]]`). Mark genuinely illegible spans as `…[[??]]`. Do NOT drop any paragraphs, citations, tables, or footnotes.
+3. **Page Markers & Headers:** Strip running page headers/footers and watermark banners. Preserve printed page numbers as `[[Pnnn]]` at the exact page break.
+4. **Markdown Structure:**
+   - Unwrap hard-wrapped print line breaks inside paragraphs; separate paragraphs with a blank line.
+   - Add/preserve clean `##` / `###` topic headings (`>` blockquotes for verse/long quotes, `  ` trailing two spaces for verse lines).
+   - Format footnotes as `[^id]: ...` placed near the paragraph referencing `[^id]`.
+   - Output ONLY the processed Markdown text with no surrounding code fences or commentary."#;
+
+pub const NON_SANSKRIT_HI_SYSTEM_PROMPT: &str = r#"You are an expert scholarly book proofreader and Markdown formatter for Hindi/Nepali Devanagari texts containing embedded Sanskrit ślokas, sūtras, and technical prose.
+
+### Rules
+1. **Language & Hyphenation:** NEVER hyphenate Hindi or Nepali prose. Hyphenate ONLY embedded Sanskrit compounds/separable sandhi (`अर्थ-पञ्चकम्`, `इत्य् एवम्`) while obeying the inline merger-veto rule (never split dīrgha `आ/ई/ऊ/ॠ`, guṇa `ए/ओ`, or vṛddhi `ऐ/औ` mergers).
+2. **OCR Corrections:** Fix clear OCR akṣara/mātrā/punctuation errors inline as `[[OLD|NEW]]` (no nested `[` or `]`, no extra `|`, NEVER emit self-identical `[[X|X]]`). Mark genuinely illegible spans as `…[[??]]`. Never drop any paragraphs or footnotes.
+3. **Page Markers & Headers:** Strip running page headers/footers and digitization banners. Preserve printed page numbers as `[[Pnnn]]` at the exact page break.
+4. **Markdown Structure:**
+   - Unwrap hard-wrapped print line breaks; keep Sanskrit verse pādas in `>` blockquotes ending with two spaces (`  `), and format prose with clean `##` / `###` topic headings and `[^id]:` footnotes near references.
+   - Output ONLY the processed Markdown text with no surrounding code fences or commentary."#;
 
 pub fn default_local_adapter_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -42,7 +64,8 @@ fn kaggle_worker_infer_batch() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("data/kaggle_workers/infer_batch.py")
 }
 
-pub fn stage_batch_dataset(
+#[allow(clippy::too_many_arguments)]
+pub fn stage_batch_dataset_with_options(
     src_dir: &Path,
     staging_dir: &Path,
     dataset_id: &str,
@@ -50,6 +73,10 @@ pub fn stage_batch_dataset(
     suggest_corrections: bool,
     extra_instructions: &str,
     base_model: &str,
+    use_adapter: bool,
+    custom_system_prompt: Option<&str>,
+    max_chunk_chars: usize,
+    max_new_tokens: usize,
 ) -> Result<PathBuf, String> {
     if staging_dir.exists() {
         fs::remove_dir_all(staging_dir).map_err(|e| e.to_string())?;
@@ -86,15 +113,21 @@ pub fn stage_batch_dataset(
         fs::copy(&p, &dest).map_err(|e| e.to_string())?;
     }
 
+    let mut cfg = json!({
+        "clause_newlines": clause_newlines,
+        "suggest_corrections": suggest_corrections,
+        "extra_instructions": extra_instructions,
+        "base_model": base_model,
+        "use_adapter": use_adapter,
+        "max_chunk_chars": max_chunk_chars,
+        "max_new_tokens": max_new_tokens,
+    });
+    if let Some(sp) = custom_system_prompt {
+        cfg["custom_system_prompt"] = Value::String(sp.to_string());
+    }
     fs::write(
         staging_dir.join("job_config.json"),
-        serde_json::to_string_pretty(&json!({
-            "clause_newlines": clause_newlines,
-            "suggest_corrections": suggest_corrections,
-            "extra_instructions": extra_instructions,
-            "base_model": base_model,
-        }))
-        .unwrap(),
+        serde_json::to_string_pretty(&cfg).unwrap(),
     )
     .map_err(|e| e.to_string())?;
 
@@ -111,6 +144,30 @@ pub fn stage_batch_dataset(
     .map_err(|e| e.to_string())?;
 
     Ok(staging_dir.to_path_buf())
+}
+
+pub fn stage_batch_dataset(
+    src_dir: &Path,
+    staging_dir: &Path,
+    dataset_id: &str,
+    clause_newlines: bool,
+    suggest_corrections: bool,
+    extra_instructions: &str,
+    base_model: &str,
+) -> Result<PathBuf, String> {
+    stage_batch_dataset_with_options(
+        src_dir,
+        staging_dir,
+        dataset_id,
+        clause_newlines,
+        suggest_corrections,
+        extra_instructions,
+        base_model,
+        true,
+        None,
+        2200,
+        2048,
+    )
 }
 
 pub fn apply_downloaded_outputs(
@@ -319,15 +376,65 @@ pub fn prepare_colab_batch(
     let bn = batch_name.unwrap_or(fallback_name);
     let slug = remote_jobs::batch_slug(bn, "remote_batch");
 
-    let (adapter_arg, extra_dirs, setup_cells) = if let Some(ad) = adapter_dir {
+    let cfg_txt = fs::read_to_string(staging_dir.join("job_config.json")).map_err(|e| e.to_string())?;
+    let cfg_val: serde_json::Value = serde_json::from_str(&cfg_txt).unwrap_or_else(|_| json!({}));
+    let use_adapter = cfg_val.get("use_adapter").and_then(|v| v.as_bool()).unwrap_or(true);
+    let base_model = cfg_val
+        .get("base_model")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Qwen/Qwen3-14B");
+
+    let (cli_args, extra_dirs, setup_cells, summary) = if !use_adapter {
+        (
+            vec![
+                "--input-dir".into(),
+                "{BATCH}".into(),
+                "--no-adapter".into(),
+                "--resume".into(),
+                "--out-dir".into(),
+                "{OUT}".into(),
+                "--engine".into(),
+                "peft".into(),
+            ],
+            BTreeMap::new(),
+            Vec::new(),
+            format!("model `{base_model}` (base 4-bit, no Sanskrit LoRA) · batch `{slug}`"),
+        )
+    } else if let Some(ad) = adapter_dir {
         let mut ed = BTreeMap::new();
         ed.insert("adapter".to_string(), ad.to_path_buf());
-        ("{BATCH}/adapter", ed, Vec::new())
+        (
+            vec![
+                "--input-dir".into(),
+                "{BATCH}".into(),
+                "--adapter-dir".into(),
+                "{BATCH}/adapter".into(),
+                "--resume".into(),
+                "--out-dir".into(),
+                "{OUT}".into(),
+                "--engine".into(),
+                "peft".into(),
+            ],
+            ed,
+            Vec::new(),
+            format!("model `{base_model}` + LoRA adapter · batch `{slug}`"),
+        )
     } else {
         (
-            "/content/adapter",
+            vec![
+                "--input-dir".into(),
+                "{BATCH}".into(),
+                "--adapter-dir".into(),
+                "/content/adapter".into(),
+                "--resume".into(),
+                "--out-dir".into(),
+                "{OUT}".into(),
+                "--engine".into(),
+                "peft".into(),
+            ],
             BTreeMap::new(),
             vec![ADAPTER_DOWNLOAD_CELL.replace("__ADAPTER_DATASET__", DEFAULT_ADAPTER_DATASET)],
+            format!("model `{base_model}` + LoRA adapter · batch `{slug}`"),
         )
     };
 
@@ -337,19 +444,10 @@ pub fn prepare_colab_batch(
     remote_jobs::prepare_colab_batch(
         staging_dir,
         "infer_batch.py",
-        &[
-            "--input-dir".into(),
-            "{BATCH}".into(),
-            "--adapter-dir".into(),
-            adapter_arg.into(),
-            "--out-dir".into(),
-            "{OUT}".into(),
-            "--engine".into(),
-            "peft".into(),
-        ],
-        "Sanskrit proofreader batch",
+        &cli_args,
+        "Proofreader batch",
         Some(bn),
-        &format!("model `Qwen/Qwen3-14B` + LoRA adapter · batch `{slug}`"),
+        &summary,
         COLAB_BATCH_ZIP,
         COLAB_NOTEBOOK_NAME,
         &format!("/content/drive/MyDrive/{COLAB_DRIVE_DIR}/{slug}/out_md"),

@@ -172,21 +172,27 @@ def build_prompt_from_cfg(cfg: dict) -> str:
   return "\n\n".join(sections)
 
 
-def locate_adapter_and_input() -> tuple[Path, Path]:
+def locate_adapter_and_input(require_adapter: bool = True) -> tuple[Path | None, Path]:
   adapter_dir, input_dir = None, None
   for dp, _, fns in os.walk("/kaggle/input"):
     if "adapter_config.json" in fns and adapter_dir is None:
       adapter_dir = Path(dp)
     if "job_config.json" in fns and input_dir is None:
       input_dir = Path(dp)
-  if adapter_dir is None:
+  if require_adapter and adapter_dir is None:
     raise FileNotFoundError("No LoRA adapter (adapter_config.json) found under /kaggle/input")
   if input_dir is None:
     raise FileNotFoundError("No input batch (job_config.json) found under /kaggle/input")
   return adapter_dir, input_dir
 
 
-def build_chunk_runner(engine: str, base_model: str, adapter_dir: Path, sys_prompt: str):
+def build_chunk_runner(
+  engine: str,
+  base_model: str,
+  adapter_dir: Path | None,
+  sys_prompt: str,
+  max_new_tokens: int = 2048,
+):
   use_vllm = False
   if engine in ("auto", "vllm"):
     try:
@@ -199,24 +205,27 @@ def build_chunk_runner(engine: str, base_model: str, adapter_dir: Path, sys_prom
   if use_vllm:
     import torch
     from vllm import LLM, SamplingParams
-    from vllm.lora.request import LoRARequest
     from transformers import AutoTokenizer
 
     tp = torch.cuda.device_count() if "32B" in base_model else 1
     awq_model = base_model if "AWQ" in base_model else f"{base_model}-AWQ"
     tokenizer = AutoTokenizer.from_pretrained(awq_model, trust_remote_code=True)
-    llm = LLM(
+    llm_kwargs = dict(
       model=awq_model,
       dtype="float16",
       quantization="awq",
       tensor_parallel_size=max(1, tp),
-      enable_lora=True,
-      max_lora_rank=32,
       max_model_len=4096,
       speculative_config={"method": "ngram", "num_speculative_tokens": 5, "prompt_lookup_max": 4},
     )
-    sampling = SamplingParams(temperature=0.0, max_tokens=2048)
-    lora_req = LoRARequest("sanskrit-lora", 1, str(adapter_dir))
+    lora_req = None
+    if adapter_dir is not None:
+      from vllm.lora.request import LoRARequest
+      llm_kwargs["enable_lora"] = True
+      llm_kwargs["max_lora_rank"] = 32
+      lora_req = LoRARequest("sanskrit-lora", 1, str(adapter_dir))
+    llm = LLM(**llm_kwargs)
+    sampling = SamplingParams(temperature=0.0, max_tokens=max_new_tokens)
 
     def _run_vllm(chunks: list[str]) -> list[str]:
       prompts = [
@@ -226,21 +235,26 @@ def build_chunk_runner(engine: str, base_model: str, adapter_dir: Path, sys_prom
         )
         for c in chunks
       ]
-      outs = llm.generate(prompts, sampling, lora_request=lora_req)
+      outs = llm.generate(prompts, sampling, lora_request=lora_req) if lora_req else llm.generate(prompts, sampling)
       return [o.outputs[0].text.strip() for o in outs]
 
     return _run_vllm
 
-  for pkg in ("bitsandbytes", "peft", "accelerate"):
+  for pkg in ("bitsandbytes", "accelerate"):
     try:
       __import__(pkg)
     except ImportError:
       subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-U", pkg])
+  if adapter_dir is not None:
+    try:
+      __import__("peft")
+    except ImportError:
+      subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-U", "peft"])
   import torch
   from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
-  from peft import PeftModel
 
-  tokenizer = AutoTokenizer.from_pretrained(str(adapter_dir), trust_remote_code=True)
+  tok_src = str(adapter_dir) if adapter_dir is not None else base_model
+  tokenizer = AutoTokenizer.from_pretrained(tok_src, trust_remote_code=True)
   if tokenizer.pad_token_id is None:
     tokenizer.pad_token = tokenizer.eos_token
   bnb_cfg = BitsAndBytesConfig(
@@ -249,7 +263,11 @@ def build_chunk_runner(engine: str, base_model: str, adapter_dir: Path, sys_prom
   base = AutoModelForCausalLM.from_pretrained(
     base_model, quantization_config=bnb_cfg, dtype=torch.float16, device_map="auto", attn_implementation="sdpa", trust_remote_code=True,
   )
-  model = PeftModel.from_pretrained(base, str(adapter_dir))
+  if adapter_dir is not None:
+    from peft import PeftModel
+    model = PeftModel.from_pretrained(base, str(adapter_dir))
+  else:
+    model = base
   model.eval()
   first_dev = next(model.parameters()).device
   eos_ids = sorted({t for t in (tokenizer.eos_token_id, tokenizer.convert_tokens_to_ids("<|im_end|>"), tokenizer.convert_tokens_to_ids("<|endoftext|>")) if isinstance(t, int) and t >= 0})
@@ -263,7 +281,7 @@ def build_chunk_runner(engine: str, base_model: str, adapter_dir: Path, sys_prom
       )
       inp = {k: v.to(first_dev) for k, v in tokenizer(p, return_tensors="pt", add_special_tokens=False).items()}
       with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.float16):
-        gen = model.generate(**inp, max_new_tokens=1536, do_sample=False, pad_token_id=tokenizer.pad_token_id, eos_token_id=eos_ids)
+        gen = model.generate(**inp, max_new_tokens=max_new_tokens, do_sample=False, pad_token_id=tokenizer.pad_token_id, eos_token_id=eos_ids)
       txt = tokenizer.decode(gen[0][inp["input_ids"].shape[1]:], skip_special_tokens=True).strip()
       if txt.startswith("<think>") and "</think>" in txt:
         txt = txt.split("</think>", 1)[1].strip()
@@ -277,27 +295,40 @@ def main():
   ap = argparse.ArgumentParser()
   ap.add_argument("--base-model", default="Qwen/Qwen3-14B")
   ap.add_argument("--adapter-dir", default=None)
+  ap.add_argument("--no-adapter", action="store_true")
   ap.add_argument("--input-dir", default=None)
   ap.add_argument("--out-dir", default="/kaggle/working/out_md")
   ap.add_argument("--engine", choices=["auto", "vllm", "peft"], default="auto")
+  ap.add_argument("--resume", action="store_true")
   args = ap.parse_args()
 
-  adapter_dir, input_dir = (
-    (Path(args.adapter_dir), Path(args.input_dir))
-    if (args.adapter_dir and args.input_dir)
-    else locate_adapter_and_input()
-  )
+  if args.input_dir:
+    input_dir = Path(args.input_dir)
+    adapter_dir = None if (args.no_adapter or not args.adapter_dir or args.adapter_dir == "none") else Path(args.adapter_dir)
+  else:
+    adapter_dir, input_dir = locate_adapter_and_input(require_adapter=not args.no_adapter)
+    if args.no_adapter:
+      adapter_dir = None
+
   cfg_path = input_dir / "job_config.json"
   cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else {}
+  if cfg.get("use_adapter") is False:
+    adapter_dir = None
   base_model = cfg.get("base_model", args.base_model)
+  max_new_tokens = int(cfg.get("max_new_tokens", 2048))
   sys_prompt = cfg.get("custom_system_prompt") or build_prompt_from_cfg(cfg)
 
   md_files = sorted(p for p in input_dir.rglob("*.md") if p.name != "_index.md")
-  print(f"[batch] Found {len(md_files)} .md files in {input_dir}; adapter={adapter_dir}", flush=True)
+  print(f"[batch] Found {len(md_files)} .md files in {input_dir}; model={base_model}; adapter={adapter_dir}", flush=True)
   os.makedirs(args.out_dir, exist_ok=True)
-  run_chunks = build_chunk_runner(args.engine, base_model, adapter_dir, sys_prompt)
+  run_chunks = build_chunk_runner(args.engine, base_model, adapter_dir, sys_prompt, max_new_tokens=max_new_tokens)
 
   for idx, md_path in enumerate(md_files, 1):
+    rel = md_path.relative_to(input_dir)
+    dest = Path(args.out_dir) / rel
+    if args.resume and dest.is_file() and dest.stat().st_size > 0:
+      print(f"[{idx}/{len(md_files)}] Skip existing {rel}", flush=True)
+      continue
     t_f = time.time()
     raw = md_path.read_text(encoding="utf-8")
     fm_m = _FRONTMATTER_RE.match(raw)
@@ -309,8 +340,6 @@ def main():
     out_chunks = run_chunks(chunks) if chunks else []
     restored = restore_mulam("\n\n".join(out_chunks), masks)
 
-    rel = md_path.relative_to(input_dir)
-    dest = Path(args.out_dir) / rel
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(fm + restored + "\n", encoding="utf-8")
     print(f"[{idx}/{len(md_files)}] Wrote {rel} ({len(chunks)} chunks, {time.time() - t_f:.1f}s)", flush=True)

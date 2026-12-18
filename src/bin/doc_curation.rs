@@ -1,10 +1,17 @@
 //! Unified pure-Rust CLI for `doc_curation`.
 
 use clap::{Parser, Subcommand};
+use doc_curation::ebook::docx_to_md::{convert_docx_to_md, DocxToMdOptions};
+use doc_curation::colab_cdp::{run_colab_notebook_via_cdp, ColabRunOptions, DEFAULT_CDP_URL};
 use doc_curation::llm::configurer::{run_symlinks, run_sync};
 use doc_curation::llm::session::{airsession_to_transcript, list_airsession_prompts};
 use doc_curation::llm::proofreader::guards::{
     rejoin_merger_violations_in_dir, rejoin_merger_violations_in_pair,
+};
+use doc_curation::llm::proofreader::kaggle_runner::{
+    apply_colab_results, prepare_colab_batch as prepare_proofread_colab_batch,
+    stage_batch_dataset_with_options, NON_SANSKRIT_EN_SYSTEM_PROMPT,
+    NON_SANSKRIT_HI_SYSTEM_PROMPT,
 };
 use doc_curation::pdf::compressor::{clean_obsolete_double_pdfs, downsize_directory, find_exact_duplicate_pdfs};
 use doc_curation::pdf::drive_ocr::{
@@ -140,6 +147,24 @@ enum Commands {
     Indike {
         #[command(subcommand)]
         cmd: IndikeCommands,
+    },
+    /// Convert a .docx file to Markdown and extract/optimize embedded images as JPEGs
+    DocxToMd {
+        docx_path: PathBuf,
+        #[arg(long)]
+        out_md: PathBuf,
+        #[arg(long)]
+        images_dir: PathBuf,
+        #[arg(long, default_value = "")]
+        image_url_prefix: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long, default_value_t = 1800)]
+        max_dim: u32,
+        #[arg(long, default_value_t = 85)]
+        jpeg_quality: u8,
+        #[arg(long)]
+        no_gallery_index: bool,
     },
 }
 
@@ -444,6 +469,60 @@ enum RemoteJobsCommands {
     KaggleCancel {
         #[arg(long)]
         session_id: i64,
+    },
+    /// Drive a staged Colab notebook via logged-in chrome-agent CDP (auto-approves Drive OAuth)
+    ColabRun {
+        /// Colab Drive file ID or full URL
+        #[arg(long)]
+        notebook: String,
+        #[arg(long, default_value = DEFAULT_CDP_URL)]
+        cdp_url: String,
+        /// Optional 1-based code-cell indices (e.g. "1-5" or "4,5")
+        #[arg(long)]
+        cells: Option<String>,
+        #[arg(long, default_value_t = 1800)]
+        per_cell_timeout_s: u64,
+        #[arg(long, default_value_t = 4000)]
+        poll_interval_ms: u64,
+        #[arg(long)]
+        account_hint: Option<String>,
+        #[arg(long)]
+        rerun_completed: bool,
+        #[arg(long)]
+        keep_runtime: bool,
+        #[arg(long)]
+        keep_tab: bool,
+    },
+    /// Stage a Markdown directory (English, Hindi/Nepali, or Sanskrit) for Google Colab batch proofreading
+    ProofreadColabStage {
+        #[arg(long)]
+        src_dir: PathBuf,
+        #[arg(long)]
+        staging_dir: PathBuf,
+        #[arg(long)]
+        batch_name: Option<String>,
+        #[arg(long, default_value = "Qwen/Qwen3-8B")]
+        base_model: String,
+        /// Language mode: en (non-Sanskrit English+IAST), hi (Hindi/Nepali+Sanskrit), sa (Sanskrit LoRA)
+        #[arg(long, default_value = "en")]
+        language: String,
+        #[arg(long)]
+        no_adapter: bool,
+        #[arg(long, default_value_t = 2400)]
+        max_chunk_chars: usize,
+        #[arg(long, default_value_t = 2048)]
+        max_new_tokens: usize,
+        #[arg(long)]
+        drive_upload: bool,
+    },
+    /// Apply downloaded Colab proofreader_results.zip back onto source .md files with post-guards
+    ProofreadColabApply {
+        #[arg(long)]
+        results_zip: PathBuf,
+        #[arg(long)]
+        src_dir: PathBuf,
+        #[arg(long, default_value_t = true)]
+        allow_suggestions: bool,
     },
 }
 
@@ -1138,6 +1217,91 @@ fn run(cli: Cli) -> Result<(), String> {
                 println!("{}", serde_json::to_string_pretty(&val).unwrap());
                 Ok(())
             }
+            RemoteJobsCommands::ColabRun {
+                notebook,
+                cdp_url,
+                cells,
+                per_cell_timeout_s,
+                poll_interval_ms,
+                account_hint,
+                rerun_completed,
+                keep_runtime,
+                keep_tab,
+            } => {
+                let opts = ColabRunOptions {
+                    notebook,
+                    cdp_url,
+                    cells,
+                    per_cell_timeout_s,
+                    poll_interval_ms,
+                    account_hint,
+                    skip_completed: !rerun_completed,
+                    disconnect_runtime: !keep_runtime,
+                    close_tab: !keep_tab,
+                    ..Default::default()
+                };
+                let res = run_colab_notebook_via_cdp(&opts)?;
+                println!("{}", serde_json::to_string_pretty(&res).unwrap());
+                Ok(())
+            }
+            RemoteJobsCommands::ProofreadColabStage {
+                src_dir,
+                staging_dir,
+                batch_name,
+                base_model,
+                language,
+                no_adapter,
+                max_chunk_chars,
+                max_new_tokens,
+                drive_upload,
+            } => {
+                let (use_adapter, custom_prompt) = match language.to_ascii_lowercase().as_str() {
+                    "en" => (false, Some(NON_SANSKRIT_EN_SYSTEM_PROMPT)),
+                    "hi" | "ne" => (false, Some(NON_SANSKRIT_HI_SYSTEM_PROMPT)),
+                    "sa" => (!no_adapter, None),
+                    other => {
+                        return Err(format!("Unsupported --language '{other}' (use en, hi, or sa)"))
+                    }
+                };
+                let ds_id = format!(
+                    "vishvasvasuki/{}",
+                    doc_curation::remote_jobs::batch_slug(
+                        batch_name.as_deref().unwrap_or("proofread_batch"),
+                        "proofread_batch",
+                    )
+                );
+                let staged = stage_batch_dataset_with_options(
+                    &src_dir,
+                    &staging_dir,
+                    &ds_id,
+                    language == "sa",
+                    true,
+                    "",
+                    &base_model,
+                    use_adapter,
+                    custom_prompt,
+                    max_chunk_chars,
+                    max_new_tokens,
+                )?;
+                let batch = prepare_proofread_colab_batch(
+                    &staged,
+                    batch_name.as_deref(),
+                    None,
+                    drive_upload,
+                    None,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&batch).unwrap());
+                Ok(())
+            }
+            RemoteJobsCommands::ProofreadColabApply {
+                results_zip,
+                src_dir,
+                allow_suggestions,
+            } => {
+                let updated = apply_colab_results(&results_zip, &src_dir, allow_suggestions)?;
+                println!("{}", serde_json::to_string_pretty(&updated).unwrap());
+                Ok(())
+            }
         },
         Commands::TelegramPdfs {
             chat,
@@ -1191,6 +1355,34 @@ fn run(cli: Cli) -> Result<(), String> {
                 Ok(())
             }
         },
+        Commands::DocxToMd {
+            docx_path,
+            out_md,
+            images_dir,
+            image_url_prefix,
+            title,
+            max_dim,
+            jpeg_quality,
+            no_gallery_index,
+        } => {
+            let mut opts = DocxToMdOptions::new(images_dir, image_url_prefix);
+            opts.title = title;
+            opts.max_dim = max_dim;
+            opts.jpeg_quality = jpeg_quality;
+            opts.write_gallery_index = !no_gallery_index;
+            let rep = convert_docx_to_md(&docx_path, &out_md, &opts)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "out_md": rep.out_md,
+                    "images_dir": rep.images_dir,
+                    "unique_images": rep.unique_images,
+                    "total_image_refs": rep.total_image_refs,
+                }))
+                .unwrap()
+            );
+            Ok(())
+        }
     }
 }
 
