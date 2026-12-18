@@ -155,7 +155,11 @@ doc-curation remote-jobs kaggle-run \
 ## Colab runs
 
 - Use Colab when Kaggle GPU quota is exhausted (per "Platform choice"), for a live interactive tunnel, or when explicitly requested.
-- Launch steps: open the staged notebook, **Runtime → Change runtime type → T4 GPU**, make the batch zip available (Drive copy, or upload into the **Files** pane), then **Run all** (either the user runs it manually or the agent drives it via `chrome-agent` CDP in the `browser` skill once signed in).
+- Launch steps: open the staged notebook, **Runtime → Change runtime type → T4 GPU**, make the batch zip available (Drive copy, or upload into the **Files** pane), then **Run all** — or drive it unattended via the pure-Rust `chrome-agent` CDP runner (`doc_curation::colab_cdp`):
+  ```bash
+  doc-curation remote-jobs colab-run --notebook <drive-id-or-url> --per-cell-timeout-s 1800
+  ```
+  (`colab-run` ensures `chrome-agent` is running, runs code cells sequentially, auto-approves `"Run anyway"` / `"Connect to Google Drive"` / Google OAuth popups, disconnects the runtime, and closes the tab).
 - Shared plumbing lives in `doc_curation::remote_jobs`: `prepare_colab_batch` (= `zip_batch` + `build_colab_notebook` + `upload_to_drive`), plus `unpack_results`.
   - Reuse it for any new Colab job instead of writing another notebook generator; API details in the module docstring.
 - Mount Drive *before* the batch and write results under `MyDrive/…`: `/content` and pip installs are lost each session, Drive output survives.

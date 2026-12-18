@@ -1,8 +1,8 @@
 //! Unified pure-Rust CLI for `doc_curation`.
 
 use clap::{Parser, Subcommand};
-use doc_curation::ebook::docx_to_md::{convert_docx_to_md, DocxToMdOptions};
 use doc_curation::colab_cdp::{run_colab_notebook_via_cdp, ColabRunOptions, DEFAULT_CDP_URL};
+use doc_curation::ebook::docx_to_md::{convert_docx_to_md, DocxToMdOptions};
 use doc_curation::llm::configurer::{run_symlinks, run_sync};
 use doc_curation::llm::session::{airsession_to_transcript, list_airsession_prompts};
 use doc_curation::llm::proofreader::guards::{

@@ -32,6 +32,12 @@ Tracked target specs in this directory:
 - `grantha_pilot_targets.json`: 10-page cross-script pilot (2 pp each across `visheSha-sUktAni_ta`, `dvAdasha-sUktam`, `taptachakrAnkana-vijaya-tUlAvatUlA`, `vedAnta-kaustubhaH`, and handwritten `shArIraka-dIpikA_grantha`) to benchmark `Chitrapathak-2` vs `surya-ocr-2` vs `Qwen3-VL-8B` on Grantha prints/manuscripts before running full books.
 - `grantha_vaikhanasa_targets.json`: full 141-page Vaikhānasa Grantha batch (`visheSha-sUktAni_ta` 31p + `dvAdasha-sUktam` 53p + `taptachakrAnkana-vijaya-tUlAvatUlA` 57p).
 
+Drive a staged Colab notebook unattended via logged-in `chrome-agent` CDP (pure Rust, auto-approves Drive OAuth and disconnects runtime on completion):
+
+```bash
+doc-curation remote-jobs colab-run --notebook <drive-file-id-or-url>
+```
+
 ## C. Qwen3-VL Mixed-Script OCR & Scan QA (Kaggle `2×T4` / `1×T4`)
 
 ```bash

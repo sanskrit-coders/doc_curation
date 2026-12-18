@@ -6,6 +6,7 @@
 
 pub mod blog;
 pub mod book_data;
+pub mod colab_cdp;
 pub mod ebook;
 pub mod error;
 pub mod hugo_site;
