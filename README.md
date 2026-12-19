@@ -7,6 +7,7 @@ A pure-Rust crate and CLI suite for curating Sanskrit and Indic document collect
 - Vedic accent auditing, validation, reconciliation, and corpus backfill (`doc-curation accent`).
 - Local ONNX/FST Sanskrit hyphenation (`doc-curation hyphenate`) and proofreading checks (`doc-curation proofread-check`).
 - PDF splitting, downsizing, font/content-stream decoding, Google Drive OCR, and Kaggle/Colab VLM OCR staging (`doc-curation pdf`, `doc-curation ocr`).
+- Convert `.docx` documents with tables and embedded photos/diagrams into Markdown + deduplicated JPEG galleries (`doc-curation docx-to-md`).
 - Hugo site catalog, sidebar, and URL-move management (`hugo-site`).
 - Coding-agent harness configuration sync & symlink management (`llm-configurer`, `doc-curation llm-config`).
 - Scrape texts from sites (Wikisource, Sacred-Texts, WisdomLib, Pramāṇa/Indike, Telegram channels, mail streams) and build EPUB/LaTeX/PDF books.

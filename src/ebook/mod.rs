@@ -1,6 +1,7 @@
 //! Port of `doc_curation.ebook`.
 
 pub mod calibre_helper;
+pub mod docx_to_md;
 pub mod epub;
 pub mod md_book;
 pub mod pandoc_helper;

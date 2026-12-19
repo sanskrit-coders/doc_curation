@@ -18,10 +18,11 @@ Three surfaces, picked by login needs:
 ## Agent-driven Chrome — chrome-agent + Playwright (canonical mechanics)
 
 - **Never steal window focus:**
-  - Launch (idempotent; no-ops if already listening): `~/.local/bin/chrome-agent` — defaults to **`--headless=new`** (`--user-data-dir=~/.config/google-chrome-agent`, `--remote-debugging-port=9222`, `--remote-debugging-address=127.0.0.1`; log: `/tmp/opencode/chrome-agent.log`), mapping no X11 window.
-  - Verify with `curl -s http://127.0.0.1:9222/json/version`; it is pre-seeded with Google/Kaggle session state from `Default`.
+  - Launch (idempotent; enforces headless unless `--headed` or `CHROME_AGENT_HEADED=1` is passed): `~/.local/bin/chrome-agent` — runs **`--headless=new`** (`--user-data-dir=~/.config/google-chrome-agent`, `--remote-debugging-port=9222`, `--remote-debugging-address=127.0.0.1`; log: `/tmp/opencode/chrome-agent.log`), mapping no X11 window.
+  - Passes `--window-size=1360,900`, `--disable-blink-features=AutomationControlled`, and a standard desktop `--user-agent` (omitting `HeadlessChrome`), so both `studio.youtube.com` and `x.com` work headlessly without stealing focus — **do not** use `--headed` for YouTube Studio or `x.com` automation.
+  - Invoke `~/.local/bin/chrome-agent` at the start of unattended Playwright scripts (it automatically restarts any leftover `--headed` instance back to `--headless`). Verify with `curl -s http://127.0.0.1:9222/json/version`; it is pre-seeded with Google/Kaggle session state from `Default`.
   - **Never** call `page.bring_to_front()`, `/json/activate`, or `Page.bringToFront` during headless or background automation.
-  - Only pass `--headed` (`~/.local/bin/chrome-agent --headed`) when interactive login/2FA/captcha is required; once login completes, return it to headless (`~/.local/bin/chrome-agent --headless`).
+  - Only pass `--headed` (`~/.local/bin/chrome-agent --headed`) when interactive human login/2FA/captcha is required; once login completes, immediately return it to headless (`~/.local/bin/chrome-agent --headless` or plain `~/.local/bin/chrome-agent`).
 - Connect from `~/gitland/python_venv/bin/python`:
   ```python
   from playwright.sync_api import sync_playwright

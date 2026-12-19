@@ -175,22 +175,35 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 ### YouTube: publishing audio/slide videos, subtitles & end screens
 
 1. **Slide & image rendering (`video_curation slide-clip`):**
-   - Render slides with Pillow (`ImageFont.Layout.RAQM`) using `NotoSerifDevanagari-Bold.ttf` / `TiroDevanagariSanskrit_Regular.ttf` so Devanagari conjuncts shape cleanly, leaving bottom margin (~56px) clear for captions.
+   - Render slides with Pillow (`ImageFont.Layout.RAQM`) using `NotoSerifDevanagari-Bold.ttf` / `TiroDevanagariSanskrit_Regular.ttf` for Devanagari/Indic lines and `DejaVuSerif-Bold.ttf` / `DejaVuSans.ttf` for Latin headings/bodies (never pass pure Latin headings to `NotoSerifDevanagari`, which lacks Latin glyphs), leaving bottom margin (~56px) clear for captions.
    - Use `1280x720` (`30 fps`) when mixing slides with phone/social clips, or `640x360` (`--fps 10`) for static audio-only slide videos.
-2. **Indian-accented slide voiceovers (`gemini-3.8-flash-tts`):**
-   - Use `SpeechConfig(language_code="ta-IN", prebuilt_voice_config=...(voice_name="Charon"))` and pass only the target sentence in `contents` (no `system_instruction` or style preambles, which `3.8-flash-tts` reads aloud).
-   - Write Indic words in native Devanagari/Tamil script (`दिव्य-प्रबन्धा`, `शास्त्र`, `शूद्र`, `भागवतास्`, `நம்மாழ்வார்`, `தென்கலை`, `வடகலை`) instead of ASCII phonetics; trim edge silence (`ffmpeg silenceremove`), audit pronunciation with `gemini-3-flash-preview`, then pass to `slide-clip`.
-3. **Orientation-fixing & multi-clip concatenation:**
-   - Inspect baked-in orientation on WhatsApp/X clips (`ffprobe` + single-frame check) and pass `:ccw90`/`:cw90`/`:180` to `video_curation concat` to normalize mixed portrait/landscape clips cleanly (`1280x720`, `30 fps`, `48 kHz` stereo).
+   - **Retain slide clips and normalized sub-clips separately until YT publish:** cache each slide `.mp4` by `.png`/`.wav` mtime (only modified slides re-render) and normalize video clips once to `1280x720`, `30 fps`, `yuv420p`, `48 kHz` stereo, `-16.0 LUFS`.
+   - Use `ffmpeg -f concat -c copy` for `< 1 s` preview assembly during edits; run a single final `video_curation concat` (or `-c copy` if streams already match) before publish, and clean `/tmp/opencode/...` intermediates only after upload/archival.
+2. **Grave Indian-accented slide voiceovers (`gemini-3.8-flash-tts`):**
+   - Use `SpeechConfig(language_code="ta-IN", prebuilt_voice_config=...(voice_name="Charon"))` (`Charon` gives a deep, grave narrator timbre; `ta-IN` produces an authentic South Indian English accent and Indic phonology). Pass only the target sentence in `contents` (no `system_instruction` or style preambles, which `3.8-flash-tts` reads aloud).
+   - Write Indic words in native Devanagari/Tamil script (`दिव्य-प्रबन्धा`, `शास्त्र`, `शूद्र`, `भागवतास्`, `நம்மாழ்வார்`, `தென்கலை`, `வடகலை`) instead of ASCII phonetics.
+   - **WAV container hygiene (`video_curation tts-clean` & `chime-wav`):** `gemini-3.8-flash-tts` returns a WAV container (`RIFF...WAVEfmt ...data`) with trailing `trainedAlgorithmicMedia` metadata, not raw PCM.
+   - Clean via `video_curation tts-clean --input <raw> --output <wav>` (auto-detects `RIFF` vs `s16le`, applies `silenceremove` + 15 ms `afade` in/out), and optionally synthesize a `~0.28 s` `-20 dBFS` chime via `video_curation chime-wav --output chime.wav`.
+   - Audit pronunciation with `gemini-3-flash-preview`, and size `--duration` in `slide-clip` to match the trimmed WAV at `1.0x` pace.
+3. **Orientation-fixing, loudness normalization & multi-clip concatenation:**
+   - Inspect baked-in orientation on WhatsApp/X clips (`ffprobe` + single-frame check) and pass `:ccw90`/`:cw90`/`:180` to `video_curation concat` to normalize mixed portrait/landscape clips (`1280x720`, `30 fps`, `48 kHz` stereo).
+   - `video_curation slide-clip` and `concat` automatically apply two-pass EBU R128 `loudnorm` (`--target-lufs -16.0` by default) across non-silent clips so grave TTS narration and embedded video clips play at uniform volume.
    - For homogeneous chronological `.ogg` voice-note discussions, `ffmpeg -f concat -c copy` remains lossless and fast.
 4. **SRT transcription, separation & validation (`video_curation srt`):**
    - Transcribe/translate `<=60 s` audio chunks with Gemini (`gemini-3-flash-preview` / `gemini-3.8-flash`, cross-checking clean speech with `gemini-3.5-transcribe`), verifying each chunk's `last_end` covers clip duration.
    - When foreground speech is masked by loud chanting/chorus, separate tracks remotely via `speechbrain/sepformer-whamr` on Kaggle CPU (`enable_gpu: false`) and feed video + foreground WAV to `gemini-3.8-flash` to transcribe only the foreground speaker.
    - Merge, wrap, and validate cues via `video_curation srt merge-chunks` and `srt validate` (plus `ffmpeg -v error -i <file>.en.srt -f srt -`).
-5. **API upload & scheduling (`video_curation videos upload`):** Pass `--publish-in-hours` (or `--publish-at`, which forces `privacy=private` as required by Data API v3), `--category-id 27` (Education), `--default-audio-language`, `--default-language`, `--made-for-kids false`, `--playlist-id`, and `--caption-file` / `--caption-lang`.
+5. **Pre-publish legal & privacy check (required before upload):** Load and run the `legal` skill's **Pre-Publish Legal & Privacy Review** checklist across slides, TTS, `.srt`, and descriptions (defamation/BNS § 356 framing, quashed-FIR/appellate parity on screen, PII blurring for DOB/addresses/IDs, disambiguation, and fair-dealing/profanity hygiene).
+6. **API upload & scheduling (`video_curation videos upload`):** Pass `--publish-in-hours` (or `--publish-at`, which forces `privacy=private` as required by Data API v3), `--category-id 27` (Education), `--default-audio-language`, `--default-language`, `--made-for-kids false`, `--playlist-id`, and `--caption-file` / `--caption-lang`.
    - Common channel defaults (`mAdhva-bodhanam माध्व-बोधनम्`): playlist `PL63uIhJxWbgi9mhhziDbVu5ggd0fUeW1_`, tags `saMskRRitam,sanskrit,संस्कृतम्`.
-6. **End screen via `chrome-agent` (no API exists):** Open `https://studio.youtube.com/video/<ID>/edit`, wait until SD processing finishes (`#endscreen-editor-link` loses `disabled`, Visibility leaves `Pending`), click `#endscreen-editor-link` → **Import from video** (e.g. `AXDS6wP2NxU` for `mAdhva-bodhanam`) → **Save**, then verify on `.../editor`.
-7. **Archive uploaded media:** Move the uploaded video and `.srt` files into the matching topic subfolder under `/media/vvasuki/vData/video/yt-uploads/` (e.g., `mAdhva/`, `rAmAnujIyam/`, `shAnkaras/`, `sv-kalai/`, `tantrAMsha-parichayaH/`).
+7. **End screen & comment moderation (`video_curation videos studio-setup` via pure-Rust headless `chrome-agent` CDP):**
+   - Run `video_curation videos studio-setup --video-id <ID> --import-from <TEMPLATE_TITLE> --playlist-name "<PLAYLIST>"` (automates `#endscreen-editor-link` wait, `Import from video`, aspect-ratio mismatch fallback, and `Moderation -> Hold all`, using `chrome-agent` headlessly).
+   - **Match playlist end-screen convention:** Match earlier videos in the same playlist (typically **Playlist** for that playlist + **Subscribe**, not generic `Video` cards).
+   - **Aspect-ratio mismatch fallback:** On `"End screen cannot be imported because of mismatching video aspect ratio"` (e.g. 9:16 portrait vs. 16:9 template), `studio-setup` closes the picker (`#close-button` / `Escape`) and adds `+ Element` → **Playlist** (via `--playlist-name`, e.g. `tenkalai vaDakalai`) + **Subscribe**, then saves.
+   - **Comment moderation:** `studio-setup` clicks **Show more** → scrolls `Comments and ratings` into view → opens `ytcp-dropdown-trigger:has-text('Moderation')` → selects **Hold all** → clicks `#save`.
+8. **Mirror & archive:**
+   - Mirror the **entire** YouTube description (intro/summary, chapters, and links/sources — not just the chapter list) into the `vishvAsa.github.io` conversation page (inside `<details><summary>विस्तारः (द्रष्टुं नोद्यम्)</summary>...</details>`).
+   - Move the uploaded video and `.srt` files into the matching topic subfolder under `/media/vvasuki/vData/video/yt-uploads/` (e.g., `mAdhva/`, `rAmAnujIyam/`, `shAnkaras/`, `sv-kalai/`, `tantrAMsha-parichayaH/`).
 
 ### YouTube: daily held-comments notifier
 

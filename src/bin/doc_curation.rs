@@ -3,6 +3,7 @@
 use clap::{Parser, Subcommand};
 use doc_curation::ebook::docx_to_md::{convert_docx_to_md, DocxToMdOptions};
 use doc_curation::colab_cdp::{run_colab_notebook_via_cdp, ColabRunOptions, DEFAULT_CDP_URL};
+use doc_curation::legal;
 use doc_curation::llm::configurer::{run_symlinks, run_sync};
 use doc_curation::llm::session::{airsession_to_transcript, list_airsession_prompts};
 use doc_curation::llm::proofreader::guards::{
@@ -172,6 +173,49 @@ enum Commands {
         jpeg_quality: u8,
         #[arg(long)]
         no_gallery_index: bool,
+    },
+    /// Search, fetch, convert, and audit court judgments
+    Legal {
+        #[command(subcommand)]
+        cmd: LegalCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum LegalCommands {
+    /// Search Indian Kanoon for judgments matching a query
+    SearchIk {
+        query: String,
+        #[arg(long)]
+        doctypes: Option<String>,
+        #[arg(long)]
+        sort_recent: bool,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// Fetch an Indian Kanoon document (ID or URL) and render as Markdown
+    FetchIk {
+        id_or_url: String,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// Convert a court PDF (local path or URL) to clean Markdown via pdftotext -layout
+    PdfToMd {
+        pdf_path_or_url: String,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        source_url: Option<String>,
+    },
+    /// Audit cited cases in a Markdown tree against saved judgment files
+    AuditCitations {
+        dir: PathBuf,
     },
 }
 
@@ -1523,6 +1567,62 @@ fn run(cli: Cli) -> Result<(), String> {
             );
             Ok(())
         }
+        Commands::Legal { cmd } => match cmd {
+            LegalCommands::SearchIk {
+                query,
+                doctypes,
+                sort_recent,
+                limit,
+            } => {
+                let res = legal::search_indian_kanoon(
+                    &query,
+                    doctypes.as_deref(),
+                    sort_recent,
+                    limit,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&res).unwrap());
+                Ok(())
+            }
+            LegalCommands::FetchIk {
+                id_or_url,
+                out,
+                title,
+                note,
+            } => {
+                let doc = legal::fetch_indian_kanoon_doc(&id_or_url)?;
+                let md = legal::format_ik_markdown(&doc, title.as_deref(), note.as_deref());
+                if let Some(p) = out {
+                    if let Some(parent) = p.parent() {
+                        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    }
+                    fs::write(&p, md).map_err(|e| e.to_string())?;
+                    println!("Saved {}", p.display());
+                } else {
+                    println!("{md}");
+                }
+                Ok(())
+            }
+            LegalCommands::PdfToMd {
+                pdf_path_or_url,
+                out,
+                title,
+                source_url,
+            } => {
+                let p = legal::pdf_to_markdown(
+                    &pdf_path_or_url,
+                    &out,
+                    title.as_deref(),
+                    source_url.as_deref(),
+                )?;
+                println!("Saved {}", p.display());
+                Ok(())
+            }
+            LegalCommands::AuditCitations { dir } => {
+                let rep = legal::audit_citations(&dir)?;
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+                Ok(())
+            }
+        },
     }
 }
 

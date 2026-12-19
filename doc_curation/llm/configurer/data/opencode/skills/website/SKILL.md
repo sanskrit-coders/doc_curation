@@ -267,6 +267,20 @@ Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere, f
 - So `private/` means "unlisted", not secret or access-controlled; don't rely on it for genuinely confidential material (keep that out of the content repo entirely).
 - Promote a work simply by moving it out of `private/` into its public folder when ready.
 
+### Image galleries (`images/_index.md`)
+
+- Place images in an `images/` subfolder beside the referencing Markdown files (or under a sub-gallery directory) and link them in Markdown with site-root paths (`/repo/.../images/<file>`).
+- Add an `_index.md` inside each `images/` directory (and any nested image subdirectories) using the standard gallery template:
+
+```markdown
+---
+title: +चित्राणि
+unicode_script: devanagari
+---
+
+{{< gallery dir="." figureClass="thumbnail">}}
+```
+
 ## Sidebars
 
 - Sibling list lives in `data/sidebars/*_sidebar.yml` under `सङ्ग्रहान्तरम्`
