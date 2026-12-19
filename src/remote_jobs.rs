@@ -592,6 +592,64 @@ fn run_kaggle_sdk_json(code: &str, timeout_s: u64) -> Result<Value, String> {
     Err(format!("kaggle sdk call returned no JSON: {stdout}"))
 }
 
+pub fn build_start_kaggle_session_py(
+    slug: &str,
+    machine_shape: &str,
+    kernel_type: &str,
+    language: &str,
+    enable_internet: bool,
+    wait_timeout_s: u64,
+) -> String {
+    let inet = if enable_internet { "True" } else { "False" };
+    [
+        "import json, time, kaggle".to_string(),
+        "from kagglesdk.kernels.types.kernels_api_service import ApiCreateKernelSessionRequest".to_string(),
+        "from kagglesdk.common.types.operations_service import GetOperationRequest".to_string(),
+        "a = kaggle.api; a.authenticate()".to_string(),
+        "with a.build_kaggle_client() as c:".to_string(),
+        "  req = ApiCreateKernelSessionRequest()".to_string(),
+        format!("  req.slug = {slug:?}; req.language = {language:?}; req.kernel_type = {kernel_type:?}"),
+        format!("  req.machine_shape = {machine_shape:?}; req.enable_internet = {inet}"),
+        "  op = c.kernels.kernels_api_client.create_kernel_session(req)".to_string(),
+        "  meta = op.metadata or {}".to_string(),
+        "  sid = int(meta.get('kernelSessionId') or str(op.name).rsplit('/', 1)[-1])".to_string(),
+        format!("  deadline = time.monotonic() + {wait_timeout_s}"),
+        "  while not op.done and time.monotonic() < deadline:".to_string(),
+        "    time.sleep(4); g = GetOperationRequest(); g.name = op.name".to_string(),
+        "    op = c.common.operations_client.get_operation(g)".to_string(),
+        "  if not op.done: raise RuntimeError(f'Timed out waiting for Kaggle session {sid}')".to_string(),
+        "  if op.error: raise RuntimeError(f'Kaggle session {sid} error: {op.error}')".to_string(),
+        "  resp = op.response or {}".to_string(),
+        "  print(json.dumps({'session_id': sid, 'jupyter_url': resp.get('jupyterUrl', '')}))".to_string(),
+    ]
+    .join("\n")
+}
+
+pub fn build_cancel_kaggle_session_py(session_id: i64) -> String {
+    [
+        "import json, kaggle".to_string(),
+        "from kagglesdk.kernels.types.kernels_api_service import ApiCancelKernelSessionRequest".to_string(),
+        "a = kaggle.api; a.authenticate()".to_string(),
+        "with a.build_kaggle_client() as c:".to_string(),
+        format!("  req = ApiCancelKernelSessionRequest(); req.kernel_session_id = {session_id}"),
+        "  c.kernels.kernels_api_client.cancel_kernel_session(req)".to_string(),
+        format!("  print(json.dumps({{'cancelled': True, 'session_id': {session_id}}}))"),
+    ]
+    .join("\n")
+}
+
+pub fn build_probe_pid_py(done_marker: &str, parsed_pid: i64) -> String {
+    [
+        "import os".to_string(),
+        format!("if os.path.exists({done_marker:?}): print('DONE')"),
+        format!("elif not os.path.exists('/proc/{parsed_pid}/stat'): print('DONE')"),
+        "else:".to_string(),
+        format!("  st = open('/proc/{parsed_pid}/stat').read().split(') ')[-1].split()[0]"),
+        "  print('DONE' if st == 'Z' else 'ALIVE')".to_string(),
+    ]
+    .join("\n")
+}
+
 pub fn start_kaggle_session(
     slug: &str,
     machine_shape: &str,
@@ -600,27 +658,13 @@ pub fn start_kaggle_session(
     enable_internet: bool,
     wait_timeout_s: u64,
 ) -> Result<KaggleInteractiveSession, String> {
-    let code = format!(
-        "import json, time, kaggle\n\
-        from kagglesdk.kernels.types.kernels_api_service import ApiCreateKernelSessionRequest\n\
-        from kagglesdk.common.types.operations_service import GetOperationRequest\n\
-        a = kaggle.api; a.authenticate()\n\
-        with a.build_kaggle_client() as c:\n\
-          req = ApiCreateKernelSessionRequest()\n\
-          req.slug = {slug:?}; req.language = {language:?}; req.kernel_type = {kernel_type:?}\n\
-          req.machine_shape = {machine_shape:?}; req.enable_internet = {}\n\
-          op = c.kernels.kernels_api_client.create_kernel_session(req)\n\
-          meta = op.metadata or {{}}\n\
-          sid = int(meta.get('kernelSessionId') or str(op.name).rsplit('/', 1)[-1])\n\
-          deadline = time.monotonic() + {wait_timeout_s}\n\
-          while not op.done and time.monotonic() < deadline:\n\
-            time.sleep(4); g = GetOperationRequest(); g.name = op.name\n\
-            op = c.common.operations_client.get_operation(g)\n\
-          if not op.done: raise RuntimeError(f'Timed out waiting for Kaggle session {{sid}}')\n\
-          if op.error: raise RuntimeError(f'Kaggle session {{sid}} error: {{op.error}}')\n\
-          resp = op.response or {{}}\n\
-          print(json.dumps({{'session_id': sid, 'jupyter_url': resp.get('jupyterUrl', '')}}))",
-        if enable_internet { "True" } else { "False" }
+    let code = build_start_kaggle_session_py(
+        slug,
+        machine_shape,
+        kernel_type,
+        language,
+        enable_internet,
+        wait_timeout_s,
     );
     let info = run_kaggle_sdk_json(&code, wait_timeout_s + 60)?;
     let jurl = info
@@ -676,15 +720,7 @@ pub fn start_kaggle_session(
 }
 
 pub fn cancel_kaggle_session(session_id: i64) -> Result<Value, String> {
-    let code = format!(
-        "import json, kaggle\n\
-        from kagglesdk.kernels.types.kernels_api_service import ApiCancelKernelSessionRequest\n\
-        a = kaggle.api; a.authenticate()\n\
-        with a.build_kaggle_client() as c:\n\
-          req = ApiCancelKernelSessionRequest(); req.kernel_session_id = {session_id}\n\
-          c.kernels.kernels_api_client.cancel_kernel_session(req)\n\
-          print(json.dumps({{'cancelled': True, 'session_id': {session_id}}}))"
-    );
+    let code = build_cancel_kaggle_session_py(session_id);
     run_kaggle_sdk_json(&code, 60)
 }
 
@@ -899,14 +935,7 @@ pub fn run_on_kaggle_interactive(
         let t0 = Instant::now();
         let mut consec_err = 0usize;
         while t0.elapsed().as_secs_f64() < max_wait_s {
-            let probe_code = format!(
-                "import os\n\
-                if os.path.exists({done_marker:?}): print('DONE')\n\
-                elif not os.path.exists('/proc/{parsed_pid}/stat'): print('DONE')\n\
-                else:\n\
-                  st = open('/proc/{parsed_pid}/stat').read().split(') ')[-1].split()[0]\n\
-                  print('DONE' if st == 'Z' else 'ALIVE')\n"
-            );
+            let probe_code = build_probe_pid_py(&done_marker, parsed_pid);
             let alive = match jupyter_exec(&session, &probe_code, 30) {
                 Ok(st) => {
                     consec_err = 0;
@@ -1054,5 +1083,34 @@ mod tests {
         }
         let out_dir = unpack_results(&results, Some(&tmp.path().join("unpacked"))).unwrap();
         assert_eq!(fs::read_to_string(out_dir.join("out/one.md")).unwrap(), "x");
+    }
+
+    #[test]
+    fn test_kaggle_sdk_python_indentation() {
+        let start_py = build_start_kaggle_session_py("u/s", "NvidiaTeslaT4", "script", "python", true, 120);
+        assert!(start_py.contains("\n  req = ApiCreateKernelSessionRequest()\n"));
+        assert!(start_py.contains("\n    time.sleep(4);"));
+
+        let cancel_py = build_cancel_kaggle_session_py(42);
+        assert!(cancel_py.contains("\n  req = ApiCancelKernelSessionRequest();"));
+
+        let probe_py = build_probe_pid_py("/kaggle/working/.job.done", 123);
+        assert!(probe_py.contains("\n  st = open("));
+
+        for script in [&start_py, &cancel_py, &probe_py] {
+            let st = Command::new("python3")
+                .arg("-c")
+                .arg("import ast, sys; ast.parse(sys.stdin.read())")
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+                .and_then(|mut c| {
+                    use std::io::Write;
+                    c.stdin.as_mut().unwrap().write_all(script.as_bytes()).unwrap();
+                    c.wait()
+                });
+            if let Ok(status) = st {
+                assert!(status.success(), "Python syntax error in:\n{script}");
+            }
+        }
     }
 }
