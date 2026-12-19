@@ -96,6 +96,16 @@ the `varada-rAjaH_vyavahAra-nirNayaH/intro.md` works list):
    `_index.md`, and append the `map.tsv` row (one row per source book, site
    root page, `map_source = LLM-<actual-model>`).
 
+## Audio/video transcription (YouTube etc.)
+
+- **Download:** `yt-dlp -x --audio-format mp3 -o <out>.mp3 <url>` (or reuse existing audio). Prefer auto-subs (`--write-auto-subs --sub-langs ta,en --skip-download`) as a base when available; verify/correct against audio.
+- **Store:** in the relevant content repo (not `/tmp`) with Hugo frontmatter and a `Source: [YouTube (...)](<url>)` line.
+- **Structure:** logical `##/###/####` sections/subsections; headings bilingual with English in parentheses (e.g. `## வரலாறு (History)` / `## itihAsaH (History)` as appropriate).
+- **Timestamps:** insert `[[MM:SS]]` at the beginning of each sentence/speaker turn (e.g. `[[02:06]] ...`).
+- **Layout (mūlam + English details, interleaved):** follow `commentary-translation` skill layout. For each section/block, put the transcript in a `<details open><summary>मूलम्</summary>...</details>` block (encompassing the paragraphs within that section/block), then immediately below it an interleaved `<details><summary>English</summary>...</details>` translation block. Do not dump the whole English translation only at the end.
+- **Script/transliteration:** transliterate Tamil as usual (IAST) unless the source/context requires Tamil script; be consistent within the file. Preserve Sanskrit terms faithfully.
+- **Long audio / LLM:** for long audio use an existing Gemini/LLM workflow (chunk as needed); if a paid-LLM pass is pending, record a `TODO: Pending details` block (do not claim done).
+
 ## Markdown deduplication
 
 When a raw etext dump (e.g. `sanskrit/raw_etexts`, `sanskrit/telugu-texts`, ebhAratI sampat) overlaps `vishvAsa/*/{content,static}` repos: fingerprint, triage, and either delete, keep as a named variant, or migrate — never leave two clean copies of one text.
