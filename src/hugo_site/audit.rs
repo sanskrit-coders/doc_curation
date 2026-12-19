@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::hugo_site::{md_to_site_path, SITE_BASE, expanduser};
+use crate::hugo_site::vv_pdf_library::DEFAULT_GS_DIR;
 
 fn toml_fm_re() -> &'static Regex {
   static R: OnceLock<Regex> = OnceLock::new();
@@ -183,6 +184,14 @@ pub fn tokenize_dup_query(query_parts: &[String], min_token_len: usize) -> Vec<S
   tokens
 }
 
+#[derive(Debug, Clone)]
+pub struct SkippedIntroHit {
+  pub source_path: String,
+  pub site_path: String,
+  pub keyword: String,
+  pub sample: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct AuditReport {
   pub collisions: Vec<(String, String)>,
@@ -195,6 +204,7 @@ pub struct AuditReport {
   pub catalog_multi_url: Vec<(String, String)>,
   pub catalog_dead_urls: Vec<(String, String)>,
   pub catalog_collisions: HashMap<String, Vec<String>>,
+  pub skipped_intros: Vec<SkippedIntroHit>,
 }
 
 impl AuditReport {
@@ -202,7 +212,7 @@ impl AuditReport {
     self.collisions.is_empty() && self.missing_index.is_empty() && self.bad_frontmatter.is_empty()
       && self.unbalanced_details.is_empty() && self.duplicate_pramana.is_empty() && self.catalog_new.is_empty()
       && self.catalog_moved.is_empty() && self.catalog_multi_url.is_empty() && self.catalog_dead_urls.is_empty()
-      && self.catalog_collisions.is_empty()
+      && self.catalog_collisions.is_empty() && self.skipped_intros.is_empty()
   }
 }
 
@@ -762,21 +772,34 @@ pub fn audit_catalog_sync(vishvasa_dir: &str, tsv_path: Option<&str>) -> (Vec<Ha
   (new_rows, moved)
 }
 
+fn resolve_site_url_path(url: &str, vishvasa_dir: &Path) -> Option<PathBuf> {
+  let u = url.trim();
+  if !u.starts_with(SITE_BASE) { return None; }
+  let rel = u[SITE_BASE.len()..].trim_matches('/').to_string();
+  let rel = percent_decode(&rel);
+  if rel.is_empty() { return None; }
+  let parts: Vec<&str> = rel.split('/').collect();
+  let repo = parts[0];
+  if STATIC_SITE_ROOTS.contains(&repo) { return None; }
+  let base = vishvasa_dir.join(repo).join("content");
+  if !base.is_dir() { return None; }
+  let sub = if parts.len() > 1 { parts[1..].join("/") } else { String::new() };
+  if sub.is_empty() { return Some(base); }
+  let d = base.join(&sub);
+  if d.exists() { return Some(d); }
+  let md = base.join(format!("{}.md", sub));
+  if md.exists() { return Some(md); }
+  None
+}
+
 fn site_url_exists_on_disk(url: &str, vishvasa_dir: &Path) -> bool {
   let u = url.trim();
   if !u.starts_with(SITE_BASE) { return true; }
-  let rel = u[SITE_BASE.len()..].trim_matches('/').to_string();
-  // url decode minimal
-  let rel = percent_decode(&rel);
+  let rel = percent_decode(u[SITE_BASE.len()..].trim_matches('/'));
   if rel.is_empty() { return true; }
-  let parts: Vec<&str> = rel.split('/').collect();
-  let repo = parts[0];
+  let repo = rel.split('/').next().unwrap_or("");
   if STATIC_SITE_ROOTS.contains(&repo) { return true; }
-  let base = vishvasa_dir.join(repo).join("content");
-  if !base.is_dir() { return false; }
-  let sub = if parts.len() > 1 { parts[1..].join("/") } else { String::new() };
-  if sub.is_empty() { return true; }
-  base.join(&sub).exists() || base.join(format!("{}.md", sub)).exists()
+  resolve_site_url_path(u, vishvasa_dir).is_some()
 }
 
 fn percent_decode(s: &str) -> String {
@@ -837,6 +860,126 @@ pub fn audit_catalog_site_paths(vishvasa_dir: &str, tsv_path: Option<&str>, sour
     }
   }
   (multi_url, dead_urls, collisions)
+}
+
+fn intro_kw_re() -> &'static Regex {
+  static R: OnceLock<Regex> = OnceLock::new();
+  R.get_or_init(|| {
+    Regex::new(r"(?i)(भूमिका|उपोद्घात|प्राक्कथन|आमुख|प्रस्तावना|introduction|preface|foreword)").unwrap()
+  })
+}
+
+pub fn audit_skipped_intros(vishvasa_dir: &str, gs_dir: &str, tsv_path: Option<&str>) -> Vec<SkippedIntroHit> {
+  let vroot = PathBuf::from(expanduser(vishvasa_dir));
+  let groot = PathBuf::from(expanduser(if gs_dir.is_empty() { DEFAULT_GS_DIR } else { gs_dir }));
+  let resolved = crate::hugo_site::tsv_store::default_tsv_path(tsv_path.map(Path::new));
+  let rows = read_tsv_rows(&resolved);
+  let mut hits: Vec<SkippedIntroHit> = Vec::new();
+  let mut seen: HashSet<(String, String)> = HashSet::new();
+
+  for r in &rows {
+    let sp = r.get("source_path").cloned().unwrap_or_default().trim().to_string();
+    let url = r.get("site_path").cloned().unwrap_or_default().trim().to_string();
+    if !sp.starts_with("vv-pdfs:") || url.is_empty() || url.chars().any(|c| c.is_whitespace()) {
+      continue;
+    }
+    if !seen.insert((sp.clone(), url.clone())) {
+      continue;
+    }
+    let rel = &sp["vv-pdfs:".len()..];
+    let txt_path = groot.join(format!("{rel}.txt"));
+    let Ok(meta) = fs::metadata(&txt_path) else { continue };
+    if meta.len() < 15_000 {
+      continue;
+    }
+    let Some(target) = resolve_site_url_path(&url, &vroot) else { continue };
+    let Ok(txt_raw) = fs::read_to_string(&txt_path) else { continue };
+
+    let txt_clean = txt_raw.replace('*', "");
+    let head_end = {
+      let mut idx = (txt_clean.len() / 4).min(45_000);
+      while idx > 0 && !txt_clean.is_char_boundary(idx) { idx -= 1; }
+      idx
+    };
+    let head = &txt_clean[..head_end];
+    let scan_end = {
+      let mut idx = head.len().min(25_000);
+      while idx > 0 && !head.is_char_boundary(idx) { idx -= 1; }
+      idx
+    };
+    let Some(m) = intro_kw_re().find(&head[..scan_end]) else { continue };
+    let kw = m.as_str().to_string();
+    let after_end = {
+      let mut idx = (m.start() + 8_000).min(head.len());
+      while idx > m.start() && !head.is_char_boundary(idx) { idx -= 1; }
+      idx
+    };
+    let after = &head[m.start()..after_end];
+    let lines: Vec<String> = after
+      .lines()
+      .skip(1)
+      .map(|ln| ln.split_whitespace().collect::<Vec<_>>().join(" "))
+      .filter(|ln| {
+        let lc = ln.to_lowercase();
+        ln.chars().count() >= 50 && !lc.contains("digitized") && !lc.contains("collection")
+      })
+      .take(4)
+      .collect();
+    if lines.len() < 3 {
+      continue;
+    }
+
+    let search_root = if target.is_file() {
+      let p = target.parent().unwrap_or(&target);
+      if p.file_name().and_then(|n| n.to_str()) == Some("content") { target.clone() } else { p.to_path_buf() }
+    } else {
+      target.clone()
+    };
+    let md_files: Vec<PathBuf> = if search_root.is_file() {
+      vec![search_root]
+    } else {
+      walk_dir_sorted(&search_root)
+        .into_iter()
+        .filter(|p| p.is_file() && p.extension().and_then(|e| e.to_str()) == Some("md") && !is_hidden(p, &search_root))
+        .collect()
+    };
+    let mut md_buf = String::new();
+    for f in &md_files {
+      if let Ok(s) = fs::read_to_string(f) {
+        md_buf.push_str(&s.replace('*', ""));
+        md_buf.push('\n');
+      }
+    }
+    let md_folded = fold_sanskrit_iast(&md_buf, true);
+    let md_tokens: HashSet<&str> = md_folded.split_whitespace().collect();
+
+    let mut matched = 0usize;
+    for ln in &lines {
+      let folded = fold_sanskrit_iast(ln, true);
+      let words: Vec<&str> = folded
+        .split_whitespace()
+        .filter(|w| w.chars().count() >= 4)
+        .take(8)
+        .collect();
+      if words.len() < 3 {
+        continue;
+      }
+      let hit_cnt = words.iter().filter(|w| md_tokens.contains(*w)).count();
+      if hit_cnt >= ((words.len() * 6 + 9) / 10).max(3) {
+        matched += 1;
+      }
+    }
+    if matched <= 1 {
+      let sample: String = lines[0].chars().take(100).collect();
+      hits.push(SkippedIntroHit {
+        source_path: sp,
+        site_path: url,
+        keyword: kw,
+        sample,
+      });
+    }
+  }
+  hits
 }
 
 #[cfg(test)]
@@ -981,6 +1124,48 @@ mod tests {
     assert_eq!(dead.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(), vec!["vv-pdfs:dead.pdf"]);
     assert_eq!(collisions.keys().cloned().collect::<Vec<_>>(), vec!["https://vishvasa.github.io/vedAH/good/"]);
     assert_eq!(collisions["https://vishvasa.github.io/vedAH/good/"].len(), 4);
+
+    let _ = fs::remove_dir_all(&tmp);
+  }
+
+  #[test]
+  fn test_audit_skipped_intros() {
+    let tmp = std::env::temp_dir().join(format!("doc_curation_audit_intros_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    let vdir = tmp.join("vishvAsa");
+    let gsdir = tmp.join("gs");
+    let ok_dir = vdir.join("rAmAnujIyam/content/work_ok");
+    let bad_dir = vdir.join("rAmAnujIyam/content/work_bad");
+    fs::create_dir_all(&ok_dir).unwrap();
+    fs::create_dir_all(&bad_dir).unwrap();
+    fs::create_dir_all(&gsdir).unwrap();
+
+    let intro_body = "\
+      भूमिका\n\
+      महद् इदं प्रमोदस्थानम् यद् अत्र श्रीमद्-वेदान्तदेशिक-सप्तमशताब्दी महोत्सवसमित्या रहस्यरक्षा प्रकाश्यते।\n\
+      पूर्वं बहुवारम् आन्ध्रग्रन्थदेवनागराक्षरैर् मुद्रितोऽप्ययम् अधुना सुदुर्लभ इति कृत्वा परिष्कृत्य समर्प्यते।\n\
+      अत्र चतुःश्लोकी स्तोत्ररत्नं च भगवद्यामुनमुनिभिर् अनुगृहीते गद्यत्रयं तु भगवद्रामाजुजमुनिभिरिति ज्ञेयम्।\n";
+    let padding = "\nअथ मूलग्रन्थस्य विवरणम् अत्र विस्तरेण लिख्यते सर्वजनहिताय सन्दर्भानुसारम्।\n".repeat(120);
+
+    fs::write(gsdir.join("ok.pdf.txt"), format!("{intro_body}{padding}")).unwrap();
+    fs::write(gsdir.join("bad.pdf.txt"), format!("{intro_body}{padding}")).unwrap();
+
+    fs::write(ok_dir.join("00_bhUmikA.md"), format!("+++\ntitle = \"00\"\n+++\n\n{intro_body}")).unwrap();
+    fs::write(bad_dir.join("01_mUlam.md"), "+++\ntitle = \"01\"\n+++\n\nकान्तस्ते पुरुषोत्तमः फणिपतिः शय्यासनं वाहनम्।\n").unwrap();
+
+    let tsv = tmp.join("map.tsv");
+    fs::write(
+      &tsv,
+      "source_path\tarchive_urls\tsite_path\tmap_source\tPending\n\
+       vv-pdfs:ok.pdf\t\thttps://vishvasa.github.io/rAmAnujIyam/work_ok/\tLLM-claude\t\n\
+       vv-pdfs:bad.pdf\t\thttps://vishvasa.github.io/rAmAnujIyam/work_bad/\tLLM-claude\t\n",
+    )
+    .unwrap();
+
+    let hits = audit_skipped_intros(vdir.to_str().unwrap(), gsdir.to_str().unwrap(), Some(tsv.to_str().unwrap()));
+    assert_eq!(hits.len(), 1, "expected only bad.pdf, got {:?}", hits);
+    assert_eq!(hits[0].source_path, "vv-pdfs:bad.pdf");
+    assert_eq!(hits[0].keyword, "भूमिका");
 
     let _ = fs::remove_dir_all(&tmp);
   }

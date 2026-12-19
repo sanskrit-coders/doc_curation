@@ -3,7 +3,8 @@
 use clap::{Args, Parser, Subcommand};
 use doc_curation::hugo_site::audit::{
   audit_catalog_site_paths, audit_catalog_sync, audit_duplicate_pramana_urls,
-  audit_markdown_tree, find_vishvasa_content_duplicates_batch, find_vishvasa_duplicates, AuditReport,
+  audit_markdown_tree, audit_skipped_intros, find_vishvasa_content_duplicates_batch, find_vishvasa_duplicates,
+  AuditReport,
 };
 use doc_curation::hugo_site::catalog_tsv::{get_catalog_source_path, TsvRow};
 use doc_curation::hugo_site::indike_library::{
@@ -69,6 +70,10 @@ struct AuditArgs {
   check_catalog: bool,
   #[arg(long)]
   check_catalog_urls: bool,
+  #[arg(long)]
+  check_intros: bool,
+  #[arg(long, default_value = DEFAULT_GS_DIR)]
+  gs_dir: String,
   #[arg(long, default_value_t = 4)]
   collision_threshold: usize,
   #[arg(long)]
@@ -319,9 +324,12 @@ fn run_audit(args: AuditArgs) -> Result<bool, String> {
     report.catalog_dead_urls = dead;
     report.catalog_collisions = collisions;
   }
+  if args.check_intros {
+    report.skipped_intros = audit_skipped_intros(&vdir, &expanduser(&args.gs_dir), args.tsv.as_deref());
+  }
 
   println!(
-    "Audit: collisions={}, missing_index={}, bad_frontmatter={}, unbalanced_details={}, duplicate_pramana={}, catalog_new={}, catalog_moved={}, catalog_multi_url={}, catalog_dead_urls={}, catalog_collisions={}",
+    "Audit: collisions={}, missing_index={}, bad_frontmatter={}, unbalanced_details={}, duplicate_pramana={}, catalog_new={}, catalog_moved={}, catalog_multi_url={}, catalog_dead_urls={}, catalog_collisions={}, skipped_intros={}",
     report.collisions.len(),
     report.missing_index.len(),
     report.bad_frontmatter.len(),
@@ -331,7 +339,8 @@ fn run_audit(args: AuditArgs) -> Result<bool, String> {
     report.catalog_moved.len(),
     report.catalog_multi_url.len(),
     report.catalog_dead_urls.len(),
-    report.catalog_collisions.len()
+    report.catalog_collisions.len(),
+    report.skipped_intros.len()
   );
   for (d, f) in &report.collisions {
     println!("  COLLISION: {d} <-> {f}");
@@ -376,6 +385,10 @@ fn run_audit(args: AuditArgs) -> Result<bool, String> {
     let preview: Vec<&String> = sps.iter().take(4).collect();
     println!("  CATALOG COLLISION [{}] {url}: {:?}", sps.len(), preview);
   }
+  for hit in &report.skipped_intros {
+    println!("  SKIPPED INTRO [{}] {} -> {}", hit.keyword, hit.source_path, hit.site_path);
+    println!("    sample: {}", hit.sample);
+  }
 
   let ok = report.collisions.is_empty()
     && report.missing_index.is_empty()
@@ -386,7 +399,8 @@ fn run_audit(args: AuditArgs) -> Result<bool, String> {
     && report.catalog_moved.is_empty()
     && report.catalog_multi_url.is_empty()
     && report.catalog_dead_urls.is_empty()
-    && report.catalog_collisions.is_empty();
+    && report.catalog_collisions.is_empty()
+    && report.skipped_intros.is_empty();
   Ok(ok)
 }
 
