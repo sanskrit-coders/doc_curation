@@ -158,6 +158,8 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 - Optional timestamped `<details><summary>विस्तारः (द्रष्टुं नोद्यम्)</summary>` outline.
 - Q&A sections quote viewer comments (`> ... - @handle`) followed by Vishvas's response.
 - Check for an existing topic/video file (e.g. `rg <VIDEO_ID> ~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT`) before creating a new file or replying.
+- **Push before replying:** Commit and push any updated `vishvAsa.github.io` conversation page (and verify the site build) before publishing a YouTube reply that links to it.
+- **Do not link to our internal court-rulings collection:** Cite case numbers/paragraphs directly in conversation files and YouTube replies rather than linking to our compiled judgment archives (so opponents are not handed our curated research).
 
 ### YouTube: Data API v3 via `video_curation`
 
