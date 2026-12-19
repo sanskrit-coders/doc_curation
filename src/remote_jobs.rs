@@ -658,6 +658,7 @@ pub fn start_kaggle_session(
     enable_internet: bool,
     wait_timeout_s: u64,
 ) -> Result<KaggleInteractiveSession, String> {
+    curation_utils::google::api_helper::ensure_crypto_provider();
     let code = build_start_kaggle_session_py(
         slug,
         machine_shape,
