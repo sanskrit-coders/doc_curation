@@ -9,8 +9,16 @@ use std::time::Duration;
 const VIEW_URL_PREFIX: &str = "https://drive.google.com/file/d/";
 const DIRECT_URL_PREFIX: &str = "https://drive.google.com/uc?id=";
 const VIEWER_BASE: &str = "https://drive.google.com/viewer/";
+const DRIVE_API_FILES: &str = "https://www.googleapis.com/drive/v3/files";
+pub const DEFAULT_DRIVE_TOKEN_FILE: &str =
+    "/home/vvasuki/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/tokens.json";
 const JSON_PREFIX: &str = ")]}'\n";
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+fn id_folder_re() -> &'static FRegex {
+    static RE: OnceLock<FRegex> = OnceLock::new();
+    RE.get_or_init(|| FRegex::new(r"/folders/([A-Za-z0-9_-]+)").unwrap())
+}
 
 fn id_file_re() -> &'static FRegex {
     static RE: OnceLock<FRegex> = OnceLock::new();
@@ -254,6 +262,260 @@ pub fn download_drive_pdf(
     Ok(out_path)
 }
 
+/// Extract a Google Drive folder id from a folder share URL, `?id=...` URL, or bare id.
+pub fn extract_folder_id(share_url_or_id: &str) -> Result<String, String> {
+    let text = share_url_or_id.trim();
+    for re in [id_folder_re(), id_query_re()] {
+        if let Ok(Some(caps)) = re.captures(text) {
+            if let Some(m) = caps.get(1) {
+                return Ok(m.as_str().to_string());
+            }
+        }
+    }
+    if bare_id_re().is_match(text).unwrap_or(false) {
+        return Ok(text.to_string());
+    }
+    Err(format!("Could not find a Drive folder id in: {:?}", text))
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct DriveDownloadedItem {
+    pub id: String,
+    pub name: String,
+    pub mime_type: String,
+    pub local_path: PathBuf,
+    pub bytes: u64,
+    pub status: String,
+}
+
+pub fn export_spec_for_google_mime(mime_type: &str) -> Option<(&'static str, &'static str)> {
+    match mime_type {
+        "application/vnd.google-apps.document" => {
+            Some(("application/vnd.openxmlformats-officedocument.wordprocessingml.document", ".docx"))
+        }
+        "application/vnd.google-apps.spreadsheet" => {
+            Some(("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", ".xlsx"))
+        }
+        "application/vnd.google-apps.presentation" => {
+            Some(("application/vnd.openxmlformats-officedocument.presentationml.presentation", ".pptx"))
+        }
+        _ => None,
+    }
+}
+
+pub fn resolve_unique_download_path(
+    out_dir: &Path,
+    raw_name: &str,
+    file_id: &str,
+    mime_type: &str,
+    used_paths: &mut std::collections::HashSet<PathBuf>,
+) -> PathBuf {
+    let mut clean_name = raw_name.replace(['/', '\\'], "_").trim().to_string();
+    if clean_name.is_empty() {
+        clean_name = file_id.to_string();
+    }
+    if mime_type == "application/pdf" && !clean_name.to_lowercase().ends_with(".pdf") {
+        clean_name.push_str(".pdf");
+    } else if let Some((_, ext)) = export_spec_for_google_mime(mime_type) {
+        if !clean_name.to_lowercase().ends_with(ext) {
+            clean_name.push_str(ext);
+        }
+    }
+    let mut candidate = out_dir.join(&clean_name);
+    if used_paths.contains(&candidate) {
+        let p = Path::new(&clean_name);
+        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or(&clean_name);
+        let ext = p.extension().and_then(|s| s.to_str()).unwrap_or("");
+        let short_id: String = file_id.chars().take(6).collect();
+        let disambig = if ext.is_empty() {
+            format!("{stem}_{short_id}")
+        } else {
+            format!("{stem}_{short_id}.{ext}")
+        };
+        candidate = out_dir.join(disambig);
+    }
+    used_paths.insert(candidate.clone());
+    candidate
+}
+
+fn list_folder_children(
+    client: &Client,
+    token: &str,
+    folder_id: &str,
+) -> Result<Vec<serde_json::Value>, String> {
+    let mut items = Vec::new();
+    let mut page_token: Option<String> = None;
+    loop {
+        let mut req = client
+            .get(DRIVE_API_FILES)
+            .bearer_auth(token)
+            .query(&[
+                ("q", format!("'{folder_id}' in parents and trashed = false")),
+                (
+                    "fields",
+                    "nextPageToken, files(id, name, mimeType, size)".to_string(),
+                ),
+                ("supportsAllDrives", "true".to_string()),
+                ("includeItemsFromAllDrives", "true".to_string()),
+                ("pageSize", "100".to_string()),
+            ]);
+        if let Some(ref pt) = page_token {
+            req = req.query(&[("pageToken", pt.as_str())]);
+        }
+        let resp = req.send().map_err(|e| format!("Drive files.list failed: {e}"))?;
+        if !resp.status().is_success() {
+            let st = resp.status();
+            let body = resp.text().unwrap_or_default();
+            return Err(format!("Drive files.list HTTP {st}: {body}"));
+        }
+        let body: serde_json::Value = resp.json().map_err(|e| e.to_string())?;
+        if let Some(arr) = body.get("files").and_then(|v| v.as_array()) {
+            items.extend(arr.iter().cloned());
+        }
+        match body.get("nextPageToken").and_then(|v| v.as_str()) {
+            Some(tok) if !tok.is_empty() => page_token = Some(tok.to_string()),
+            _ => break,
+        }
+    }
+    Ok(items)
+}
+
+fn download_folder_recursive(
+    client: &Client,
+    token: &str,
+    folder_id: &str,
+    out_dir: &Path,
+    dry_run: bool,
+    out: &mut Vec<DriveDownloadedItem>,
+) -> Result<(), String> {
+    if !dry_run {
+        fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+    }
+    let items = list_folder_children(client, token, folder_id)?;
+    let mut used_paths = std::collections::HashSet::new();
+    for item in items {
+        let id = item["id"].as_str().unwrap_or("").to_string();
+        let name = item["name"].as_str().unwrap_or("").to_string();
+        let mime = item["mimeType"].as_str().unwrap_or("").to_string();
+        let expected_size = item["size"].as_str().and_then(|s| s.parse::<u64>().ok());
+        if id.is_empty() {
+            continue;
+        }
+        if mime == "application/vnd.google-apps.folder" {
+            let sub_name = name.replace(['/', '\\'], "_");
+            download_folder_recursive(client, token, &id, &out_dir.join(sub_name), dry_run, out)?;
+            continue;
+        }
+        if mime.starts_with("application/vnd.google-apps.") && export_spec_for_google_mime(&mime).is_none() {
+            out.push(DriveDownloadedItem {
+                id,
+                name,
+                mime_type: mime,
+                local_path: out_dir.to_path_buf(),
+                bytes: 0,
+                status: "skipped_google_native".to_string(),
+            });
+            continue;
+        }
+        let dest_path = resolve_unique_download_path(out_dir, &name, &id, &mime, &mut used_paths);
+        if dest_path.exists() {
+            if let Some(exp) = expected_size {
+                if fs::metadata(&dest_path).map(|m| m.len() == exp).unwrap_or(false) {
+                    out.push(DriveDownloadedItem {
+                        id,
+                        name,
+                        mime_type: mime,
+                        local_path: dest_path,
+                        bytes: exp,
+                        status: "exists".to_string(),
+                    });
+                    continue;
+                }
+            }
+        }
+        if dry_run {
+            out.push(DriveDownloadedItem {
+                id,
+                name,
+                mime_type: mime,
+                local_path: dest_path,
+                bytes: expected_size.unwrap_or(0),
+                status: "dry_run".to_string(),
+            });
+            continue;
+        }
+
+        let mut last_err = String::new();
+        let mut downloaded_bytes: Option<u64> = None;
+        for attempt in 1..=3usize {
+            let req = if let Some((export_mime, _)) = export_spec_for_google_mime(&mime) {
+                client
+                    .get(format!("{DRIVE_API_FILES}/{id}/export"))
+                    .bearer_auth(token)
+                    .query(&[("mimeType", export_mime)])
+            } else {
+                client
+                    .get(format!("{DRIVE_API_FILES}/{id}"))
+                    .bearer_auth(token)
+                    .query(&[("alt", "media"), ("supportsAllDrives", "true")])
+            };
+            match req.send() {
+                Ok(mut resp) if resp.status().is_success() => {
+                    let mut f = fs::File::create(&dest_path).map_err(|e| e.to_string())?;
+                    match std::io::copy(&mut resp, &mut f) {
+                        Ok(n) => {
+                            downloaded_bytes = Some(n);
+                            break;
+                        }
+                        Err(e) => {
+                            let _ = fs::remove_file(&dest_path);
+                            last_err = e.to_string();
+                        }
+                    }
+                }
+                Ok(resp) => {
+                    let st = resp.status();
+                    let body = resp.text().unwrap_or_default();
+                    last_err = format!("HTTP {st}: {body}");
+                }
+                Err(e) => last_err = e.to_string(),
+            }
+            std::thread::sleep(Duration::from_secs(1u64 << attempt));
+        }
+        let n = downloaded_bytes.ok_or_else(|| format!("Failed downloading {name} ({id}): {last_err}"))?;
+        out.push(DriveDownloadedItem {
+            id,
+            name,
+            mime_type: mime,
+            local_path: dest_path,
+            bytes: n,
+            status: "downloaded".to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// Recursively download all files from a Google Drive folder using OAuth `tokens.json`.
+pub fn download_drive_folder(
+    share_url_or_id: &str,
+    out_dir: &Path,
+    token_file: Option<&Path>,
+    dry_run: bool,
+) -> Result<Vec<DriveDownloadedItem>, String> {
+    let folder_id = extract_folder_id(share_url_or_id)?;
+    let tok_path = token_file
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(DEFAULT_DRIVE_TOKEN_FILE));
+    let token = crate::hugo_site::search_console::load_access_token(&tok_path)?;
+    let client = Client::builder()
+        .timeout(Duration::from_secs(300))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut results = Vec::new();
+    download_folder_recursive(&client, &token, &folder_id, out_dir, dry_run, &mut results)?;
+    Ok(results)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,5 +531,36 @@ mod tests {
         );
         assert_eq!(extract_file_id("ABC123def_-xyz").unwrap(), "ABC123def_-xyz");
         assert!(extract_file_id("nope").is_err());
+    }
+
+    #[test]
+    fn test_extract_folder_id() {
+        assert_eq!(
+            extract_folder_id("https://drive.google.com/drive/folders/1iFSR7b119Tx7j6LisqU4ugprTjYB4Ufg?usp=sharing").unwrap(),
+            "1iFSR7b119Tx7j6LisqU4ugprTjYB4Ufg"
+        );
+        assert_eq!(
+            extract_folder_id("https://drive.google.com/drive/u/0/folders/1iFSR7b119Tx7j6LisqU4ugprTjYB4Ufg").unwrap(),
+            "1iFSR7b119Tx7j6LisqU4ugprTjYB4Ufg"
+        );
+        assert_eq!(
+            extract_folder_id("1iFSR7b119Tx7j6LisqU4ugprTjYB4Ufg").unwrap(),
+            "1iFSR7b119Tx7j6LisqU4ugprTjYB4Ufg"
+        );
+        assert!(extract_folder_id("nope").is_err());
+    }
+
+    #[test]
+    fn test_resolve_unique_download_path() {
+        let mut used = std::collections::HashSet::new();
+        let dir = Path::new("/tmp/test_drive");
+        let p1 = resolve_unique_download_path(dir, "Audit report", "id111111", "application/pdf", &mut used);
+        assert_eq!(p1, dir.join("Audit report.pdf"));
+        let p2 = resolve_unique_download_path(dir, "PHOTO.jpg", "id222222", "image/jpeg", &mut used);
+        assert_eq!(p2, dir.join("PHOTO.jpg"));
+        let p3 = resolve_unique_download_path(dir, "PHOTO.jpg", "id333333", "image/jpeg", &mut used);
+        assert_eq!(p3, dir.join("PHOTO_id3333.jpg"));
+        let p4 = resolve_unique_download_path(dir, "Notes", "id444444", "application/vnd.google-apps.document", &mut used);
+        assert_eq!(p4, dir.join("Notes.docx"));
     }
 }

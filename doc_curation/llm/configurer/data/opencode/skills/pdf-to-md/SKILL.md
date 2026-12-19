@@ -25,6 +25,7 @@ Before converting any PDF, check whether the work is already ingested **anywhere
 
 1. If the source is a Google Drive share/view-only link (or bare file id), download it with `doc-curation pdf drive-download <url-or-id> <out.pdf>` (`doc_curation::pdf::drive_viewonly::download_drive_pdf`).
    - It tries direct download first and falls back to the viewer-preview image protocol for view-only files.
+   - For a Google Drive folder link/id (recursive download with OAuth `tokens.json`, automatic `.pdf`/`.docx`/`.xlsx`/`.pptx` extensions, and duplicate-filename disambiguation), use `doc-curation pdf drive-download-folder <folder-url-or-id> <out_dir> [--dry-run]` (`doc_curation::pdf::drive_viewonly::download_drive_folder`).
 2. Save the PDF under an appropriate topic subdirectory of `/media/vvasuki/vData/text/granthasangrahaH/` when mounted.
    - Subdirs are e.g. `purANam/`, `stotram/`, `vedAH/`, `kAvyam/`, `AgamaH/`; pick the best-matching existing subdir and create a new one only when needed.
 3. Use a meaningful `author_title.pdf` filename (see `curation_utils.file_helper.get_storage_name(SANSKRIT_TEXT, source_script=sanscript.IAST)`).

@@ -17,7 +17,9 @@ use doc_curation::pdf::compressor::{clean_obsolete_double_pdfs, downsize_directo
 use doc_curation::pdf::drive_ocr::{
     ocr_segment_paths, split_and_ocr_on_drive_with_options, DEFAULT_DRIVE_OAUTH_KEY,
 };
-use doc_curation::pdf::drive_viewonly::{download_drive_pdf, extract_file_id};
+use doc_curation::pdf::drive_viewonly::{
+    download_drive_folder, download_drive_pdf, extract_file_id, DEFAULT_DRIVE_TOKEN_FILE,
+};
 use doc_curation::pdf::font_decoder::{inspect_pdf_fonts, scan_decodable_pdfs};
 use doc_curation::pdf::ocr::{
     chitrapathak_ocr, datalab_ocr, kaggle_common::PdfPageTarget, qwen_vl, sansar_ocr,
@@ -288,6 +290,15 @@ enum PdfCommands {
     DriveDownload {
         url_or_id: String,
         out_pdf: PathBuf,
+    },
+    /// Recursively download all files from a Google Drive folder using OAuth tokens.json
+    DriveDownloadFolder {
+        url_or_id: String,
+        out_dir: PathBuf,
+        #[arg(long, default_value = DEFAULT_DRIVE_TOKEN_FILE)]
+        token_file: PathBuf,
+        #[arg(long)]
+        dry_run: bool,
     },
     InspectFonts {
         pdf_path: PathBuf,
@@ -922,6 +933,16 @@ fn run(cli: Cli) -> Result<(), String> {
                 let fid = extract_file_id(&url_or_id)?;
                 download_drive_pdf(&fid, Some(&out_pdf), 1600, 4, 3, 1, None, false, None)?;
                 println!("Saved {}", out_pdf.display());
+                Ok(())
+            }
+            PdfCommands::DriveDownloadFolder {
+                url_or_id,
+                out_dir,
+                token_file,
+                dry_run,
+            } => {
+                let items = download_drive_folder(&url_or_id, &out_dir, Some(&token_file), dry_run)?;
+                println!("{}", serde_json::to_string_pretty(&items).unwrap());
                 Ok(())
             }
             PdfCommands::InspectFonts { pdf_path } => {
