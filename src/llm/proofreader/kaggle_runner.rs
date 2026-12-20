@@ -12,6 +12,7 @@ use crate::remote_jobs::{self, ColabBatch};
 use crate::sanskrit::hyphenator::neural_slp1::default_local_hyphenator_dir;
 
 pub const DEFAULT_ADAPTER_DATASET: &str = "vishvasvasuki/qwen3-14b-sanskrit-proofreader-lora";
+pub const DEFAULT_HF_ADAPTER_REPO: &str = "sanskrit-coders/qwen3-14b-sanskrit-lora";
 pub const COLAB_DRIVE_DIR: &str = "proofreader";
 pub const COLAB_BATCH_ZIP: &str = "proofreader_batch.zip";
 pub const COLAB_NOTEBOOK_NAME: &str = "proofreader_colab.ipynb";
@@ -351,7 +352,7 @@ from huggingface_hub import snapshot_download
 
 ADAPTER = Path("/content/adapter")
 if not (ADAPTER / "adapter_config.json").is_file():
-    snapshot_download(repo_id="__ADAPTER_DATASET__", repo_type="dataset", local_dir=str(ADAPTER))
+    snapshot_download(repo_id="__ADAPTER_HF_REPO__", local_dir=str(ADAPTER))
 print("Adapter:", ADAPTER)
 "#;
 
@@ -435,7 +436,7 @@ pub fn prepare_colab_batch(
                 "peft".into(),
             ],
             BTreeMap::new(),
-            vec![ADAPTER_DOWNLOAD_CELL.replace("__ADAPTER_DATASET__", DEFAULT_ADAPTER_DATASET)],
+            vec![ADAPTER_DOWNLOAD_CELL.replace("__ADAPTER_HF_REPO__", DEFAULT_HF_ADAPTER_REPO)],
             format!("model `{base_model}` + LoRA adapter · batch `{slug}`"),
         )
     };
