@@ -100,11 +100,13 @@ the `varada-rAjaH_vyavahAra-nirNayaH/intro.md` works list):
 
 - **Download:** `yt-dlp -x --audio-format mp3 -o <out>.mp3 <url>` (or reuse existing audio). Prefer auto-subs (`--write-auto-subs --sub-langs ta,en --skip-download`) as a base when available; verify/correct against audio.
 - **Store:** in the relevant content repo (not `/tmp`) with Hugo frontmatter and a `Source: [YouTube (...)](<url>)` line.
-- **Structure:** logical `##/###/####` sections/subsections; headings bilingual with English in parentheses (e.g. `## வரலாறு (History)` / `## itihAsaH (History)` as appropriate).
-- **Timestamps:** insert `[[MM:SS]]` at the beginning of each sentence/speaker turn (e.g. `[[02:06]] ...`).
-- **Layout (mūlam + English details, interleaved):** follow `commentary-translation` skill layout. For each section/block, put the transcript in a `<details open><summary>मूलम्</summary>...</details>` block (encompassing the paragraphs within that section/block), then immediately below it an interleaved `<details><summary>English</summary>...</details>` translation block. Do not dump the whole English translation only at the end.
-- **Script/transliteration:** transliterate Tamil as usual (IAST) unless the source/context requires Tamil script; be consistent within the file. Preserve Sanskrit terms faithfully.
-- **Long audio / LLM:** for long audio use an existing Gemini/LLM workflow (chunk as needed); if a paid-LLM pass is pending, record a `TODO: Pending details` block (do not claim done).
+- **Structure:** logical `##/###/####` sections/subsections; headings bilingual with English in parentheses (e.g. `## अऱिमुगम् (Introduction)` / `## इतिहासः (History)`).
+- **Timestamps:** insert `[[M:SS]]` (or `[[H:MM:SS]]`) at the beginning of each sentence/speaker turn (e.g. `[[2:06]] ...`).
+- **Layout (mūlam + English details, interleaved):** follow `commentary-translation` skill layout.
+  - Within each section/subsection, wrap the transcript paragraphs in `<details open><summary>मूलम्</summary>\n\n...\n\n</details>` (with blank lines around the body so paragraphs render properly; never put `#` headings inside `<details>`).
+  - Immediately below it, add an interleaved `<details><summary>English</summary>\n\n...\n\n</details>` translation block; do not dump the whole English translation only at the end.
+- **Script/transliteration:** transliterate Tamil to **Devanagari** using `aksharamukha_helper.transliterate_tamil` (see `transliteration` skill), not IAST or Tamil script, unless the source/context specifically requires Tamil script; preserve Sanskrit terms faithfully.
+- **Long audio / LLM:** for long audio use an existing Gemini/LLM workflow (chunk as needed, grounding timestamps to VTT cue indices); if a paid-LLM pass is pending, record a `TODO: Pending details` block (do not claim done).
 
 ## Markdown deduplication
 
@@ -176,6 +178,25 @@ archive_utility.update_item(
   - Creating a brand-new item via S3 with URLs/non-ASCII in `description` can trigger `503 ... appears to be spam`.
   - Seed the new item first with a single file and clean ASCII metadata (`mediatype:audio`, `collection:opensource_audio`, `title`, `description`) via `ia upload`.
   - After that, `archive_utility.update_item()` uploads smoothly.
+- **Safe filenames:** archive.org filenames must be ASCII-safe (no spaces or special chars like `! | : ' – ｜`). Replace spaces/separators with `_` (collapse repeats), keep only `[A-Za-z0-9._-]` (e.g. `20261219-rgWhwHSd4ZY-Vadakalai_VS_Thenkalai_Debate_Settled_Varun_Talks.mp3`). With `yt-dlp` use `--restrict-filenames` and/or post-sanitize before upload.
+- **Safe filenames:** archive.org filenames must be ASCII-safe (no spaces or special chars like `! | : ' – ｜`). Replace spaces/separators with `_` (collapse repeats), keep only `[A-Za-z0-9._-]` (e.g. `20261219-rgWhwHSd4ZY-Vadakalai_VS_Thenkalai_Debate_Settled_Varun_Talks.mp3`). With `yt-dlp` use `--restrict-filenames` and/or post-sanitize before upload.
+
+### Own-channel video archive (`vishvasa-videos` item + `yt-map.tsv`)
+
+- **Item:** `vishvasa-videos` (`https://archive.org/details/vishvasa-videos`, `mediatype:movies`) holds smallest-download survival copies of our own public `@vishvasv` videos (e.g. for India-geo-blocked titles like `cQFMsOI0q8I`, whose local master was uploaded directly).
+- **Format:** download the **smallest** file with `yt-dlp --remote-components ejs:github` and `-f "worstvideo+worstaudio[language_preference>=10]/worstvideo+worstaudio/b[height<=360]/worst"` `--merge-output-format mp4` (144p-class + original-language lowest audio; the `language_preference>=10` filter avoids auto-dubbed tracks).
+  - Verify duration/streams with `ffprobe`, then upload via `ia upload vishvasa-videos <file> --remote-name="<dir>/<YYYY-MM-DD>_<yt-id>.mp4"`.
+- **Order & grouping:** process in **reverse chronological** order (`publishedAt` desc; Data API `videos.list` batches of 50).
+  - Group under `<main-playlist-slug>/` remote-name directories (main = smallest containing playlist, ASCII slug of its title; `no-playlist` fallback when in none).
+  - Prefix every filename with `<YYYY-MM-DD>_` (the video's `publishedAt` date) so alphabetical listing within each playlist directory preserves playlist/chronological order; rename earlier uploads with `ia move` + map update.
+  - Slashed remote names are preserved by IA (`ia list` confirms); move earlier flat uploads with `ia move vishvasa-videos/<old> vishvasa-videos/<dir>/<old>`.
+- **Scope:** public videos only — never upload `unlisted`/`private` titles to this public item.
+  - India-blocked public titles that `yt-dlp` cannot fetch are logged as failures and need a local-master upload instead.
+  - Bulk runs (~hundreds of videos) trigger YouTube's bot wall without cookies; pass refreshed `--cookies` (`audio_curation/scraping/.yt_cookies.local`, refreshed from the logged-in `chrome-agent` profile — see YouTube auth below) and keep workers low.
+  - Even with cookies, YouTube rate-limits the session after ~200 downloads ("rate-limited for up to an hour"); rerun after a cooldown (with `--sleep-requests 1`) — the map makes each pass resumable, archiving ~170–190 more per pass.
+- **Map:** one row per archived video in `~/gitland/vishvAsa/vishvAsa.github.io/content/interests/private/pdf-lib/yt-map.tsv` (same directory as `map.tsv`).
+  - Columns: `yt_id`, `yt_url`, `archive_urls` (item page), `archive_file` (remote path incl. playlist dir), `site_path` (vishvAsa MD mentioning the ID, if any), `title`, `map_source`, `Pending`.
+  - Append the row only after `ia upload` succeeds; resumable runs skip IDs already in the map.
 
 ### YouTube auth & refreshing cookies
 
