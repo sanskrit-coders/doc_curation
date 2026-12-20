@@ -22,11 +22,11 @@ from md_curation.content_processor.commentary import helper, interleaver
   - alignment needing semantic boundary checks, or OCR cleanup needing contextual proofreading.
 - Deterministic/local DP alignment (below) may proceed and be published.
 - Paid-LLM-heavy work left undone must be recorded, never silently claimed as done:
-  - Add a `TODO: Pending details` block at the top of the host file, after frontmatter and any `> **Source**:` line, before the body.
+  - Add a `<details><summary>TODO: Pending</summary>` block at the top of the host file, after frontmatter and any `> **Source**:` line, before the body.
   - Mirror the same pending items in the directory `_index.md` when a directory page exists or is created for the work.
   - Name the source(s), what local/deterministic alignment was done, and exactly what remains.
   - Remaining work typically includes: semantic spot-checks (Verification checklist item 7), doubtful-span resolution, and any paid proofreading of OCR/commentary text.
-- Remove the `TODO: Pending details` block (file and `_index.md`) only when that pending pass is actually completed.
+- Remove the `TODO: Pending` details block (file and `_index.md`) only when that pending pass is actually completed.
 
 ## Preparation
 
@@ -449,8 +449,8 @@ use doc_curation::llm::proofreader::{ProofreaderBackend, interleave_source_into_
   - Programmatic coverage/tag assertions catch dropped text, not semantic boundary drift.
   - Always sample several random clusters across the page (early, middle, late, short/skip-adjacent cores, and section-boundary `> *Note:*` blocks) to verify that each translation/commentary slice truly explains its paired `मूलम्` block and carries the right role (`*विनियोगः` vs `*- अवतारिका` vs `*-टीका`, single-ṛk vs multi-ṛk *chandas*);
   - re-slice or redo any misaligned blocks directly.
-  - If this needs a paid LLM (see `Pending paid-LLM work` above), defer it explicitly in the file/`_index.md` `TODO: Pending details` block instead of claiming it done.
+  - If this needs a paid LLM (see `Pending paid-LLM work` above), defer it explicitly in the file/`_index.md` `<details><summary>TODO: Pending</summary>` block instead of claiming it done.
 
 ## Final report
 Report which step you ran and what changed.
-Also report any `TODO: Pending details` blocks left for deferred paid-LLM work.
+Also report any `TODO: Pending` details blocks left for deferred paid-LLM work.

@@ -49,22 +49,25 @@ Hand off text extraction and OCR to the `text-extraction-ocr` skill:
   - dense Sanskrit śāstra, mixed-script pages, or column-scrambled OCR;
   - Vedic accent, doubtful `[[??]]` spans, or verse/commentary alignment needing semantic checks.
 - Paid-LLM-heavy work left undone must be recorded, never silently claimed as done:
-  - Add a `TODO: Pending details` block at the top of the file, immediately after the `> **Source**:` line and before the body.
+  - Add a `TODO: Pending` details block (`<details><summary>TODO: Pending</summary>`) at the top of the file, immediately after the `> **Source**:` line and before the body.
   - Mirror the same pending items in the directory `_index.md` when a directory page exists or is created for the work.
   - Name the source PDF, the OCR/extraction path, what deterministic/free-model work was done, and exactly what remains.
   - Remaining work typically includes: exhaustive contextual `[[OLD|NEW]]` proofreading, Sanskrit hyphenation spot-checks, verse alignment, accent checks.
 - A free-model or deterministic cleanup pass may still be published, but only with that pending block retained.
 - Stamp `proofreader` only for the pass actually performed; do not stamp a paid proofreader for pending work.
-- Remove the `TODO: Pending details` block (file and `_index.md`) only when the pending paid/human pass is actually completed.
+- Remove the `TODO: Pending` details block (file and `_index.md`) only when the pending paid/human pass is actually completed.
 
 Example block (adapt the bullets to the work):
 
 ```markdown
-> **TODO: Pending details** — paid-LLM proofreading pending (do not treat as fully proofread).
->
-> - Source: `vv-pdfs:<path>.pdf`; OCR: Google Drive OCR.
-> - Done: deterministic cleanup only; Hindi/Kannada/Tamil prose left unhyphenated.
-> - Pending: exhaustive contextual proofread, doubtful-span resolution, verse alignment.
+<details><summary>TODO: Pending</summary>
+
+Paid-LLM proofreading pending (do not treat as fully proofread).
+
+- Source: `vv-pdfs:<path>.pdf`; OCR: Google Drive OCR.
+- Done: deterministic cleanup only; Hindi/Kannada/Tamil prose left unhyphenated.
+- Pending: exhaustive contextual proofread, doubtful-span resolution, verse alignment.
+</details>
 ```
 
 ### Proofreading, Hyphenation, and Validation
@@ -82,4 +85,4 @@ When output Markdown lands under `~/gitland/vishvAsa` and the source PDF is unde
 ## Reporting
 
 Report which steps ran, where the PDF was acquired/saved (if downloaded), which font/extraction tools (or OCR path) were used, where the Markdown output landed (with commit hash and audit status), and the `source_path` → `site_path` catalog row(s) added/pushed (with sheet row number confirmation).
-Also report any `TODO: Pending details` blocks left in files or directory `_index.md` files for deferred paid-LLM work.
+Also report any `<details><summary>TODO: Pending</summary>` blocks left in files or directory `_index.md` files for deferred paid-LLM work.
