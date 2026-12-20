@@ -198,6 +198,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 5. **Pre-publish legal & privacy check (required before upload):** Load and run the `legal` skill's **Pre-Publish Legal & Privacy Review** checklist across slides, TTS, `.srt`, and descriptions (defamation/BNS § 356 framing, quashed-FIR/appellate parity on screen, PII blurring for DOB/addresses/IDs, disambiguation, and fair-dealing/profanity hygiene).
 6. **API upload & scheduling (`video_curation videos upload`):** Pass `--publish-in-hours` (or `--publish-at`, which forces `privacy=private` as required by Data API v3), `--category-id 27` (Education), `--default-audio-language`, `--default-language`, `--made-for-kids false`, `--playlist-id`, and `--caption-file` / `--caption-lang`.
    - Common channel defaults (`mAdhva-bodhanam माध्व-बोधनम्`): playlist `PL63uIhJxWbgi9mhhziDbVu5ggd0fUeW1_`, tags `saMskRRitam,sanskrit,संस्कृतम्`.
+   - **Description hygiene:** YT descriptions are plain text — no HTML/markup tags (e.g. `<details>`/`<summary>`), no YT keyword/hashtag `tags` list in the body, and no Hugo TOML frontmatter (`+++…+++`). When reusing a site `.md` as the description, strip frontmatter + tags and unwrap `<details>` blocks, keeping only the body text (tags belong in `--tags`, not the description).
 7. **End screen & comment moderation (`video_curation videos studio-setup` via pure-Rust headless `chrome-agent` CDP):**
    - Run `video_curation videos studio-setup --video-id <ID> --import-from <TEMPLATE_TITLE> --playlist-name "<PLAYLIST>"` (automates `#endscreen-editor-link` wait, `Import from video`, aspect-ratio mismatch fallback, and `Moderation -> Hold all`, using `chrome-agent` headlessly).
    - **Match playlist end-screen convention:** Match earlier videos in the same playlist (typically **Playlist** for that playlist + **Subscribe**, not generic `Video` cards).
@@ -206,6 +207,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 8. **Mirror & archive:**
    - Mirror the **entire** YouTube description (intro/summary, chapters, and links/sources — not just the chapter list) into the `vishvAsa.github.io` conversation page (inside `<details><summary>विस्तारः (द्रष्टुं नोद्यम्)</summary>...</details>`).
    - Move the uploaded video and `.srt` files into the matching topic subfolder under `/media/vvasuki/vData/video/yt-uploads/` (e.g., `mAdhva/`, `rAmAnujIyam/`, `shAnkaras/`, `sv-kalai/`, `tantrAMsha-parichayaH/`).
+   - Archive **all** public `@vishvasv` YT uploads to the archive.org item `vishvasa-videos` (smallest-download mp4, grouped by main playlist, filename `<YYYY-MM-DD>_<yt-id>.mp4`) and append a row to `yt-map.tsv` — see the `archival-cataloging` skill ("Own-channel video archive (`vishvasa-videos` item + `yt-map.tsv`)") for format, scope, and map columns.
 
 ### YouTube: daily held-comments notifier
 

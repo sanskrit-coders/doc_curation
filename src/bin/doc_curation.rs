@@ -201,7 +201,17 @@ enum LegalCommands {
         #[arg(long)]
         title: Option<String>,
         #[arg(long)]
+        court_override: Option<String>,
+        #[arg(long)]
         note: Option<String>,
+    },
+    /// Batch fetch Indian Kanoon documents from a JSON job list with polite rate-limiting and HTML caching
+    BatchFetchIk {
+        jobs_json: PathBuf,
+        #[arg(long)]
+        cache_dir: Option<PathBuf>,
+        #[arg(long, default_value_t = 2500)]
+        delay_ms: u64,
     },
     /// Convert a court PDF (local path or URL) to clean Markdown via pdftotext -layout
     PdfToMd {
@@ -1587,10 +1597,16 @@ fn run(cli: Cli) -> Result<(), String> {
                 id_or_url,
                 out,
                 title,
+                court_override,
                 note,
             } => {
                 let doc = legal::fetch_indian_kanoon_doc(&id_or_url)?;
-                let md = legal::format_ik_markdown(&doc, title.as_deref(), note.as_deref());
+                let md = legal::format_ik_markdown_with_options(
+                    &doc,
+                    title.as_deref(),
+                    court_override.as_deref(),
+                    note.as_deref(),
+                );
                 if let Some(p) = out {
                     if let Some(parent) = p.parent() {
                         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -1600,6 +1616,19 @@ fn run(cli: Cli) -> Result<(), String> {
                 } else {
                     println!("{md}");
                 }
+                Ok(())
+            }
+            LegalCommands::BatchFetchIk {
+                jobs_json,
+                cache_dir,
+                delay_ms,
+            } => {
+                let summary = legal::batch_fetch_indian_kanoon(
+                    &jobs_json,
+                    cache_dir.as_deref(),
+                    delay_ms,
+                )?;
+                println!("{}", serde_json::to_string_pretty(&summary).unwrap());
                 Ok(())
             }
             LegalCommands::PdfToMd {

@@ -85,11 +85,12 @@ fn strip_court_footers_from_text(s: &str) -> String {
     static RE_URL: OnceLock<Regex> = OnceLock::new();
     static RE_UPLOADED: OnceLock<Regex> = OnceLock::new();
     static RE_PAGE_OF: OnceLock<Regex> = OnceLock::new();
+    static RE_PAGE_COLON: OnceLock<Regex> = OnceLock::new();
     static RE_SLASH_PAGE: OnceLock<Regex> = OnceLock::new();
 
-    let mut out = s.replace('\u{000C}', "\n");
+    let mut out = s.replace('\u{000C}', "\n").replace('\u{00A0}', " ");
     out = RE_URL
-        .get_or_init(|| Regex::new(r"(?m)^\s*https?://www\.mhc\.tn\.gov\.in/judis[^\n]*$").unwrap())
+        .get_or_init(|| Regex::new(r"https?://www\.mhc\.tn\.gov\.in/judis[^\n]*").unwrap())
         .replace_all(&out, "")
         .into_owned();
     out = RE_UPLOADED
@@ -100,8 +101,12 @@ fn strip_court_footers_from_text(s: &str) -> String {
         .get_or_init(|| Regex::new(r"(?m)^\s*Page\s+\d+\s+of\s+\d+\s*$").unwrap())
         .replace_all(&out, "")
         .into_owned();
+    out = RE_PAGE_COLON
+        .get_or_init(|| Regex::new(r"(?m)^\s*Page:\s*\d+\s*/\s*\d+\s*$").unwrap())
+        .replace_all(&out, "")
+        .into_owned();
     out = RE_SLASH_PAGE
-        .get_or_init(|| Regex::new(r"(?m)^\s*\d{1,3}/\d{1,3}\s*$").unwrap())
+        .get_or_init(|| Regex::new(r"(?m)^\s*\d{1,3}\s*/\s*\d{1,3}\s*$").unwrap())
         .replace_all(&out, "")
         .into_owned();
     out
@@ -370,34 +375,106 @@ pub fn parse_indian_kanoon_html(html: &str, id_or_url: &str) -> Result<IkDocumen
     })
 }
 
-pub fn fetch_indian_kanoon_doc(id_or_url: &str) -> Result<IkDocument, String> {
+pub fn fetch_indian_kanoon_doc_with_cache(
+    id_or_url: &str,
+    cache_dir: Option<&Path>,
+    delay_ms: u64,
+) -> Result<IkDocument, String> {
     let doc_id = extract_ik_doc_id(id_or_url)?;
+    if let Some(dir) = cache_dir {
+        let cached = dir.join(format!("{doc_id}.html"));
+        if cached.is_file() {
+            if let Ok(html) = fs::read_to_string(&cached) {
+                if html.len() > 500 {
+                    return parse_indian_kanoon_html(&html, &doc_id);
+                }
+            }
+        }
+    }
+
     let url = format!("https://indiankanoon.org/doc/{doc_id}/");
     let client = http_client()?;
-    let html = client
-        .get(&url)
-        .send()
-        .map_err(|e| e.to_string())?
-        .error_for_status()
-        .map_err(|e| e.to_string())?
-        .text()
-        .map_err(|e| e.to_string())?;
-    parse_indian_kanoon_html(&html, &doc_id)
+    let mut last_err = String::new();
+    for attempt in 0..4u64 {
+        let resp = client.get(&url).send().map_err(|e| e.to_string())?;
+        if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+            let wait_s = 8 * (attempt + 1);
+            std::thread::sleep(Duration::from_secs(wait_s));
+            last_err = format!("HTTP 429 for doc/{doc_id}");
+            continue;
+        }
+        let html = resp
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .text()
+            .map_err(|e| e.to_string())?;
+        if let Some(dir) = cache_dir {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            fs::write(dir.join(format!("{doc_id}.html")), &html).map_err(|e| e.to_string())?;
+        }
+        if delay_ms > 0 {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+        }
+        return parse_indian_kanoon_html(&html, &doc_id);
+    }
+    Err(if last_err.is_empty() {
+        format!("Failed to fetch doc/{doc_id}")
+    } else {
+        last_err
+    })
 }
 
-pub fn format_ik_markdown(
+pub fn fetch_indian_kanoon_doc(id_or_url: &str) -> Result<IkDocument, String> {
+    fetch_indian_kanoon_doc_with_cache(id_or_url, None, 0)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchFetchJob {
+    pub doc_id: String,
+    pub out_path: PathBuf,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub court_override: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatchFetchSummary {
+    pub doc_id: String,
+    pub out_path: PathBuf,
+    pub court: String,
+    pub title: String,
+    pub citations: String,
+    pub body_len: usize,
+}
+
+pub fn format_ik_markdown_with_options(
     doc: &IkDocument,
     title_override: Option<&str>,
+    court_override: Option<&str>,
     extra_note: Option<&str>,
 ) -> String {
     let front_title = title_override
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(&doc.title)
         .replace('"', "\\\"");
+    let court = court_override
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&doc.court);
     let mut out = format!("+++\ntitle = \"{front_title}\"\n+++\n\n");
     out.push_str(&format!("Source: [Indian Kanoon]({})\n\n", doc.url));
-    if !doc.court.is_empty() {
-        out.push_str(&format!("**Court:** {}  \n", doc.court));
+    if let Some(note) = extra_note.filter(|s| !s.trim().is_empty()) {
+        let trimmed = note.trim();
+        if trimmed.starts_with('>') {
+            out.push_str(&format!("{trimmed}\n\n"));
+        } else {
+            out.push_str(&format!("> {trimmed}\n\n"));
+        }
+    }
+    if !court.is_empty() {
+        out.push_str(&format!("**Court:** {court}  \n"));
     }
     if !doc.title.is_empty() {
         out.push_str(&format!("**Case:** {}  \n", doc.title));
@@ -411,13 +488,53 @@ pub fn format_ik_markdown(
     if !doc.bench.is_empty() {
         out.push_str(&format!("**{}**  \n", doc.bench));
     }
-    if let Some(note) = extra_note.filter(|s| !s.trim().is_empty()) {
-        out.push_str(&format!("\n> {note}\n"));
-    }
     out.push_str("\n---\n\n");
     out.push_str(&doc.markdown_body);
     out.push('\n');
     out
+}
+
+pub fn format_ik_markdown(
+    doc: &IkDocument,
+    title_override: Option<&str>,
+    extra_note: Option<&str>,
+) -> String {
+    format_ik_markdown_with_options(doc, title_override, None, extra_note)
+}
+
+pub fn batch_fetch_indian_kanoon(
+    jobs_json: &Path,
+    cache_dir: Option<&Path>,
+    delay_ms: u64,
+) -> Result<Vec<BatchFetchSummary>, String> {
+    let raw = fs::read_to_string(jobs_json).map_err(|e| e.to_string())?;
+    let jobs: Vec<BatchFetchJob> = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+    let mut summary = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        let doc = fetch_indian_kanoon_doc_with_cache(&job.doc_id, cache_dir, delay_ms)?;
+        let md = format_ik_markdown_with_options(
+            &doc,
+            job.title.as_deref(),
+            job.court_override.as_deref(),
+            job.notes.as_deref(),
+        );
+        if let Some(parent) = job.out_path.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&job.out_path, md).map_err(|e| e.to_string())?;
+        summary.push(BatchFetchSummary {
+            doc_id: doc.doc_id,
+            out_path: job.out_path,
+            court: job
+                .court_override
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or(doc.court),
+            title: doc.title,
+            citations: doc.citations,
+            body_len: doc.markdown_body.len(),
+        });
+    }
+    Ok(summary)
 }
 
 pub fn clean_court_pdf_text(raw: &str) -> String {
@@ -716,5 +833,42 @@ mod tests {
         assert!(md.contains("1. First line continues here."));
         assert!(md.contains("2. Second para."));
         assert!(!md.contains("mhc.tn.gov.in"));
+    }
+
+    #[test]
+    fn test_court_override_and_batch_fetch_from_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = tmp.path().join("cache");
+        fs::create_dir_all(&cache).unwrap();
+        let html = r#"<html><body><div class="judgments">
+          <h3 class="docsource_main">Bombay High Court</h3>
+          <h2 class="doc_title">Sadagopa Chariar vs A. Rama Rao on 21 March, 1907</h2>
+          <h3 class="doc_citations">Equivalent citations: (1907)9BOMLR663</h3>
+          <pre>JUDGMENT</pre>
+          <p>1. Privy Council appeal holding.</p>
+        </div></body></html>"#.repeat(3);
+        fs::write(cache.join("107574.html"), html).unwrap();
+
+        let out_md = tmp.path().join("out/1907-03-21_sadagopa.md");
+        let jobs_path = tmp.path().join("jobs.json");
+        let jobs = serde_json::json!([
+            {
+                "doc_id": "107574",
+                "out_path": out_md,
+                "title": "1907-03-21 Sadagopa Chariar v. A. Rama Rao",
+                "court_override": "Privy Council",
+                "notes": "**Status note:** Affirmed."
+            }
+        ]);
+        fs::write(&jobs_path, serde_json::to_string(&jobs).unwrap()).unwrap();
+
+        let summary = batch_fetch_indian_kanoon(&jobs_path, Some(&cache), 0).unwrap();
+        assert_eq!(summary.len(), 1);
+        assert_eq!(summary[0].court, "Privy Council");
+        let written = fs::read_to_string(&out_md).unwrap();
+        assert!(written.contains("title = \"1907-03-21 Sadagopa Chariar v. A. Rama Rao\""));
+        assert!(written.contains("**Court:** Privy Council"));
+        assert!(written.contains("> **Status note:** Affirmed."));
+        assert!(written.contains("1. Privy Council appeal holding."));
     }
 }
