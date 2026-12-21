@@ -207,7 +207,8 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 8. **Mirror & archive:**
    - Mirror the **entire** YouTube description (intro/summary, chapters, and links/sources — not just the chapter list) into the `vishvAsa.github.io` conversation page (inside `<details><summary>विस्तारः (द्रष्टुं नोद्यम्)</summary>...</details>`).
    - Move the uploaded video and `.srt` files into the matching topic subfolder under `/media/vvasuki/vData/video/yt-uploads/` (e.g., `mAdhva/`, `rAmAnujIyam/`, `shAnkaras/`, `sv-kalai/`, `tantrAMsha-parichayaH/`).
-   - Archive **all** public `@vishvasv` YT uploads to the archive.org item `vishvasa-videos` (smallest-download mp4, grouped by main playlist, filename `<YYYY-MM-DD>_<yt-id>.mp4`) and append a row to `yt-map.tsv` — see the `archival-cataloging` skill ("Own-channel video archive (`vishvasa-videos` item + `yt-map.tsv`)") for format, scope, and map columns.
+   - Archive **all** public `@vishvasv` YT uploads to `vishvasa-videos` (compact 720p-class mp4, grouped by main playlist, `<YYYY-MM-DD>_<yt-id>.mp4`) — see `archival-cataloging` ("Own-channel video archive (`vishvasa-videos` item + `yt-map.tsv`)").
+   - Append each archived row to `~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/private/yt-map.tsv` (rendered by `archive_index.md`), and upload `yt-map.tsv` to `vishvasa-videos`.
 
 ### YouTube: daily held-comments notifier
 

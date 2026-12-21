@@ -81,7 +81,7 @@ the `varada-rAjaH_vyavahAra-nirNayaH/intro.md` works list):
    Read via Sheets API v4 with
    `Credentials.from_authorized_user_file("~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/tokens.json")`;
    search **all** tabs with roman + Devanagari needles. Verify any hit before
-   trusting it — `map.tsv`, not this Sheet, is canonical for site mappings.
+   trusting  it — `map.tsv`, not this Sheet, is canonical for site mappings.
 4. **archive.org itself:** `ia search` with plain words works best
    (`ia search "sudhivilocana"`, `ia search "pitrmedha"`; field syntax like
    `title:...` often returns empty — fall back to the advancedsearch API:
@@ -178,14 +178,15 @@ archive_utility.update_item(
   - Creating a brand-new item via S3 with URLs/non-ASCII in `description` can trigger `503 ... appears to be spam`.
   - Seed the new item first with a single file and clean ASCII metadata (`mediatype:audio`, `collection:opensource_audio`, `title`, `description`) via `ia upload`.
   - After that, `archive_utility.update_item()` uploads smoothly.
-- **Safe filenames:** archive.org filenames must be ASCII-safe (no spaces or special chars like `! | : ' – ｜`). Replace spaces/separators with `_` (collapse repeats), keep only `[A-Za-z0-9._-]` (e.g. `20261219-rgWhwHSd4ZY-Vadakalai_VS_Thenkalai_Debate_Settled_Varun_Talks.mp3`). With `yt-dlp` use `--restrict-filenames` and/or post-sanitize before upload.
-- **Safe filenames:** archive.org filenames must be ASCII-safe (no spaces or special chars like `! | : ' – ｜`). Replace spaces/separators with `_` (collapse repeats), keep only `[A-Za-z0-9._-]` (e.g. `20261219-rgWhwHSd4ZY-Vadakalai_VS_Thenkalai_Debate_Settled_Varun_Talks.mp3`). With `yt-dlp` use `--restrict-filenames` and/or post-sanitize before upload.
+- **Safe filenames:** archive.org filenames must be ASCII-safe (no spaces or special chars like `! | : ' – ｜`). Replace spaces/separators with `_` (collapse repeats), keep only `[A-Za-z0-9._-]`. With `yt-dlp` use `--restrict-filenames` and/or post-sanitize before upload (e.g. `20261219-rgWhwHSd4ZY-Vadakalai_VS_Thenkalai_Debate_Settled_Varun_Talks.mp3`).
 
 ### Own-channel video archive (`vishvasa-videos` item + `yt-map.tsv`)
 
-- **Item:** `vishvasa-videos` (`https://archive.org/details/vishvasa-videos`, `mediatype:movies`) holds smallest-download survival copies of our own public `@vishvasv` videos (e.g. for India-geo-blocked titles like `cQFMsOI0q8I`, whose local master was uploaded directly).
-- **Format:** download the **smallest** file with `yt-dlp --remote-components ejs:github` and `-f "worstvideo+worstaudio[language_preference>=10]/worstvideo+worstaudio/b[height<=360]/worst"` `--merge-output-format mp4` (144p-class + original-language lowest audio; the `language_preference>=10` filter avoids auto-dubbed tracks).
+- **Item:** `vishvasa-videos` (`https://archive.org/details/vishvasa-videos`, `mediatype:movies`) holds compact 720p-class survival copies of our own public `@vishvasv` videos (e.g. for India-geo-blocked titles like `cQFMsOI0q8I`, whose local master was uploaded directly).
+- **Format:** download a **720p-class compact MP4** (so regular editor/screencast text and slides remain legible) with `yt-dlp --remote-components ejs:github -f "bv+ba[language_preference>=10]/bv+ba/b" -S "res:720,+tbr" --merge-output-format mp4`.
+  - `-S "res:720,+tbr"` targets 720p (landscape and portrait), picking the smallest codec/bitrate at ≤720p or falling back when lower; `language_preference>=10` avoids auto-dubbed tracks.
   - Verify duration/streams with `ffprobe`, then upload via `ia upload vishvasa-videos <file> --remote-name="<dir>/<YYYY-MM-DD>_<yt-id>.mp4"`.
+  - To upgrade legacy 144p rows in `yt-map.tsv`, run `video_curation archive-upgrade` (`--dir-filter` / `--limit` / `--sync-map`).
 - **Order & grouping:** process in **reverse chronological** order (`publishedAt` desc; Data API `videos.list` batches of 50).
   - Group under `<main-playlist-slug>/` remote-name directories (main = smallest containing playlist, ASCII slug of its title; `no-playlist` fallback when in none).
 - Prefix every filename in dated archive.org items (`vishvasa-videos` and any public-statements / clip-and-screenshot archive items) with `<YYYY-MM-DD>_` (the `publishedAt` / tweet creation / capture date) so alphabetical listing within each directory preserves chronological order; rename earlier uploads with `ia move` + map update.
@@ -195,9 +196,11 @@ archive_utility.update_item(
   - India-blocked public titles that `yt-dlp` cannot fetch are logged as failures and need a local-master upload instead.
   - Bulk runs (~hundreds of videos) trigger YouTube's bot wall without cookies; pass refreshed `--cookies` (`audio_curation/scraping/.yt_cookies.local`, refreshed from the logged-in `chrome-agent` profile — see YouTube auth below) and keep workers low.
   - Even with cookies, YouTube rate-limits the session after ~200 downloads ("rate-limited for up to an hour"); rerun after a cooldown (with `--sleep-requests 1`) — the map makes each pass resumable, archiving ~170–190 more per pass.
-- **Map:** one row per archived video in `~/gitland/vishvAsa/vishvAsa.github.io/content/interests/private/pdf-lib/yt-map.tsv` (same directory as `map.tsv`).
+- **Map & index:** one row per archived video in `~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/private/yt-map.tsv`.
   - Columns: `yt_id`, `yt_url`, `archive_urls` (item page), `archive_file` (remote path incl. playlist dir), `site_path` (vishvAsa MD mentioning the ID, if any), `title`, `map_source`, `Pending`.
   - Append the row only after `ia upload` succeeds; resumable runs skip IDs already in the map.
+- **Sync & dynamic MD index:** upload updated `yt-map.tsv` to the item (`ia upload vishvasa-videos .../yt-map.tsv --remote-name="yt-map.tsv"`).
+  - `~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/private/archive_index.md` (`https://vishvasa.github.io/conversations/YT/private/archive_index/`) renders a playlist-sectioned index (each video with date, title, and archive/YouTube/site links) directly from `yt-map.tsv`.
 
 ### Evidentiary source bundles for published critiques (`BSA § 63`)
 
