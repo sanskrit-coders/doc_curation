@@ -53,6 +53,9 @@ With `UDATTA_NEW=""` and `DEP_SVARITA="॑"` it round-trips classical Yajurveda 
 classical == accent.add_dependent_accents(accent.to_US_accents(classical), UDATTA_NEW="", DEP_SVARITA="॑")
 ```
 
+- Always generate classical dependent notation programmatically via `add_dependent_accents` — never hand-place `॒`/`॑` or attach a svara mark after a halanta/virāma (`म्॑`, `न्॑`, `म्॒` are invalid; marks attach to the preceding vowel syllable: `प॒वित्र॑म्`, `इन्द्र॑म्`, `स॒म्ऽआयु॑क्तम्`).
+- Note that `add_dependent_accents` marks only the syllable immediately preceding an udātta (`धन-ईश्व॒रम्`); for isolated classical padapāṭha displays expecting all leading anudāttas marked (`ध॒न॒ऽई॒श्व॒रम्`), mark leading anudātta syllables explicitly before the first udātta.
+
 ## Checking and correcting bad accents
 
 ### General rule: suggest, don't alter
@@ -451,6 +454,7 @@ Check `भट्टभास्कर-टीका`, `सायण-टीका`
 #### Vocatives (`आमन्त्रित`: `पा॰ ६.१.१९८`, `८.१.१९`, `८.१.७२–७३`)
 
 - **Position determines svara:** Clause/pāda-initial vocatives are *ādyudātta* (`पा॰ ६.१.१९८`); non-initial vocatives are unaccented (`पा॰ ८.१.१९`), except when preceded by a distinct non-co-referential vocative (`पा॰ ८.१.७२`, vs co-referential generic qualifier vocatives `पा॰ ८.१.७३`: `अ᳓ग्ने गृहपते`).
+- **Metrical pāda-b/d boundaries:** In unmarked 2-pāda hemistich lines (e.g. 16-syllable anuṣṭubh `न᳓मस् ते अस्तु भगवन् | श᳓त-रश्मे तमो-नुद ।`), count metrical syllables (8/11/12) to catch pāda-initial vocatives (`श᳓त-रश्मे`, `पा॰ ६.१.१९८`), and break lines at pāda boundaries in `विश्वास-प्रस्तुतिः`/`मूलम्` so `auditor`'s `non_initial_61198_vocative` recognizes them.
 - **Verify boundary & commentary before restoring:** Always verify actual metrical pāda/clause start before citing `पा॰ ६.१.१९८`, and check local commentary (`"हे ..."`, `"सम्बुद्धौ"`, e.g. `सी᳓रा` per Haradatta `"सम्बुद्धौ चाकारः"`) and `विश्वास-प्रस्तुतिः` (`"!"`) before "restoring" an accent onto a 0-accent pada that may actually be a non-initial vocative (`विष्णो`, `देवि`, `शर्व`, `वृषभ`).
 
 #### Enclitics, *anvādeśa* pronouns, & homophones (`पा॰ ८.१.१८–२३`, `२.४.३२–३४`)
@@ -500,6 +504,9 @@ Check `भट्टभास्कर-टीका`, `सायण-टीका`
   - post-consonantal udātta `यण्`/`न्` (`पा॰ ६.१.१७४ उदात्तयणो हल्पूर्वात्` + `वा॰ नकारग्रहणम्`: `कर्त्री᳓`, `कर्त्रा᳓`, `प्रसवित्रा᳓`, blocked for `ऊङ्`/root-`उ`/`इ` by `पा॰ ६.१.१७५ नोङ्धात्वोः` → `ब्रह्मबन्ध्वा᳙` via `८.२.४`); and optional gen. pl.
   - `-नाम्` (`पा॰ ६.१.१७७ नामन्यतरस्याम्`: `अग्नीना᳓म्`/`अग्नी᳓नाम्`, `बहूना᳓म्`/`बहू᳓नाम्`).
 - **Blocking exceptions (`पा॰ ६.१.१८२ न गोश्वन्त्साववर्णराडङ्क्रुङ्कृद्भ्यः`):** Blocks `६.१.१६८`/`१७१` for `गो` (`ग᳓वा`, `सु-ग᳓वे`), `श्वन्` (`शु᳓ना`), `अवर्णान्त` pronouns (`ये᳓भ्यः`, `ते᳓भ्यः`, `के᳓भ्यः`), `राज्`, non-Chandas `-अञ्च्`, `क्रुञ्च्`, and monosyllabic `कृत्` nouns (`कृ᳓ता`, `कृ᳓ते`).
+- **Gender-homograph & `अन्`-stem disambiguation (`पा॰ ६.४.१३७`):** Never pick the highest-frequency corpus homograph without checking gender/meaning — e.g. neuter `ब्र᳓ह्मन्` ("hymn/creation": `ब्र᳓ह्मणा`) vs masculine `ब्रह्म᳓न्` ("Brahmā/priest": `ब्रह्मा᳓णम्`, instr. `ब्रह्म᳓णा`), or `अ᳓पः` (neut.) vs `अपः᳓` (fem. acc. pl.).
+  - In `ब्रह्म᳓न् + टा`, `पा॰ ६.४.१३७ न संयोगाद्वमन्तात्` blocks `अल्लोप`, keeping udātta on `ह्म` (`ब्रह्म᳓णा`, unlike `राज्ञा᳓`/`पथे᳓`).
+- **Rare-word sandhi lookup & double sandhi:** When `VedicCorpusCounter` misses a rare word, grep `vedAH*/static/` by stem prefix to catch visarga-lopa forms (e.g. `व्यध्वा᳓या दिशो᳓` in *AV*-Ś 4.40.6 confirming `व्यध्वा᳓म्`); in late/kalpaja texts also recognize sense-driven double sandhi (e.g. `नः + उद᳓रे → नोद᳓रे` 'in our belly').
 
 #### Compound accents (`समास-स्वरः`): Bahuvrīhi & Dvandva
 
@@ -536,9 +543,9 @@ Never apply mechanical `पा॰ ६.१.२२३` *antodātta* or single-memb
 
 - `पा॰ ६.२.२ तत्पुरुषे तुल्यार्थतृतीयासप्तम्युपमानाव्ययद्वितीयाकृत्याः`: `तुल्यार्थ` (`तु᳓ल्य-श्वेतः`), `तृतीया` (`शङ्कुला᳓-खण्डः`), `सप्तमी` (`अक्ष᳓-शौण्डः`), `उपमान` (`हंस᳓-गद्गदा`), `अव्यय` including `नञ्` (`अ᳓-ब्राह्मणः` *ādyudātta* in *tatpuruṣa* vs `६.२.१७२` *antodātta* in *bahuvrīhi*; `प्र᳓-कृतः`), `द्वितीया` (`मुहूर्त᳓-सुखम्`), and `कृत्य` (`भोज्य᳙-लवणम्`, `पानी᳓य-शीतम्`).
 - Named *pūrvapada* rules: `पा॰ ६.२.१८ पत्यावैश्वर्ये` (`गण᳓-पतिः`, `गृह᳓-पतिः`) vs `पा॰ ६.२.१९ न भूवाक्चिद्दिधिषु` (`भूपतिः᳓`, `वाक्पतिः᳓`, `चित्पतिः᳓`, `दिधिषूपतिः᳓`); `पा॰ ६.२.२२ पूर्वे भूतपूर्वे` (`कृत᳓-पूर्वम्`, `आढ्य᳓-पूर्वः`); `पा॰ ६.२.३८ महान् व्रीह्यपराह्णगृष्टीष्वासजाबालभारभारतहैलिहिलरौरवप्रवृद्धेषु` (`महा᳓-व्रीहिः`, `महे᳓ष्वासः`, `महा᳓-भारः`).
-- Before `क्त` / `त`-initial `नित्` `कृत्`: `पा॰ ६.२.४६ कर्मधारयेऽनिष्ठा` (`श्रे᳓णि-कृताः`, `निध᳓न-कृताः`), `पा॰ ६.२.४७ अहीने द्वितीया` (`कष्ट᳓-श्रितः`, `ग्रा᳓म-गतः`), `पा॰ ६.२.४८ तृतीया कर्मणि` (`अहि᳓-हतः`, `वज्र᳓-हतः`), `पा॰ ६.२.४९ गतिरनन्तरः` for **karmaṇi `क्त`** immediately after `गति` (see the bullets below),
+- Before `क्त` / `त`-initial `नित्` `कृत्`: `पा॰ ६.२.४६ कर्मधारयेऽनिष्ठा` (`श्रे᳓णि-कृताः`, `निध᳓न-कृताः`), `पा॰ ६.२.४७ अहीने द्वितीया` (`कष्ट᳓-श्रितः`, `ग्रा᳓म-गतः`), `पा॰ ६.२.४८ तृतीया कर्मणि` (`अहि᳓-हतः`, `वज्र᳓-हतः` — also overrides `६.२.४९`/`६.२.१३९` when the `क्त` carries an upasarga: `व᳓रुण-संमिताः`, `सह᳓स्र-संमितः`),
+  - `पा॰ ६.२.४९ गतिरनन्तरः` for `गति + क्त` broadly — both transitive *karmaṇi* and intransitive *kartari* (`आ᳓-गतः`, `वि᳓-नतः`, `प्र᳓-गतः`, `प्र᳓-सूता`, `नि᳓र्मुक्तः`, `प्र᳓-ओतः`, `स᳓म्-युक्तम्`, `च्वि`/`ऊर्यादि` `सरली᳓-कृतम्`; stacked *gatis* keep the *adjacent* inner `गति`'s accent: `अभि-आ᳓-गतः`, `सम्-आ᳓-युक्तम्`, `सम्-आ᳓-हितः`, never `३.१.३`/`६.२.१४४`/`फि॰ १.१`),
   - and `पा॰ ६.२.५० तादौ च निति कृत्यतौ` for non-`-अत्` `त`-initial `नित्` `कृत्` (`तृन्` `प्र᳓-कर्ता`, `तुमुन्` `प्र᳓-कर्तुम्`, `क्तिन्` `प्र᳓-सूती`/`प्र᳓-सूत्यै`, `स᳓म्-ऋद्धीः`, `नि᳓र्-ऋतिः` — never cite `६.२.४९` or `उणादिप्रत्ययस्वरः` for `क्तिन्`, and never apply `६.२.५०` to `पाकन्` `प्रजल्पा᳓कः` or `तुन्` `आगन्तुः᳓`).
-  - including `च्वि`/`ऊर्यादि` `पा॰ १.४.६१`: `सरली᳓-कृतम्`; `अ᳓नश्यतः`, `अ᳓जायमानः`, `ब्र᳓ह्म-पूता`, `नि᳓र्मुक्तः`, `प्र᳓-ओतः`, `प्र᳓-सूता`; stacked *gatis* retain inner `गति`'s accent via `६.२.४९` + `६.२.१३९`, e.g. `समा᳓हिताः` per *Svara-siddhānta-candrikā*, never `३.१.३`/`फि॰ १.१`
 
 - ***Tatpuruṣa* *uttarapada-ādyudātta* (`पा॰ ६.२.१२२–१२५`, `१३२`):** `द्विकं᳓सः` (`६.२.१२२`), `ब्राह्मण-शा᳓लम्` (`६.२.१२३` neut.), `सौशमि-क᳓न्थम्` (`६.२.१२४` neut.), `राज-पु᳓त्रः` (`६.२.१३२`).
 - **`गतिकारकोपपदात् कृत्` (`पा॰ ६.२.१३९`) & Paribhāṣā 28:**
@@ -549,7 +556,7 @@ Never apply mechanical `पा॰ ६.१.२२३` *antodātta* or single-memb
 
 ##### `६.२.१३९` *apavāda*s, default `६.१.२२३`, & Vedic `६.२.१९९`
 
-- `पा॰ ६.२.१४४ थाथघञ्क्ताजबित्रकाणाम्` (`क्थन्` `सुनीथः᳓`, `अवभृथः᳓`; `घञ्` `प्र-बोधः᳓`; `अच्` `प्र-क्षयः᳓`; `अप्` `प्र-लवः᳓`; `इत्र` `प्र-लवित्र᳓म्`; `क` `जीवन-प्रदः᳓`, `निधि-गोपः᳓`; *kartari* `क्त` `प्र-सूता᳓`; and *kāraka*-preceded or non-adjacent-`गति` `क्त` `पराङ्-गताः᳓`, `आतप-शुष्कः᳓`, `दूराद्-आगतः᳓`);
+- `पा॰ ६.२.१४४ थाथघञ्क्ताजबित्रकाणाम्` (`क्थन्` `सुनीथः᳓`, `अवभृथः᳓`; `घञ्` `प्र-बोधः᳓`; `अच्` `प्र-क्षयः᳓`; `अप्` `प्र-लवः᳓`; `इत्र` `प्र-लवित्र᳓म्`; `क` `जीवन-प्रदः᳓`, `निधि-गोपः᳓`; and `क्त` only where `६.२.४९` does not apply — non-`गति`/non-adjacent/bhāva: `पराङ्-गताः᳓`, `आतप-शुष्कः᳓`, `दूराद्-आगतः᳓`);
   - `पा॰ ६.२.१४५ सूपमानात् क्तः` (`सु-तृप्त᳓म्`); `पा॰ ६.२.१५० अनो भावकर्मवचनः` (`अति-आशना᳓त्`, `वेद-अनुवचन᳓म्`); `पा॰ ६.२.१५१` (`छन्दो-व्याख्यान᳓म्`, `गो-स्थान᳓म्`); `पा॰ ६.२.१९१ अतेरकृत्पदे` (`अति-बलः᳓`, `अत्यङ्कुशः᳓`); `पा॰ ६.२.१६०` (`नञ्` + `कृत्य`: `अनाधृष्यः᳓`).
 - Non-*kāraka* *karmadhāraya* (`परम-कारक᳓म्`), *śeṣa-ṣaṣṭhī* (`देवदत्त-कारकः᳓`), and *dvandva* without apavāda follow `पा॰ ६.१.२२३ समासस्य` (`अन्न-पाने᳓`, `इष्टा-पूर्त᳓म्`, `विश्वाधि᳓कः`, `सन्न्यास-योगा᳓त्`, `ज्योतिर्-आत्मा᳓`).
 - Vedic overrides (`पा॰ ६.२.१९९ परादिश्छन्दसि बहुलम्` — *"परादिश्च परान्तश्च पूर्वान्तश्चापि दृश्यते। पूर्वादयश्च दृश्यन्ते व्यत्ययो बहुलं ततः"*): e.g. `अञ्जि-स᳓क्थम्`, `लोमश-स᳓क्थौ`, `ऋजु-बा᳓हुः`, `वाक्-प᳓तिः`, `चित्-प᳓तिः`.
