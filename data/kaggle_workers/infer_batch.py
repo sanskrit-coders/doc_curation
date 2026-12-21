@@ -128,7 +128,11 @@ def split_chunks(body: str, max_chars: int = 2400) -> list[str]:
       cur.append(p)
       cur_len += len(p) + 2
   if cur:
-    chunks.append("\n\n".join(cur))
+    tail = "\n\n".join(cur)
+    if chunks and len(tail) < 300 and len(chunks[-1]) + 2 + len(tail) <= max_chars + 350:
+      chunks[-1] = chunks[-1] + "\n\n" + tail
+    else:
+      chunks.append(tail)
   return chunks
 
 
@@ -436,6 +440,9 @@ def run_verified_chunks(chunks: list[str], run_fn) -> list[str]:
     "without dropping opening/closing fragments, summarizing, or repeating."
   )
   for idx, (cin, cout) in enumerate(zip(chunks, outs), 1):
+    if len(re.sub(r"\s+", "", cin)) < 60:
+      verified.append(cin)
+      continue
     ok, reason = check_chunk_integrity(cin, cout)
     if ok:
       verified.append(cout)
