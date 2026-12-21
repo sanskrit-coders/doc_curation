@@ -227,6 +227,23 @@ enum LegalCommands {
     AuditCitations {
         dir: PathBuf,
     },
+    /// Submit URLs politely to the Wayback Machine Save Page Now endpoint
+    ArchiveUrls {
+        #[arg(long)]
+        url: Vec<String>,
+        #[arg(long)]
+        urls_file: Option<PathBuf>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long, default_value_t = 2500)]
+        delay_ms: u64,
+    },
+    /// Write a sha256sum-compatible SHA256SUMS.txt manifest over an evidence directory
+    Sha256Manifest {
+        dir: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1649,6 +1666,30 @@ fn run(cli: Cli) -> Result<(), String> {
             LegalCommands::AuditCitations { dir } => {
                 let rep = legal::audit_citations(&dir)?;
                 println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+                Ok(())
+            }
+            LegalCommands::ArchiveUrls {
+                url,
+                urls_file,
+                out,
+                delay_ms,
+            } => {
+                let mut all_urls = url;
+                if let Some(p) = urls_file {
+                    let txt = fs::read_to_string(&p).map_err(|e| e.to_string())?;
+                    for u in legal::extract_urls_from_text(&txt) {
+                        if !all_urls.contains(&u) {
+                            all_urls.push(u);
+                        }
+                    }
+                }
+                let rows = legal::submit_wayback_urls(&all_urls, out.as_deref(), delay_ms)?;
+                println!("{}", serde_json::to_string_pretty(&rows).unwrap());
+                Ok(())
+            }
+            LegalCommands::Sha256Manifest { dir, out } => {
+                let lines = legal::write_sha256_manifest(&dir, out.as_deref())?;
+                println!("Wrote {} entries", lines.len());
                 Ok(())
             }
         },

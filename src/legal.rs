@@ -773,6 +773,136 @@ pub fn audit_citations(dir: &Path) -> Result<CitationAuditReport, String> {
     })
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WaybackSaveRow {
+    pub status: String,
+    pub url: String,
+    pub archive_url: String,
+}
+
+/// Extract unique `http://` / `https://` URLs from free text (preserving first-seen order).
+pub fn extract_urls_from_text(text: &str) -> Vec<String> {
+    let re = Regex::new(r"https?://[^\s<>()\[\]]+").unwrap();
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for m in re.find_iter(text) {
+        let u = m.as_str().trim_end_matches(&[',', '.', ';', ':', ')', '"', '\''][..]);
+        if !u.is_empty() && seen.insert(u.to_string()) {
+            out.push(u.to_string());
+        }
+    }
+    out
+}
+
+pub fn format_wayback_tsv(rows: &[WaybackSaveRow]) -> String {
+    let mut lines = Vec::with_capacity(rows.len());
+    for r in rows {
+        lines.push(format!("{}\t{}\t{}", r.status, r.url, r.archive_url));
+    }
+    if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", lines.join("\n"))
+    }
+}
+
+/// Submit URLs politely to Wayback Machine (`https://web.archive.org/save/<url>`),
+/// recording HTTP status / snapshot URL into an optional TSV file.
+pub fn submit_wayback_urls(
+    urls: &[String],
+    out_tsv: Option<&Path>,
+    delay_ms: u64,
+) -> Result<Vec<WaybackSaveRow>, String> {
+    let client = http_client()?;
+    let mut rows = Vec::with_capacity(urls.len());
+    for (idx, raw_url) in urls.iter().enumerate() {
+        let save_endpoint = format!("https://web.archive.org/save/{raw_url}");
+        let row = match client.get(&save_endpoint).send() {
+            Ok(resp) => {
+                let code = resp.status();
+                let final_url = resp.url().to_string();
+                let status = if code.is_success() {
+                    code.as_u16().to_string()
+                } else {
+                    format!("HTTP_{}", code.as_u16())
+                };
+                WaybackSaveRow {
+                    status,
+                    url: raw_url.clone(),
+                    archive_url: final_url,
+                }
+            }
+            Err(e) => WaybackSaveRow {
+                status: "ERR".to_string(),
+                url: raw_url.clone(),
+                archive_url: e.to_string(),
+            },
+        };
+        eprintln!("[{}/{}] {} -> {}", idx + 1, urls.len(), row.status, row.url);
+        rows.push(row);
+        if delay_ms > 0 && idx + 1 < urls.len() {
+            std::thread::sleep(Duration::from_millis(delay_ms));
+        }
+    }
+    if let Some(p) = out_tsv {
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(p, format_wayback_tsv(&rows)).map_err(|e| e.to_string())?;
+    }
+    Ok(rows)
+}
+
+/// Write a deterministic `sha256sum -c`-compatible `SHA256SUMS.txt` manifest
+/// over all regular files under `dir` (excluding the manifest itself).
+pub fn write_sha256_manifest(dir: &Path, out_path: Option<&Path>) -> Result<Vec<String>, String> {
+    use sha2::{Digest, Sha256};
+
+    let manifest_path = out_path
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| dir.join("SHA256SUMS.txt"));
+    let manifest_canon = manifest_path.file_name().and_then(|s| s.to_str());
+
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in WalkDir::new(dir).into_iter().filter_map(|e| e.ok()) {
+        if entry.file_type().is_file() {
+            if entry.path() == manifest_path
+                || (out_path.is_none()
+                    && entry.path().parent() == Some(dir)
+                    && entry.path().file_name().and_then(|s| s.to_str()) == manifest_canon)
+            {
+                continue;
+            }
+            files.push(entry.path().to_path_buf());
+        }
+    }
+    files.sort();
+
+    let mut lines = Vec::with_capacity(files.len());
+    for p in files {
+        let data = fs::read(&p).map_err(|e| format!("Failed reading {}: {e}", p.display()))?;
+        let digest = Sha256::digest(&data);
+        let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+        let rel = p
+            .strip_prefix(dir)
+            .unwrap_or(&p)
+            .to_string_lossy()
+            .to_string();
+        lines.push(format!("{hex}  {rel}"));
+    }
+
+    if let Some(parent) = manifest_path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let body = if lines.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", lines.join("\n"))
+    };
+    fs::write(&manifest_path, body).map_err(|e| e.to_string())?;
+    Ok(lines)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -870,5 +1000,39 @@ mod tests {
         assert!(written.contains("**Court:** Privy Council"));
         assert!(written.contains("> **Status note:** Affirmed."));
         assert!(written.contains("1. Privy Council appeal holding."));
+    }
+
+    #[test]
+    fn test_extract_urls_and_sha256_manifest() {
+        let txt = "Check https://example.org/a, (https://example.org/b) and https://example.org/a.";
+        let urls = extract_urls_from_text(txt);
+        assert_eq!(
+            urls,
+            vec![
+                "https://example.org/a".to_string(),
+                "https://example.org/b".to_string()
+            ]
+        );
+
+        let rows = vec![WaybackSaveRow {
+            status: "200".to_string(),
+            url: "https://example.org/a".to_string(),
+            archive_url: "https://web.archive.org/web/20261221/https://example.org/a".to_string(),
+        }];
+        assert_eq!(
+            format_wayback_tsv(&rows),
+            "200\thttps://example.org/a\thttps://web.archive.org/web/20261221/https://example.org/a\n"
+        );
+
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("sub")).unwrap();
+        fs::write(tmp.path().join("a.txt"), b"hello").unwrap();
+        fs::write(tmp.path().join("sub/b.txt"), b"world").unwrap();
+        let lines = write_sha256_manifest(tmp.path(), None).unwrap();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].ends_with("  a.txt"));
+        assert!(lines[1].ends_with("  sub/b.txt"));
+        let lines2 = write_sha256_manifest(tmp.path(), None).unwrap();
+        assert_eq!(lines, lines2);
     }
 }

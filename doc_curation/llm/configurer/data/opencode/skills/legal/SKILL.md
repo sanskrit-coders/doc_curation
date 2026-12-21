@@ -39,7 +39,12 @@ Fresh High Court and Supreme Court orders often appear here days before Indian K
 ### 2.1 Retrieve Primary Text
 
 1. Search via `websearch` (`site:indiankanoon.org`, `site:casemine.com`, `site:courtkutchehry.com`) or `doc-curation legal search-ik` (space requests by ~3 s to avoid Indian Kanoon HTTP `429`), using case number (`W.P. No.`, `W.A. No.`, `A.S. No.`, `SLP(C)`), neutral citation (`2025:MHC:2741`, `2025 INSC ...`), or party/judge names.
-2. Fetch and convert primary texts using the pure-Rust CLI (`doc-curation legal --help` / `doc_curation::legal`): `fetch-ik` (Indian Kanoon HTML -> clean Markdown, supporting `--court-override`, `--title`, `--note`), `batch-fetch-ik` (polite rate-limited JSON batch fetcher with `--cache-dir` and `--delay-ms`), `pdf-to-md` (court PDF/URL via `pdftotext -layout` -> clean Markdown), and `audit-citations` (check missing citations in a Markdown directory).
+2. Fetch and convert primary texts using the pure-Rust CLI (`doc-curation legal --help` / `doc_curation::legal`):
+   - `fetch-ik` (Indian Kanoon HTML -> clean Markdown, supporting `--court-override`, `--title`, `--note`)
+   - `batch-fetch-ik` (polite rate-limited JSON batch fetcher with `--cache-dir` and `--delay-ms`)
+   - `pdf-to-md` (court PDF/URL via `pdftotext -layout` -> clean Markdown)
+   - `audit-citations` (check missing citations in a Markdown directory)
+   - `archive-urls` (submit URLs politely to Wayback Machine) and `sha256-manifest` (generate `SHA256SUMS.txt` over an evidence directory)
 3. Never rely solely on news summaries, social-media claims, or memory when the primary order is retrievable.
 
 ### 2.2 Check Operative Status & Appellate Chain

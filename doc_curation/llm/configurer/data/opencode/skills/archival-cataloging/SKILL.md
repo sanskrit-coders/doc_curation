@@ -188,7 +188,8 @@ archive_utility.update_item(
   - Verify duration/streams with `ffprobe`, then upload via `ia upload vishvasa-videos <file> --remote-name="<dir>/<YYYY-MM-DD>_<yt-id>.mp4"`.
 - **Order & grouping:** process in **reverse chronological** order (`publishedAt` desc; Data API `videos.list` batches of 50).
   - Group under `<main-playlist-slug>/` remote-name directories (main = smallest containing playlist, ASCII slug of its title; `no-playlist` fallback when in none).
-  - Prefix every filename with `<YYYY-MM-DD>_` (the video's `publishedAt` date) so alphabetical listing within each playlist directory preserves playlist/chronological order; rename earlier uploads with `ia move` + map update.
+- Prefix every filename in dated archive.org items (`vishvasa-videos` and any public-statements / clip-and-screenshot archive items) with `<YYYY-MM-DD>_` (the `publishedAt` / tweet creation / capture date) so alphabetical listing within each directory preserves chronological order; rename earlier uploads with `ia move` + map update.
+- Never upload unredacted PII (DOB, street addresses, personal phone numbers) or private chat screenshots to public archive.org items; upload redacted screenshots only and keep raw originals solely in the private `rahaShTippanyaH/static/track/YT/` bundle.
   - Slashed remote names are preserved by IA (`ia list` confirms); move earlier flat uploads with `ia move vishvasa-videos/<old> vishvasa-videos/<dir>/<old>`.
 - **Scope:** public videos only — never upload `unlisted`/`private` titles to this public item.
   - India-blocked public titles that `yt-dlp` cannot fetch are logged as failures and need a local-master upload instead.
@@ -197,6 +198,19 @@ archive_utility.update_item(
 - **Map:** one row per archived video in `~/gitland/vishvAsa/vishvAsa.github.io/content/interests/private/pdf-lib/yt-map.tsv` (same directory as `map.tsv`).
   - Columns: `yt_id`, `yt_url`, `archive_urls` (item page), `archive_file` (remote path incl. playlist dir), `site_path` (vishvAsa MD mentioning the ID, if any), `title`, `map_source`, `Pending`.
   - Append the row only after `ia upload` succeeds; resumable runs skip IDs already in the map.
+
+### Evidentiary source bundles for published critiques (`BSA § 63`)
+
+- Store private pre-suspension/ephemeral evidence bundles (unredacted tweet screenshots/JSONs, WhatsApp source clips, court-portal captures, compact `yt-dlp` copies of referenced third-party clips, `wayback_saves.tsv`) under `~/gitland/vishvAsa/rahaShTippanyaH/static/track/YT/<YYYY>-<topic>/` (moved from legacy `~/Dropbox/rahaH/documents/track/YT/`), never in `/tmp` or public `vishvAsa.github.io`.
+- Use the retained Rust CLI (`doc-curation legal`, built from `~/gitland/sanskrit-coders/doc_curation`):
+  - `doc-curation legal archive-urls --urls-file <file> --out <dir>/wayback_saves.tsv` — politely submits live public URLs to `https://web.archive.org/save/<url>` (`x.com` blocks Wayback HTTP `523`, making local JSON/PNG preservation essential).
+  - `doc-curation legal sha256-manifest <dir>` — generates a `sha256sum -c`-compatible `SHA256SUMS.txt` over the entire bundle.
+- Keep a summary note under `~/gitland/vishvAsa/rahaShTippanyaH/content/comm/legal/YT/<YYYY>-<topic>/`.
+- **Android phone capture (`adb` / `scrcpy`):** if `adb devices` is empty, prompt the user with the USB debugging steps:
+  1. **Settings** → **About phone** (or **Software information** / **OS version**) → tap **Build number** 7 times.
+  2. **Settings** → **System** (or **Additional settings**) → **Developer options** → enable **USB debugging**.
+  3. Connect via a data-capable USB cable, switch USB mode to **File Transfer** if needed, unlock screen, and tap **Allow** on the *"Allow USB debugging?"* RSA dialog.
+  4. Pull files from `/sdcard/Download`, `/sdcard/Pictures/Screenshots`, `/sdcard/Android/media/com.whatsapp/` (`adb pull`) and record screen with `scrcpy --record=<out>.mp4` (hard-redacting any personal phone numbers before public/unlisted upload; keep raw originals in `rahaShTippanyaH/static/track/YT/`).
 
 ### YouTube auth & refreshing cookies
 
