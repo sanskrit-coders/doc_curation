@@ -118,7 +118,25 @@ def restore_mulam(text: str, masks: dict[str, str]) -> str:
 
 
 def split_chunks(body: str, max_chars: int = 2400) -> list[str]:
-  paras = [p.strip() for p in re.split(r"\n\s*\n+", body.strip()) if p.strip()]
+  raw_paras = [p.strip() for p in re.split(r"\n\s*\n+", body.strip()) if p.strip()]
+  # Split any oversized single-newline paragraph (e.g. 18KB single-block OCR) cleanly
+  paras: list[str] = []
+  for p in raw_paras:
+    if len(p) <= max_chars:
+      paras.append(p)
+      continue
+    cur_l, cur_ll = [], 0
+    for ln in p.splitlines():
+      ln_s = ln.rstrip()
+      if cur_l and cur_ll + 1 + len(ln_s) > max_chars:
+        paras.append("\n".join(cur_l))
+        cur_l, cur_ll = [ln_s], len(ln_s)
+      else:
+        cur_l.append(ln_s)
+        cur_ll += len(ln_s) + 1
+    if cur_l:
+      paras.append("\n".join(cur_l))
+
   chunks, cur, cur_len = [], [], 0
   for p in paras:
     if cur and cur_len + 2 + len(p) > max_chars:
