@@ -223,21 +223,18 @@ When resolving a flagged `!!` comment (steps below):
 5. **Regenerate every resultant svara `.babylon` dictionary** whose source corpus changed and refresh local provenance/lexicon caches (see below)
 6. Verify with `validator`, `auditor --with-reconciler --with-corpus-counter`, and `pytest`.
 
-#### Cross-corpus propagation & svara-dictionary regeneration (mandatory whenever an error is found in any corpus)
+#### Cross-corpus propagation & svara-dictionary regeneration (mandatory on any error or skill improvement)
 
-Whenever an accent, pada-split, sandhi, OCR, or Pāṇinian-rule error is found in **one** corpus (via `!!` review, manual audit, or automated scan), do **not** fix only that single file:
+Whenever an accent, pada-split, sandhi, OCR, or Pāṇinian-rule error is found in **one** corpus — or whenever this `accenting` skill itself is improved — do **not** fix only one file; sweep the canonical registries in `~/gitland/vishvAsa/vedAH/content/meta/svara-pariShkAraH.md`:
 
-##### 1. Sweep and repair de-novo accented corpora (`(यन्त्र-स्वरः)`)
+##### 1. Sweep `## स्वर-योग-भाजः` (de-novo `(यन्त्र-स्वरः)` texts)
 
-- Scan and fix parallel mantras and analogous root-cause patterns across all machine-accented corpora — Atharvaveda Paippalāda (`vedAH/content/atharva/paippalAdam/saMhitA/sarva-prastutiH/`, `vedAH/static/atharva/paippalAdam/`), unaccented Kāṭhaka Saṁhitā chapters (`vedAH_yajuH/content/kAThakam/kaTha-kapiShTalAH/saMhitA/sarva-prastutiH/`),
-  - Vaikhānasa Mantra-saṁhitā (`vedAH_yajuH/content/taittirIyam/sUtram/vaikhAnasaH/mantra-saMhitA/sarva-prastutiH/`), Śākala Khila (`vedAH_Rk/content/shAkalam/khilam/sarva-prastutiH/`), Āśvalāyanī adhika-mantrāḥ (`vedAH_Rk/content/AshvalAyanI/shAkala-bhedaH/adhika-mantrAH/sarva-prastutiH/`),
-  - Baudhāyana Āyuṣya-ghṛta-sūkta (`vedAH_yajuH/content/taittirIyam/sUtram/baudhAyanaH/gRhyam/mantrAdi/AyuShya-ghRta-sUktam__yo_brahmA.md`), and unaccented/re-accented Maitrāyaṇī, ŚB-K, and TA sections.
-  - Update `मूलम्` (when an OCR/split typo is proven), `पद-पाठः (यान्त्रिकः...)`, and `विश्वास-प्रस्तुतिः ... (यन्त्र-स्वरः)` (or `[[OLD|NEW]]` suggestions) via `reconcile_and_sync_markdown_blocks`.
+- Scan and repair parallel mantras and analogous patterns across every corpus listed under `## स्वर-योग-भाजः` in `~/gitland/vishvAsa/vedAH/content/meta/svara-pariShkAraH.md` (and keep that table updated whenever new de-novo texts are added).
+- Update `मूलम्` (when an OCR/split typo is proven), `पद-पाठः (यान्त्रिकः...)`, and `विश्वास-प्रस्तुतिः ... (यन्त्र-स्वरः)` (or `[[OLD|NEW]]` suggestions) via `reconcile_and_sync_markdown_blocks`.
 
-##### 2. Sweep and repair all de-novo `पद-पाठः (यान्त्रिकः...)` blocks across repos
+##### 2. Sweep `## स्वर-परिष्कार-भाजः` (all audited `पद-पाठः (यान्त्रिकः...)` blocks across repos)
 
-- Check both native trees and cross-śākhā hosted `sarvASh_TIkAH/` files across `vedAH_yajuH/{static,content}` (`TA`, `EK`/`ApastambaH`, `vaikhAnasaH/mantra-saMhitA`, `baudhAyanaH/.../AyuShya-ghRta-sUktam__yo_brahmA.md`, `TB`, `TK`, `KS`, `MS`, `ŚB-M`, `ŚB-K`, `VS-M`, `VS-K`, `TS`), `vedAH/{static,content}` (`Paippalāda`, `Śaunaka`), and `vedAH_Rk/{static,content}` (see the bullets below).
-  - `Śākala`, `shAkalam/khilam`, `AshvalAyanI/shAkala-bhedaH/adhika-mantrAH`, which also host cross-śākhā `काठकम्`, `मैत्रायणीयम्`, `पैप्पलादम्`, `तैत्तिरीय-ब्राह्मणम्`, `तैत्तिरीयारण्यकम्`, `माध्यन्दिन-ब्राह्मणम्`, `एकाग्निकाण्डम्` mechanical padapāṭhas
+- Check both native trees and cross-śākhā hosted `sarvASh_TIkAH/` files for every text listed under `## स्वर-परिष्कार-भाजः` in `~/gitland/vishvAsa/vedAH/content/meta/svara-pariShkAraH.md` (including cross-śākhā mechanical padapāṭhas hosted inside `vedAH_Rk`, `vedAH`, and `vedAH_yajuH` static trees).
 
 ##### 3. Sync prefilled `js_include` containers first
 
@@ -247,7 +244,7 @@ Whenever an accent, pada-split, sandhi, OCR, or Pāṇinian-rule error is found 
 
 - One-command wrapper (`doc_curation::sanskrit::accent::rebuild_dicts`): maps modified native and cross-śākhā hosted files to the affected `padasvara` + batched `prakrti_svara` builders, validates the rebuilt `.babylon` dicts, and refreshes local caches (`~/.cache/doc_curation/*.json`).
 - Per-corpus Python builder commands (`dict_curation_projects/.../veda/`), `.babylon`-only output, main-clone destination, and automatic `.babylon_final`/release rules live in the `dictionary` skill ("Vedic svara generators" and "Build & maintenance rules").
-- Exclusion rule: `TA`, `EK`, Vaikhānasa Mantra-saṁhitā, Śākala Khila, Āśvalāyanī adhika-mantrāḥ, Āyuṣya-ghṛta-sūkta, Paippalāda, and unaccented KS `(यन्त्र-स्वरः)` blocks intentionally have no attested svara Babylon dictionaries — never feed dubious or machine-accented blocks into attested svara dicts.
+- Exclusion rule: texts marked `न` in `## स्वर-परिष्कार-भाजः` and all `## स्वर-योग-भाजः` `(यन्त्र-स्वरः)` blocks in `svara-pariShkAraH.md` intentionally have no attested svara `.babylon` dictionaries — never feed dubious or machine-accented blocks into attested svara dicts.
 
 ##### 5. Rebuild derived local accent caches
 
