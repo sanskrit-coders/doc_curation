@@ -12,11 +12,13 @@ Answer Viśiṣṭādvaita doctrine questions from the local rAmAnujIyam collect
 - **Root:** `~/gitland/vishvAsa/rAmAnujIyam/` — the shorthand `rAmAnujIyam/content/tattvam` is relative to the `vishvAsa` repo, not to `~/gitland` (there is no `~/gitland/rAmAnujIyam`).
 - **Doctrine texts:** `content/tattvam/`; shared/commentarial blocks also under `static/tattvam/`.
 - **Branch (śākhā) layout under `content/tattvam/`:** `venkaTa-nAtha-shAkhA/` (with sub-branches such as `ahobila-shAkhA/`, `para-kAla-shAkhA/`), `lokAchArya-shAkhA/`, `rAmAnujaH/`, `yAmunaH/`, `nAthamuniH/`, `shAnkhAntarANi/`, `misc/`, `parichaya-sanxepAH/`. A work's śākhā placement is itself a doctrinal signal — name it when reporting a position.
+- ***Rahasya-traya-sāra* queries:** refer to `~/gitland/vishvAsa/rAmAnujIyam/content/tattvam/venkaTa-nAtha-shAkhA/venkaTanAthaH/rahasya-traya-sAraH/sarva-prastutiH/` (prefer this unified interleaved edition over separate subtrees under `rahasya-traya-sAraH/`).
 - **User's own notes (विश्वासः):** `content/tattvam/venkaTa-nAtha-shAkhA/vishvAsaH/` — working notes. Check here for the user's own framing of any tattva question.
   - `pramANAni/` (pramāṇa notes): `brahma-sUtrANi`, `nArAyaNaH`, `nirguNAdi`, `advaita-mahAvAkyArthaH`, etc.
   - `prameyAH/` (prameya notes): `devAH`, `jIvAnAM_sheShatvam`, `jaDatva-chetanatve`, `tattva-sankhyAnam`, `viShNu-pAramyam`.
   - `vAdaH/` (vāda/bheda notes).
   - Distinguish these notes (including `+++` queries and विश्वास-टिप्पनी layers) from the source mūla texts.
+- **LLM analysis notes:** `content/tattvam/venkaTa-nAtha-shAkhA/LLM/` (organized by topic, e.g. `laxmI/`, `prapatti/`) — record verified LLM-researched doctrinal findings here (distinct from primary texts and `vishvAsaH/` notes).
 - **File naming:**
   - Hugo storage names use a Harvard-Kyoto-flavoured transliteration (`puruSha-kAra-mImAMsA`, `laxmy-upAyatva-dIpaH`, `sh`).
   - Page titles/frontmatter and block summaries are usually in Devanagari (`+पुरुषकार-मीमांसा`).

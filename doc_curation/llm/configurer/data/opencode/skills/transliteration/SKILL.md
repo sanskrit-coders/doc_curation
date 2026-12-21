@@ -1,24 +1,30 @@
 ---
 name: transliteration
-description: "Transliterates Sanskrit across scripts with the sanscript Rust crate (wrapped in Python by indic_transliteration and in JS by sanscript.js; aksharamukha_helper for phonetic Tamil); covers Keyman/m17n input methods. Use when text must be converted between scripts or typed with an Indic IME. For Vedic accent marks, use the accenting skill."
+description: "Transliterates Sanskrit and phonetic Tamil across scripts with the sanscript Rust crate (wrapped in Python by indic_transliteration and in JS by sanscript.js); covers Keyman/m17n input methods. Use when text must be converted between scripts or typed with an Indic IME. For Vedic accent marks, use the accenting skill."
 ---
 
-Transliterate Sanskrit with the **`sanscript` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust`, crates.io `sanscript >= 0.3.1`).
+Transliterate Sanskrit and Tamil with the **`sanscript` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust`, crates.io `sanscript >= 0.3.2`).
 
 - It compiles all **89 `common_maps` schemes** directly from vendored TOMLs (`common_maps/`).
-- It also owns `dedup`, `roman_numerals`, `sacred_texts_scheme`, and `tamil_tools` (`extras`).
+- It also owns `tamil` (phonetic Tamil → Devanagari/Indic and `manipravaalify`), `dedup`, `roman_numerals`, `sacred_texts_scheme`, and `tamil_tools` (`extras`).
 - Legacy PDF/text font decoders live in the sibling **`font_converter` Rust crate** (`sanscript.rust/font_converter/`, `data/*.toml`).
 - Wrappers over these crates: the Python package `indic_transliteration` (PyO3 `_core`, venv `~/gitland/python_venv`) and the JS package `@indic-transliteration/sanscript` (WASM).
 
-- Phonetic/spoken Tamil ↔ Devanagari: `aksharamukha_helper.transliterate_tamil` (Python)
-- Everything else (all 89 Brahmic & Roman `common_maps` schemes):
-  - **Rust:** `sanscript::transliterate(text, Scheme::Devanagari, Scheme::Slp1)` or `sanscript::transliterate_named(text, "devanagari", "bengali")`
-  - **Python wrapper:**
-    ```python
-    from indic_transliteration import sanscript
+### Phonetic Tamil → Devanagari / Indic
 
-    slp1 = sanscript.transliterate(devanagari_text, sanscript.DEVANAGARI, sanscript.SLP1)
-    ```
+- **Rust:** `sanscript::tamil::transliterate_tamil(text, "devanagari")` (+ `sanscript::tamil::manipravaalify(&text)` for Maṇipravāḷa repair; `transliterate_tamil_with_options` for `TamilTranscribeMode` / `preserve_alveolar_na_ra`).
+- **Python wrapper:** `indic_transliteration.aksharamukha_helper.{transliterate_tamil,manipravaalify}` (thin PyO3 shell over `sanscript::tamil`; falls back to `aksharamukha` only in `convert_file` for non-Tamil custom `pre_options`/`post_options`).
+
+### General scripts (all 89 `common_maps` schemes)
+
+- **Rust:** `sanscript::transliterate(text, Scheme::Devanagari, Scheme::Slp1)` or `sanscript::transliterate_named(text, "devanagari", "bengali")`.
+- **Python wrapper:**
+
+  ```python
+  from indic_transliteration import sanscript
+
+  slp1 = sanscript.transliterate(devanagari_text, sanscript.DEVANAGARI, sanscript.SLP1)
+  ```
 
 Always specify source and target schemes explicitly (`sanscript.DEVANAGARI`, `sanscript.SLP1`, `sanscript.IAST`, etc.).
 
