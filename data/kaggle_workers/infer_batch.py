@@ -128,6 +128,24 @@ def split_chunks(body: str, max_chars: int = 2400) -> list[str]:
     cur_l, cur_ll = [], 0
     for ln in p.splitlines():
       ln_s = ln.rstrip()
+      if len(ln_s) > max_chars:
+        # Word-split single huge lines
+        words = ln_s.split(" ")
+        wbuf, wlen = [], 0
+        for w in words:
+          if wbuf and wlen + 1 + len(w) > max_chars:
+            if cur_l:
+              paras.append("\n".join(cur_l))
+              cur_l, cur_ll = [], 0
+            paras.append(" ".join(wbuf))
+            wbuf, wlen = [w], len(w)
+          else:
+            wbuf.append(w)
+            wlen += len(w) + 1
+        if wbuf:
+          ln_s = " ".join(wbuf)
+        else:
+          continue
       if cur_l and cur_ll + 1 + len(ln_s) > max_chars:
         paras.append("\n".join(cur_l))
         cur_l, cur_ll = [ln_s], len(ln_s)
@@ -248,7 +266,7 @@ def build_chunk_runner(
         dtype="float16",
         quantization="awq",
         tensor_parallel_size=max(1, tp),
-        max_model_len=4096,
+        max_model_len=8192,
         gpu_memory_utilization=0.92,
         enforce_eager=True,
         speculative_config={"method": "ngram", "num_speculative_tokens": 5, "prompt_lookup_max": 4},
@@ -271,8 +289,23 @@ def build_chunk_runner(
           )
           for c in chunks
         ]
-        outs = llm.generate(prompts, sampling, lora_request=lora_req) if lora_req else llm.generate(prompts, sampling)
-        return [o.outputs[0].text.strip() for o in outs]
+        try:
+          outs = llm.generate(prompts, sampling, lora_request=lora_req) if lora_req else llm.generate(prompts, sampling)
+          return [o.outputs[0].text.strip() for o in outs]
+        except Exception as e:
+          if len(chunks) == 1:
+            print(f"[vllm] Single-chunk error ({e}); returning raw chunk", flush=True)
+            return [chunks[0]]
+          print(f"[vllm] Batch error ({e}); retrying per-chunk", flush=True)
+          res = []
+          for c, p in zip(chunks, prompts):
+            try:
+              o = llm.generate([p], sampling, lora_request=lora_req) if lora_req else llm.generate([p], sampling)
+              res.append(o[0].outputs[0].text.strip())
+            except Exception as e2:
+              print(f"[vllm] Chunk fallback raw ({e2})", flush=True)
+              res.append(c)
+          return res
 
       return _run_vllm
     except Exception as e:
