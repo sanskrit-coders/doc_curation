@@ -193,6 +193,7 @@ def build_chunk_runner(
   sys_prompt: str,
   max_new_tokens: int = 2048,
   batch_size: int = 4,
+  cfg_install_vllm: bool = False,
 ):
   use_vllm = False
   if engine in ("auto", "vllm"):
@@ -200,7 +201,15 @@ def build_chunk_runner(
       import vllm  # noqa: F401
       use_vllm = True
     except ImportError:
-      if engine == "vllm":
+      if cfg_install_vllm:
+        try:
+          print("[vllm] Installing vllm...", flush=True)
+          subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "vllm"])
+          import vllm  # noqa: F401
+          use_vllm = True
+        except Exception as e:
+          print(f"[vllm] Install failed ({e}); falling back to peft", flush=True)
+      elif engine == "vllm":
         raise
 
   if use_vllm:
@@ -264,7 +273,17 @@ def build_chunk_runner(
   import torch
   from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig
 
-  tok_src = str(adapter_dir) if adapter_dir is not None else base_model
+  peft_model = base_model
+  if peft_model.endswith("-AWQ") and adapter_dir is None:
+    stem = peft_model[:-4]
+    if stem == "Qwen/Qwen3-14B":
+      peft_model = "unsloth/Qwen3-14B-bnb-4bit"
+    elif stem == "Qwen/Qwen3-8B":
+      peft_model = "unsloth/Qwen3-8B-bnb-4bit"
+    else:
+      peft_model = stem
+
+  tok_src = str(adapter_dir) if adapter_dir is not None else peft_model
   print(f"[peft] Loading tokenizer from {tok_src}...", flush=True)
   tokenizer = AutoTokenizer.from_pretrained(tok_src, trust_remote_code=True)
   tokenizer.padding_side = "left"
@@ -276,13 +295,13 @@ def build_chunk_runner(
     trust_remote_code=True,
     low_cpu_mem_usage=True,
   )
-  if "bnb-4bit" not in base_model.lower():
+  if "bnb-4bit" not in peft_model.lower():
     load_kwargs["quantization_config"] = BitsAndBytesConfig(
       load_in_4bit=True, bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=torch.float16,
     )
     load_kwargs["dtype"] = torch.float16
-  print(f"[peft] Loading model {base_model}...", flush=True)
-  base = AutoModelForCausalLM.from_pretrained(base_model, **load_kwargs)
+  print(f"[peft] Loading model {peft_model}...", flush=True)
+  base = AutoModelForCausalLM.from_pretrained(peft_model, **load_kwargs)
   if adapter_dir is not None:
     from peft import PeftModel
     model = PeftModel.from_pretrained(base, str(adapter_dir))
@@ -370,17 +389,24 @@ def check_chunk_integrity(cin: str, cout: str) -> tuple[bool, str]:
         return False, f"substr_repeat(x{top_sc})"
 
   # Opening/closing word anchors (catch silent drops at chunk boundaries)
-  in_clean = re.sub(r"<<MULAM_\d+>>", "", cin)
-  out_norm = re.sub(r"[*_`\[\]|]", "", cout).lower()
-  head_words = [w.lower() for w in _WORD_RE.findall(in_clean[:140])[:3]]
-  if head_words:
-    out_head = out_norm[:280]
+  def _strip_boilerplate(s: str) -> str:
+    kept = [
+      ln for ln in s.splitlines()
+      if not re.search(r"CC-0|Digitized by|eGangotri|Internet Archive|Research Library|Public Library|NYPL|Special Foreign Currency", ln, flags=re.IGNORECASE)
+    ]
+    return "\n".join(kept)
+
+  in_clean = re.sub(r"<<MULAM_\d+>>|[-–*_`\[\]|()]", "", _strip_boilerplate(cin))
+  out_norm = re.sub(r"[-–*_`\[\]|()]", "", cout).lower()
+  head_words = [w.lower() for w in _WORD_RE.findall(in_clean[:260])[:5]]
+  if len(head_words) >= 2:
+    out_head = out_norm[:550]
     hits = sum(1 for w in head_words if w in out_head)
     if hits < min(2, len(head_words)):
       return False, f"dropped_head(hits={hits}/{len(head_words)})"
-  tail_words = [w.lower() for w in _WORD_RE.findall(in_clean[-140:])[-3:]]
-  if tail_words:
-    out_tail = out_norm[-280:]
+  tail_words = [w.lower() for w in _WORD_RE.findall(in_clean[-260:])[-5:]]
+  if len(tail_words) >= 2:
+    out_tail = out_norm[-550:]
     hits = sum(1 for w in tail_words if w in out_tail)
     if hits < min(2, len(tail_words)):
       return False, f"dropped_tail(hits={hits}/{len(tail_words)})"
@@ -454,7 +480,7 @@ def main():
     input_dir = Path(args.input_dir)
     adapter_dir = None if (args.no_adapter or not args.adapter_dir or args.adapter_dir == "none") else Path(args.adapter_dir)
   else:
-    adapter_dir, input_dir = locate_adapter_and_input(require_adapter=not args.no_adapter)
+    adapter_dir, input_dir = locate_adapter_and_input(require_adapter=False)
     if args.no_adapter:
       adapter_dir = None
 
@@ -462,15 +488,18 @@ def main():
   cfg = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else {}
   if cfg.get("use_adapter") is False:
     adapter_dir = None
+  elif adapter_dir is None and not args.no_adapter:
+    raise FileNotFoundError("No LoRA adapter (adapter_config.json) found and job_config.json use_adapter != false")
   base_model = cfg.get("base_model", args.base_model)
   max_new_tokens = int(cfg.get("max_new_tokens", 2048))
   batch_size = int(cfg.get("batch_size", 4))
+  install_vllm = bool(cfg.get("install_vllm", False))
   sys_prompt = cfg.get("custom_system_prompt") or build_prompt_from_cfg(cfg)
 
   md_files = sorted(p for p in input_dir.rglob("*.md") if p.name != "_index.md")
   print(f"[batch] Found {len(md_files)} .md files in {input_dir}; model={base_model}; adapter={adapter_dir}", flush=True)
   os.makedirs(args.out_dir, exist_ok=True)
-  run_chunks = build_chunk_runner(args.engine, base_model, adapter_dir, sys_prompt, max_new_tokens=max_new_tokens, batch_size=batch_size)
+  run_chunks = build_chunk_runner(args.engine, base_model, adapter_dir, sys_prompt, max_new_tokens=max_new_tokens, batch_size=batch_size, cfg_install_vllm=install_vllm)
 
   for idx, md_path in enumerate(md_files, 1):
     rel = md_path.relative_to(input_dir)
