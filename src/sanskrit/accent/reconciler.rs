@@ -836,18 +836,27 @@ fn refine_opcodes(mut ops: Vec<Op>, pp_keys: &[(String,String)], pp_meta: &[(usi
         i+=1;
     }
 
-    // 2. Repair yaṇ sandhi emitted as insert(1), equal(k), delete(>=2).
+    // 2. Repair sandhi emitted as (insert|replace), equal(k), delete(>=2) where the
+    // trailing eq_len syllables of delete match equal's VP syllables (e.g. थ+ए+तम् vs थै+तम्
+    // or याण् sandhi), shifting equal rightward so the onsetless vowel merges into o1.
     let mut refined: Vec<Op> = Vec::new();
     let mut k = 0usize;
     while k < ops.len() {
         if k+2 < ops.len() {
             let (o1,o2,o3) = (&ops[k], &ops[k+1], &ops[k+2]);
-            if o1.tag=="insert" && o2.tag=="equal" && o3.tag=="delete"
-                && (o1.j2-o1.j1)==1 && (o3.i2-o2.i1) >= (o2.i2-o2.i1)+2
-                && pp_keys[o3.i2 - (o2.i2-o2.i1) .. o3.i2] == vp_keys[o2.j1 .. o2.j2] {
-                let eq_len = o2.i2-o2.i1;
+            let eq_len = o2.i2 - o2.i1;
+            let shift_insert = o1.tag=="insert" && o2.tag=="equal" && o3.tag=="delete"
+                && (o1.j2-o1.j1)==1 && (o3.i2-o2.i1) >= eq_len + 2
+                && pp_keys[o3.i2 - eq_len .. o3.i2] == vp_keys[o2.j1 .. o2.j2];
+            let shift_replace = o1.tag=="replace" && o2.tag=="equal" && o3.tag=="delete"
+                && eq_len >= 1
+                && (o3.i2 - o3.i1) >= eq_len + 1
+                && pp_keys[o3.i1].0.is_empty()
+                && pp_keys[o3.i2 - eq_len .. o3.i2] == vp_keys[o2.j1 .. o2.j2];
+            if shift_insert || shift_replace {
                 let mid_p = o3.i2 - eq_len;
-                refined.push(Op{tag:"replace", i1:o2.i1, i2:mid_p, j1:o1.j1, j2:o1.j2});
+                let new_i1 = if shift_replace { o1.i1 } else { o2.i1 };
+                refined.push(Op{tag:"replace", i1:new_i1, i2:mid_p, j1:o1.j1, j2:o1.j2});
                 refined.push(Op{tag:"equal", i1:mid_p, i2:o3.i2, j1:o2.j1, j2:o2.j2});
                 k+=3; continue;
             }
@@ -858,7 +867,19 @@ fn refine_opcodes(mut ops: Vec<Op>, pp_keys: &[(String,String)], pp_meta: &[(usi
 
     // 3. coalesce impossible pp<vp ops
     let is_short_pp = |op: &Op, pp_len: usize, vp_len: usize| -> bool {
-        if op.tag=="insert" && ((op.i1==0 && op.j1==0) || (op.i2==pp_len && op.j2==vp_len)) { return false; }
+        if op.tag=="insert" {
+            if op.i1==0 && op.j1==0 {
+                // Allow coalescing a 1-syllable sentence-initial sandhi insert (e.g. न + एनम् -> नैनम्)
+                // when its onset matches pp_keys[0]; skip unrelated leading prefixes.
+                let init_sandhi = (op.j2 - op.j1) == 1
+                    && !pp_keys.is_empty()
+                    && !vp_keys.is_empty()
+                    && same_onset(&pp_keys[0].0, &vp_keys[0].0);
+                if !init_sandhi { return false; }
+            } else if op.i2==pp_len && op.j2==vp_len {
+                return false;
+            }
+        }
         (op.tag=="insert" || op.tag=="replace") && (op.i2 as isize - op.i1 as isize) < (op.j2 as isize - op.j1 as isize)
     };
     let pp_len = pp_keys.len(); let vp_len = vp_keys.len();
@@ -2860,5 +2881,52 @@ mod gumkara_tests {
         let s = "\n\nते᳓न त᳓मो᳓ ऽपाघ्नाताम्॥\n";
         assert!(no_punct_between(s, 64, 31));
         assert!(no_punct_between(s, 10, 10));
+    }
+
+    #[test]
+    fn test_initial_na_enam_and_avagraha_athaitam_reconcile() {
+        let md1 = concat!(
+            "<details open><summary>विश्वास-प्रस्तुतिः (1/6 व्यत्यस्त-स्वराः)</summary>\n\n",
+            "[[नैनमन्य᳓त्र|नै᳓नमन्य᳓त्र]] च᳓रन्तमभ्य᳓स्तमियात् ।\n",
+            "</details>\n",
+            "<details><summary>मूलम् - Weber</summary>\n\n",
+            "नैनमन्य᳘त्र च᳘रन्तमभ्य᳘स्तमियात्॥\n",
+            "</details>\n",
+            "<details><summary>पद-पाठः (यान्त्रिकः - 1/6 व्यत्यस्त-स्वराः)</summary>\n\n",
+            "- न → **न᳓** (*RV*-2095)\n",
+            "- एनम् (अन्वादेशे अनुदात्तम्, पा॰ २.४.३४, *TS*-568)\n",
+            "- अन्य᳓त्र (*AV*-14)\n",
+            "- च᳓रन्तम् (*TS*-3/4)\n",
+            "- अभि-अ᳓स्तम् (*SB-K*-4)\n",
+            "- इयात् (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-23)\n",
+            "</details>\n",
+        );
+        let empty = HashSet::new();
+        let (new1, logs1) = reconcile_markdown_blocks(md1, &empty, true, None, true, true, false, false, 1);
+        assert!(logs1.is_empty(), "Expected 0 diffs on नैनमन्य᳓त्र, got {:?}", logs1);
+        assert_eq!(new1, md1);
+
+        let md2 = concat!(
+            "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n",
+            "सर्व᳓त्रैव᳓ स्विष्टकृ᳓दन्वा᳓भक्तो᳓ ऽथैतं᳓ स᳓र्वमेव᳓ जुहोति ।\n",
+            "</details>\n",
+            "<details><summary>मूलम् - Weber</summary>\n\n",
+            "सर्व᳘त्रैव᳘ स्विष्टकृ᳘दन्वा᳘भक्तो᳘ ऽथैतᳫं स᳘र्वमेव᳘ जुहोति\n",
+            "</details>\n",
+            "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n",
+            "- सर्व᳓त्रा (*MW*)\n",
+            "- एव᳓ (*TS*-3243)\n",
+            "- स्विष्टकृ᳓त् (*TB*-14/25)\n",
+            "- अनु-आ᳓-अभक्तः (*SB-K*-5/6)\n",
+            "- अ᳓थ (*TS*-161)\n",
+            "- एत᳓म् (*TS*-137/1674)\n",
+            "- स᳓र्वम् (*TS*-49/287)\n",
+            "- एव᳓ (*TS*-3243)\n",
+            "- जुहोति (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-144)\n",
+            "</details>\n",
+        );
+        let (new2, logs2) = reconcile_markdown_blocks(md2, &empty, true, None, true, true, false, false, 1);
+        assert!(logs2.is_empty(), "Expected 0 diffs on ऽथैतं᳓, got {:?}", logs2);
+        assert_eq!(new2, md2);
     }
 }
