@@ -239,6 +239,23 @@ pub fn split_vyanjanas_and_svaras(text: &str) -> Vec<String> {
                             vtok.push(chars[j]);
                             j += 1;
                         }
+                        // absorb trailing halanta-consonant + nasal sign (e.g. व्ँ᳓ in मायाव्ँ᳓, य्ँ᳓ in पृथिवीय्ँ᳓) + any trailing accent marks
+                        loop {
+                            if j + 2 < chars.len() && is_dev_consonant(chars[j]) && chars[j+1] == '्' && matches!(chars[j+2], '\u{0901}'..='\u{0903}') {
+                                let k = j + 3;
+                                if k < chars.len() && (is_vowel_sign(chars[k]) || chars[k] == '्') {
+                                    break;
+                                }
+                                vtok.push(chars[j]); vtok.push(chars[j+1]); vtok.push(chars[j+2]);
+                                j += 3;
+                                while j < chars.len() && is_accent_mark(chars[j]) {
+                                    vtok.push(chars[j]);
+                                    j += 1;
+                                }
+                                continue;
+                            }
+                            break;
+                        }
                         out.push(vtok);
                         i = j;
                         continue;
@@ -252,7 +269,7 @@ pub fn split_vyanjanas_and_svaras(text: &str) -> Vec<String> {
                     vtok.push(chars[j]);
                     j += 1;
                 }
-                // absorb trailing halanta-consonant + nasal sign (e.g. य्ँ in दानय्ँ) into this vowel token
+                // absorb trailing halanta-consonant + nasal sign (e.g. य्ँ in दानय्ँ, व्ँ᳓) + any trailing accent marks into this vowel token
                 loop {
                     if j + 2 < chars.len() && is_dev_consonant(chars[j]) && chars[j+1] == '्' && matches!(chars[j+2], '\u{0901}'..='\u{0903}') {
                         // but only if this is not followed by a matra/real vowel continuation making it a real cluster
@@ -263,6 +280,10 @@ pub fn split_vyanjanas_and_svaras(text: &str) -> Vec<String> {
                         }
                         vtok.push(chars[j]); vtok.push(chars[j+1]); vtok.push(chars[j+2]);
                         j += 3;
+                        while j < chars.len() && is_accent_mark(chars[j]) {
+                            vtok.push(chars[j]);
+                            j += 1;
+                        }
                         continue;
                     }
                     break;
@@ -2778,4 +2799,29 @@ pub fn sync_yantra_vp_markdown(
         out.replace_range(a..b, &rep);
     }
     (out, totals)
+}
+
+#[cfg(test)]
+mod gumkara_tests {
+    use super::*;
+
+    #[test]
+    fn test_gumkara_trailing_accent_not_doubled() {
+        let md = concat!(
+            "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n",
+            "मायाव्ँ᳓ पृथिवीय्ँ᳓ ।\n",
+            "</details>\n",
+            "<details><summary>मूलम्</summary>\n\n",
+            "मायाव्ँ॑ पृथिवीय्ँ॑ ।\n",
+            "</details>\n",
+            "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n",
+            "- माया᳓म् (*TS*-2)\n",
+            "- पृथिवी᳓म् (*TS*-63)\n",
+            "</details>\n",
+        );
+        let empty = HashSet::new();
+        let (new_md, logs) = reconcile_markdown_blocks(md, &empty, true, None, true, true, false, false, 1);
+        assert!(logs.is_empty(), "Expected 0 reconciler diffs on gumkāra words, got {:?}", logs);
+        assert_eq!(new_md, md);
+    }
 }
