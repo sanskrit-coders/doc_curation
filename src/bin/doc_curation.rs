@@ -298,6 +298,12 @@ enum AccentCommands {
         #[arg(long)]
         write_to: Option<PathBuf>,
     },
+    /// Reconcile विश्वास-प्रस्तुतिः blocks against canonical पद-पाठः (यान्त्रिकः) across files/dirs
+    Reconcile {
+        dirs: Vec<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -926,6 +932,46 @@ fn run(cli: Cli) -> Result<(), String> {
                 } else {
                     print!("{md}");
                 }
+                Ok(())
+            }
+            AccentCommands::Reconcile { dirs, dry_run } => {
+                let empty = std::collections::HashSet::new();
+                let mut files_scanned = 0usize;
+                let mut files_changed = 0usize;
+                let mut total_ops = 0usize;
+                for dir in dirs {
+                    let iter: Box<dyn Iterator<Item = PathBuf>> = if dir.is_file() {
+                        Box::new(std::iter::once(dir))
+                    } else {
+                        Box::new(
+                            walkdir::WalkDir::new(&dir)
+                                .into_iter()
+                                .filter_map(|e| e.ok())
+                                .filter(|e| e.file_type().is_file())
+                                .map(|e| e.into_path())
+                                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md")),
+                        )
+                    };
+                    for p in iter {
+                        let Ok(txt) = std::fs::read_to_string(&p) else { continue };
+                        if !txt.contains("पद-पाठः (यान्त्रिकः") || !txt.contains("विश्वास-प्रस्तुतिः") {
+                            continue;
+                        }
+                        files_scanned += 1;
+                        let (new_md, logs) = doc_curation::sanskrit::accent::reconciler::reconcile_markdown_blocks(
+                            &txt, &empty, true, None, true, true, false, false, 1,
+                        );
+                        if new_md != txt {
+                            files_changed += 1;
+                            total_ops += logs.len();
+                            println!("{} ({} ops): {}", p.display(), logs.len(), logs.iter().take(3).cloned().collect::<Vec<_>>().join("; "));
+                            if !dry_run {
+                                std::fs::write(&p, &new_md).map_err(|e| e.to_string())?;
+                            }
+                        }
+                    }
+                }
+                println!("Reconcile summary: scanned={files_scanned}, changed={files_changed}, ops={total_ops}, dry_run={dry_run}");
                 Ok(())
             }
         },

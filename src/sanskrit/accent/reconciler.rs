@@ -234,8 +234,8 @@ pub fn split_vyanjanas_and_svaras(text: &str) -> Vec<String> {
                         let mut vtok = String::new();
                         vtok.push(ind);
                         j += 1;
-                        // consume following accent marks / anusvara / visarga / candrabindu that attach to vowel
-                        while j < chars.len() && (is_accent_mark(chars[j]) || matches!(chars[j], '\u{0900}'..='\u{0903}')) {
+                        // consume following accent marks / anusvara / visarga / candrabindu / jihvamuliya / upadhmaniya that attach to vowel
+                        while j < chars.len() && (is_accent_mark(chars[j]) || matches!(chars[j], '\u{0900}'..='\u{0903}' | '\u{1CF5}' | '\u{1CF6}')) {
                             vtok.push(chars[j]);
                             j += 1;
                         }
@@ -264,8 +264,8 @@ pub fn split_vyanjanas_and_svaras(text: &str) -> Vec<String> {
                 // inherent 'a' vowel
                 let mut vtok = String::new();
                 vtok.push('अ');
-                // consume following accent marks / anusvara / visarga / candrabindu
-                while j < chars.len() && (is_accent_mark(chars[j]) || matches!(chars[j], '\u{0900}'..='\u{0903}')) {
+                // consume following accent marks / anusvara / visarga / candrabindu / jihvamuliya / upadhmaniya
+                while j < chars.len() && (is_accent_mark(chars[j]) || matches!(chars[j], '\u{0900}'..='\u{0903}' | '\u{1CF5}' | '\u{1CF6}')) {
                     vtok.push(chars[j]);
                     j += 1;
                 }
@@ -299,7 +299,7 @@ pub fn split_vyanjanas_and_svaras(text: &str) -> Vec<String> {
             let mut vtok = String::new();
             vtok.push(c);
             i += 1;
-            while i < chars.len() && (is_accent_mark(chars[i]) || matches!(chars[i], '\u{0900}'..='\u{0903}' | '\u{093C}') || is_vowel_sign(chars[i])) {
+            while i < chars.len() && (is_accent_mark(chars[i]) || matches!(chars[i], '\u{0900}'..='\u{0903}' | '\u{093C}' | '\u{1CF5}' | '\u{1CF6}') || is_vowel_sign(chars[i])) {
                 // vowel signs after independent vowel are unusual but keep attached
                 vtok.push(chars[i]);
                 i += 1;
@@ -310,7 +310,7 @@ pub fn split_vyanjanas_and_svaras(text: &str) -> Vec<String> {
             out.push("ऽ".to_string());
             i += 1;
             continue;
-        } else if is_accent_mark(c) || matches!(c, '\u{0900}'..='\u{0903}') {
+        } else if is_accent_mark(c) || matches!(c, '\u{0900}'..='\u{0903}' | '\u{1CF5}' | '\u{1CF6}') {
             // stray combining mark: attach to previous token if any
             if let Some(last) = out.last_mut() {
                 last.push(c);
@@ -2822,6 +2822,28 @@ mod gumkara_tests {
         let empty = HashSet::new();
         let (new_md, logs) = reconcile_markdown_blocks(md, &empty, true, None, true, true, false, false, 1);
         assert!(logs.is_empty(), "Expected 0 reconciler diffs on gumkāra words, got {:?}", logs);
+        assert_eq!(new_md, md);
+    }
+
+    #[test]
+    fn test_upadhmaniya_jihvamuliya_not_doubled() {
+        let md = concat!(
+            "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n",
+            "यᳶ᳓ रुद्रᳶ᳓ हेतिᳶ᳓ ग्रहाᳵ᳓ ।\n",
+            "</details>\n",
+            "<details><summary>मूलम्</summary>\n\n",
+            "यः॑ रु॒द्रः॑ हे॒तिः॑ ग्र॒हाः॑ ।\n",
+            "</details>\n",
+            "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n",
+            "- यः᳓ (*TS*-687)\n",
+            "- रुद्रः᳓ (*TS*-46)\n",
+            "- हेतिः᳓ (*TS*-9)\n",
+            "- ग्रहाः᳓ (*TS*-5)\n",
+            "</details>\n",
+        );
+        let empty = HashSet::new();
+        let (new_md, logs) = reconcile_markdown_blocks(md, &empty, true, None, true, true, false, false, 1);
+        assert!(logs.is_empty(), "Expected 0 reconciler diffs on ᳵ/ᳶ words, got {:?}", logs);
         assert_eq!(new_md, md);
     }
 }

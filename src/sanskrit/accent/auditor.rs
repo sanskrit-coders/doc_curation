@@ -61,6 +61,13 @@ fn re_gati_kta_antodatta() -> &'static Regex {
         .unwrap()
     })
 }
+fn re_hyph_gati_prefix() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"^(?:प्र|परा|अप|सम्|अनु|अव|निस्|निः|निर्|वि|आ|नि|अधि|अपि|अति|उत्|उद्|अभि|प्रति|परि|उप)[\u{1CD3}\u{1CD9}]?-")
+            .unwrap()
+    })
+}
 fn re_dash_comm() -> &'static FRegex {
     static R: OnceLock<FRegex> = OnceLock::new();
     R.get_or_init(|| FRegex::new(r"[—–]\s*(हरदत्त-सायणौ|भास्कर-सायणौ|सायण-भास्करौ|भास्कर-रामानुजौ|भट्टभास्करः|हरदत्तः|भास्करः|सायणः|रङ्गरामानुजः|शङ्करः)(?=\s*(?:[,;)]|$))").unwrap())
@@ -1278,6 +1285,20 @@ pub fn audit_padapatha_markdown(
                 }
             }
 
+            // 10c-quater. Hyphenated upasarga-tiṅanta in padapāṭha (e.g. आ-अ᳓ङ्क्ते, उप-दृ᳓श्यते)
+            if re_hyph_gati_prefix().is_match(&new_tok) {
+                const TIN_CUES: &[&str] = &["तिङन्त", "८.१.२८", "८.१.७१", "८.१.५९", "८.१.६६", "८.१.३०", "८.१.३४"];
+                const NON_TIN: &[&str] = &["क्त", "कृत्", "शतृ", "शानच्", "ल्यप्", "णमुल्", "ल्युट्", "घञ्", "तुमुन्"];
+                if TIN_CUES.iter().any(|c| prov.contains(c)) && !NON_TIN.iter().any(|k| prov.contains(k)) {
+                    findings.push(AuditFinding {
+                        category: "unsplit_upasarga_tinanta_accented".into(),
+                        path: path.to_string(),
+                        line: ln.clone(),
+                        detail: format!("hyphenated upasarga-tiṅanta '{}' must be split into separate upasarga and finite-verb bullets in padapāṭha", new_tok),
+                    });
+                }
+            }
+
             // dual-accent strip / false compound-two-padas
             if is_arrow {
                 let n_old_acc = old_tok.chars().filter(|c| *c==US_UDATTA || *c==US_SVARITA).count();
@@ -1711,5 +1732,23 @@ mod tests {
         assert_eq!(hal.len(), 2, "expected 1 VP + 1 PP halanta accent finding, got {:?}", hal);
         assert_eq!(kta.len(), 1, "expected 1 gati+kta finding (skipping निस्-कृत᳓म्), got {:?}", kta);
         assert!(kta[0].line.contains("उप-हित᳓म्"));
+    }
+
+    #[test]
+    fn test_audit_unsplit_upasarga_tinanta_accented() {
+        let md = r#"
+<details><summary>मूलम्</summary>
+
+आङ्क्ते उपदृश्यते ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - 1/2 व्यत्यस्त-स्वराः)</summary>
+
+- आ-अङ्क्ते᳓ → **आ-अ᳓ङ्क्ते** (चवायोगे प्रथमा पा॰ ८.१.५९, तिङि चोदात्तवति पा॰ ८.१.७१)
+- उप-दृ᳓श्यते (यद्वृत्तान्नित्यम् पा॰ ८.१.६६, तिङि चोदात्तवति पा॰ ८.१.७१)
+</details>
+"#;
+        let (findings, _) = audit_padapatha_markdown(md, "upas_tin.md", None, None, None, None);
+        let hits: Vec<_> = findings.iter().filter(|f| f.category == "unsplit_upasarga_tinanta_accented").collect();
+        assert_eq!(hits.len(), 2, "expected 2 unsplit_upasarga_tinanta_accented findings, got {:?}", hits);
     }
 }
