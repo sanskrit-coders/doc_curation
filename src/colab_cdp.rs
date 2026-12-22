@@ -394,6 +394,31 @@ const JS_FIND_COLAB_DIALOG_BUTTON: &str = r#"(() => {
     return walk(document);
 })()"#;
 
+const JS_CHECK_COLAB_GPU_LIMIT_DIALOG: &str = r#"(() => {
+    function walkText(root) {
+        const dialogs = root.querySelectorAll('md-dialog, mwc-dialog, [role="dialog"], .colab-dialog');
+        for (const d of dialogs) {
+            const r = d.getBoundingClientRect();
+            const txt = (d.innerText || d.textContent || '').replace(/\s+/g, ' ').trim();
+            if (r.width > 0 && r.height > 0 && (
+                txt.includes('Cannot connect to GPU backend') ||
+                txt.includes('due to usage limits in Colab') ||
+                txt.includes('Connect without GPU')
+            )) {
+                return txt;
+            }
+        }
+        for (const el of root.querySelectorAll('*')) {
+            if (el.shadowRoot) {
+                const hit = walkText(el.shadowRoot);
+                if (hit) return hit;
+            }
+        }
+        return null;
+    }
+    return walkText(document);
+})()"#;
+
 fn js_click_oauth_step(account_hint: Option<&str>) -> String {
     let hint_json = serde_json::to_string(&account_hint.unwrap_or("")).unwrap();
     format!(
@@ -612,6 +637,17 @@ pub fn run_colab_notebook_via_cdp(opts: &ColabRunOptions) -> Result<ColabRunResu
             }
 
             let _ = maybe_click_colab_dialog(&mut sess);
+            if let Ok(val) = sess.eval_js(JS_CHECK_COLAB_GPU_LIMIT_DIALOG, false) {
+                if let Some(msg) = val.as_str().filter(|s| !s.is_empty()) {
+                    if let Some(ref sc) = opts.screenshot_on_error {
+                        let _ = sess.capture_screenshot(sc);
+                    }
+                    if opts.close_tab {
+                        let _ = close_target(&opts.cdp_url, &target.id);
+                    }
+                    return Err(format!("Colab GPU quota exhausted: {msg}"));
+                }
+            }
             if handle_oauth_popups(&opts.cdp_url, opts.account_hint.as_deref())? {
                 let _ = activate_target(&opts.cdp_url, &target.id);
                 let _ = sess.bring_to_front();
