@@ -122,6 +122,7 @@ pub fn stage_batch_dataset_with_options(
         "extra_instructions": extra_instructions,
         "base_model": base_model,
         "use_adapter": use_adapter,
+        "install_vllm": base_model.contains("AWQ"),
         "max_chunk_chars": max_chunk_chars,
         "max_new_tokens": max_new_tokens,
     });
@@ -387,6 +388,7 @@ pub fn prepare_colab_batch(
         .and_then(|v| v.as_str())
         .unwrap_or("Qwen/Qwen3-14B");
 
+    let engine = if base_model.contains("AWQ") { "auto" } else { "peft" };
     let (cli_args, extra_dirs, setup_cells, summary) = if !use_adapter {
         (
             vec![
@@ -397,7 +399,7 @@ pub fn prepare_colab_batch(
                 "--out-dir".into(),
                 "{OUT}".into(),
                 "--engine".into(),
-                "peft".into(),
+                engine.into(),
             ],
             BTreeMap::new(),
             Vec::new(),

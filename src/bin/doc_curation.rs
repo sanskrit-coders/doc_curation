@@ -7,7 +7,8 @@ use doc_curation::legal;
 use doc_curation::llm::configurer::{run_symlinks, run_sync};
 use doc_curation::llm::session::{airsession_to_transcript, list_airsession_prompts};
 use doc_curation::llm::proofreader::guards::{
-    rejoin_merger_violations_in_dir, rejoin_merger_violations_in_pair,
+    clean_non_sanskrit_path, rejoin_merger_violations_in_dir, rejoin_merger_violations_in_pair,
+    NonSanskritCleanConfig,
 };
 use doc_curation::llm::proofreader::kaggle_runner::{
     apply_colab_results, prepare_colab_batch as prepare_proofread_colab_batch,
@@ -111,6 +112,28 @@ enum Commands {
         out: Option<PathBuf>,
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Clean non-Sanskrit proofread Markdown (strip TODO/fences/watermarks, unwrap no-op brackets, normalize pipes/footnotes/pages, balance asterisks)
+    CleanNonSanskrit {
+        /// Input .md file or directory of proofread chunk files
+        #[arg(long)]
+        input: PathBuf,
+        /// Optional output .md file (required when --input is a directory; defaults to in-place for a file)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Optional raw OCR source file or directory to prune LLM-invented footnote definitions
+        #[arg(long)]
+        source: Option<PathBuf>,
+        #[arg(long)]
+        english_hyphens: bool,
+        #[arg(long, default_value_t = 0)]
+        max_page: usize,
+        #[arg(long, default_value_t = 0)]
+        initial_last_page: usize,
+        #[arg(long)]
+        skip_pages: bool,
+        #[arg(long)]
+        extra_drop_regex: Option<String>,
     },
     /// Vedic accent audit & corpus backfill
     Accent {
@@ -807,6 +830,37 @@ fn run(cli: Cli) -> Result<(), String> {
             } else {
                 Err("Pass either --dir <DIR> or both --raw <FILE> --out <FILE>".to_string())
             }
+        }
+        Commands::CleanNonSanskrit {
+            input,
+            out,
+            source,
+            english_hyphens,
+            max_page,
+            initial_last_page,
+            skip_pages,
+            extra_drop_regex,
+        } => {
+            let cfg = NonSanskritCleanConfig {
+                rejoin_english_hyphen_space: english_hyphens,
+                max_page,
+                initial_last_page,
+                skip_pages,
+                extra_drop_regex,
+                ..Default::default()
+            };
+            let rep = clean_non_sanskrit_path(&input, out.as_deref(), source.as_deref(), &cfg)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "chars": rep.text.chars().count(),
+                    "last_page": rep.last_page,
+                    "kept_footnotes": rep.kept_footnotes,
+                    "dropped_hallucinated_footnotes": rep.dropped_hallucinated_footnotes,
+                }))
+                .unwrap()
+            );
+            Ok(())
         }
         Commands::Accent { cmd } => match cmd {
             AccentCommands::Audit {

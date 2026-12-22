@@ -675,6 +675,482 @@ pub fn enforce_post_guards(raw_input: &str, model_output: &str, allow_suggestion
     wrap_silent_mutations(raw_input, &out, allow_suggestions)
 }
 
+#[derive(Debug, Clone)]
+pub struct NonSanskritCleanConfig {
+    pub strip_todo_comments: bool,
+    pub convert_ascii_dandas: bool,
+    pub rejoin_english_hyphen_space: bool,
+    pub renumber_footnotes: bool,
+    pub balance_asterisks: bool,
+    pub skip_pages: bool,
+    pub initial_last_page: usize,
+    pub max_page: usize,
+    pub extra_drop_regex: Option<String>,
+}
+
+impl Default for NonSanskritCleanConfig {
+    fn default() -> Self {
+        Self {
+            strip_todo_comments: true,
+            convert_ascii_dandas: true,
+            rejoin_english_hyphen_space: false,
+            renumber_footnotes: true,
+            balance_asterisks: true,
+            skip_pages: false,
+            initial_last_page: 0,
+            max_page: 0,
+            extra_drop_regex: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, Eq)]
+pub struct NonSanskritCleanReport {
+    pub text: String,
+    pub last_page: usize,
+    pub dropped_hallucinated_footnotes: usize,
+    pub kept_footnotes: usize,
+}
+
+fn normalize_alnum_probe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_alphanumeric() {
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+        }
+    }
+    out
+}
+
+fn devanagari_digits_to_ascii(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '०' => '0',
+            '१' => '1',
+            '२' => '2',
+            '३' => '3',
+            '४' => '4',
+            '५' => '5',
+            '६' => '6',
+            '७' => '7',
+            '८' => '8',
+            '९' => '9',
+            _ => c,
+        })
+        .collect()
+}
+
+fn has_devanagari(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0900}'..='\u{097F}').contains(&c))
+}
+
+fn count_unescaped_asterisks(s: &str) -> Vec<usize> {
+    let bytes = s.as_bytes();
+    let mut positions = Vec::new();
+    for (idx, &b) in bytes.iter().enumerate() {
+        if b == b'*' {
+            let mut backslashes = 0usize;
+            let mut k = idx;
+            while k > 0 && bytes[k - 1] == b'\\' {
+                backslashes += 1;
+                k -= 1;
+            }
+            if backslashes % 2 == 0 {
+                positions.push(idx);
+            }
+        }
+    }
+    positions
+}
+
+fn is_markdown_table_line(line: &str) -> bool {
+    let t = line.trim();
+    t.starts_with('|') && t.matches('|').count() >= 2 && !has_devanagari(t)
+}
+
+fn rejoin_english_hyphen_breaks(text: &str) -> String {
+    const KEEP_SECOND: &[&str] = &[
+        "and", "or", "to", "of", "in", "by", "as", "is", "it", "at", "on", "for",
+        "from", "with", "that", "this", "the", "a", "an", "but", "not", "so", "if",
+    ];
+    let re = re_r(r"\b([A-Za-zÀ-ÖØ-öø-ÿ]{2,})- ([a-zà-öø-ÿ]{2,})\b");
+    re.replace_all(text, |caps: &regex::Captures| {
+        let w1 = &caps[1];
+        let w2 = &caps[2];
+        if KEEP_SECOND.contains(&w2.to_ascii_lowercase().as_str()) {
+            caps[0].to_string()
+        } else {
+            format!("{w1}{w2}")
+        }
+    })
+    .into_owned()
+}
+
+pub fn clean_non_sanskrit_markdown(
+    text: &str,
+    source_text: Option<&str>,
+    cfg: &NonSanskritCleanConfig,
+) -> Result<NonSanskritCleanReport, String> {
+    let (fm, body_raw) = if let Ok(Some(m)) = frontmatter_block_re().find(text) {
+        (text[..m.end()].to_string(), text[m.end()..].to_string())
+    } else {
+        (String::new(), text.to_string())
+    };
+
+    let extra_drop_re = match cfg.extra_drop_regex.as_deref() {
+        Some(pat) if !pat.trim().is_empty() => {
+            Some(Regex::new(pat).map_err(|e| format!("Invalid extra_drop_regex '{pat}': {e}"))?)
+        }
+        _ => None,
+    };
+
+    let mut txt = body_raw;
+    if cfg.strip_todo_comments {
+        txt = re_r(r"<!--\s*TODO:[^>]*-->\s*").replace_all(&txt, "").into_owned();
+    }
+    txt = strip_llm_wrappers(&txt);
+    txt = re_r(r"(?m)^```(?:markdown|md)?\s*$")
+        .replace_all(&txt, "")
+        .into_owned();
+    txt = re_r(r"(?m)^<\s*$").replace_all(&txt, ">").into_owned();
+    txt = re_r(r"\[\[([^\|\[\]\n]+)\|([^\)\]\n]+)\)")
+        .replace_all(&txt, "[[$1|$2]]")
+        .into_owned();
+
+    // Fix closed [[...]] spans: preserve [[??]] and [[Pnnn]]; unwrap identical [[a|a]] and bare [[word]]
+    let page_or_unk_re = re_r(r"^(?:\?\?|P\d+[a-zA-Z]?)$");
+    let bracket_re = re_r(r"\[\[([^\[\]\n]+)\]\]");
+    txt = bracket_re
+        .replace_all(&txt, |caps: &regex::Captures| {
+            let inner = &caps[1];
+            if page_or_unk_re.is_match(inner) {
+                return caps[0].to_string();
+            }
+            if let Some((a, b)) = inner.split_once('|') {
+                if a.trim() == b.trim() {
+                    a.to_string()
+                } else {
+                    caps[0].to_string()
+                }
+            } else {
+                inner.to_string()
+            }
+        })
+        .into_owned();
+
+    // Fix any trailing unclosed [[ on a line (even if earlier closed [[...]] spans exist on the same line)
+    let mut lines_fixed = Vec::new();
+    for ln in txt.lines() {
+        let mut s = ln.to_string();
+        while let Some(pos) = s.rfind("[[") {
+            if s[pos + 2..].contains("]]") {
+                break;
+            }
+            if let Some(pipe_rel) = s[pos + 2..].find('|') {
+                s = format!("{}{}", &s[..pos], &s[pos + 2 + pipe_rel + 1..]);
+            } else {
+                s = format!("{}{}", &s[..pos], &s[pos + 2..]);
+            }
+        }
+        lines_fixed.push(s);
+    }
+    txt = lines_fixed.join("\n");
+
+    // Convert ASCII || / | outside [[...]] spans (skipping Markdown table rows)
+    if cfg.convert_ascii_dandas {
+        let split_re = re_r(r"\[\[[^\[\]\n]+\]\]");
+        let mut out = String::with_capacity(txt.len());
+        let mut last = 0usize;
+        for m in split_re.find_iter(&txt) {
+            let seg = &txt[last..m.start()];
+            for (li, line) in seg.split_inclusive('\n').enumerate() {
+                let _ = li;
+                if is_markdown_table_line(line) {
+                    out.push_str(line);
+                } else {
+                    let s = line.replace("||", "॥").replace('|', "।");
+                    out.push_str(&s);
+                }
+            }
+            out.push_str(m.as_str());
+            last = m.end();
+        }
+        let tail = &txt[last..];
+        for line in tail.split_inclusive('\n') {
+            if is_markdown_table_line(line) {
+                out.push_str(line);
+            } else {
+                let s = line.replace("||", "॥").replace('|', "।");
+                out.push_str(&s);
+            }
+        }
+        txt = out;
+    }
+
+    // Normalize ^[n] -> [^n]
+    txt = re_r(r"\^\[(\d+)\]").replace_all(&txt, "[^$1]").into_owned();
+
+    // Ensure headings start a paragraph
+    txt = re_r(r"([^\n])\n(#{1,6} )")
+        .replace_all(&txt, "$1\n\n$2")
+        .into_owned();
+
+    // Drop hallucinated footnote definitions when source_text is provided
+    let src_norm = source_text.map(normalize_alnum_probe);
+    let fn_def_line_re = re_r(r"^\[\^([^\]]+)\]:\s*(.*)$");
+    let mut dropped_hallucinated = 0usize;
+    let mut kept_lines = Vec::new();
+    for ln in txt.lines() {
+        if let Some(ref sn) = src_norm {
+            if let Some(caps) = fn_def_line_re.captures(ln) {
+                let body = caps[2].trim();
+                let prefix_40: String = body.chars().take(40).collect();
+                let probe = normalize_alnum_probe(&prefix_40);
+                let plen = probe.chars().count();
+                let min_len = if has_devanagari(&probe) { 6 } else { 8 };
+                if plen >= min_len {
+                    let take_n = if has_devanagari(&probe) { 10 } else { 14 };
+                    let needle: String = probe.chars().take(take_n).collect();
+                    if !sn.contains(&needle) {
+                        dropped_hallucinated += 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        kept_lines.push(ln);
+    }
+    txt = kept_lines.join("\n");
+    txt = re_r(r"\n(\[\^[^\]]+\]:)")
+        .replace_all(&txt, "\n\n$1")
+        .into_owned();
+
+    if cfg.rejoin_english_hyphen_space {
+        txt = rejoin_english_hyphen_breaks(&txt);
+    }
+
+    let boilerplate_re = re_r(
+        r"(?i)CC-?0|Digitized by|Digitization by|eGangotri|MICROCOPY RESOLUTION TEST CHART|NATIONAL BUREAU OF STANDARDS",
+    );
+    let para_split_re = re_r(r"\n\s*\n+");
+    let mut clean_paras = Vec::new();
+    for raw_p in para_split_re.split(txt.trim()) {
+        let raw_p = raw_p.trim();
+        if raw_p.is_empty() {
+            continue;
+        }
+        let mut kept = Vec::new();
+        for ln in raw_p.lines() {
+            let s = ln.trim();
+            if boilerplate_re.is_match(s) {
+                continue;
+            }
+            if let Some(ref ex) = extra_drop_re {
+                if ex.is_match(s) {
+                    continue;
+                }
+            }
+            kept.push(ln.trim_end());
+        }
+        if !kept.is_empty() {
+            let p2 = kept.join("\n").trim().to_string();
+            if matches!(p2.as_str(), "*" | "*." | "**") {
+                continue;
+            }
+            clean_paras.push(p2);
+        }
+    }
+
+    // Page-marker normalization & footnote collection
+    let mut last_page = cfg.initial_last_page;
+    let standalone_num_re = re_r(r"^\[?\(?\s*([०-९]{1,4}|\d{1,4})\s*\)?\]?$");
+    let standalone_pm_re = re_r(r"^\[\[P(\d+)\]\]$");
+    let inline_pm_re = re_r(r"\[\[P(\d+)\]\]");
+    let fn_def_para_re = re_r(r"(?s)^\[\^([^\]]+)\]:\s*(.*)$");
+
+    let mut stage_paras: Vec<String> = Vec::new();
+    let mut fn_counter = 0usize;
+
+    for p in clean_paras {
+        let mut s = p.trim().to_string();
+        if cfg.skip_pages {
+            if standalone_pm_re.is_match(&s) {
+                continue;
+            }
+            s = inline_pm_re.replace_all(&s, "").trim().to_string();
+            if s.is_empty() {
+                continue;
+            }
+        } else if cfg.max_page > 0 {
+            if let Some(caps) = standalone_num_re.captures(&s) {
+                if let Ok(val) = devanagari_digits_to_ascii(&caps[1]).parse::<usize>() {
+                    if val > last_page && val <= last_page + 25 && val <= cfg.max_page {
+                        last_page = val;
+                        stage_paras.push(format!("[[P{val}]]"));
+                        continue;
+                    }
+                }
+            }
+            if let Some(caps) = standalone_pm_re.captures(&s) {
+                if let Ok(val) = caps[1].parse::<usize>() {
+                    if val > last_page && val <= last_page + 25 && val <= cfg.max_page {
+                        last_page = val;
+                        stage_paras.push(s);
+                    }
+                    continue;
+                }
+            }
+            s = inline_pm_re
+                .replace_all(&s, |caps: &regex::Captures| {
+                    if let Ok(val) = caps[1].parse::<usize>() {
+                        if val > last_page && val <= last_page + 25 && val <= cfg.max_page {
+                            last_page = val;
+                            return format!(" [[P{val}]] ");
+                        }
+                    }
+                    String::new()
+                })
+                .trim()
+                .to_string();
+            if s.is_empty() {
+                continue;
+            }
+        }
+
+        if cfg.renumber_footnotes {
+            if let Some(caps) = fn_def_para_re.captures(&s) {
+                let old_id = &caps[1];
+                let def_body = caps[2].trim();
+                fn_counter += 1;
+                let tok = format!("<<FN_{fn_counter}>>");
+                let old_ref = format!("[^{old_id}]");
+                let mut matched = false;
+                let start_j = stage_paras.len().saturating_sub(6);
+                for j in (start_j..stage_paras.len()).rev() {
+                    if stage_paras[j].contains(&old_ref) {
+                        stage_paras[j] = stage_paras[j].replacen(&old_ref, &tok, 1);
+                        matched = true;
+                        break;
+                    }
+                }
+                if !matched {
+                    for j in (0..stage_paras.len()).rev() {
+                        let t = stage_paras[j].trim();
+                        if !t.starts_with('#')
+                            && !standalone_pm_re.is_match(t)
+                            && !t.starts_with("<<FN_")
+                        {
+                            stage_paras[j] = format!("{}{}", stage_paras[j].trim_end(), tok);
+                            break;
+                        }
+                    }
+                }
+                stage_paras.push(format!("{tok}: {def_body}"));
+                continue;
+            }
+        }
+        stage_paras.push(s);
+    }
+
+    let orphan_fn_re = re_f(r"\[\^[^\]]+\](?!:)");
+    let fn_tok_re = re_r(r"<<FN_(\d+)>>");
+    let pm_space_before_re = re_r(r"([^\s\n])(\[\[P\d+\]\])");
+    let pm_space_after_re = re_r(r"(\[\[P\d+\]\])([^\s\n.,;:!?।॥\)])");
+
+    let mut final_paras = Vec::new();
+    for mut p in stage_paras {
+        if cfg.renumber_footnotes {
+            p = orphan_fn_re.replace_all(&p, "").into_owned();
+            p = fn_tok_re.replace_all(&p, "[^$1]").into_owned();
+        }
+        p = pm_space_before_re.replace_all(&p, "$1 $2").into_owned();
+        p = pm_space_after_re.replace_all(&p, "$1 $2").into_owned();
+        p = p.trim().to_string();
+        if cfg.balance_asterisks {
+            let unesc = count_unescaped_asterisks(&p);
+            if unesc.len() % 2 == 1 {
+                let pos = *unesc.last().unwrap();
+                p = format!("{}\\*{}", &p[..pos], &p[pos + 1..]);
+            }
+        }
+        if !p.is_empty() {
+            final_paras.push(p);
+        }
+    }
+
+    let out_body = if final_paras.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", final_paras.join("\n\n"))
+    };
+    Ok(NonSanskritCleanReport {
+        text: format!("{fm}{out_body}"),
+        last_page,
+        dropped_hallucinated_footnotes: dropped_hallucinated,
+        kept_footnotes: fn_counter,
+    })
+}
+
+fn read_concatenated_source(source_path: &Path) -> Result<String, String> {
+    if source_path.is_file() {
+        return fs::read_to_string(source_path)
+            .map_err(|e| format!("Failed reading source {}: {e}", source_path.display()));
+    }
+    if source_path.is_dir() {
+        let mut files: Vec<PathBuf> = fs::read_dir(source_path)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok().map(|x| x.path()))
+            .filter(|p| {
+                p.is_file()
+                    && p.extension()
+                        .and_then(|s| s.to_str())
+                        .is_some_and(|ext| ext == "md" || ext == "txt")
+            })
+            .collect();
+        files.sort();
+        let mut chunks = Vec::with_capacity(files.len());
+        for f in files {
+            chunks.push(
+                fs::read_to_string(&f)
+                    .map_err(|e| format!("Failed reading source {}: {e}", f.display()))?,
+            );
+        }
+        return Ok(chunks.join("\n\n"));
+    }
+    Err(format!("Source path does not exist: {}", source_path.display()))
+}
+
+pub fn clean_non_sanskrit_path(
+    input_path: &Path,
+    output_path: Option<&Path>,
+    source_path: Option<&Path>,
+    cfg: &NonSanskritCleanConfig,
+) -> Result<NonSanskritCleanReport, String> {
+    let raw = read_concatenated_source(input_path)?;
+    let src = match source_path {
+        Some(sp) => Some(read_concatenated_source(sp)?),
+        None => None,
+    };
+    let rep = clean_non_sanskrit_markdown(&raw, src.as_deref(), cfg)?;
+    if let Some(out) = output_path {
+        if let Some(parent) = out.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+        }
+        fs::write(out, &rep.text)
+            .map_err(|e| format!("Failed writing output {}: {e}", out.display()))?;
+    } else if input_path.is_file() {
+        fs::write(input_path, &rep.text)
+            .map_err(|e| format!("Failed writing {}: {e}", input_path.display()))?;
+    } else {
+        return Err("Pass --out <FILE> when --input is a directory".to_string());
+    }
+    Ok(rep)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -740,5 +1216,33 @@ mod tests {
         assert_eq!(applied.modified_files, 1);
         assert_eq!(fs::read_to_string(d.join("out_001.md")).unwrap(), "धर्मार्थ-कामाः महोत्सवः");
         assert_eq!(fs::read_to_string(d.join("out_002.md")).unwrap(), "मध्व्-अरिः");
+    }
+
+    #[test]
+    fn test_clean_non_sanskrit_markdown() {
+        let src = "यथा श्रुतिः^[1] वदति।\n\n1. ऋग्वेदः १०.९०.१ अस्य वास्तविकं प्रमाणम् अस्ति।\n\n२०\n\nSome English text with *emphasis* and extra* asterisk.";
+        let llm_out = "+++\ntitle = \"Test\"\n+++\n\n<!-- TODO: proofread guard -->\n```markdown\nयथा श्रुतिः^[1] वदति|| [[word|word]] [[bare]] [[a|b) [[bad|fixed\n< \n## शीर्षकम्\n\n[^1]: ऋग्वेदः १०.९०.१ अस्य वास्तविकं प्रमाणम् अस्ति।\n\n[^99]: Completely hallucinated LLM footnote not in source text at all.\n\nCC-0 Digitized by eGangotri\n\n२०\n\nSome English^[99] text with wor- ship and *emphasis* and extra* asterisk.\n\n| Col1 | Col2 |\n| --- | --- |\n```";
+
+        let cfg = NonSanskritCleanConfig {
+            rejoin_english_hyphen_space: true,
+            max_page: 50,
+            ..Default::default()
+        };
+        let rep = clean_non_sanskrit_markdown(llm_out, Some(src), &cfg).unwrap();
+        assert_eq!(rep.kept_footnotes, 1);
+        assert_eq!(rep.dropped_hallucinated_footnotes, 1);
+        assert_eq!(rep.last_page, 20);
+        assert!(rep.text.starts_with("+++\ntitle = \"Test\"\n+++\n"));
+        assert!(!rep.text.contains("TODO: proofread guard"));
+        assert!(!rep.text.contains("Completely hallucinated"));
+        assert!(!rep.text.contains("eGangotri"));
+        assert!(!rep.text.contains("[^99]"));
+        assert!(rep.text.contains("श्रुतिः[^1] वदति॥ word bare [[a|b]] fixed"));
+        assert!(rep.text.contains("[[P20]]"));
+        assert!(rep.text.contains("worship"));
+        assert!(rep.text.contains(r"extra\* asterisk."));
+        assert!(rep.text.contains("| Col1 | Col2 |"));
+        assert!(rep.text.contains("\n\n## शीर्षकम्\n\n"));
+        assert!(rep.text.contains("\n\n[^1]: ऋग्वेदः"));
     }
 }
