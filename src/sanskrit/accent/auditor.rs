@@ -45,6 +45,22 @@ fn re_svara_mark() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"[\u{1CD3}\u{1CD9}]").unwrap())
 }
+fn re_halanta_accent() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"्[\u{1CD3}\u{1CD9}\u{0951}\u{0952}]").unwrap())
+}
+fn re_gati_kta_antodatta() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(concat!(
+            r"^(?:(?:प्र|परा|अप|सम्|अनु|अव|निस्|निः|निर्|वि|आ|नि|अधि|अपि|अति|उत्|उद्|अभि|प्रति|परि|उप)-)?",
+            r"(?:प्र|परा|अप|सम्|अनु|अव|निस्|निः|निर्|वि|आ|नि|अधि|अपि|अति|उत्|उद्|अभि|प्रति|परि|उप)-",
+            r"(?:गत|नत|सूत|युक्त|भूत|कृत|हृत|हित|दत्त|मुक्त|स्थित|जात|सृष्ट|पूत|भृत|मित|श्रित|यात|हत|पतित|उक्त|इष्ट|उदित|अर्पित|जुष्ट|नुत्त|क्षिप्त|तप्त|दीप्त|गुप्त|लब्ध|सिद्ध|बद्ध|रुद्ध|वृद्ध|दग्ध|भग्न|मग्न|लग्न|भिन्न|छिन्न|पन्न|सन्न|छन्न|तत|मत|रत|वृत|धृत|स्मृत|श्रुत|स्तुत|हुत|च्युत|प्लुत|द्रुत|लुप्त|शान्त|कान्त|दान्त|क्लान्त|श्रान्त|क्रान्त|भ्रान्त)",
+            r"[ािीुूेैोौँंः]*[\u{1CD3}\u{1CD9}][ःंम्न्स्येािीुूैौ]*$"
+        ))
+        .unwrap()
+    })
+}
 fn re_dash_comm() -> &'static FRegex {
     static R: OnceLock<FRegex> = OnceLock::new();
     R.get_or_init(|| FRegex::new(r"[—–]\s*(हरदत्त-सायणौ|भास्कर-सायणौ|सायण-भास्करौ|भास्कर-रामानुजौ|भट्टभास्करः|हरदत्तः|भास्करः|सायणः|रङ्गरामानुजः|शङ्करः)(?=\s*(?:[,;)]|$))").unwrap())
@@ -778,6 +794,21 @@ pub fn audit_padapatha_markdown(
         let comm_all_text = blk.commentaries.values().cloned().collect::<Vec<_>>().join("\n");
         let vp_plain = strip_marks_for_probe(&Regex::new(r"\+\+\+.*?\+\+\+").unwrap().replace_all(&blk.vp, " ").to_string());
 
+        // 0. Halanta-trailing accent marks in VP (e.g. म्॑, न्॑, म्॒, न्᳓ — invalid placement; must attach to vowel)
+        if !blk.vp.is_empty() && re_halanta_accent().is_match(&blk.vp) {
+            let vp_nocode = Regex::new(r"`[^`]*`").unwrap().replace_all(&blk.vp, "");
+            if let Some(m) = re_halanta_accent().find(&vp_nocode) {
+                let s = vp_nocode[..m.start()].char_indices().rev().nth(8).map(|(i, _)| i).unwrap_or(0);
+                let e = vp_nocode[m.end()..].char_indices().nth(8).map(|(i, _)| m.end() + i).unwrap_or(vp_nocode.len());
+                findings.push(AuditFinding {
+                    category: "halanta_accent_mark".into(),
+                    path: path.to_string(),
+                    line: vp_nocode[s..e].trim().replace('\n', " "),
+                    detail: "accent mark placed after halanta (्[॒॑᳓᳙]) in विश्वास-प्रस्तुतिः; move to preceding vowel via sanscript::accent::add_dependent_accents".into(),
+                });
+            }
+        }
+
         for (idx_it, (ln, it)) in flat.iter().enumerate() {
             let prov = it.prov.clone();
             if has_inherited_note && prov.is_empty() { continue; }
@@ -1212,6 +1243,41 @@ pub fn audit_padapatha_markdown(
                 findings.push(AuditFinding { category: "suspicious_ng_for_d_ocr".into(), path: path.to_string(), line: ln.clone(), detail: format!("suspicious 'ङ्' in '{}' (likely Devanagari ड्/ङ् OCR confusion)", new_tok) });
             }
 
+            // 10c-bis. Halanta-trailing US accent mark in padapāṭha (e.g. अन्᳓धा, अर्वन्᳓)
+            if re_halanta_accent().is_match(&new_tok) {
+                findings.push(AuditFinding {
+                    category: "halanta_accent_mark".into(),
+                    path: path.to_string(),
+                    line: ln.clone(),
+                    detail: format!("accent mark placed after halanta (्[᳓᳙]) in '{}'; move accent to the vowel", new_tok),
+                });
+            }
+
+            // 10c-ter. गति + क्त forced to antodātta instead of पा॰ ६.२.४९ गतिरनन्तरः
+            if (is_arrow || !mula_has_accents) && re_gati_kta_antodatta().is_match(&new_tok) {
+                const KTA_ANTODATTA_EXCEPTIONS: &[&str] = &[
+                    "निष्कृत", "निस्कृत", "निःकृत",
+                    "परिसूत",
+                    "संहित", "सम्हित",
+                    "संमित", "सम्मित",
+                    "उन्नत", "उत्नत",
+                    "अवसृष्ट",
+                    "परिश्रुत",
+                    "त्रेधाविहित",
+                ];
+                let is_exc = KTA_ANTODATTA_EXCEPTIONS.iter().any(|ex| bare_ref.starts_with(ex));
+                let cites_wrong_rule = prov.contains("६.२.१३९") || prov.contains("६.२.१४४") || prov.contains("३.१.३");
+                let has_corpus_attestation = re_corpus_count_tag().is_match(&prov) && !prov.contains("-0/");
+                if !is_exc && (cites_wrong_rule || (!mula_has_accents && !has_corpus_attestation)) {
+                    findings.push(AuditFinding {
+                        category: "gati_kta_antodatta_6249".into(),
+                        path: path.to_string(),
+                        line: ln.clone(),
+                        detail: format!("'{}' accents क्त suffix instead of immediately preceding gati (पा॰ ६.२.४९ गतिरनन्तरः overrides ६.२.१३९/६.२.१४४)", new_tok),
+                    });
+                }
+            }
+
             // dual-accent strip / false compound-two-padas
             if is_arrow {
                 let n_old_acc = old_tok.chars().filter(|c| *c==US_UDATTA || *c==US_SVARITA).count();
@@ -1617,5 +1683,33 @@ mod tests {
         assert_eq!(hits.len(), 2);
         assert!(hits.iter().any(|h| h.line.contains("इ᳓न्द्रा-व᳓रुणयोः")));
         assert!(hits.iter().any(|h| h.line.contains("वि᳓श्वे-देवाः᳓")));
+    }
+
+    #[test]
+    fn test_audit_halanta_accent_and_gati_kta_6249() {
+        let md = r#"
+<details open><summary>विश्वास-प्रस्तुतिः (यन्त्र-स्वरः)</summary>
+
+अन्᳓धा उपहितं᳓ निष्कृतं᳓ न॒मः । देवम्॑ ।
+</details>
+<details><summary>मूलम्</summary>
+
+अन्धा उपहितं निष्कृतं नमः । देवम् ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- अन्᳓धा (*RV*-2)
+- उप-हित᳓म् (गतिकारकोपपदात् कृत् पा॰ ६.२.१३९)
+- निस्-कृत᳓म् (*TS*-10)
+- न᳓मः (*TS*-100)
+- देव᳓म् (*TS*-50)
+</details>
+"#;
+        let (findings, _) = audit_padapatha_markdown(md, "kta_hal.md", None, None, None, None);
+        let hal: Vec<_> = findings.iter().filter(|f| f.category == "halanta_accent_mark").collect();
+        let kta: Vec<_> = findings.iter().filter(|f| f.category == "gati_kta_antodatta_6249").collect();
+        assert_eq!(hal.len(), 2, "expected 1 VP + 1 PP halanta accent finding, got {:?}", hal);
+        assert_eq!(kta.len(), 1, "expected 1 gati+kta finding (skipping निस्-कृत᳓म्), got {:?}", kta);
+        assert!(kta[0].line.contains("उप-हित᳓म्"));
     }
 }

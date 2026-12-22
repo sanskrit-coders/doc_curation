@@ -29,6 +29,9 @@ use doc_curation::pdf::splitter::{inventory_double_page_pdfs, split_all_double_p
 use doc_curation::remote_jobs::{cancel_kaggle_session, run_on_kaggle_interactive};
 use doc_curation::sanskrit::accent::auditor::audit_directory_trees_with_options;
 use doc_curation::sanskrit::accent::backfill::backfill_corpora_in_directories;
+use doc_curation::sanskrit::accent::stats::{
+    collect_svara_parishkara_stats, render_svara_parishkara_markdown,
+};
 use doc_curation::sanskrit::grammar_lookup;
 use doc_curation::sanskrit::hyphenator::hyphene;
 use doc_curation::sanskrit::proofread_check::check_markdown;
@@ -264,6 +267,13 @@ enum AccentCommands {
         forbid_self_corpus: Option<String>,
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Compute corpus-wide svara-pariShkAraH / svara-yoga statistics across vedAH* repos
+    Stats {
+        #[arg(long)]
+        vishvasa_dir: Option<PathBuf>,
+        #[arg(long)]
+        write_to: Option<PathBuf>,
     },
 }
 
@@ -835,6 +845,33 @@ fn run(cli: Cli) -> Result<(), String> {
                     dry_run,
                 )?;
                 println!("{stats:?}");
+                Ok(())
+            }
+            AccentCommands::Stats {
+                vishvasa_dir,
+                write_to,
+            } => {
+                let root = vishvasa_dir.unwrap_or_else(|| {
+                    PathBuf::from(doc_curation::hugo_site::expanduser(
+                        doc_curation::hugo_site::VISHVASA_DIR,
+                    ))
+                });
+                let stats = collect_svara_parishkara_stats(&root);
+                let md = render_svara_parishkara_markdown(&stats);
+                if let Some(dest) = write_to {
+                    if let Some(parent) = dest.parent() {
+                        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                    }
+                    std::fs::write(&dest, &md).map_err(|e| e.to_string())?;
+                    println!(
+                        "Wrote {} ({} parishkara rows, {} yoga rows)",
+                        dest.display(),
+                        stats.parishkara.len(),
+                        stats.yoga.len()
+                    );
+                } else {
+                    print!("{md}");
+                }
                 Ok(())
             }
         },
