@@ -556,7 +556,15 @@ fn same_onset(c1: &str, c2: &str) -> bool {
 }
 
 pub(crate) fn no_punct_between(vp_work: &str, a_end: usize, b_start: usize) -> bool {
-    let gap = &vp_work[a_end.min(vp_work.len())..b_start.min(vp_work.len())];
+    if a_end >= b_start {
+        return true;
+    }
+    let s = a_end.min(vp_work.len());
+    let e = b_start.min(vp_work.len());
+    if s >= e || !vp_work.is_char_boundary(s) || !vp_work.is_char_boundary(e) {
+        return true;
+    }
+    let gap = &vp_work[s..e];
     // remove +++...+++ editorial notes
     let re_note = Regex::new(r"(?s)\+\+\+.*?\+\+\+").unwrap();
     let gap_clean = re_note.replace_all(gap, "");
@@ -2845,5 +2853,12 @@ mod gumkara_tests {
         let (new_md, logs) = reconcile_markdown_blocks(md, &empty, true, None, true, true, false, false, 1);
         assert!(logs.is_empty(), "Expected 0 reconciler diffs on ᳵ/ᳶ words, got {:?}", logs);
         assert_eq!(new_md, md);
+    }
+
+    #[test]
+    fn test_no_punct_between_handles_reversed_bounds() {
+        let s = "\n\nते᳓न त᳓मो᳓ ऽपाघ्नाताम्॥\n";
+        assert!(no_punct_between(s, 64, 31));
+        assert!(no_punct_between(s, 10, 10));
     }
 }
