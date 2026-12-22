@@ -68,6 +68,10 @@ fn re_hyph_gati_prefix() -> &'static Regex {
             .unwrap()
     })
 }
+fn re_unadi_numbered() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"उणा(?:दि)?[॰०.]\s*[०-९\d]").unwrap())
+}
 fn re_dash_comm() -> &'static FRegex {
     static R: OnceLock<FRegex> = OnceLock::new();
     R.get_or_init(|| FRegex::new(r"[—–]\s*(हरदत्त-सायणौ|भास्कर-सायणौ|सायण-भास्करौ|भास्कर-रामानुजौ|भट्टभास्करः|हरदत्तः|भास्करः|सायणः|रङ्गरामानुजः|शङ्करः)(?=\s*(?:[,;)]|$))").unwrap())
@@ -1299,6 +1303,38 @@ pub fn audit_padapatha_markdown(
                 }
             }
 
+            // 10c-quinquies. Faux / self-contradictory grammatical provenances (unnumbered उणादि, फि॰ १.१ on non-antodātta)
+            if prov.contains("उणादि") && !re_unadi_numbered().is_match(&prov) {
+                findings.push(AuditFinding {
+                    category: "faux_svara_provenance".into(),
+                    path: path.to_string(),
+                    line: ln.clone(),
+                    detail: format!("unnumbered 'उणादि' provenance on '{}' — cite exact उणा॰ X.Y sūtra or remove faux derivation", new_tok),
+                });
+            } else if (prov.contains("फि॰ १.१") || prov.contains("फिषोऽन्त"))
+                && !prov.contains("समास")
+                && !prov.contains("बहुव्रीहौ")
+            {
+                let (syls, mks) = syllables_with_marks(&new_tok.replace('-', ""));
+                let n_s = syls.len();
+                let last_acc = mks.iter().rposition(|m| !m.is_empty());
+                if let Some(la) = last_acc {
+                    const CASE_1SYL: &[&str] = &[
+                        "स्य","ाय","ेन","ेण","ेषु","ासु","िषु","ुषु","भ्यः","भिः","भ्याम्",
+                        "णाम्","नाम्","ानि","िनि","ुनि","योः","ये","वे","ते","से","ने","मे",
+                    ];
+                    let is_end = la + 1 == n_s || (n_s >= 2 && la + 2 == n_s && CASE_1SYL.iter().any(|e| bare_ref.ends_with(e)));
+                    if !is_end {
+                        findings.push(AuditFinding {
+                            category: "faux_svara_provenance".into(),
+                            path: path.to_string(),
+                            line: ln.clone(),
+                            detail: format!("'फि॰ १.१' (फिषोऽन्त उदात्तः) contradicts non-antodātta accent on '{}'", new_tok),
+                        });
+                    }
+                }
+            }
+
             // dual-accent strip / false compound-two-padas
             if is_arrow {
                 let n_old_acc = old_tok.chars().filter(|c| *c==US_UDATTA || *c==US_SVARITA).count();
@@ -1750,5 +1786,24 @@ mod tests {
         let (findings, _) = audit_padapatha_markdown(md, "upas_tin.md", None, None, None, None);
         let hits: Vec<_> = findings.iter().filter(|f| f.category == "unsplit_upasarga_tinanta_accented").collect();
         assert_eq!(hits.len(), 2, "expected 2 unsplit_upasarga_tinanta_accented findings, got {:?}", hits);
+    }
+
+    #[test]
+    fn test_audit_faux_svara_provenance() {
+        let md = r#"
+<details><summary>मूलम्</summary>
+
+अद्गणं विप्रसन्ने देवः ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- अ᳓द्गणम् (ञ्नित्यादिर्नित्यम् पा॰ ६.१.१९७, उणादिप्रत्ययस्वरः)
+- विप्र᳓सन्ने (प्रत्ययस्वरः पा॰ ३.१.३, फि॰ १.१)
+- देवः᳓ (फिषोऽन्त उदात्तः फि॰ १.१)
+</details>
+"#;
+        let (findings, _) = audit_padapatha_markdown(md, "faux_prov.md", None, None, None, None);
+        let hits: Vec<_> = findings.iter().filter(|f| f.category == "faux_svara_provenance").collect();
+        assert_eq!(hits.len(), 2, "expected 2 faux_svara_provenance findings (skipping antodatta देवः᳓), got {:?}", hits);
     }
 }
