@@ -217,6 +217,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
    - Move the uploaded video and `.srt` files into the matching topic subfolder under `/media/vvasuki/vData/video/yt-uploads/` (e.g., `mAdhva/`, `rAmAnujIyam/`, `shAnkaras/`, `sv-kalai/`, `tantrAMsha-parichayaH/`).
    - Archive **all** public `@vishvasv` YT uploads to `vishvasa-videos` (compact 720p-class mp4, grouped by main playlist, `<YYYY-MM-DD>_<yt-id>.mp4`) — see `archival-cataloging` ("Own-channel video archive (`vishvasa-videos` item + `yt-map.tsv`)").
    - Append each archived row to `~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/private/yt-map.tsv` (rendered by `archive_index.md`), and upload `yt-map.tsv` to `vishvasa-videos`.
+9. **Announce:** Prepare a concise `Title + URL` draft for X (`x.com`, `<= 280` chars) and WhatsApp Status.
 
 ### YouTube: daily held-comments notifier
 
@@ -346,13 +347,13 @@ For web-UIs with no usable API here (Google Groups personal-group fallback: own/
   - Applies when displaying email/post drafts in review artifacts or replies (including messages already sent).
   - Render them as proper Markdown inside `<details open><summary>...</summary>...</details>` blocks.
   - Do **not** use raw fenced code blocks (` ```text `).
-- **Always prepend attribution with the actual LLM name (except short messages):**
-  - Every non-short message or post (emails, Telegram messages, GitHub issues/PRs/comments, LinkedIn posts, long Instagram captions, etc.) sent, posted, or drafted on the user's behalf must begin with:
+- **Always prepend attribution with the actual LLM name (with exceptions):**
+  - Every non-exempt message or post (emails, Telegram messages, GitHub issues/PRs/comments, LinkedIn posts, long Instagram captions, etc.) sent, posted, or drafted on the user's behalf must begin with:
     ```text
     Sent by <LLM name> on behest of vishvAsa's prompt - {<PROMPT>}
     ```
   - Follow it with a blank line before the body (`gmail.prepend_agent_attribution(...)` / `--llm-name` + `--prompt`).
-  - Skip this attribution line for short messages (e.g., `<= 280`-character X posts and WhatsApp/Telegram Statuses).
+  - **Exemptions (skip this header):** short messages (`<= 280`-character X posts, WhatsApp/Telegram Statuses, short YouTube comment replies/link pointers) and emails to legal or financial entities.
   - `<LLM name>` must be the **underlying LLM model name** (e.g., `Gemini 4 Hydrogen`, `Gemini 4 Argon`, `Claude Opus 4.6`, `GPT-5.4`).
   - Never use a harness, CLI, or IDE name (`Antigravity`, `OpenCode`, `Copilot`, `Kilo`, `Muse`, `Vibe`, `Junie`, `IntelliJ Air`, `Claude Code`).
   - If the active model name is not already explicit in context, check the harness session log or settings (e.g., `~/.gemini/antigravity-cli/log/acp-server-*.log` or `~/.gemini/antigravity-cli/settings.json`) before drafting.
