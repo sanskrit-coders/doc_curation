@@ -12,6 +12,7 @@ pub mod error;
 pub mod hugo_site;
 pub mod image;
 pub mod legal;
+pub mod legal_rti;
 pub mod llm;
 pub mod mail_stream;
 pub mod pdf;

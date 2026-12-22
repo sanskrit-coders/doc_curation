@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand};
 use doc_curation::ebook::docx_to_md::{convert_docx_to_md, DocxToMdOptions};
 use doc_curation::colab_cdp::{run_colab_notebook_via_cdp, ColabRunOptions, DEFAULT_CDP_URL};
 use doc_curation::legal;
+use doc_curation::legal_rti;
 use doc_curation::llm::configurer::{run_symlinks, run_sync};
 use doc_curation::llm::session::{airsession_to_transcript, list_airsession_prompts};
 use doc_curation::llm::proofreader::guards::{
@@ -269,6 +270,29 @@ enum LegalCommands {
         dir: PathBuf,
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Check Tamil Nadu RTI Online status (Unified Status or single --reg-no) via chrome-agent CDP
+    TnRtiStatus {
+        #[arg(long)]
+        email: String,
+        #[arg(long)]
+        reg_no: Option<String>,
+        #[arg(long)]
+        mobile: Option<String>,
+        #[arg(long, default_value = DEFAULT_CDP_URL)]
+        cdp_url: String,
+        #[arg(long, default_value = legal_rti::DEFAULT_CAPTCHA_MODEL)]
+        model: String,
+        #[arg(long, default_value = "gemini.vv")]
+        api_key_path: String,
+        #[arg(long)]
+        captcha: Option<String>,
+        #[arg(long)]
+        otp: Option<String>,
+        #[arg(long, default_value_t = 45)]
+        otp_timeout_secs: u64,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -1827,6 +1851,67 @@ fn run(cli: Cli) -> Result<(), String> {
             LegalCommands::Sha256Manifest { dir, out } => {
                 let lines = legal::write_sha256_manifest(&dir, out.as_deref())?;
                 println!("Wrote {} entries", lines.len());
+                Ok(())
+            }
+            LegalCommands::TnRtiStatus {
+                email,
+                reg_no,
+                mobile,
+                cdp_url,
+                model,
+                api_key_path,
+                captcha,
+                otp,
+                otp_timeout_secs,
+                json: as_json,
+            } => {
+                let opts = legal_rti::TnRtiOptions {
+                    email,
+                    mobile,
+                    reg_no: reg_no.clone(),
+                    cdp_url,
+                    model,
+                    api_key_path,
+                    captcha,
+                    otp,
+                    otp_timeout_secs,
+                };
+                if reg_no.is_some() {
+                    let st = legal_rti::check_tn_rti_single(&opts)?;
+                    if as_json {
+                        println!("{}", serde_json::to_string_pretty(&st).unwrap());
+                    } else {
+                        println!("## {}\n", st.reg_no);
+                        for (k, v) in st.fields {
+                            println!("- **{k}:** {v}");
+                        }
+                    }
+                } else {
+                    let rep = legal_rti::check_tn_rti_unified(&opts)?;
+                    if as_json {
+                        println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+                    } else {
+                        println!("## TN RTI Status ({}, as of {})\n", rep.email, rep.status_as_of);
+                        println!("### RTI Requests ({})", rep.requests.len());
+                        for r in &rep.requests {
+                            println!(
+                                "- `{}` | {} | {} | {} | {}",
+                                r.reg_no, r.filed_on, r.public_authority, r.status, r.extra_details
+                            );
+                        }
+                        println!("\n### First Appeals ({})", rep.appeals.len());
+                        for a in &rep.appeals {
+                            println!(
+                                "- `{}` (for `{}`) | {} | {} | {}",
+                                a.reg_no,
+                                a.rti_request_no.as_deref().unwrap_or(""),
+                                a.filed_on,
+                                a.public_authority,
+                                a.status
+                            );
+                        }
+                    }
+                }
                 Ok(())
             }
         },

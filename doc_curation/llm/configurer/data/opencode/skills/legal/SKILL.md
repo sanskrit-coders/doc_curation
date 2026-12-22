@@ -1,6 +1,6 @@
 ---
 name: legal
-description: Searches, retrieves, verifies, and archives court judgments, interim orders, statutes, and appellate status using free legal databases and official court portals (Indian Kanoon, eCourts, SCI, India Code, and direct PDF repositories), and conducts pre-publish defamation/privacy/fair-dealing legal reviews for public critiques and videos. Use for looking up Indian or foreign court rulings, checking whether an order was stayed or overturned on appeal, verifying exact paragraph quotes, saving clean Markdown orders to our local collections, or reviewing videos/posts for legal and PII risks.
+description: Searches, retrieves, verifies, and archives court judgments, statutes, public records, and RTI filings/appeals (Indian Kanoon, eCourts, SCI, India Code, RTI portals), and conducts pre-publish defamation/privacy/fair-dealing reviews for public critiques and videos. Use for court rulings, appellate/case status checks, public-record or RTI requests and appeals, saving clean Markdown orders to local collections, or reviewing content for legal and PII risks.
 ---
 
 # Skill: legal
@@ -61,6 +61,7 @@ Fresh High Court and Supreme Court orders often appear here days before Indian K
    - Include Hugo TOML frontmatter (`+++\ntitle = "..."\n+++`) and a `Source:` line linking Indian Kanoon / official PDF URLs.
    - Strip repetitive PDF page footers (`https://www.mhc.tn.gov.in/judis`, `( Uploaded on: ... )`, `Page X of Y`) and unwrap body prose cleanly while putting the header/cause-title block in a fenced `text` block if heavily indented.
 4. **Update cross-references:** If a new appellate order supersedes or modifies an already-archived order, add a short `> **Status note:**` banner at the top of the superseded file and update citing notes (including YouTube conversation pages under `~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/`).
+5. **Active legal matters index:** Track active private/public legal disputes, police complaints, and RTI proceedings in `~/gitland/vishvAsa/rahaShTippanyaH/content/comm/legal/active-matters.md`.
 
 ## 4. Pre-Publish Legal & Privacy Review (Videos & Public Critiques)
 
@@ -78,3 +79,27 @@ Before publishing any video or public critique naming individuals, institutions,
 4. **Re-publication, fair dealing & platform hygiene:**
    - Frame embedded clips explicitly as critical commentary/rebuttal so third-party allegations inside a quoted clip are not adopted as your own.
    - Keep clip excerpts proportional (`Copyright Act § 52(1)(a)` / `17 U.S.C. § 107`), archive source URLs/timestamps, and keep titles/descriptions free of profanity (`<= 5,000` chars on YouTube).
+
+## 5. Records
+
+### 5.1 Right to Information (RTI)
+
+1. **Portals & coverage:**
+   - **Central (`https://rtionline.gov.in/`):** Central ministries/departments for RTI requests (`₹10`, BPL exempt) and online First Appeals.
+   - **Tamil Nadu (`https://rtionline.tn.gov.in/`):** TN Secretariat departments and onboarded HODs/sub-ordinate offices; check `displayPa.php` first and file by post if an office is not onboarded.
+2. **Check status and transfer chains before appealing:**
+   - Check `View Status` (`status.php` / `view_status.php` on TN RTI Online) via `doc-curation legal tn-rti-status --email <EMAIL> [--reg-no <REG_NO>]` (pure-Rust `chrome-agent` CDP + Gmail OTP) or manually in the browser.
+   - **Transferred requests get a new registration number:** A parent request marked `REQUEST TRANSFERRED TO OTHER PUBLIC AUTHORITY` lists the receiving office and a new child registration number (e.g., `HRACE/R/...` -> `AEODK/R/...`).
+   - Query and appeal on the **child** registration number; `firstAppeal.php` blocks appeals on transferred parent numbers (use a fresh RTI to the originating office if it itself holds the addressed inward record and must not re-transfer).
+3. **Statutory timelines & First Appeal (§ 19(1)):**
+   - PIO deadline is **30 days** from receipt (**48 hours** for life/liberty; **5 days** to transfer under § 6(3)).
+   - First Appeal is free online and due within **30 days** of the PIO decision or expiry of the 30-day period; later appeals require a sufficient-cause condonation request under the § 19(1) proviso.
+   - Present the exact registration number, appellate authority, grounds, and condonation explanation (if late) to the user for explicit approval before submitting on the portal.
+4. **Second Appeal & record-keeping:**
+   - Escalate unresolved First Appeals (30–45 days) to the **CIC** or **TNSIC (`http://www.tnsic.gov.in/`)** within **90 days** (TNSIC requires its prescribed format).
+   - Save the **full submitted RTI/appeal text**, filing slips (`Registration Number`, `Date of Filing`, `Online Reference Number`, `Nodal Officer`), transfer details, and replies in `<details><summary>...</summary>` inside the target research note.
+
+### 5.2 Public Archives & Statutory Records
+
+- **Tamil Nadu Archives and Historical Research (`Egmore, Chennai 600008`):** Holds historical government proceedings; where a record is unheld, its PIO directs applicants back to the originating department.
+- **Departmental & land portals:** Check `https://eservices.tn.gov.in/` (Patta/Chitta, A-Register, FMB, Adangal) and `https://tnreginet.gov.in/` (Encumbrance Certificates); keep private personal/business land records in the vaults referenced by the `docs` and `money` skills.
