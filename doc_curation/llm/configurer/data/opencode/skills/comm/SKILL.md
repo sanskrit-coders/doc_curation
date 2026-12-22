@@ -41,6 +41,10 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
    - Live send (only after user approval): add `--execute --delay 6.0` (add `--only D01,D02` / `--skip ...` as needed).
    - Live sends are resumable via `sent_log.json` and rate-limited with 403/429 backoff.
    - `bvparishat` is excluded by default.
+7. **Gmail web UI drafts (`chrome-agent`, when API lacks `gmail.compose` or attachments are needed):**
+   - Gmail's Reply-All control is an icon-only `<button aria-label="Reply to all">` (empty `innerText`), so text-matching selectors fall through to single-recipient Reply.
+   - Discard any existing single-recipient draft first, click `button[aria-label="Reply to all"]`, and verify all `To`/`Cc` chips (`[data-hovercard-id]`/`span[email]`) inside the compose form.
+   - Gmail enforces `TrustedHTML` CSP (`innerHTML` throws); set text via `textContent`/`innerText` and dispatch an `input` event.
 
 ## Google Groups (groups I own/manage; member subscriptions)
 
@@ -181,12 +185,16 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
    - Use `1280x720` (`30 fps`) when mixing slides with phone/social clips, or `640x360` (`--fps 10`) for static audio-only slide videos.
    - **Retain slide clips and normalized sub-clips separately until YT publish:** cache each slide `.mp4` by `.png`/`.wav` mtime (only modified slides re-render) and normalize video clips once to `1280x720`, `30 fps`, `yuv420p`, `48 kHz` stereo, `-16.0 LUFS`.
    - Use `ffmpeg -f concat -c copy` for `< 1 s` preview assembly during edits; run a single final `video_curation concat` (or `-c copy` if streams already match) before publish, and clean `/tmp/opencode/...` intermediates only after upload/archival.
-2. **Grave Indian-accented slide voiceovers (`gemini-3.8-flash-tts`):**
-   - Use `SpeechConfig(language_code="ta-IN", prebuilt_voice_config=...(voice_name="Charon"))` (`Charon` gives a deep, grave narrator timbre; `ta-IN` produces an authentic South Indian English accent and Indic phonology). Pass only the target sentence in `contents` (no `system_instruction` or style preambles, which `3.8-flash-tts` reads aloud).
-   - Write Indic words in native Devanagari/Tamil script (`दिव्य-प्रबन्धा`, `शास्त्र`, `शूद्र`, `भागवतास्`, `நம்மாழ்வார்`, `தென்கலை`, `வடகலை`) instead of ASCII phonetics.
-   - **WAV container hygiene (`video_curation tts-clean` & `chime-wav`):** `gemini-3.8-flash-tts` returns a WAV container (`RIFF...WAVEfmt ...data`) with trailing `trainedAlgorithmicMedia` metadata, not raw PCM.
-   - Clean via `video_curation tts-clean --input <raw> --output <wav>` (auto-detects `RIFF` vs `s16le`, applies `silenceremove` + 15 ms `afade` in/out), and optionally synthesize a `~0.28 s` `-20 dBFS` chime via `video_curation chime-wav --output chime.wav`.
-   - Audit pronunciation with `gemini-3-flash-preview`, and size `--duration` in `slide-clip` to match the trimmed WAV at `1.0x` pace.
+2. **Grave Indian-accented slide voiceovers (`video_curation tts-gen` / `audio-audit` / `deck-build`):**
+   - Generate voiceovers via `video_curation tts-gen --text "..." --with-chime --output out.wav` (defaults to `gemini-3.8-flash-tts`, `language_code="kn-IN"`, `voice_name="Sadaltager"`).
+   - Why `kn-IN` + `Sadaltager`: deep baritone-bass voice with South Indian phonology that preserves final short `-a` vowels without Hindi schwa deletion (`Charon` slips into American rhotics; `ta-IN` falls back to American English on English sentences).
+   - Keep `verify_accent: true` (default in `deck-build`; `--verify-accent` in `tts-gen`) so any non-Indian or schwa-elided sample (`indianness < 8` or `butchered` non-empty) auto-retries (up to 5 attempts, keeping the best candidate).
+   - Pass only the target sentence in `contents` (no `system_instruction` or style preambles, which `3.8-flash-tts` reads aloud).
+   - Write Sanskrit/Tamil/Indic words in **natural Kannada script** (using anusvāra `ಂ`, e.g. `ಅಹೋಬಿಲ ಮಠ`, `ಐತಿಹ್ಯ`, `ಉಪನ್ಯಾಸ`, `ದಿವ್ಯ-ಪ್ರಬಂಧ`, `ಶಾಸ್ತ್ರ`, `ಶೂದ್ರ`, `ನಮ್ಮಾಳ್ವಾರ್`, `ತೆಂಕಲೈ`, `ವಡಕಲೈ`, `ಕಿಡಾಂಬಿ`, `ಪುಂಡ್ರ`, `ಸಂಪ್ರದಾಯ`) rather than Devanagari or ASCII phonetics.
+   - Reason: Gemini's Devanagari reader applies Hindi schwa deletion (`मठ` → *Math*, `दशावतार` → *Dashavatar*), whereas Kannada script + `kn-IN` preserves every short `-a` vowel and South Indian phonology; also avoid hyphenated `-s` plurals on Indic stems.
+   - Raw `gemini-3.8-flash-tts` output is a `RIFF` WAV with trailing `trainedAlgorithmicMedia` metadata; `tts-clean` strips it (`silenceremove` + 15 ms `afade` in/out) and `chime-wav` synthesizes the `~0.28 s` `-20 dBFS` transition bell.
+   - Always audit pronunciation and accent per segment via `video_curation audio-audit --input out.mp4` (`gemini-3-flash-preview`) before upload, and size `--duration` in `slide-clip` to match the trimmed WAV at `1.0x` pace.
+   - For multi-slide + video-clip decks, `video_curation deck-build --manifest deck.json --work-dir ... --output out.mp4 --srt out.en.srt` runs mtime-cached TTS, `slide-clip`, `concat`, and `srt` validation in one pass.
 3. **Orientation-fixing, loudness normalization & multi-clip concatenation:**
    - Inspect baked-in orientation on WhatsApp/X clips (`ffprobe` + single-frame check) and pass `:ccw90`/`:cw90`/`:180` to `video_curation concat` to normalize mixed portrait/landscape clips (`1280x720`, `30 fps`, `48 kHz` stereo).
    - `video_curation slide-clip` and `concat` automatically apply two-pass EBU R128 `loudnorm` (`--target-lufs -16.0` by default) across non-silent clips so grave TTS narration and embedded video clips play at uniform volume.
