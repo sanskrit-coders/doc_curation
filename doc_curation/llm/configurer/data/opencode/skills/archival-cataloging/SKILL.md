@@ -190,7 +190,7 @@ archive_utility.update_item(
 - **Order & grouping:** process in **reverse chronological** order (`publishedAt` desc; Data API `videos.list` batches of 50).
   - Group under `<main-playlist-slug>/` remote-name directories (main = smallest containing playlist, ASCII slug of its title; `no-playlist` fallback when in none).
 - Prefix every filename in dated archive.org items (`vishvasa-videos` and any public-statements / clip-and-screenshot archive items) with `<YYYY-MM-DD>_` (the `publishedAt` / tweet creation / capture date) so alphabetical listing within each directory preserves chronological order; rename earlier uploads with `ia move` + map update.
-- Never upload unredacted PII (DOB, street addresses, personal phone numbers) or private chat screenshots to public archive.org items; upload redacted screenshots only and keep raw originals solely in the private `rahaShTippanyaH/static/track/YT/` bundle.
+- Never upload unredacted PII (DOB, street addresses, personal phone numbers) or private chat screenshots to public archive.org items; upload redacted screenshots only and keep raw originals solely in the private `rahaShTippanyaH/static/vishvAsaH/artha/track/YT/` bundle.
   - Slashed remote names are preserved by IA (`ia list` confirms); move earlier flat uploads with `ia move vishvasa-videos/<old> vishvasa-videos/<dir>/<old>`.
 - **Scope:** public videos only — never upload `unlisted`/`private` titles to this public item.
   - India-blocked public titles that `yt-dlp` cannot fetch are logged as failures and need a local-master upload instead.
@@ -204,7 +204,8 @@ archive_utility.update_item(
 
 ### Evidentiary source bundles for published critiques (`BSA § 63`)
 
-- Store private pre-suspension/ephemeral evidence bundles (unredacted tweet screenshots/JSONs, WhatsApp source clips, court-portal captures, compact `yt-dlp` copies of referenced third-party clips, `wayback_saves.tsv`) under `~/gitland/vishvAsa/rahaShTippanyaH/static/track/YT/<YYYY>-<topic>/` (moved from legacy `~/Dropbox/rahaH/documents/track/YT/`), never in `/tmp` or public `vishvAsa.github.io`.
+- Store private pre-suspension/ephemeral evidence bundles (unredacted tweet screenshots/JSONs, WhatsApp clips, court captures, `yt-dlp` copies, `wayback_saves.tsv`) under `~/gitland/vishvAsa/rahaShTippanyaH/static/vishvAsaH/artha/track/YT/<YYYY>-<topic>/`.
+  - Moved from legacy `~/Dropbox/rahaH/documents/track/YT/`; never keep them in `/tmp` or public `vishvAsa.github.io`.
 - Use the retained Rust CLI (`doc-curation legal`, built from `~/gitland/sanskrit-coders/doc_curation`):
   - `doc-curation legal archive-urls --urls-file <file> --out <dir>/wayback_saves.tsv` — politely submits live public URLs to `https://web.archive.org/save/<url>` (`x.com` blocks Wayback HTTP `523`, making local JSON/PNG preservation essential).
   - `doc-curation legal sha256-manifest <dir>` — generates a `sha256sum -c`-compatible `SHA256SUMS.txt` over the entire bundle.
@@ -213,7 +214,7 @@ archive_utility.update_item(
   1. **Settings** → **About phone** (or **Software information** / **OS version**) → tap **Build number** 7 times.
   2. **Settings** → **System** (or **Additional settings**) → **Developer options** → enable **USB debugging**.
   3. Connect via a data-capable USB cable, switch USB mode to **File Transfer** if needed, unlock screen, and tap **Allow** on the *"Allow USB debugging?"* RSA dialog.
-  4. Pull files from `/sdcard/Download`, `/sdcard/Pictures/Screenshots`, `/sdcard/Android/media/com.whatsapp/` (`adb pull`) and record screen with `scrcpy --record=<out>.mp4` (hard-redacting any personal phone numbers before public/unlisted upload; keep raw originals in `rahaShTippanyaH/static/track/YT/`).
+  4. Pull files from `/sdcard/Download`, `/sdcard/Pictures/Screenshots`, `/sdcard/Android/media/com.whatsapp/` (`adb pull`) and record screen with `scrcpy --record=<out>.mp4` (hard-redacting any personal phone numbers before public/unlisted upload; keep raw originals in `rahaShTippanyaH/static/vishvAsaH/artha/track/YT/`).
 
 ### YouTube auth & refreshing cookies
 
