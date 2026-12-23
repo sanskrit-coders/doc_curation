@@ -357,123 +357,15 @@ pub fn unwrap_two_up_lines_data(lines: &[LineData], split_x: f64) -> (Vec<LineDa
 }
 
 /// Dispatch a span's text directly through `font_converter` (or
-/// `decode_south_asia_roman`) for known legacy font families that do not
-/// require per-PDF page state (`shree_dev7`, `neo_devanagari`,
-/// `egrantamil`, anonymous PS fonts, and PUA-map fallback remain in the
-/// caller).
+/// `decode_south_asia_roman`) for known legacy font families.
 pub fn decode_known_font_span(font_name: &str, text: &str, flags: i32) -> Option<String> {
   if text.is_empty() {
     return Some(String::new());
   }
-  use font_converter as fc;
-  let fam_low = font_name.to_lowercase();
-
-  if fc::matches_font_family(font_name, fc::KRUTIDEV_FONT_FAMILIES, &[]) {
-    return Some(fc::kru2uni(text));
-  }
-  if fc::matches_font_family(font_name, fc::DV_TT_FONT_FAMILIES, &["advtt"]) {
-    return Some(fc::decode_dv_tt(text, fam_low.contains("vedic")));
-  }
-  if fc::matches_font_family(font_name, fc::SD_TT_FONT_FAMILIES, &[]) {
-    let st = text.trim();
-    let st_len = st.chars().count();
-    let all_sd = st.chars().all(|ch| {
-      let cs = ch.to_string();
-      fc::SD_TT_CHAR_MAP.iter().any(|&(k, _)| k == cs)
-    });
-    let is_short_supplement = st_len <= 2 && (fam_low.contains("normal") || all_sd);
-    return Some(fc::decode_sd_tt(text, !is_short_supplement));
-  }
-  if fc::matches_font_family(font_name, fc::SANSKRIT98_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_sanskrit99(text, true, true));
-  }
-  if fc::matches_font_family(font_name, fc::SANSKRIT99_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_sanskrit99(text, false, true));
-  }
-  if fc::matches_font_family(font_name, fc::APS_DV_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_aps_dv(text, false));
-  }
-  if fc::matches_font_family(font_name, fc::WALKMAN_CHANAKYA_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_walkman_chanakya(text, false));
-  }
-  if fc::matches_font_family(font_name, fc::ANU_TELUGU_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_anu_telugu(text));
-  }
-  if fc::matches_font_family(
-    font_name,
-    fc::CHANAKYA_FONT_FAMILIES,
-    &["walkman", "bbtuni", "dv-", "dv1-", "neonatraj"],
-  ) {
-    return Some(fc::decode_chanakya(text, false));
-  }
-  if fc::matches_font_family(font_name, fc::BALARAM_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_balaram_iast(text));
-  }
-  if fc::matches_font_family(font_name, &["southasiaroman"], &[]) {
+  if font_converter::matches_font_family(font_name, &["southasiaroman"], &[]) {
     return Some(decode_south_asia_roman(text));
   }
-  if fc::matches_font_family(font_name, fc::SHUSHA_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_shusha(text, false));
-  }
-  if fc::matches_font_family(font_name, fc::ADHAWIN_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_adhawin_tamil(text));
-  }
-  if fc::matches_font_family(font_name, fc::TM_TT_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_tm_tt_tamil(text));
-  }
-  if fc::matches_font_family(font_name, fc::BAMINI_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_bamini_tamil(text, fam_low.contains("divya")));
-  }
-  if fc::matches_font_family(font_name, fc::VANAVIL_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_vanavil_tamil(text));
-  }
-  if fc::matches_font_family(font_name, fc::SUNTOMMY_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_suntommy_tamil(text));
-  }
-  if fc::matches_font_family(font_name, fc::SHREE_TAM_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_shree_tam_tamil(text));
-  }
-  if fc::matches_font_family(font_name, fc::MYLAI_SRI_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_mylai_sri_tamil(text));
-  }
-  if fc::matches_font_family(font_name, fc::INAI_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_inai_tamil(text, (flags & 4) != 0, true));
-  }
-  if fc::matches_font_family(font_name, fc::TAM_FONT_FAMILIES, &[]) {
-    return Some(fc::decode_tam_tamil(text));
-  }
-
-  let low_font = fc::strip_subset_prefix(font_name).to_lowercase().replace(' ', "");
-  if low_font.contains("arialunicode") {
-    let has_deva_gid = text.chars().any(|c| {
-      let cs = c.to_string();
-      fc::ARIAL_UNICODE_DEVANAGARI_GLYPH_MAP.iter().any(|&(k, _)| k == cs)
-    });
-    if has_deva_gid {
-      return Some(fc::decode_arial_unicode_devanagari(text));
-    }
-    let has_tamil = text.chars().any(|c| {
-      ('\u{0b80}'..='\u{0bff}').contains(&c) || {
-        let cs = c.to_string();
-        fc::ARIAL_UNICODE_TAMIL_GLYPH_MAP.iter().any(|&(k, _)| k == cs)
-      }
-    });
-    if has_tamil {
-      return Some(fc::decode_arial_unicode_tamil(text));
-    }
-  }
-  if low_font.contains("latha") {
-    let has_tamil = text.chars().any(|c| {
-      ('\u{0b80}'..='\u{0bff}').contains(&c) || {
-        let cs = c.to_string();
-        fc::LATHA_PDF_LIGATURE_MAP.iter().any(|&(k, _)| k == cs)
-      }
-    });
-    if has_tamil {
-      return Some(fc::decode_latha_pdf_tamil(text));
-    }
-  }
-  None
+  font_converter::decode_known_font_text(font_name, text, flags)
 }
 
 fn neo_devanagari_char(code: u32) -> Option<&'static str> {
@@ -659,7 +551,10 @@ pub fn parse_tounicode_cmap(tu_str: &str) -> HashMap<u32, String> {
     let blk = &cap[1];
     for p in pair_re.captures_iter(blk) {
       if let Ok(src) = u32::from_str_radix(&p[1], 16) {
-        mp.insert(src, decode_utf16be_hex(&p[2]));
+        let decoded = decode_utf16be_hex(&p[2]);
+        if !decoded.is_empty() && decoded != "\u{0000}" {
+          mp.insert(src, decoded);
+        }
       }
     }
   }
@@ -720,31 +615,7 @@ pub fn parse_encoding_differences(enc_obj_str: &str) -> HashMap<u32, String> {
 }
 
 pub fn decode_adobe_uni_glyph_name(dn: &str) -> Option<String> {
-  let base = dn.split('.').next().unwrap_or("");
-  let full_re = Regex::new(r"^uni(?:[0-9A-Fa-f]{4})+$").unwrap();
-  if !full_re.is_match(base) {
-    return None;
-  }
-  let hex_part = &base[3..];
-  let mut chars = String::new();
-  for i in (0..hex_part.len()).step_by(4) {
-    let cp = u32::from_str_radix(&hex_part[i..i + 4], 16).ok()?;
-    chars.push(char::from_u32(cp)?);
-  }
-  if chars == "र्" {
-    return Some("\u{E000}".to_string());
-  }
-  if chars == "र्ं" {
-    return Some("\u{E000}ं".to_string());
-  }
-  if chars.chars().count() >= 3 && chars.ends_with("र्") {
-    let first = chars.chars().next().unwrap();
-    if matches!(first, '\u{093e}'|'\u{093f}'|'\u{0940}'|'\u{0947}'|'\u{0948}'|'\u{094b}'|'\u{094c}') {
-      let stem = chars.strip_suffix("र्").unwrap_or(&chars);
-      return Some(format!("{stem}\u{E000}"));
-    }
-  }
-  Some(chars)
+  font_converter::decode_adobe_uni_glyph_name(dn)
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -1250,79 +1121,12 @@ fn decode_cp1252_byte(b: u8) -> String {
   .to_string()
 }
 
-struct OutlineSigBuilder {
-  parts: Vec<String>,
-}
-
-impl ttf_parser::OutlineBuilder for OutlineSigBuilder {
-  fn move_to(&mut self, x: f32, y: f32) {
-    self.parts.push(format!("M{}:{}", x.round() as i32, y.round() as i32));
-  }
-  fn line_to(&mut self, x: f32, y: f32) {
-    self.parts.push(format!("L{}:{}", x.round() as i32, y.round() as i32));
-  }
-  fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-    self.parts.push(format!("Q{}:{}:{}:{}", x1.round() as i32, y1.round() as i32, x.round() as i32, y.round() as i32));
-  }
-  fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-    self.parts.push(format!(
-      "C{}:{}:{}:{}:{}:{}",
-      x1.round() as i32, y1.round() as i32, x2.round() as i32, y2.round() as i32, x.round() as i32, y.round() as i32
-    ));
-  }
-  fn close(&mut self) {
-    self.parts.push("Z".to_string());
-  }
-}
-
 fn glyph_outline_sig(face: &ttf_parser::Face<'_>, gid: ttf_parser::GlyphId) -> Option<String> {
-  let mut b = OutlineSigBuilder { parts: Vec::new() };
-  face.outline_glyph(gid, &mut b)?;
-  if b.parts.is_empty() {
-    None
-  } else {
-    Some(b.parts.join(";"))
-  }
+  font_converter::glyph_outline_signature(face, gid)
 }
 
 fn build_pua_map_from_ttf(bytes: &[u8]) -> HashMap<char, String> {
-  let mut pua = HashMap::new();
-  let Ok(face) = ttf_parser::Face::parse(bytes, 0) else {
-    return pua;
-  };
-  let Some(cmap) = face.tables().cmap else {
-    return pua;
-  };
-  let mut gid_to_unicode: HashMap<u16, char> = HashMap::new();
-  for sub in cmap.subtables {
-    if sub.is_unicode() {
-      sub.codepoints(|cp| {
-        if !(0xE000..=0xF8FF).contains(&cp) {
-          if let (Some(ch), Some(gid)) = (char::from_u32(cp), sub.glyph_index(cp)) {
-            gid_to_unicode.entry(gid.0).or_insert(ch);
-          }
-        }
-      });
-    }
-  }
-  for sub in cmap.subtables {
-    if sub.is_unicode() {
-      sub.codepoints(|cp| {
-        if (0xE000..=0xF8FF).contains(&cp) {
-          if let (Some(pua_ch), Some(gid)) = (char::from_u32(cp), sub.glyph_index(cp)) {
-            if let Some(&u_ch) = gid_to_unicode.get(&gid.0) {
-              pua.insert(pua_ch, u_ch.to_string());
-            } else if let Some(gn) = face.glyph_name(gid) {
-              if let Some(dec) = decode_adobe_uni_glyph_name(gn) {
-                pua.insert(pua_ch, dec);
-              }
-            }
-          }
-        }
-      });
-    }
-  }
-  pua
+  font_converter::build_opentype_devanagari_pua_map(bytes)
 }
 
 fn build_ref_deva_sig_map(ref_fonts: &[String], extra_dirs: &[String]) -> HashMap<String, String> {
@@ -1336,20 +1140,8 @@ fn build_ref_deva_sig_map(ref_fonts: &[String], extra_dirs: &[String]) -> HashMa
     };
     let Some(p) = fpath else { continue };
     let Ok(bytes) = std::fs::read(&p) else { continue };
-    let Ok(face) = ttf_parser::Face::parse(&bytes, 0) else { continue };
-    let Some(cmap) = face.tables().cmap else { continue };
-    for sub in cmap.subtables {
-      if sub.is_unicode() {
-        sub.codepoints(|cp| {
-          if (0x0900..=0x097F).contains(&cp) {
-            if let (Some(ch), Some(gid)) = (char::from_u32(cp), sub.glyph_index(cp)) {
-              if let Some(sig) = glyph_outline_sig(&face, gid) {
-                sig2u.entry(sig).or_insert_with(|| ch.to_string());
-              }
-            }
-          }
-        });
-      }
+    for (sig, u) in font_converter::build_opentype_devanagari_sig_map(&bytes) {
+      sig2u.entry(sig).or_insert(u);
     }
   }
   sig2u
@@ -1550,10 +1342,12 @@ impl PdfContentStreamExtractor {
               let upem = face.units_per_em();
               let asc = face.ascender();
               let desc = face.descender();
+              let ot_gid_map = font_converter::build_opentype_devanagari_gid_map(bytes, None);
               if ng == 433 && upem == 2048 && desc == -1352 {
                 script = "tamil".to_string();
                 for (c, dn) in &c2d {
-                  if let Some(b) = adobe_basic_glyph(dn) {
+                  let base_dn = font_converter::strip_glyph_variant_suffix(dn);
+                  if let Some(b) = adobe_basic_glyph(dn).or_else(|| adobe_basic_glyph(base_dn)) {
                     cmap.insert(*c, b.to_string());
                   } else if let Some(l) = font_converter::decode_latha_glyph_name(dn) {
                     cmap.insert(*c, l);
@@ -1563,9 +1357,10 @@ impl PdfContentStreamExtractor {
                 script = "tamil".to_string();
                 for (c, dn) in &c2d {
                   if !cmap.contains_key(c) {
-                    if let Some(&v) = nirmala_base.get(dn.as_str()) {
+                    let base_dn = font_converter::strip_glyph_variant_suffix(dn);
+                    if let Some(&v) = nirmala_base.get(dn.as_str()).or_else(|| nirmala_base.get(base_dn)) {
                       cmap.insert(*c, v.to_string());
-                    } else if let Some(b) = adobe_basic_glyph(dn) {
+                    } else if let Some(b) = adobe_basic_glyph(dn).or_else(|| adobe_basic_glyph(base_dn)) {
                       cmap.insert(*c, b.to_string());
                     }
                   }
@@ -1584,14 +1379,28 @@ impl PdfContentStreamExtractor {
                   script = "deva".to_string();
                 }
               }
+              for (c, dn) in &c2d {
+                if !cmap.contains_key(c) {
+                  if let Some(gid) = font_converter::parse_glyph_id_name(dn) {
+                    if let Some(u) = ot_gid_map.get(&gid) {
+                      cmap.insert(*c, u.clone());
+                    } else if let Some(sig) = glyph_outline_sig(&face, ttf_parser::GlyphId(gid)) {
+                      if let Some(u) = self.deva_sig2u.get(&sig) {
+                        cmap.insert(*c, u.clone());
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
           for (c, dn) in &c2d {
             if !cmap.contains_key(c) {
-              if let Some(b) = adobe_basic_glyph(dn) {
+              let base_dn = font_converter::strip_glyph_variant_suffix(dn);
+              if let Some(b) = adobe_basic_glyph(dn).or_else(|| adobe_basic_glyph(base_dn)) {
                 cmap.insert(*c, b.to_string());
-              } else if dn.len() == 1 && dn.is_ascii() {
-                cmap.insert(*c, dn.clone());
+              } else if base_dn.len() == 1 && base_dn.is_ascii() {
+                cmap.insert(*c, base_dn.to_string());
               } else if let Some(u) = decode_adobe_uni_glyph_name(dn) {
                 cmap.insert(*c, u);
               }
@@ -2057,9 +1866,401 @@ impl PdfFontExtractor {
   }
 }
 
+/// Options for pure-Rust RTF extraction, matching `xpdf-rtf` (`pdftortf`).
+#[derive(Clone, Debug)]
+pub struct PdfRtfOptions {
+  pub start_page: usize,
+  pub end_page: Option<usize>,
+  /// Strip 6-letter PDF subset prefixes (`ABCDEF+Font` -> `Font`), like `pdftortf -tfn`.
+  pub trim_font_name: bool,
+  /// Emit raw char codes / glyph IDs instead of Unicode (for OpenType GID fonts).
+  pub text_as_glyph_ids: bool,
+  /// Font-name prefixes that always emit glyph IDs even when `text_as_glyph_ids` is false (`-cfg gidFonts.cfg`).
+  pub gid_fonts: Vec<String>,
+  /// Offset added to 8-bit char codes when `text_as_glyph_ids` is active (`0x4000`).
+  pub tj_char_offset: u32,
+  /// Page-break separator between PDF pages (`\\page` by default).
+  pub page_breaks: bool,
+}
+
+impl Default for PdfRtfOptions {
+  fn default() -> Self {
+    Self {
+      start_page: 1,
+      end_page: None,
+      trim_font_name: true,
+      text_as_glyph_ids: false,
+      gid_fonts: Vec::new(),
+      tj_char_offset: font_converter::TJ_STRING_CHAR_VAL_OFFSET,
+      page_breaks: true,
+    }
+  }
+}
+
+fn push_rtf_unicode_text(out: &mut String, text: &str) {
+  for ch in text.chars() {
+    let cp = ch as u32;
+    if cp <= 0xFFFF {
+      out.push_str(&format!("\\u{cp}?"));
+    } else {
+      let mut units = [0u16; 2];
+      for u in ch.encode_utf16(&mut units) {
+        let signed = *u as i16;
+        out.push_str(&format!("\\u{signed}?"));
+      }
+    }
+  }
+}
+
+fn format_font_rtf_lines(
+  lines: &[ExtractedLine],
+  opts: &PdfRtfOptions,
+  font_ids: &mut std::collections::BTreeMap<String, usize>,
+  next_id: &mut usize,
+  prev_fid: &mut usize,
+  prev_fs: &mut usize,
+) -> String {
+  let mut body = String::new();
+  for line in lines {
+    for sp in &line.spans {
+      let raw_name = if opts.trim_font_name {
+        font_converter::strip_subset_prefix(&sp.font).to_string()
+      } else {
+        sp.font.clone()
+      };
+      let fname = if raw_name.is_empty() {
+        "Unknown".to_string()
+      } else {
+        raw_name
+      };
+      let fid = *font_ids.entry(fname.clone()).or_insert_with(|| {
+        let id = *next_id;
+        *next_id += 1;
+        id
+      });
+      let fs = ((sp.size * 2.0).round() as usize).max(2);
+      let is_bold = sp.is_bold() || (36..=40).contains(&fs);
+      let is_italic = fname.to_lowercase().contains("italic");
+      if fid != *prev_fid {
+        let b_tag = if is_bold { "\\b1" } else { "\\b0" };
+        let i_tag = if is_italic { "\\i1" } else { "\\i0" };
+        body.push_str(&format!("\\f{fid}{b_tag}{i_tag}\\fs{fs} "));
+        *prev_fid = fid;
+        *prev_fs = fs;
+      } else if fs != *prev_fs {
+        let b_extra = if is_bold { "\\b1" } else { "" };
+        body.push_str(&format!("\\fs{fs}{b_extra} "));
+        *prev_fs = fs;
+      }
+      push_rtf_unicode_text(&mut body, &sp.text);
+    }
+    body.push_str("\n\\par ");
+  }
+  body
+}
+
+/// Extract a PDF into `pdftortf`-compatible RTF (`{\rtf1...{\fonttbl...}...\fN...\u...?...\par }`).
+/// Notice raw-byte fonts stay un-converted in the RTF so multi-font RTF processors (such as
+/// `font_converter::decode_rtf` or BhashaTrans) can convert per font run.
+pub fn extract_pdf_rtf(pdf_path: &std::path::Path, opts: &PdfRtfOptions) -> Result<String, String> {
+  let doc = lopdf::Document::load(pdf_path).map_err(|e| e.to_string())?;
+  let pages = doc.get_pages();
+  let total = pages.len();
+  let start = opts.start_page.max(1);
+  let last = opts.end_page.unwrap_or(total).min(total);
+  let num = |o: &lopdf::Object| -> Option<f64> {
+    match o {
+      lopdf::Object::Integer(i) => Some(*i as f64),
+      lopdf::Object::Real(f) => Some(*f),
+      _ => None,
+    }
+  };
+  let gid_prefixes: Vec<String> = opts.gid_fonts.iter().map(|s| s.to_lowercase()).collect();
+
+  // Build per-font raw decoders (without running legacy font_converter string conversion,
+  // preserving font-encoded codepoints per run in the RTF just like pdftortf).
+  let mut font_map_all: HashMap<lopdf::ObjectId, (String, HashMap<u32, String>, HashMap<u32, f64>, bool, i32)> = HashMap::new();
+  for &pid in pages.values() {
+    let Ok(res_fonts) = doc.get_page_fonts(pid) else { continue };
+    for fdict in res_fonts.values() {
+      let key_id = fdict
+        .get(b"ToUnicode")
+        .ok()
+        .and_then(|o| o.as_reference().ok())
+        .or_else(|| fdict.get(b"FontDescriptor").ok().and_then(|o| o.as_reference().ok()))
+        .unwrap_or((fdict as *const _ as u32, 0));
+      if font_map_all.contains_key(&key_id) {
+        continue;
+      }
+      let bf = fdict
+        .get(b"BaseFont")
+        .ok()
+        .and_then(|o| o.as_name().ok())
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .unwrap_or_default();
+      let subtype = fdict
+        .get(b"Subtype")
+        .ok()
+        .and_then(|o| o.as_name().ok())
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .unwrap_or_default();
+      let enc_name = fdict
+        .get(b"Encoding")
+        .ok()
+        .and_then(|o| o.as_name().ok())
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .unwrap_or_default();
+      let is_two_byte = subtype == "Type0" && enc_name.contains("Identity");
+      let widths = parse_widths_from_dict(&doc, fdict);
+      let c2d = parse_encoding_diffs_from_dict(&doc, fdict);
+      let mut cmap = read_tounicode_map(&doc, fdict);
+      let flags = read_font_flags(&doc, fdict);
+      for (c, dn) in &c2d {
+        if !cmap.contains_key(c) {
+          let base_dn = font_converter::strip_glyph_variant_suffix(dn);
+          if let Some(b) = adobe_basic_glyph(dn).or_else(|| adobe_basic_glyph(base_dn)) {
+            cmap.insert(*c, b.to_string());
+          } else if base_dn.len() == 1 && base_dn.is_ascii() {
+            cmap.insert(*c, base_dn.to_string());
+          } else if let Some(u) = decode_adobe_uni_glyph_name(dn) {
+            cmap.insert(*c, u);
+          }
+        }
+      }
+      font_map_all.insert(key_id, (bf, cmap, widths, is_two_byte, flags));
+    }
+  }
+
+  let mut font_ids: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+  let mut next_id = 1usize;
+  let mut prev_fid = usize::MAX;
+  let mut prev_fs = 0usize;
+  let mut body = String::new();
+
+  for pno in start..=last {
+    let Some(&pid) = pages.get(&(pno as u32)) else { continue };
+    let mb = crate::pdf::get_page_box(&doc, pid, b"MediaBox").unwrap_or([0.0, 0.0, 595.0, 842.0]);
+    let ph = (mb[3] - mb[1]).abs();
+    let res_fonts = doc.get_page_fonts(pid).unwrap_or_default();
+    let mut page_fonts: HashMap<String, (String, HashMap<u32, String>, HashMap<u32, f64>, bool, i32)> = HashMap::new();
+    for (rname, fdict) in res_fonts {
+      let key_id = fdict
+        .get(b"ToUnicode")
+        .ok()
+        .and_then(|o| o.as_reference().ok())
+        .or_else(|| fdict.get(b"FontDescriptor").ok().and_then(|o| o.as_reference().ok()))
+        .unwrap_or((fdict as *const _ as u32, 0));
+      if let Some(entry) = font_map_all.get(&key_id) {
+        page_fonts.insert(String::from_utf8_lossy(&rname).into_owned(), entry.clone());
+      }
+    }
+    let raw_bytes = doc.get_page_content(pid);
+    let Ok(content) = lopdf::content::Content::decode(&raw_bytes) else { continue };
+
+    let mut ctm = [1.0f64, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut stack: Vec<([f64; 6], Option<String>, f64, f64)> = Vec::new();
+    let mut cur_font: Option<String> = None;
+    let mut cur_fs = 12.0f64;
+    let mut tl = 0.0f64;
+    let mut tm = [1.0f64, 0.0, 0.0, 1.0, 0.0, 0.0];
+    let mut lm_x = 0.0f64;
+    let mut lm_y = 0.0f64;
+    let mut tm_x = 0.0f64;
+    let mut spans: Vec<ExtractedSpan> = Vec::new();
+
+    for op in &content.operations {
+      match op.operator.as_str() {
+        "q" => stack.push((ctm, cur_font.clone(), cur_fs, tl)),
+        "Q" => {
+          if let Some((c, f, fs, l)) = stack.pop() {
+            ctm = c;
+            cur_font = f;
+            cur_fs = fs;
+            tl = l;
+          }
+        }
+        "cm" if op.operands.len() >= 6 => {
+          if let (Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)) = (
+            num(&op.operands[0]), num(&op.operands[1]), num(&op.operands[2]),
+            num(&op.operands[3]), num(&op.operands[4]), num(&op.operands[5]),
+          ) {
+            ctm = [
+              a * ctm[0] + b * ctm[2], a * ctm[1] + b * ctm[3],
+              c * ctm[0] + d * ctm[2], c * ctm[1] + d * ctm[3],
+              e * ctm[0] + f * ctm[2] + ctm[4], e * ctm[1] + f * ctm[3] + ctm[5],
+            ];
+          }
+        }
+        "BT" => {
+          tm = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+          lm_x = 0.0;
+          lm_y = 0.0;
+          tm_x = 0.0;
+        }
+        "Tf" if op.operands.len() >= 2 => {
+          if let Ok(fn_b) = op.operands[0].as_name() {
+            cur_font = Some(String::from_utf8_lossy(fn_b).into_owned());
+          }
+          if let Some(s) = num(&op.operands[1]) {
+            cur_fs = s;
+          }
+        }
+        "TL" if !op.operands.is_empty() => {
+          if let Some(l) = num(&op.operands[0]) {
+            tl = l;
+          }
+        }
+        "Tm" if op.operands.len() >= 6 => {
+          if let (Some(a), Some(b), Some(c), Some(d), Some(e), Some(f)) = (
+            num(&op.operands[0]), num(&op.operands[1]), num(&op.operands[2]),
+            num(&op.operands[3]), num(&op.operands[4]), num(&op.operands[5]),
+          ) {
+            tm = [a, b, c, d, e, f];
+            lm_x = e;
+            lm_y = f;
+            tm_x = e;
+          }
+        }
+        "Td" | "TD" if op.operands.len() >= 2 => {
+          if let (Some(tx), Some(ty)) = (num(&op.operands[0]), num(&op.operands[1])) {
+            if op.operator == "TD" {
+              tl = -ty;
+            }
+            lm_x += tx * tm[0] + ty * tm[2];
+            lm_y += tx * tm[1] + ty * tm[3];
+            tm_x = lm_x;
+          }
+        }
+        "T*" => {
+          lm_x += -tl * tm[2];
+          lm_y += -tl * tm[3];
+          tm_x = lm_x;
+        }
+        "Tj" | "TJ" | "'" | "\"" => {
+          if op.operator == "'" || op.operator == "\"" {
+            lm_x += -tl * tm[2];
+            lm_y += -tl * tm[3];
+            tm_x = lm_x;
+          }
+          let Some(ref fname) = cur_font else { continue };
+          let Some((base_font, cmap, widths, is_two_byte, flags)) = page_fonts.get(fname) else { continue };
+          let stripped_low = font_converter::strip_subset_prefix(base_font).to_lowercase();
+          let use_gids = opts.text_as_glyph_ids
+            || gid_prefixes.iter().any(|p| stripped_low.starts_with(p));
+          let tm_scale = (tm[0] * tm[0] + tm[1] * tm[1]).sqrt().max(0.01);
+          let ctm_scale = (ctm[0] * ctm[0] + ctm[1] * ctm[1]).sqrt().max(0.01);
+          let eff_fs = ((cur_fs * tm_scale * ctm_scale) * 10.0).round() / 10.0;
+          let adv_fs = cur_fs * tm_scale;
+          let items: Vec<&lopdf::Object> = if op.operator == "TJ" {
+            op.operands.first().and_then(|o| o.as_array().ok()).map(|a| a.iter().collect()).unwrap_or_default()
+          } else {
+            op.operands.last().into_iter().collect()
+          };
+          let seg_x = tm_x;
+          let mut buf = String::new();
+          for it in items {
+            if let lopdf::Object::String(bytes, _) = it {
+              if *is_two_byte {
+                for chunk in bytes.chunks_exact(2) {
+                  let code = u16::from_be_bytes([chunk[0], chunk[1]]) as u32;
+                  if use_gids {
+                    if let Some(ch) = char::from_u32(code) {
+                      buf.push(ch);
+                    }
+                  } else if let Some(s) = cmap.get(&code) {
+                    buf.push_str(s);
+                  } else if let Some(ch) = char::from_u32(code) {
+                    buf.push(ch);
+                  }
+                  let w = widths.get(&code).copied().unwrap_or(500.0);
+                  tm_x += (w / 1000.0) * adv_fs;
+                }
+              } else {
+                for &b in bytes {
+                  let code = b as u32;
+                  if use_gids {
+                    if let Some(ch) = char::from_u32(code + opts.tj_char_offset) {
+                      buf.push(ch);
+                    }
+                  } else if let Some(s) = cmap.get(&code) {
+                    buf.push_str(s);
+                  } else {
+                    buf.push_str(&decode_cp1252_byte(b));
+                  }
+                  let w = widths.get(&code).copied().unwrap_or(500.0);
+                  tm_x += (w / 1000.0) * adv_fs;
+                }
+              }
+            } else if let Some(kern) = num(it) {
+              tm_x -= (kern / 1000.0) * adv_fs;
+              if kern <= -220.0 && !buf.ends_with(' ') {
+                buf.push(' ');
+              }
+            }
+          }
+          if !buf.is_empty() {
+            let dx0 = seg_x - lm_x;
+            let dx1 = tm_x - lm_x;
+            let px0 = (lm_x + dx0 * (tm[0] / tm_scale)) * ctm[0] + lm_y * ctm[2] + ctm[4];
+            let py0 = ph - ((lm_x + dx0 * (tm[0] / tm_scale)) * ctm[1] + lm_y * ctm[3] + ctm[5]);
+            let px1 = (lm_x + dx1 * (tm[0] / tm_scale)) * ctm[0] + lm_y * ctm[2] + ctm[4];
+            spans.push(ExtractedSpan {
+              font: base_font.clone(),
+              size: eff_fs,
+              flags: *flags,
+              text: buf,
+              bbox: [px0, py0 - eff_fs, px1, py0],
+            });
+          }
+        }
+        _ => {}
+      }
+    }
+
+    let mut groups: Vec<Vec<ExtractedSpan>> = Vec::new();
+    for sp in spans {
+      if let Some(last_g) = groups.last_mut() {
+        let same_line = (sp.bbox[3] - last_g[0].bbox[3]).abs() <= 2.0;
+        let backward_x = sp.bbox[0] < last_g.last().unwrap().bbox[0] - 1.0 * sp.size;
+        if same_line && !backward_x {
+          last_g.push(sp);
+          continue;
+        }
+      }
+      groups.push(vec![sp]);
+    }
+    let lines: Vec<ExtractedLine> = groups
+      .into_iter()
+      .map(|g| {
+        let text = g.iter().map(|s| s.text.as_str()).collect::<String>();
+        let x0 = g.iter().map(|s| s.bbox[0]).fold(f64::INFINITY, f64::min);
+        let y0 = g.iter().map(|s| s.bbox[1]).fold(f64::INFINITY, f64::min);
+        let x1 = g.iter().map(|s| s.bbox[2]).fold(f64::NEG_INFINITY, f64::max);
+        let y1 = g.iter().map(|s| s.bbox[3]).fold(f64::NEG_INFINITY, f64::max);
+        ExtractedLine { text, bbox: [x0, y0, x1, y1], spans: g }
+      })
+      .collect();
+    body.push_str(&format_font_rtf_lines(&lines, opts, &mut font_ids, &mut next_id, &mut prev_fid, &mut prev_fs));
+    if opts.page_breaks && pno < last {
+      body.push_str("\\page ");
+    }
+  }
+
+  let mut fonttbl = String::from("{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0{\\fonttbl\n");
+  let mut by_id: Vec<(usize, String)> = font_ids.into_iter().map(|(name, id)| (id, name)).collect();
+  by_id.sort_by_key(|(id, _)| *id);
+  for (id, name) in by_id {
+    fonttbl.push_str(&format!("{{\\f{id}\\fmodern\\fcharset1 {name};}}\n"));
+  }
+  fonttbl.push_str("}\n\\par \\fs24\\uc1");
+  fonttbl.push_str(&body);
+  fonttbl.push('}');
+  Ok(fonttbl)
+}
+
 #[cfg(test)]
 mod tests {
-  use super::decode_known_font_span;
+  use super::*;
 
   #[test]
   fn decode_known_font_span_dispatches_to_font_converter() {
@@ -2076,5 +2277,41 @@ mod tests {
       Some("శ్రీః")
     );
     assert_eq!(decode_known_font_span("TimesNewRoman", "hello", 0), None);
+  }
+
+  #[test]
+  fn differences_suffix_and_gid_name_helpers() {
+    assert_eq!(font_converter::parse_glyph_id_name("/G46._"), Some(46));
+    assert_eq!(font_converter::parse_glyph_id_name("/g3"), Some(3));
+    assert_eq!(decode_adobe_uni_glyph_name("uni0938.ss01").as_deref(), Some("स"));
+    assert_eq!(decode_adobe_uni_glyph_name("u0965").as_deref(), Some("॥"));
+    assert!(parse_tounicode_cmap("beginbfchar\n<01> <0000>\n<02> <0938>\nendbfchar").get(&1).is_none());
+  }
+
+  #[test]
+  fn rtf_roundtrip_with_font_converter() {
+    let lines = vec![ExtractedLine {
+      text: "Jherh".to_string(),
+      bbox: [0.0, 0.0, 10.0, 12.0],
+      spans: vec![ExtractedSpan {
+        font: "ABCDEF+KrutiDev010".to_string(),
+        size: 12.0,
+        flags: 0,
+        text: "Jherh".to_string(),
+        bbox: [0.0, 0.0, 10.0, 12.0],
+      }],
+    }];
+    let opts = PdfRtfOptions::default();
+    let mut font_ids = std::collections::BTreeMap::new();
+    let mut next_id = 1usize;
+    let mut prev_fid = usize::MAX;
+    let mut prev_fs = 0usize;
+    let body = format_font_rtf_lines(&lines, &opts, &mut font_ids, &mut next_id, &mut prev_fid, &mut prev_fs);
+    let rtf = format!(
+      "{{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0{{\\fonttbl\n{{\\f1\\fmodern\\fcharset1 {};}}\n}}\n\\par \\fs24\\uc1{body}}}",
+      font_ids.keys().next().unwrap()
+    );
+    let decoded = font_converter::decode_rtf(&rtf, &font_converter::RtfDecodeOptions::default());
+    assert_eq!(decoded.trim(), "श्रीमती");
   }
 }

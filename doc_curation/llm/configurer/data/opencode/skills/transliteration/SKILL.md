@@ -3,11 +3,11 @@ name: transliteration
 description: "Transliterates Sanskrit and phonetic Tamil across scripts with the sanscript Rust crate (wrapped in Python by indic_transliteration and in JS by sanscript.js); covers Keyman/m17n input methods. Use when text must be converted between scripts or typed with an Indic IME. For Vedic accent marks, use the accenting skill."
 ---
 
-Transliterate Sanskrit and Tamil with the **`sanscript` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust`, crates.io `sanscript >= 0.3.2`).
+Transliterate Sanskrit and Tamil with the **`sanscript` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust`, crates.io `sanscript >= 0.3.3`).
 
 - It compiles all **89 `common_maps` schemes** directly from vendored TOMLs (`common_maps/`).
 - It also owns `tamil` (phonetic Tamil → Devanagari/Indic and `manipravaalify`), `dedup`, `roman_numerals`, `sacred_texts_scheme`, and `tamil_tools` (`extras`).
-- Legacy PDF/text font decoders live in the sibling **`font_converter` Rust crate** (`sanscript.rust/font_converter/`, `data/*.toml`).
+- Legacy PDF/text font decoders, pure-Rust OpenType `GSUB` inversion, and multi-font RTF decoding live in the standalone **`font_converter` Rust crate** (`~/gitland/indic-transliteration/font_converter/`, `data/*.toml`, crates.io `font_converter >= 0.2.0`).
 - Wrappers over these crates: the Python package `indic_transliteration` (PyO3 `_core`, venv `~/gitland/python_venv`) and the JS package `@indic-transliteration/sanscript` (WASM).
 
 ### Phonetic Tamil → Devanagari / Indic

@@ -90,11 +90,12 @@ Extract text from the PDF or scan you are given. Always inspect the embedded tex
 - Leave Tamil-origin Devanāgarī unhyphenated.
 
 ### 3. Adding New Font Decoders
-- Pure font/script converters and their TOML glyph tables live in the **`font_converter` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust/font_converter/`, data in `font_converter/data/*.toml`, published on crates.io as `font_converter`);
-  - `indic_transliteration.font_converter` wraps it via PyO3 `_core` (with only `fontTools` GSUB inversion glue in `opentype_devanagari.py`), and PDF-specific helpers live in `doc_curation/pdf/`.
-- When adding or modifying a scheme or font converter: edit the TOML + Rust code in `~/gitland/indic-transliteration/sanscript.rust` (crate `sanscript` for schemes/transliteration/dedup/roman_numerals/tamil_tools, crate `font_converter` for legacy font decoders), bump `Cargo.toml`, `cargo publish`, wait for crates.io,
-  - then update & rebuild `indic_transliteration`'s `python/` PyO3 wrapper (`maturin` + `cargo test --workspace` + `pytest`).
-  - Then run `pytest tests/pdf/font_decoder_test tests/optional_deps_test` plus `scripts/verify_clean_ci`.
+- Pure font/script converters and their TOML glyph tables live in the standalone **`font_converter` Rust crate** (`~/gitland/indic-transliteration/font_converter/`, data in `data/*.toml`, published on crates.io as `font_converter`);
+  - `indic_transliteration.font_converter` wraps it via PyO3 `_core`, `font_converter::opentype_devanagari` handles pure-Rust OpenType `GSUB` inversion + visual reordering, `font_converter::rtf` decodes multi-font RTF (`pdftortf` / `doc-curation pdf to-rtf` & `decode-rtf`), and PDF-specific helpers live in `doc_curation/src/pdf/font_decoder.rs`.
+  - For legacy C++ `pdftortf` (modified Xpdf 4.03 outputting RTF with font metadata and optional GIDs), see `sanskrit-coders/xpdf-rtf`.
+- When adding or modifying a scheme or font converter: edit the TOML + Rust code in `~/gitland/indic-transliteration/sanscript.rust` (crate `sanscript`) or `~/gitland/indic-transliteration/font_converter` (crate `font_converter`), bump `Cargo.toml`, `cargo publish`, wait for crates.io,
+  - then update & rebuild `indic_transliteration`'s `python/` PyO3 wrapper (`cargo build --release` + `pytest`) and `doc_curation`.
+  - Then run `cargo test --lib --bins` and `cargo run --bin verify-clean-ci` in `doc_curation`.
 
 ## OCR Fallback
 

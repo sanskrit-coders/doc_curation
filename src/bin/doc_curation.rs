@@ -23,7 +23,7 @@ use doc_curation::pdf::drive_ocr::{
 use doc_curation::pdf::drive_viewonly::{
     download_drive_folder, download_drive_pdf, extract_file_id, DEFAULT_DRIVE_TOKEN_FILE,
 };
-use doc_curation::pdf::font_decoder::{inspect_pdf_fonts, scan_decodable_pdfs};
+use doc_curation::pdf::font_decoder::{extract_pdf_rtf, inspect_pdf_fonts, scan_decodable_pdfs, PdfRtfOptions};
 use doc_curation::pdf::ocr::{
     chitrapathak_ocr, datalab_ocr, kaggle_common::PdfPageTarget, qwen_vl, sansar_ocr,
 };
@@ -445,6 +445,28 @@ enum PdfCommands {
     },
     ScanDecodable {
         dir_path: PathBuf,
+    },
+    /// Extract PDF to pdftortf-compatible RTF (preserving font runs and optional GIDs)
+    ToRtf {
+        pdf_path: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long, default_value_t = 1)]
+        first_page: usize,
+        #[arg(long)]
+        last_page: Option<usize>,
+        #[arg(long, default_value_t = true)]
+        trim_font_name: bool,
+        #[arg(long)]
+        glyphids: bool,
+        #[arg(long)]
+        gid_font: Vec<String>,
+    },
+    /// Decode a multi-font RTF (e.g. from pdftortf / xpdf-rtf) to Unicode text
+    DecodeRtf {
+        rtf_path: PathBuf,
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -1196,6 +1218,43 @@ fn run(cli: Cli) -> Result<(), String> {
             PdfCommands::ScanDecodable { dir_path } => {
                 let reps = scan_decodable_pdfs(&dir_path, None, 12, &[]);
                 println!("{}", serde_json::to_string_pretty(&reps).unwrap());
+                Ok(())
+            }
+            PdfCommands::ToRtf {
+                pdf_path,
+                out,
+                first_page,
+                last_page,
+                trim_font_name,
+                glyphids,
+                gid_font,
+            } => {
+                let rtf = extract_pdf_rtf(
+                    &pdf_path,
+                    &PdfRtfOptions {
+                        start_page: first_page,
+                        end_page: last_page,
+                        trim_font_name,
+                        text_as_glyph_ids: glyphids,
+                        gid_fonts: gid_font,
+                        ..Default::default()
+                    },
+                )?;
+                if let Some(out_path) = out {
+                    std::fs::write(&out_path, rtf).map_err(|e| e.to_string())?;
+                } else {
+                    print!("{rtf}");
+                }
+                Ok(())
+            }
+            PdfCommands::DecodeRtf { rtf_path, out } => {
+                let raw = std::fs::read_to_string(&rtf_path).map_err(|e| e.to_string())?;
+                let decoded = font_converter::decode_rtf(&raw, &font_converter::RtfDecodeOptions::default());
+                if let Some(out_path) = out {
+                    std::fs::write(&out_path, decoded).map_err(|e| e.to_string())?;
+                } else {
+                    print!("{decoded}");
+                }
                 Ok(())
             }
         },
