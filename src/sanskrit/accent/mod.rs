@@ -21,3 +21,4 @@ pub mod rebuild_dicts;
 pub mod shatapatha_batch;
 pub mod padapatha_samhita_audit;
 pub mod stats;
+pub mod vaikhanasa_621;

@@ -2434,10 +2434,14 @@ pub fn collect_include_leaf_blocks(url: &str, hugo_base_dir: &str, depth: usize)
             out.push(("विश्वास-प्रस्तुतिः".to_string(), clean, url.to_string()));
         }
     }
-    for (a, _) in inc_spans {
-        if let Some(rel_gt) = body[a..].find('>') {
-            if let Some(u) = extract_js_include_url(&body[a..a + rel_gt + 1]) {
-                out.extend(collect_include_leaf_blocks(&u, hugo_base_dir, depth + 1));
+    let cmap_inc = md_curation::charmap::CharMap::new(body);
+    for (a_ch, _) in inc_spans {
+        let a = cmap_inc.byte_index(a_ch);
+        if a < body.len() {
+            if let Some(rel_gt) = body[a..].find('>') {
+                if let Some(u) = extract_js_include_url(&body[a..a + rel_gt + 1]) {
+                    out.extend(collect_include_leaf_blocks(&u, hugo_base_dir, depth + 1));
+                }
             }
         }
     }

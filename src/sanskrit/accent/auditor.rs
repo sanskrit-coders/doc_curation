@@ -1303,8 +1303,15 @@ pub fn audit_padapatha_markdown(
                 }
             }
 
-            // 10c-quinquies. Faux / self-contradictory grammatical provenances (unnumbered उणादि, फि॰ १.१ on non-antodātta)
-            if prov.contains("उणादि") && !re_unadi_numbered().is_match(&prov) {
+            // 10c-quinquies. Faux / self-contradictory grammatical provenances (unnumbered उणादि, फि॰ १.१ on non-antodātta, unhyphenated catch-all 6.2.1-2)
+            if !new_tok.contains('-') && prov.contains("बहुव्रीहौ/तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.१–२") {
+                findings.push(AuditFinding {
+                    category: "faux_svara_provenance".into(),
+                    path: path.to_string(),
+                    line: ln.clone(),
+                    detail: format!("unhyphenated '{}' carries catch-all 'बहुव्रीहौ/तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.१–२' fallback (split fused padas or fix compound derivation)", new_tok),
+                });
+            } else if prov.contains("उणादि") && !re_unadi_numbered().is_match(&prov) {
                 findings.push(AuditFinding {
                     category: "faux_svara_provenance".into(),
                     path: path.to_string(),

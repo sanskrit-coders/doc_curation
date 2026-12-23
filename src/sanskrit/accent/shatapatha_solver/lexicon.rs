@@ -665,7 +665,10 @@ impl UnifiedVedicLexicon {
                         .map(|b| (b.title, b.body_raw))
                         .collect();
                 if matches!(tag, "SB-M" | "TB" | "TS") {
-                    for (a, _) in inc_spans {
+                    let cmap = md_curation::charmap::CharMap::new(&sec.raw);
+                    for (a_ch, _) in inc_spans {
+                        let a = cmap.byte_index(a_ch);
+                        if a >= sec.raw.len() { continue; }
                         if let Some(rel_gt) = sec.raw[a..].find('>') {
                             if let Some(u) = extract_js_include_url(&sec.raw[a..a + rel_gt + 1]) {
                                 for (ih, ib, su) in

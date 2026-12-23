@@ -328,6 +328,12 @@ enum AccentCommands {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Repair unhyphenated catch-all पा॰ ६.२.१–२ fallback bullets (esp. Vaikhānasa) and reconcile VP
+    RepairVaikhanasa621 {
+        dirs: Vec<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -996,6 +1002,11 @@ fn run(cli: Cli) -> Result<(), String> {
                     }
                 }
                 println!("Reconcile summary: scanned={files_scanned}, changed={files_changed}, ops={total_ops}, dry_run={dry_run}");
+                Ok(())
+            }
+            AccentCommands::RepairVaikhanasa621 { dirs, dry_run } => {
+                let st = doc_curation::sanskrit::accent::vaikhanasa_621::repair_vaikhanasa_621_dirs(&dirs, dry_run)?;
+                println!("{st:?} (dry_run={dry_run})");
                 Ok(())
             }
         },
