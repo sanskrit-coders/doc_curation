@@ -52,7 +52,7 @@ interactive pages, deploys).
 
 - `uiLib-bundle.js` (~63 KB) excludes jQuery/Popper/Bootstrap JS.
 - Bootstrap behaviour is replaced by delegated `setupBootstrapLite()`, supporting only `data-toggle="collapse"` and `data-toggle="dropdown"`.
-- Heavy chunks lazy-load on demand: `spreadsheets` for `.spreadsheet`, `mdInclude` for `.md` `js_include`s, `sanscript` when transliteration/TTS is active, `mathjaxMacros`.
+- Heavy chunks lazy-load on demand: `spreadsheets` for `.spreadsheet`, `mdInclude` for `.md` `js_include`s, `sanscript` when transliteration/TTS is active (browser TTS engine details: see the `tts` skill), `mathjaxMacros`.
 - Do not introduce dependencies on jQuery `$`, other Bootstrap JS widgets, or eager imports of heavy parsers into the entry bundle.
 
 ### Fast startup & `index.json`
