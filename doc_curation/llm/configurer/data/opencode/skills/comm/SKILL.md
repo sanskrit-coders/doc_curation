@@ -183,12 +183,14 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 
 1. **Slide & image rendering (`video_curation slide-clip`):**
    - Render slides with Pillow (`ImageFont.Layout.RAQM`) using `NotoSerifDevanagari-Bold.ttf` / `TiroDevanagariSanskrit_Regular.ttf` for Devanagari/Indic lines and `DejaVuSerif-Bold.ttf` / `DejaVuSans.ttf` for Latin headings/bodies (never pass pure Latin headings to `NotoSerifDevanagari`, which lacks Latin glyphs), leaving bottom margin (~56px) clear for captions.
+   - **Avoid crowded slides:** Show one photo per slide (noting what is depicted), and split dense tables/lists to **~3 items per slide** with generous padding and large readable fonts instead of cramming 6+ rows onto one slide.
    - Use `1280x720` (`30 fps`) when mixing slides with phone/social clips, or `640x360` (`--fps 10`) for static audio-only slide videos.
    - **Retain slide clips and normalized sub-clips separately until YT publish:** cache each slide `.mp4` by `.png`/`.wav` mtime (only modified slides re-render) and normalize video clips once to `1280x720`, `30 fps`, `yuv420p`, `48 kHz` stereo, `-16.0 LUFS`.
    - Use `ffmpeg -f concat -c copy` for `< 1 s` preview assembly during edits; run a single final `video_curation concat` (or `-c copy` if streams already match) before publish, and clean `/tmp/opencode/...` intermediates only after upload/archival.
 2. **Grave Indian-accented slide voiceovers (`video_curation tts-gen` / `audio-audit` / `deck-build`):**
    - Load and follow the `tts` skill for TTS engine defaults (`kn-IN` + `Sadaltager`, natural Kannada script to prevent Hindi schwa deletion, `verify_accent`, `tts-clean`, `chime-wav`).
    - Run `video_curation deck-build --manifest deck.json --work-dir ... --output out.mp4 --srt out.en.srt` for mtime-cached TTS + `slide-clip` + `concat` + `srt` validation, and run `video_curation audio-audit` before upload.
+   - **Pause between enumerated items:** When narrating multi-item tables or lists, pause noticeably (~0.6–0.7 s silence or separate item clips spliced with silence) between items so narration never sounds rushed.
    - Size `--duration` in `slide-clip` to match the trimmed WAV at `1.0x` pace.
 3. **Orientation-fixing, loudness normalization & multi-clip concatenation:**
    - Inspect baked-in orientation on WhatsApp/X clips (`ffprobe` + single-frame check) and pass `:ccw90`/`:cw90`/`:180` to `video_curation concat` to normalize mixed portrait/landscape clips (`1280x720`, `30 fps`, `48 kHz` stereo).
