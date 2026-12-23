@@ -1453,6 +1453,9 @@ pub fn refine_token_cuts_with_lexicon(
     if n == 0 {
         return Vec::new();
     }
+    if !slp_tok.is_ascii() {
+        return vec![0; slp_tok.chars().count()];
+    }
     let closed = lex.closed_sets();
     let tok_valid = lex.word_count_slp1(slp_tok) >= 2
         || (slp_tok.ends_with('M')
@@ -1707,6 +1710,9 @@ pub fn reconstruct_token_from_slp1(
     line_suffix_letters: usize,
     lex: &dyn HyphenLexicon,
 ) -> String {
+    if !slp_tok.is_ascii() {
+        return orig_tok.to_string();
+    }
     let sep_preds =
         refine_token_cuts_with_lexicon(slp_tok, raw_sep_preds, is_prob_matrix, sep_probs, lex);
     let mut pieces_out: Vec<String> = Vec::new();
@@ -2005,7 +2011,7 @@ where
         let line_suff = dev_letter_count(after_span);
 
         let meta = &tok_meta[i_sp];
-        if meta.already || meta.slp_clean.len() < 3 {
+        if meta.already || meta.slp_clean.len() < 3 || !meta.slp_clean.is_ascii() {
             out_buf.push(sp.tok.to_string());
         } else {
             let t_probs = &sep_out[meta.s_idx..meta.e_idx];
@@ -2099,5 +2105,26 @@ mod tests {
         let slp = to_codec_slp1("राम", "DEVANAGARI");
         let back = from_codec_slp1(&slp, "DEVANAGARI");
         assert_eq!(back, "राम");
+    }
+    #[test]
+    fn test_non_ascii_slp1_no_panic() {
+        let lex = MarisaLexicon::global();
+        let bad = "SOra\u{0946}ssaMmantritajagadDitAm";
+        let cuts = refine_token_cuts_with_lexicon(bad, &[], false, None, lex);
+        assert_eq!(cuts.len(), bad.chars().count());
+        let out = reconstruct_token_from_slp1(
+            "शौरॆस्सम्मन्त्रितजगद्धिताम्",
+            bad,
+            &HashMap::new(),
+            &[],
+            None,
+            None,
+            "DEVANAGARI",
+            false,
+            0,
+            0,
+            lex,
+        );
+        assert_eq!(out, "शौरॆस्सम्मन्त्रितजगद्धिताम्");
     }
 }
