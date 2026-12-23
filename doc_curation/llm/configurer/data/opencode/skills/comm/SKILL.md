@@ -163,7 +163,8 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 - Q&A sections quote viewer comments (`> ... - @handle`) followed by Vishvas's response.
 - Check for an existing topic/video file (e.g. `rg <VIDEO_ID> ~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT`) before creating a new file or replying.
 - **Push before replying:** Commit and push any updated `vishvAsa.github.io` conversation page (and verify the site build) before publishing a YouTube reply that links to it.
-- **Do not link to our internal court-rulings collection:** Cite case numbers/paragraphs directly in conversation files and YouTube replies rather than linking to our compiled judgment archives (so opponents are not handed our curated research).
+- **Do not link to our archives:** Never link to our compiled research/judgment archives (`vishvasa.github.io/...` research pages or our `archive.org/details/...` document collections) in public YouTube descriptions, replies, or conversation files unless explicitly requested.
+  - Cite primary authors, sources, dates, or case numbers directly so third parties are not handed our curated research.
 
 ### YouTube: Data API v3 via `video_curation`
 
@@ -200,7 +201,10 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 5. **Pre-publish legal & privacy check (required before upload):** Load and run the `legal` skill's **Pre-Publish Legal & Privacy Review** checklist across slides, TTS, `.srt`, and descriptions (defamation/BNS § 356 framing, quashed-FIR/appellate parity on screen, PII blurring for DOB/addresses/IDs, disambiguation, and fair-dealing/profanity hygiene).
 6. **API upload & scheduling (`video_curation videos upload`):** Pass `--publish-in-hours` (or `--publish-at`, which forces `privacy=private` as required by Data API v3), `--category-id 27` (Education), `--default-audio-language`, `--default-language`, `--made-for-kids false`, `--playlist-id`, and `--caption-file` / `--caption-lang`.
    - Common channel defaults (`mAdhva-bodhanam माध्व-बोधनम्`): playlist `PL63uIhJxWbgi9mhhziDbVu5ggd0fUeW1_`, tags `saMskRRitam,sanskrit,संस्कृतम्`.
-   - **Description hygiene:** YT descriptions are plain text — no HTML/markup tags (e.g. `<details>`/`<summary>`), no YT keyword/hashtag `tags` list in the body, and no Hugo TOML frontmatter (`+++…+++`). When reusing a site `.md` as the description, strip frontmatter + tags and unwrap `<details>` blocks, keeping only the body text (tags belong in `--tags`, not the description).
+   - **Description hygiene:** YT descriptions are plain text — no HTML/markup tags (`<details>`/`<summary>`), no YT keyword/hashtag `tags` list in the body, no Hugo TOML frontmatter (`+++…+++`), and no links to our archives (`vishvasa.github.io` research pages or our `archive.org` collections; credit sources/authors by name instead).
+   - When reusing a site `.md`, strip frontmatter, tags, and archive links, unwrap `<details>` blocks, and keep only body text (`tags` belong in `--tags`).
+   - **Sanskritisms over Dravidisms:** In all public outputs (slides, TTS scripts, captions, descriptions, posts, and replies), normalize Dravidianized Sanskrit loans to standard Sanskrit (*sandanam* → *chandanam*, *thirtham* → *tīrtham*, *neivedhyam* → *naivedyam*, *sannadhi* → *sannidhi*, *archakar* → *arcaka*, *arthi*/*harathi* → *ārati*).
+   - Preserve genuine Tamil terms as Tamil (*Tiruvārādhanam*, *Tirumañjana Kuḍam*, *Āḻvār*).
 7. **End screen & comment moderation (`video_curation videos studio-setup` via pure-Rust headless `chrome-agent` CDP):**
    - Run `video_curation videos studio-setup --video-id <ID> --import-from <TEMPLATE_TITLE> --playlist-name "<PLAYLIST>"` (automates `#endscreen-editor-link` wait, `Import from video`, aspect-ratio mismatch fallback, and `Moderation -> Hold all`, using `chrome-agent` headlessly).
    - **Match playlist end-screen convention:** Match earlier videos in the same playlist (typically **Playlist** for that playlist + **Subscribe**, not generic `Video` cards).
