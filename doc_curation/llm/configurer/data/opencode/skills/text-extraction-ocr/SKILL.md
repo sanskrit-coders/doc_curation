@@ -161,12 +161,12 @@ doc-curation ocr chitrapathak-push-kernel   --kernel-dir /tmp/opencode/chitra_ke
 doc-curation ocr chitrapathak-export   --jsonl /tmp/opencode/chitra_out/chitrapathak_ocr_results.jsonl --dest /tmp/opencode/book.md
 ```
 
-- *Limits:* drops Vedic svaras, weakens IAST and archaic Telugu nakāra-pollu (`comparison.md`); research-only license.
+- *Limits:* drops Vedic svaras, weakens IAST and archaic Telugu nakāra-pollu, drops Telugu `ఴ`, and truncates dense Telugu pages (~2,050 chars) at `max_new_tokens=3072` (`comparison.md`); research-only license.
 
 ##### Option 3: Surya OCR 2 / 2.5 (OpenRAIL general multi-script, pure Devanāgarī)
 
 - Models: [`datalab-to/surya-ocr-2`](https://huggingface.co/datalab-to/surya-ocr-2) (`0.65B`) & [`datalab-to/surya-ocr-2.5`](https://huggingface.co/datalab-to/surya-ocr-2.5) (`0.7B`) (`qwen3_5`, OpenRAIL-M, `1×T4`).
-- `surya-ocr-2.5` leads OpenRAIL on pure Devanāgarī and clean Kannada — strip its `<|[^|>]*|>` layout tokens before plain-text use, and **never** use it when Tamil quotes appear (`surya-ocr-2` is safer for Tamil). Both drop IAST and Vedic svaras.
+- `surya-ocr-2.5` leads OpenRAIL on pure Devanāgarī and clean Kannada — strip its `<|[^|>]*|>` layout tokens before plain-text use, and **never** use it when Tamil quotes appear (`surya-ocr-2` is safer for Tamil). Both drop IAST and Vedic svaras, and `surya-ocr-2` emits literal Telugu `౯` for curled nakāra-pollu (`న్`) and collapses `ఴ`.
 
 ##### Option 4: mitra-sanskrit-ocr (Sanskrit + clean Kannada fine-tune of Surya 2)
 
@@ -210,6 +210,23 @@ doc-curation ocr chitrapathak-export   --jsonl /tmp/opencode/chitra_out/chitrapa
 - Avoid `PaddlePaddle/PaddleOCR-VL-1.5`, `zai-org/GLM-OCR` (English/IAST only), `bharatgenai/Patram1.5-7B` (English/IAST only; slower than `Qwen3-VL`), and `bharatgenai/patram-7b-instruct@patram1.2` (`comparison.md`).
 
 **Updating evals:** eval assets, page provenance, and scoring (`score_eval.py`) live in `~/gitland/sanskrit-coders/llm-eval/ocr/` and `comparison.md`; stage new HF models with `doc-curation ocr datalab-stage --model <hf-id>`, then update the TOML rows there.
+
+### Telugu & Telugu + sparse Tamil (`ఱ` / `ఴ`)
+
+#### Plain archaic Telugu / Sanskrit prints
+
+- Old Telugu presses print word-final/conjunct `న్` as a curled nakāra-pollu resembling the digit `౯` (`అథచాస్యాదర్శాన్`).
+- `drive_ocr` and `surya-ocr-2` frequently emit literal `౯` or `క్`/`జ్` for curled `న్` (`comparison.md`).
+- `Chitrapathak-2` improves plain Telugu CER over `drive_ocr`, but dense pages (`~2,500` chars) truncate at `max_new_tokens=3072`; raise `max_new_tokens` (`>= 4096`) when running dense Telugu.
+- Use `gemini-4-hydrogen-medium` (or `gemini-4-neon-low`) when exact `న్` fidelity is required.
+
+#### Telugu-script Tamil Maṇipravāḷam (`ఱ` + `ఴ`)
+
+- Older Telugu *Bhagavad-Viṣayam* / Divya Prabandham editions encode Tamil `ற` as Telugu `ఱ` (`U+0C31`) and Tamil `ழ` as archaic Telugu `ఴ` (`U+0C34`, printed like Tamil `ழ` / hooked `ళ` taking Telugu vowel signs) alongside curled `న్`.
+- **Paid tier flips vs. plain Telugu:** `gemini-4-neon-medium` leads overall CER (`2.88%`, `100%` `న్`, `63%` `ఴ`), while `claude-opus-5-5-low` (`4.06%`, `32.5 s/pg`) gets the best `ఴ` (`97%`) and `ఱ` (`96%`) recall; `gemini-4-neon-low` (`4.19%` / `3.76%` sans `\u200c`, `83%` `ఴ`) beats `gemini-4-hydrogen-medium` (`5.51%`, `43%` `ఴ`) on `ఴ` (`comparison.md`).
+- Free and open-weights OCR models (`drive_ocr`, `surya-ocr-2`, `Chitrapathak-2`, `gemini-3-flash-preview`, `gemini-3.7-flash`) collapse `ఴ` (`0%` recall into `ళ`/`ద`/`ల`); among free models, `aistudio/gemini-3.7-flash` leads on overall CER and `ఱ`/`న్` recall while `aistudio/gemini-3.5-flash` recovers partial `ఴ` (`comparison.md`).
+- **Do not prompt VLMs to emit mixed Telugu + inline Tamil `ற`/`ழ`:** requesting inline Tamil letters causes smaller/free VLMs (`gemini-2.5-flash`, `muse-ember-1.1-free`) to leak Tamil vowel signs and syllables mid-word (`వెమ్பெருమానై`, `తాழుమ్`).
+- **Preferred workflow:** transcribe strictly into Telugu Unicode (`ఱ` `U+0C31`, `ఴ` `U+0C34`) and strip any stray `\u200c`, then deterministically map `ఱ`→`ற` and `ఴ`→`ழ` afterward if Tamil glyphs are desired.
 
 ### Token-limited / paid vision models (operational policy)
 
