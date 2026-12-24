@@ -281,6 +281,12 @@ unicode_script: devanagari
 {{< gallery dir="." figureClass="thumbnail">}}
 ```
 
+## Content conventions
+
+- **Always transliterate Tamil to Devanāgarī:** Transliterate all Tamil text (including Maṇipravāḷam and embedded Tamil quotes) to Devanāgarī (`sanscript::tamil::{transliterate_tamil,manipravaalify}` / `indic_transliteration.aksharamukha_helper`), set `unicode_script = "devanagari"` in frontmatter, and leave Tamil-origin Devanāgarī unhyphenated.
+- **Neighboring alternate versions (`_alt`):** When ingesting a work whose file already exists, add a neighboring `_alt.md` (or `-alt.md`) file in the same directory if the witness/edition is distinct (e.g. `05_yogavidhiH_alt.md`, `mUlam-alt.md`, `05_alt.md`, titled with `(पाठान्तरम्)` / `(पर्यायः)` / `२`); otherwise update the existing file in place as needed.
+- **Scheduled release metadata (`publish_date`):** When ingesting newer works into `private/` with a planned publication date, set `publish_date = "YYYY-MM-DD"` in TOML frontmatter (snake_case `publish_date`, not Hugo's `publishDate`, which suppresses building future-dated pages).
+
 ## Sidebars
 
 - Sibling list lives in `data/sidebars/*_sidebar.yml` under `सङ्ग्रहान्तरम्`

@@ -61,7 +61,7 @@ Fresh High Court and Supreme Court orders often appear here days before Indian K
    - Include Hugo TOML frontmatter (`+++\ntitle = "..."\n+++`) and a `Source:` line linking Indian Kanoon / official PDF URLs.
    - Strip repetitive PDF page footers (`https://www.mhc.tn.gov.in/judis`, `( Uploaded on: ... )`, `Page X of Y`) and unwrap body prose cleanly while putting the header/cause-title block in a fenced `text` block if heavily indented.
 4. **Update cross-references:** If a new appellate order supersedes or modifies an already-archived order, add a short `> **Status note:**` banner at the top of the superseded file and update citing notes (including YouTube conversation pages under `~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/`).
-5. **Active legal matters index:** Track active private/public legal disputes, police complaints, and RTI proceedings in `~/gitland/vishvAsa/rahaShTippanyaH/content/comm/legal/active-matters.md`.
+5. **Legal log index:** Track active and past private/public legal disputes, police complaints, and RTI proceedings in `~/gitland/vishvAsa/rahaShTippanyaH/content/comm/legal/log.md`.
 
 ## 4. Pre-Publish Legal & Privacy Review (Videos & Public Critiques)
 

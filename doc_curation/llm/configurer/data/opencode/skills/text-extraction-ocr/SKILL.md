@@ -86,8 +86,7 @@ Extract text from the PDF or scan you are given. Always inspect the embedded tex
 
 ##### Embedded Tamil quotes
 
-- Transliterate Tamil to Devanāgarī with `aksharamukha.transliterate.process("Tamil", "Devanagari", ...)` (stripping `\u200c`/`\u200d`).
-- Leave Tamil-origin Devanāgarī unhyphenated.
+- Transliterate Tamil to Devanāgarī and leave Tamil-origin Devanāgarī unhyphenated per the `website` skill ("Content conventions").
 
 ### 3. Adding New Font Decoders
 - Pure font/script converters and their TOML glyph tables live in the standalone **`font_converter` Rust crate** (`~/gitland/indic-transliteration/font_converter/`, data in `data/*.toml`, published on crates.io as `font_converter`);

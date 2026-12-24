@@ -44,7 +44,7 @@ A skill that must not live in the public `doc_curation` repo (personal/family da
   - A real (non-symlink) dir at the canonical place is a reported conflict, never deleted.
   - `--prune` additionally removes dangling canonical private links whose private dir has vanished.
 - To privatize an existing skill: `mv` its canonical dir into the private root, then run `symlinks` — it creates the link. To un-privatize, reverse it.
-- Private skills so far: `money` (personal finance; scripts included — renamed from `investment` 2026-12-13) `docs` (locating personal/family ID documents in the Dropbox vault + the sAMsthAnika-vivaraNAni sheet), and `upavishvAsa` (personal assistant: vyApAraH TODO.md + Google Calendar reminder sync via misc-rust). Tests: `tests/configurer_symlinks_test`.
+- Private skills so far: `money` (personal finance; scripts included — renamed from `investment` 2026-12-13) `docs` (locating personal/family ID documents in the Dropbox vault + the sAMsthAnika-vivaraNAni sheet), and `upavishvAsa` (personal assistant: vyApAraH/comm log.md reminders + Google Calendar sync via misc-rust). Tests: `tests/configurer_symlinks_test`.
 
 ## Updating derived AI prompts
 
