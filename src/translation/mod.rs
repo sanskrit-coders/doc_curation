@@ -1,5 +1,6 @@
 //! Port of `doc_curation.translation`.
 
+pub mod bilingual_interleaver;
 pub mod classifier;
 
 use fancy_regex::Regex as FRegex;

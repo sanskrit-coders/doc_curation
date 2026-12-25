@@ -206,6 +206,19 @@ enum Commands {
         #[command(subcommand)]
         cmd: LegalCommands,
     },
+    /// Interleave a pre-paired bilingual JSON stream into a Markdown file or directory
+    InterleaveBilingual {
+        #[arg(long)]
+        json_path: PathBuf,
+        #[arg(long)]
+        target_dir: PathBuf,
+        #[arg(long, default_value = "English")]
+        translation_title: String,
+        #[arg(long)]
+        no_hyphenate: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1985,6 +1998,26 @@ fn run(cli: Cli) -> Result<(), String> {
                 Ok(())
             }
         },
+        Commands::InterleaveBilingual {
+            json_path,
+            target_dir,
+            translation_title,
+            no_hyphenate,
+            dry_run,
+        } => {
+            let cfg = doc_curation::translation::bilingual_interleaver::InterleaveConfig {
+                translation_title,
+                hyphenate_vp: !no_hyphenate,
+            };
+            let rep = doc_curation::translation::bilingual_interleaver::interleave_bilingual_json_into_dir(
+                &json_path,
+                &target_dir,
+                &cfg,
+                dry_run,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+            Ok(())
+        }
     }
 }
 
