@@ -201,7 +201,8 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
    - When foreground speech is masked by loud chanting/chorus, separate tracks remotely via `speechbrain/sepformer-whamr` on Kaggle CPU (`enable_gpu: false`) and feed video + foreground WAV to `gemini-3.8-flash` to transcribe only the foreground speaker.
    - Merge, wrap, and validate cues via `video_curation srt merge-chunks` and `srt validate` (plus `ffmpeg -v error -i <file>.en.srt -f srt -`).
 5. **Pre-publish legal & privacy check (required before upload):** Load and run the `legal` skill's **Pre-Publish Legal & Privacy Review** checklist across slides, TTS, `.srt`, and descriptions (defamation/BNS § 356 framing, quashed-FIR/appellate parity on screen, PII blurring for DOB/addresses/IDs, disambiguation, and fair-dealing/profanity hygiene).
-6. **API upload & scheduling (`video_curation videos upload`):** Pass `--publish-in-hours` (or `--publish-at`, which forces `privacy=private` as required by Data API v3), `--category-id 27` (Education), `--default-audio-language`, `--default-language`, `--made-for-kids false`, `--playlist-id`, and `--caption-file` / `--caption-lang`.
+6. **API upload & publishing (`video_curation videos upload`):** Publish immediately by default (`--privacy public`), passing `--category-id 27` (Education), `--default-audio-language`, `--default-language`, `--made-for-kids false`, `--playlist-id`, and `--caption-file` / `--caption-lang`.
+   - Use `--publish-in-hours` or `--publish-at` (which forces `privacy=private` per Data API v3) only when scheduling is explicitly requested.
    - Common channel defaults (`mAdhva-bodhanam माध्व-बोधनम्`): playlist `PL63uIhJxWbgi9mhhziDbVu5ggd0fUeW1_`, tags `saMskRRitam,sanskrit,संस्कृतम्`.
    - **Description hygiene:** YT descriptions are plain text — no HTML/markup tags (`<details>`/`<summary>`), no YT keyword/hashtag `tags` list in the body, no Hugo TOML frontmatter (`+++…+++`), and no links to our archives (`vishvasa.github.io` research pages or our `archive.org` collections; credit sources/authors by name instead).
    - When reusing a site `.md`, strip frontmatter, tags, and archive links, unwrap `<details>` blocks, and keep only body text (`tags` belong in `--tags`).
@@ -344,6 +345,7 @@ For web-UIs with no usable API here (Google Groups personal-group fallback: own/
 
 - **API before browser automation:** use official APIs whenever they support the operation and the account is eligible; use logged-in browser (`chrome-agent`) only where no API exists or the API proves ineligible (insufficient scopes, wrong account/domain type) — record that evidence in the reply.
 - **Mandatory draft approval before publishing/sending:** Always run `--dry-run`, show the exact recipient/platform, thread/target, and full text to the user, and wait for explicit approval before sending/posting.
+- **Sign-off default:** Unless specified otherwise, sign off emails and messages with just my first name (`Vishvas`).
 - **Draft presentation format:**
   - Applies when displaying email/post drafts in review artifacts or replies (including messages already sent).
   - Render them as proper Markdown inside `<details open><summary>...</summary>...</details>` blocks.
@@ -354,7 +356,7 @@ For web-UIs with no usable API here (Google Groups personal-group fallback: own/
     Sent by <LLM name> on behest of vishvAsa's prompt - {<PROMPT>}
     ```
   - Follow it with a blank line before the body (`gmail.prepend_agent_attribution(...)` / `--llm-name` + `--prompt`).
-  - **Exemptions (skip this header):** short messages (`<= 280`-character X posts, WhatsApp/Telegram Statuses, short YouTube comment replies/link pointers) and emails to legal or financial entities.
+  - **Exemptions (skip this header):** short messages (`<= 280`-character X posts, WhatsApp/Telegram Statuses, short YouTube comment replies/link pointers) and emails to institutional legal or financial entities (exception: **include** the header for Manju / Mesha).
   - `<LLM name>` must be the **underlying LLM model name** (e.g., `Gemini 4 Hydrogen`, `Gemini 4 Argon`, `Claude Opus 4.6`, `GPT-5.4`).
   - Never use a harness, CLI, or IDE name (`Antigravity`, `OpenCode`, `Copilot`, `Kilo`, `Muse`, `Vibe`, `Junie`, `IntelliJ Air`, `Claude Code`).
   - If the active model name is not already explicit in context, check the harness session log or settings (e.g., `~/.gemini/antigravity-cli/log/acp-server-*.log` or `~/.gemini/antigravity-cli/settings.json`) before drafting.
