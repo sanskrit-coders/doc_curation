@@ -52,6 +52,10 @@ Do not add or drop accent marks here — see the `accenting` skill.
 ### m17n
 
 - Sources: `~/gitland/indic-transliteration/m17n-db-indic/` — `.mim` input methods (`sa-vedic-itrans`, `sa-itrans`, `hi-optitransv2`, `kn-optitransv2`, `sa-iast-vedic`, brahmi/grantha/sharada/modi variants, etc.). Deployed on Arch via the `m17n-db-indic` AUR package. The `.mim` description header documents each method's key sequences and is the closest reference when adding matching Keyman rules.
+- Linting & live keystroke tests (zero-dependency Rust crate in `m17n-db-indic`):
+  - Run `cargo test -j2` and `cargo run -j2 --bin mim-check` inside `~/gitland/indic-transliteration/m17n-db-indic/` (`src/lib.rs`, `tests/mim_tests.rs`).
+  - Checks S-expression validity, unquoted map symbols, Doxygen `description` width (`<= 76` cols), missing `starter` entries, duplicate keys, and live keystroke evaluation via system `libm17n.so.0` (`M17NDIR` overlay; note `sa-itrans` must be opened before `hi-itrans` in the same process due to `(include (hi itrans) map)`).
+- Local deploy on this machine: copy updated `*.mim` files into `/usr/share/m17n/` and run `ibus restart` (active IME is `ibus-daemon` / `ibus-engine-m17n`).
 
 ## JS transliteration (sanscript.js)
 
