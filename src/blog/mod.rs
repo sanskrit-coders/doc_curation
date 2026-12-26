@@ -4,6 +4,7 @@ pub mod blogspot;
 pub mod json_importer;
 pub mod rss;
 pub mod substack;
+pub mod targets;
 pub mod util;
 pub mod wordpress;
 

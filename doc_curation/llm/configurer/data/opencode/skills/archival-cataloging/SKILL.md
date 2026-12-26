@@ -288,7 +288,7 @@ Pure-stdlib Python CLI in `~/gitland/sanskrit-coders/audio_curation/audio_curati
 
 ## Blog and mail-stream archives
 
-- Archiving blogs (wordpress, medium, substack, mags etc.) — see `doc_curation_projects/blog/from_html.py`.
+- Archiving blogs (wordpress, medium, substack, mags etc.) — targets live in `doc_curation_projects/blog/targets.toml` (the old `from_html.py` was deleted; there is no Python runner). Add new publications there as data entries (`[[substack]]` with `urls` array + `dir_path` relative to `base_path`, likewise `[[wordpress]]`/`[[wordpress_monthly]]`/`[[blogspot]]`/`[[rss]]`/`[[mags]]`; commented-out/dead targets are kept as `enabled = false` with a `note`), never as code. Run via the Rust CLI: `doc-curation blog dump-targets --config doc_curation_projects/blog/targets.toml --list` (counts only) or `--section substack|wordpress|wordpress-monthly|blogspot|rss|substack-fix|mags [--dry-run]` (loader: `doc_curation::blog::targets`). Ad-hoc single Substack: `doc-curation blog substack-dump|substack-fix --url … --dir-path …`. Word-cloud entries in the TOML have no Rust runner yet — render with md_curation Python `library.dump_word_cloud` using `word_cloud_stop_words`/`word_cloud_dest_path` from the TOML (as in `mail_stream_dumper.py`).
 - Archiving mail streams (googlegroups, mailman) — see `doc_curation_projects/mail_stream_dumper.py`.
 - Mailman lists need no browser: `doc_curation::mail_stream::mailman` scrapes Pipermail month/message pages over plain HTTP.
 

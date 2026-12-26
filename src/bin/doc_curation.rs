@@ -758,6 +758,19 @@ enum BlogCommands {
         #[arg(long)]
         quarantine_dir: Option<PathBuf>,
     },
+    /// Run a section of a targets TOML (doc_curation_projects/blog/targets.toml)
+    DumpTargets {
+        #[arg(long)]
+        config: PathBuf,
+        /// wordpress|wordpress-monthly|blogspot|rss|substack|substack-fix|mags|word-clouds (default: all scrape sections)
+        #[arg(long)]
+        section: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
+        /// Print enabled/total counts per section and exit (no scraping)
+        #[arg(long)]
+        list: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1807,6 +1820,30 @@ fn run(cli: Cli) -> Result<(), String> {
                 )?;
                 println!("{}", serde_json::to_string_pretty(&stats).unwrap());
                 Ok(())
+            }
+            BlogCommands::DumpTargets {
+                config,
+                section,
+                dry_run,
+                list,
+            } => {
+                let targets = doc_curation::blog::targets::BlogTargets::load(&config)?;
+                if list {
+                    print!("{}", targets.list_summary());
+                    return Ok(());
+                }
+                match section.as_deref() {
+                    Some(s) => targets.dump_section(s, dry_run),
+                    None => {
+                        for s in doc_curation::blog::targets::SECTIONS {
+                            if *s == "word-clouds" {
+                                continue;
+                            }
+                            targets.dump_section(s, dry_run)?;
+                        }
+                        Ok(())
+                    }
+                }
             }
         },
         Commands::Indike { cmd } => match cmd {

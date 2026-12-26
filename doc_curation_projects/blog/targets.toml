@@ -1,0 +1,332 @@
+# Blog/mag archive targets, formerly hard-coded in from_html.py (deleted).
+#
+# Run with the Rust CLI (doc_curation is pure Rust; there is no Python runner):
+#   doc-curation blog dump-targets --config doc_curation_projects/blog/targets.toml --list
+#   doc-curation blog dump-targets --config <file> --section substack [--dry-run]
+# Sections: wordpress, wordpress-monthly, blogspot, rss, substack, substack-fix, mags.
+# `dir_path`/`src_path` are relative to `base_path` unless absolute.
+# Commented-out targets from from_html.py are kept as enabled = false with a note.
+# Word-cloud entries have no Rust runner yet (md_curation Python
+# library.dump_word_cloud, as in mail_stream_dumper.py); they are data only here.
+
+base_path = "/home/vvasuki/gitland/hindu-comm"
+
+word_cloud_stop_words = ["https", "groups", "group", "google", "http", "unsubscribe", "namaste", "PM", "AM", "Source"]
+word_cloud_dest_path = "word-clouds/general.png"
+
+[[word_clouds]]
+src_path = "weblogs/manasataramgini"
+
+[[word_clouds]]
+src_path = "weblogs/padmavajra"
+
+[[word_clouds]]
+src_path = "weblogs/cestlaviepriya"
+
+# --- WordPress index pages (wordpress::scrape_index) ---
+
+[[wordpress]]
+url = "https://vriitrahan.wordpress.com/2021/07/21/archive/"
+dir_path = "weblogs/vriitrahan"
+
+[[wordpress]]
+url = "https://manasataramgini.wordpress.com/the-complete-index/"
+dir_path = "weblogs/manasataramgini"
+
+[[wordpress]]
+url = "https://vansatakopadaya.wordpress.com/index-of-all-posts/"
+dir_path = "weblogs/vansatakopadaya"
+
+[[wordpress]]
+url = "https://padmavajra.net/index-of-posts/"
+dir_path = "weblogs/padmavajra"
+
+[[wordpress]]
+url = "https://aryaakasha.com/unfiltered-archive/"
+dir_path = "weblogs/aryaakasha"
+
+[[wordpress]]
+url = "https://cestlaviepriya.wordpress.com/index/"
+dir_path = "weblogs/cestlaviepriya"
+
+[[wordpress]]
+url = "https://gairikshita.wordpress.com/2026/06/10/206/"
+dir_path = "weblogs/kastUri-gairikshita"
+
+[[wordpress]]
+url = "https://agnimaan.wordpress.com/index-of-all-posts/"
+dir_path = "weblogs/agnimaan"
+enabled = false
+
+[[wordpress]]
+url = "https://www.chamuks.in/articles"
+dir_path = "weblogs/chamuks"
+enabled = false
+note = "Was a commented one-off in from_html.py __main__: blog.scrape_index_from_anchors(anchor_css='.card-footer a[href]') — custom anchor selector, no dump-targets section equivalent"
+
+# --- WordPress monthly archives (wordpress::scrape_monthly_indexes) ---
+# reverse defaults to true; delay_secs is per-month-index delay.
+
+[[wordpress_monthly]]
+url = "https://thesidhantin.wordpress.com/"
+dir_path = "weblogs/thesidhantin"
+init_year_month = "2025/03"
+
+[[wordpress_monthly]]
+url = "https://adbhutam.wordpress.com/"
+dir_path = "weblogs/adbhutam_subbu_advaita"
+init_year_month = "2025/07"
+
+[[wordpress_monthly]]
+url = "https://dothemath.ucsd.edu/"
+dir_path = "weblogs/non-hindu/doTheMath"
+init_year_month = "2025/07"
+
+[[wordpress_monthly]]
+url = "https://romaharshana.wordpress.com/"
+dir_path = "weblogs/aniketa_romaharshana"
+init_year_month = "2025/07"
+
+[[wordpress_monthly]]
+url = "https://westhunt.wordpress.com/"
+dir_path = "weblogs/non-hindu/westhunt"
+init_year_month = "2025/07"
+
+[[wordpress_monthly]]
+url = "https://indianphilosophyblog.org/"
+dir_path = "weblogs/indianphilosophyblog"
+init_year_month = "2025/07"
+
+[[wordpress_monthly]]
+url = "https://animeshnagarblog.wordpress.com/"
+dir_path = "weblogs/animeshnagarblog"
+init_year_month = "2025/07"
+
+[[wordpress_monthly]]
+url = "https://aryanthought.wordpress.com/"
+dir_path = "weblogs/aryanthought"
+init_year_month = "2025/07"
+
+[[wordpress_monthly]]
+url = "https://goghritam.wordpress.com/"
+dir_path = "weblogs/goghritam"
+init_year_month = "2025/07"
+
+[[wordpress_monthly]]
+url = "https://vajrin.wordpress.com/"
+dir_path = "weblogs/vajrin"
+init_year_month = "2025/07"
+note = "TODO in from_html.py: multi-page scroll ( monthly scrape works regardless )"
+
+[[wordpress_monthly]]
+url = "https://www.gnxp.com/WordPress/"
+dir_path = "weblogs/non-hindu/gnxp_razib"
+init_year_month = "2025/07"
+reverse = false
+delay_secs = 30.0
+
+[[wordpress_monthly]]
+url = "https://svargaonearth.wordpress.com"
+dir_path = "weblogs/non-hindu/svargaOnEarth"
+init_year_month = "2025/07"
+final_year_month = "current"
+enabled = false
+note = "Slow scan"
+
+[[wordpress_monthly]]
+url = "https://suganyasmusingsscribblings.wordpress.com/"
+dir_path = "weblogs/suganya"
+init_year_month = "2025/07"
+enabled = false
+
+[[wordpress_monthly]]
+url = "https://pradyaus.wordpress.com/"
+dir_path = "weblogs/pradyaus"
+enabled = false
+note = "Gone private"
+
+[[wordpress_monthly]]
+url = "https://musingsofhh.wordpress.com/"
+dir_path = "weblogs/musingsofhh"
+enabled = false
+note = "Non-updated. One-time-dump done."
+
+[[wordpress_monthly]]
+url = "https://visadavaak.wordpress.com/"
+dir_path = "weblogs/visadavaak_tk"
+init_year_month = "2016/06"
+enabled = false
+
+[[wordpress_monthly]]
+url = "https://jigyaasaa.wordpress.com/"
+dir_path = "weblogs/jigyaasaa"
+enabled = false
+note = "TODO: dropdown archive selector"
+
+[[wordpress_monthly]]
+url = "https://balramshukla.wordpress.com/"
+dir_path = "weblogs/balramshukla"
+enabled = false
+note = "TODO in from_html.py (was a commented monthly scrape)"
+
+# --- Blogspot (blogspot::scrape_index) ---
+
+[[blogspot]]
+url = "https://koenraadelst.blogspot.com/"
+dir_path = "weblogs/koenraadelst"
+
+[[blogspot]]
+url = "https://talageri.blogspot.com/"
+dir_path = "weblogs/talageri"
+
+# --- RSS feeds (rss::scrape; Medium via RSS, selenium index scrape is defeated) ---
+
+[[rss]]
+url = "https://benjaminindology.wordpress.com/"
+dir_path = "weblogs/benjaminindology"
+note = "No monthly archive widget; tracked via RSS (full backfill done from sitemap). Was in dump_wordpress_monthly."
+
+[[rss]]
+url = "https://satyan-sharma.medium.com/"
+dir_path = "weblogs/satyan-sharma"
+note = "Medium: RSS feed carries the same full content as the (defeated) selenium index scrape. Was dump_medium(), the old __main__ default."
+
+# --- Substack (substack::scrape_free_articles_from_index_anchors) ---
+# Add new publications here as [[substack]] entries, not as code.
+
+[[substack]]
+urls = ["https://psugam.substack.com/archive?sort=new"]
+dir_path = "weblogs/psugam"
+
+[[substack]]
+urls = ["https://devnmsura.substack.com/archive?sort=new"]
+dir_path = "weblogs/devnmsura"
+
+[[substack]]
+urls = ["https://immanentdomain.substack.com/archive?sort=new"]
+dir_path = "weblogs/immanentdomain"
+
+[[substack]]
+urls = ["https://naavalam.substack.com/archive?sort=new"]
+dir_path = "weblogs/naavalam"
+
+[[substack]]
+urls = ["https://www.thelongmemory.in/archive?sort=new"]
+dir_path = "weblogs/long-memory"
+
+[[substack]]
+urls = ["https://jamvasu.substack.com/archive?sort=new"]
+dir_path = "weblogs/singh-AkANkShA"
+
+[[substack]]
+urls = ["https://mravinderreddy.substack.com/archive?sort=new"]
+dir_path = "weblogs/mravinderreddy"
+
+[[substack]]
+urls = ["https://razib.substack.com/archive?sort=new"]
+dir_path = "weblogs/non-hindu/razib"
+
+[[substack]]
+urls = ["https://krishnants.substack.com/archive?sort=new"]
+dir_path = "weblogs/krishnants"
+
+[[substack]]
+urls = ["https://mylapore.substack.com/archive?sort=new"]
+dir_path = "weblogs/mylapore-devanAthan"
+
+[[substack]]
+urls = ["https://ramaseshanchandrasekaran.substack.com/archive?sort=new"]
+dir_path = "weblogs/ramaseshan"
+
+[[substack]]
+urls = ["https://cshc.substack.com/archive?sort=new"]
+dir_path = "weblogs/cshc"
+
+[[substack]]
+urls = ["https://thamizhlabs.substack.com/archive?sort=new"]
+dir_path = "weblogs/thamizhlabs"
+
+[[substack]]
+urls = ["https://tsering.substack.com/archive?sort=new"]
+dir_path = "weblogs/bauddham/tsering"
+
+[[substack]]
+urls = ["https://www.stoneageherbalist.com/archive?sort=new"]
+dir_path = "weblogs/non-hindu/stoneageherbalist"
+
+[[substack]]
+urls = ["https://frontierdharma.substack.com/archive?sort=new", "https://hindoohistory.substack.com/archive?sort=new"]
+dir_path = "weblogs/hindoohistory_frontierdharma"
+
+[[substack]]
+urls = ["https://thedharmadispatch.substack.com/archive?sort=new"]
+dir_path = "weblogs/dharma-dispatch"
+
+[[substack]]
+urls = ["https://jhalazalimsingh.substack.com/archive?sort=new"]
+dir_path = "weblogs/jhalazalimsingh"
+
+[[substack]]
+urls = ["https://williamjames17.substack.com/archive?sort=new"]
+dir_path = "weblogs/williamjames17"
+
+[[substack]]
+urls = ["https://sadashree.substack.com/archive?sort=new"]
+dir_path = "weblogs/sadashree"
+
+[[substack]]
+urls = ["https://newsletter.smallbets.co/archive?sort=new"]
+dir_path = "weblogs/non-hindu/smallbets"
+
+[[substack]]
+urls = ["https://machiavellianhindu.substack.com/archive?sort=new"]
+dir_path = "weblogs/machiavellianhindu"
+
+[[substack]]
+urls = ["https://vikramdialogues.substack.com/archive?sort=new"]
+dir_path = "weblogs/vikramdialogues"
+
+[[substack]]
+urls = ["https://eruditus.substack.com/archive?sort=new"]
+dir_path = "weblogs/eruditus"
+
+[[substack]]
+urls = ["https://nemets.substack.com/archive?sort=new"]
+dir_path = "weblogs/non-hindu/nemets"
+
+[[substack]]
+urls = ["https://rasajournal.substack.com/archive?sort=new"]
+dir_path = "weblogs/rasajournal"
+
+[[substack]]
+urls = ["https://ekavali.substack.com/archive?sort=new"]
+dir_path = "weblogs/ekavali"
+
+[[substack]]
+urls = ["https://bharadvajatmaja.substack.com/archive?sort=new"]
+dir_path = "weblogs/bharadvajatmata"
+
+[[substack]]
+urls = ["https://www.newdelhireviewofbooks.in/archive?sort=new"]
+dir_path = "weblogs/non-hindu/delhi-book-review"
+
+[[substack]]
+urls = ["https://epbutler.substack.com/archive?sort=new"]
+dir_path = "weblogs/non-hindu/epbutler"
+
+[[substack]]
+urls = ["https://sarvamedha.substack.com/archive?sort=new"]
+dir_path = "weblogs/sarvamedha"
+
+[[substack]]
+urls = ["https://singhhakanksha02.substack.com/archive"]
+dir_path = "weblogs/singhhakanksha02"
+enabled = false
+note = "Dead publication (404)"
+
+# --- Magazines (sambhashana_sandesha::dump_year per year) ---
+
+[[mags]]
+years = [2023, 2024, 2025, 2026]
+dir_path = "mags/saMbhAShaNa-sandesha"
+note = "sambhashana_sandesha.dump_year(year, dest_path) for each year"
