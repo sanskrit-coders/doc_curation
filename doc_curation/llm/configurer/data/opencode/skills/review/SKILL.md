@@ -256,6 +256,7 @@ Use `doc-curation proofread-check` (`doc_curation::sanskrit::proofread_check`) o
 3. Prefix **every** comment (inline comment and old-thread reminder) with `{<MODEL_NAME> ← विश्वासादेशेन}`, using **your actual active underlying LLM model name** from this session's system prompt/runtime (never the harness name; **never copy an example or another session's model name**; e.g. `{Gemini 4 Hydrogen ← विश्वासादेशेन}` only when running Gemini 4 Hydrogen).
 4. Review body: empty (or the one-line prefix only) — never a lengthy non-inline summary.
 5. Reminders on old threads: short, one thread each.
+6. Whenever posting reviews (draft or submitted), refresh any open `pull_requests_san` (`pr-san`) page (`POST http://127.0.0.1:8770/api/refresh` with `{"owner":"vishvAsa","state":"pend_comm","broadcast":true}` if running, plus reload any open `pr-san` browser tab).
 
 #### 11. Notify in chat
 
@@ -267,8 +268,9 @@ Use `doc-curation proofread-check` (`doc_curation::sanskrit::proofread_check`) o
 #### 12. After approval
 
 1. Submit/post exactly as approved: one `COMMENT` review per PR.
-2. Do not merge, close, approve, or resolve threads unless the user asks.
-3. Run the Profile update procedure for each reviewed contributor and the team profile.
+2. Refresh any open `pull_requests_san` (`pr-san`) page per step 10, item 6.
+3. Do not merge, close, approve, or resolve threads unless the user asks.
+4. Run the Profile update procedure for each reviewed contributor and the team profile.
 
 #### 13. Corrections to posted comments (when needed)
 
