@@ -49,7 +49,7 @@ where
     out
 }
 
-fn transliterate_tamil_runs_manipravala(text: &str) -> String {
+pub fn transliterate_tamil_runs_manipravala(text: &str) -> String {
     static RE_ASCII_ASP_CONS: OnceLock<Regex> = OnceLock::new();
     static RE_ASCII_ASP_MATRA: OnceLock<Regex> = OnceLock::new();
     static RE_SUP_BEFORE_MATRA: OnceLock<Regex> = OnceLock::new();
@@ -74,49 +74,93 @@ fn transliterate_tamil_runs_manipravala(text: &str) -> String {
         .replace(['\u{200c}', '\u{200d}'], "")
         .replace('₂', "²")
         .replace('₃', "³")
-        .replace('₄', "⁴");
+        .replace('₄', "⁴")
+        .replace("ௌ", "ௌ")
+        .replace("ௗெ", "ௌ")
+        .replace("ஔ", "ஔ")
+        .replace('ௗ', "ள");
     s = re_ascii_cons.replace_all(&s, to_sup).into_owned();
     s = re_ascii_matra.replace_all(&s, to_sup).into_owned();
     // Move Tamil superscript aspirate/voice markers before vowel signs so `த⁴ே` / `தே⁴` -> `धे`.
     s = re_sup_matra.replace_all(&s, "$2$1").into_owned();
     let mut out = String::with_capacity(s.len());
     let mut run = String::new();
+    let mut pending_ws = String::new();
     let is_tamil_run_char = |c: char| {
         ('\u{0B80}'..='\u{0BFF}').contains(&c) || matches!(c, '²' | '³' | '⁴' | '¹')
     };
+    let flush_run = |run: &mut String, out: &mut String| {
+        if !run.is_empty() {
+            let tr = apply_chunked_ws(run, 3000, |chunk| {
+                sanscript::tamil::transliterate_tamil(chunk, "devanagari")
+                    .unwrap_or_else(|_| chunk.to_string())
+            });
+            out.push_str(&tr);
+            run.clear();
+        }
+    };
     for ch in s.chars() {
         if is_tamil_run_char(ch) {
+            if !pending_ws.is_empty() {
+                if !run.is_empty() {
+                    run.push_str(&pending_ws);
+                } else {
+                    out.push_str(&pending_ws);
+                }
+                pending_ws.clear();
+            }
             run.push(ch);
+        } else if matches!(
+            ch,
+            ' ' | '\t' | '\n' | ',' | ';' | ':' | '!' | '?' | '-' | '(' | ')' | '"' | '\'' | '.'
+        ) {
+            pending_ws.push(ch);
         } else {
-            if !run.is_empty() {
-                let tr = apply_chunked_ws(&run, 1000, |chunk| {
-                    sanscript::tamil::transliterate_tamil(chunk, "devanagari")
-                        .unwrap_or_else(|_| chunk.to_string())
-                });
-                out.push_str(&tr);
-                run.clear();
+            flush_run(&mut run, &mut out);
+            if !pending_ws.is_empty() {
+                out.push_str(&pending_ws);
+                pending_ws.clear();
             }
             out.push(ch);
         }
     }
-    if !run.is_empty() {
-        let tr = apply_chunked_ws(&run, 1000, |chunk| {
-            sanscript::tamil::transliterate_tamil(chunk, "devanagari")
-                .unwrap_or_else(|_| chunk.to_string())
-        });
-        out.push_str(&tr);
+    flush_run(&mut run, &mut out);
+    if !pending_ws.is_empty() {
+        out.push_str(&pending_ws);
     }
-    // Chunk per line + <= 1000 bytes so manipravaalify's regexmini pass stays strictly linear on 600KB+ posts.
-    out.split('\n')
-        .map(|line| {
-            if line.chars().any(|c| ('\u{0900}'..='\u{097F}').contains(&c)) {
-                apply_chunked_ws(line, 1000, sanscript::tamil::manipravaalify)
-            } else {
-                line.to_string()
+    // Batch Devanāgarī lines up to ~3000 bytes so manipravaalify's regexmini pass stays fast & linear.
+    let mut final_out = String::with_capacity(out.len());
+    let mut mp_batch = String::new();
+    let flush_mp = |batch: &mut String, dst: &mut String| {
+        if !batch.is_empty() {
+            dst.push_str(&apply_chunked_ws(batch, 3000, sanscript::tamil::manipravaalify));
+            batch.clear();
+        }
+    };
+    for (idx, line) in out.split('\n').enumerate() {
+        let has_dev = line.chars().any(|c| ('\u{0900}'..='\u{097F}').contains(&c));
+        if has_dev {
+            if idx > 0 {
+                if !mp_batch.is_empty() {
+                    mp_batch.push('\n');
+                } else {
+                    final_out.push('\n');
+                }
             }
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+            mp_batch.push_str(line);
+            if mp_batch.len() >= 3000 {
+                flush_mp(&mut mp_batch, &mut final_out);
+            }
+        } else {
+            flush_mp(&mut mp_batch, &mut final_out);
+            if idx > 0 {
+                final_out.push('\n');
+            }
+            final_out.push_str(line);
+        }
+    }
+    flush_mp(&mut mp_batch, &mut final_out);
+    final_out
 }
 
 pub fn fix_text(text: &str, source_script: &str) -> String {
@@ -743,4 +787,145 @@ pub fn dump_from_posts_json(
         }
     }
     Ok(dumped)
+}
+
+pub fn devanagarify_tamil_markdown_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut ta_batch = String::new();
+    let flush_ta = |batch: &mut String, dst: &mut String| {
+        if !batch.is_empty() {
+            dst.push_str(&transliterate_tamil_runs_manipravala(batch));
+            batch.clear();
+        }
+    };
+    for (idx, line) in raw.split('\n').enumerate() {
+        if line.chars().any(|c| ('\u{0B80}'..='\u{0BFF}').contains(&c)) {
+            if idx > 0 {
+                if !ta_batch.is_empty() {
+                    ta_batch.push('\n');
+                } else {
+                    out.push('\n');
+                }
+            }
+            ta_batch.push_str(line);
+            if ta_batch.len() >= 3000 {
+                flush_ta(&mut ta_batch, &mut out);
+            }
+        } else {
+            flush_ta(&mut ta_batch, &mut out);
+            if idx > 0 {
+                out.push('\n');
+            }
+            out.push_str(line);
+        }
+    }
+    flush_ta(&mut ta_batch, &mut out);
+    out
+}
+
+pub fn devanagarify_tamil_markdown_file(
+    path: &Path,
+    only_if_devanagari: bool,
+    require_extraction_tools: bool,
+    dry_run: bool,
+) -> Result<bool, String> {
+    let raw = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let head: String = raw.chars().take(800).collect();
+    if only_if_devanagari && !head.contains("unicode_script = \"devanagari\"") {
+        return Ok(false);
+    }
+    if require_extraction_tools && !head.contains("text_extraction_tools =") {
+        return Ok(false);
+    }
+    if !raw.chars().any(|c| ('\u{0B80}'..='\u{0BFF}').contains(&c)) {
+        return Ok(false);
+    }
+    let conv = devanagarify_tamil_markdown_text(&raw);
+    if conv == raw {
+        return Ok(false);
+    }
+    if !dry_run {
+        fs::write(path, conv).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    Ok(true)
+}
+
+pub fn devanagarify_tamil_paths(
+    paths: &[PathBuf],
+    only_if_devanagari: bool,
+    require_extraction_tools: bool,
+    dry_run: bool,
+) -> Result<(usize, usize), String> {
+    let mut files = Vec::new();
+    for p in paths {
+        if p.is_file() {
+            files.push(p.clone());
+        } else if p.is_dir() {
+            for ent in WalkDir::new(p)
+                .into_iter()
+                .filter_entry(|e| e.file_name().to_str() != Some(".git"))
+                .filter_map(|e| e.ok())
+            {
+                if ent.file_type().is_file()
+                    && ent.path().extension().and_then(|s| s.to_str()) == Some("md")
+                {
+                    files.push(ent.path().to_path_buf());
+                }
+            }
+        } else {
+            return Err(format!("Path not found: {}", p.display()));
+        }
+    }
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let changed_flags: Vec<Result<bool, String>> = pool.install(|| {
+        files
+            .par_iter()
+            .map(|f| {
+                devanagarify_tamil_markdown_file(
+                    f,
+                    only_if_devanagari,
+                    require_extraction_tools,
+                    dry_run,
+                )
+            })
+            .collect()
+    });
+    let mut changed = 0usize;
+    for r in changed_flags {
+        if r? {
+            changed += 1;
+        }
+    }
+    Ok((files.len(), changed))
+}
+
+#[cfg(test)]
+mod devanagarify_tests {
+    use super::*;
+
+    #[test]
+    fn test_devanagarify_tamil_markdown_text_preserves_sanskrit_and_toml() {
+        let src = concat!(
+            "+++\n",
+            "title = \"திருவல்லிக்கேணி உபந்யாஸ மாலை (1962)\"\n",
+            "author = \"பிரதிவாதிபயங்கரம் அண்ணங்கராசாரியர்\"\n",
+            "unicode_script = \"devanagari\"\n",
+            "text_extraction_tools = [\"drive 20261226\"]\n",
+            "+++\n\n",
+            "> **Source**: `vv-pdfs:a/b.pdf`.\n\n",
+            "[[P1]]\n\n",
+            "श्रीमते रामानुजाय नमः।\n",
+            "திருப்பாவையும் திவ்ய தேசங்களும் பரிமௗம்.\n",
+        );
+        let out = devanagarify_tamil_markdown_text(src);
+        assert!(out.contains("unicode_script = \"devanagari\""));
+        assert!(out.contains("text_extraction_tools = [\"drive 20261226\"]"));
+        assert!(out.contains("> **Source**: `vv-pdfs:a/b.pdf`."));
+        assert!(out.contains("[[P1]]"));
+        assert!(out.contains("श्रीमते रामानुजाय नमः।"));
+        assert!(!out.chars().any(|c| ('\u{0B80}'..='\u{0BFF}').contains(&c)));
+    }
 }

@@ -770,14 +770,35 @@ pub fn jupyter_download_file(
         .timeout(Duration::from_secs(60))
         .build()
         .map_err(|e| e.to_string())?;
-    let resp = client
+    let mut resp = client
         .get(format!("{}/api/contents/{rpath}", session.jupyter_url))
         .send()
         .map_err(|e| e.to_string())?;
     if resp.status().as_u16() == 404 {
         return Ok(None);
     }
+    if resp.status().as_u16() == 400 {
+        resp = client
+            .get(format!("{}/api/contents/{rpath}?type=file&format=base64", session.jupyter_url))
+            .send()
+            .map_err(|e| e.to_string())?;
+    }
     if !resp.status().is_success() {
+        let raw_resp = client
+            .get(format!("{}/files/{rpath}", session.jupyter_url))
+            .send()
+            .map_err(|e| e.to_string())?;
+        if raw_resp.status().as_u16() == 404 {
+            return Ok(None);
+        }
+        if raw_resp.status().is_success() {
+            let bytes = raw_resp.bytes().map_err(|e| e.to_string())?;
+            if let Some(p) = local_path.parent() {
+                fs::create_dir_all(p).map_err(|e| e.to_string())?;
+            }
+            fs::write(local_path, &bytes).map_err(|e| e.to_string())?;
+            return Ok(Some(local_path.to_path_buf()));
+        }
         let st = resp.status();
         let txt = resp.text().unwrap_or_default();
         return Err(format!("Jupyter download {rpath} failed ({st}): {txt}"));
@@ -789,7 +810,8 @@ pub fn jupyter_download_file(
         fs::create_dir_all(p).map_err(|e| e.to_string())?;
     }
     if fmt == "base64" {
-        let bytes = B64.decode(content).map_err(|e| e.to_string())?;
+        let cleaned: String = content.chars().filter(|c| !c.is_ascii_whitespace()).collect();
+        let bytes = B64.decode(&cleaned).map_err(|e| e.to_string())?;
         fs::write(local_path, bytes).map_err(|e| e.to_string())?;
     } else {
         fs::write(local_path, content).map_err(|e| e.to_string())?;
@@ -904,6 +926,7 @@ pub fn run_on_kaggle_interactive(
 ) -> Result<Value, String> {
     fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let session = start_kaggle_session(slug, machine_shape, "script", "python", true, 180)?;
+    eprintln!("[kaggle-run] session_id={} kernel_id={}", session.session_id, session.kernel_id);
     let mut downloaded: BTreeMap<String, String> = BTreeMap::new();
     let mut pid: Option<i64> = None;
     let mut completed = false;
@@ -957,8 +980,12 @@ pub fn run_on_kaggle_interactive(
                     .file_name()
                     .and_then(|s| s.to_str())
                     .unwrap_or(&rfile);
-                if let Ok(Some(lp)) = jupyter_download_file(&session, &rfile, &out_dir.join(name)) {
-                    downloaded.insert(rfile, lp.to_string_lossy().into_owned());
+                match jupyter_download_file(&session, &rfile, &out_dir.join(name)) {
+                    Ok(Some(lp)) => {
+                        downloaded.insert(rfile, lp.to_string_lossy().into_owned());
+                    }
+                    Ok(None) => {}
+                    Err(e) => eprintln!("[kaggle-run] download warning ({rfile}): {e}"),
                 }
             }
             if !alive {
@@ -975,8 +1002,12 @@ pub fn run_on_kaggle_interactive(
                 .file_name()
                 .and_then(|s| s.to_str())
                 .unwrap_or(&rfile);
-            if let Ok(Some(lp)) = jupyter_download_file(&session, &rfile, &out_dir.join(name)) {
-                downloaded.insert(rfile, lp.to_string_lossy().into_owned());
+            match jupyter_download_file(&session, &rfile, &out_dir.join(name)) {
+                Ok(Some(lp)) => {
+                    downloaded.insert(rfile, lp.to_string_lossy().into_owned());
+                }
+                Ok(None) => {}
+                Err(e) => eprintln!("[kaggle-run] final download warning ({rfile}): {e}"),
             }
         }
         Ok(())

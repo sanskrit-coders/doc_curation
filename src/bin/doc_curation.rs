@@ -136,6 +136,20 @@ enum Commands {
         #[arg(long)]
         extra_drop_regex: Option<String>,
     },
+    /// Transliterate Tamil-script runs (incl. Maṇipravāḷam) inside Markdown files to Devanāgarī
+    DevanagarifyTamil {
+        /// Markdown files or directories to scan recursively
+        paths: Vec<PathBuf>,
+        /// Only modify files whose frontmatter contains `unicode_script = "devanagari"`
+        #[arg(long)]
+        only_if_devanagari: bool,
+        /// Only modify files whose frontmatter contains `text_extraction_tools =`
+        #[arg(long)]
+        require_extraction_tools: bool,
+        /// Report counts without writing changes
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Vedic accent audit & corpus backfill
     Accent {
         #[command(subcommand)]
@@ -928,6 +942,29 @@ fn run(cli: Cli) -> Result<(), String> {
                     "last_page": rep.last_page,
                     "kept_footnotes": rep.kept_footnotes,
                     "dropped_hallucinated_footnotes": rep.dropped_hallucinated_footnotes,
+                }))
+                .unwrap()
+            );
+            Ok(())
+        }
+        Commands::DevanagarifyTamil {
+            paths,
+            only_if_devanagari,
+            require_extraction_tools,
+            dry_run,
+        } => {
+            let (scanned, changed) = meghamaalaa::devanagarify_tamil_paths(
+                &paths,
+                only_if_devanagari,
+                require_extraction_tools,
+                dry_run,
+            )?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "scanned_md": scanned,
+                    "changed_md": changed,
+                    "dry_run": dry_run,
                 }))
                 .unwrap()
             );

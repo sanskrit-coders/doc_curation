@@ -258,7 +258,7 @@ def build_chunk_runner(
       from vllm import LLM, SamplingParams
       from transformers import AutoTokenizer
 
-      tp = torch.cuda.device_count() if "32B" in base_model else 1
+      tp = torch.cuda.device_count()
       awq_model = base_model if "AWQ" in base_model else f"{base_model}-AWQ"
       tokenizer = AutoTokenizer.from_pretrained(awq_model, trust_remote_code=True)
       llm_kwargs = dict(
@@ -266,8 +266,10 @@ def build_chunk_runner(
         dtype="float16",
         quantization="awq",
         tensor_parallel_size=max(1, tp),
-        max_model_len=8192,
-        gpu_memory_utilization=0.92,
+        max_model_len=4096,
+        gpu_memory_utilization=0.72,
+        max_num_batched_tokens=4096,
+        max_num_seqs=16,
         enforce_eager=True,
         speculative_config={"method": "ngram", "num_speculative_tokens": 5, "prompt_lookup_max": 4},
       )
@@ -582,4 +584,26 @@ def main():
 
 
 if __name__ == "__main__":
-  main()
+  import shutil, threading
+  _snap_stop = False
+  _out_dir_snap = Path("/kaggle/working/out_md")
+  _snap_zip = Path("/kaggle/working/out_md.zip")
+  def _snap_loop():
+    while not _snap_stop:
+      if _out_dir_snap.is_dir() and any(_out_dir_snap.rglob("*.md")):
+        shutil.make_archive("/kaggle/working/out_md_tmp", "zip", _out_dir_snap)
+        zt = Path("/kaggle/working/out_md_tmp.zip")
+        if zt.is_file():
+          zt.replace(_snap_zip)
+      time.sleep(90)
+  _t = threading.Thread(target=_snap_loop, daemon=True)
+  _t.start()
+  try:
+    main()
+  finally:
+    _snap_stop = True
+    if _out_dir_snap.is_dir() and any(_out_dir_snap.rglob("*.md")):
+      shutil.make_archive("/kaggle/working/out_md_tmp", "zip", _out_dir_snap)
+      zt = Path("/kaggle/working/out_md_tmp.zip")
+      if zt.is_file():
+        zt.replace(_snap_zip)

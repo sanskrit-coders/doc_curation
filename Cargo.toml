@@ -15,7 +15,7 @@ include = ["/src/**/*", "/Cargo.toml", "/README.md", "/LICENSE*", "/doc_curation
 [dependencies]
 md_curation = "0.1.4"
 curation_utils = "0.3.0"
-sanscript = "0.3.3"
+sanscript = "0.3.5"
 font_converter = "0.2.0"
 vidyut-kosha = "0.2.0"
 vidyut-prakriya = "0.2.0"
