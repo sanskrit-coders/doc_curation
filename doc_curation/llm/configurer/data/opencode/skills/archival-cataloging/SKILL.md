@@ -131,9 +131,7 @@ When a raw etext dump (e.g. `sanskrit/raw_etexts`, `sanskrit/telugu-texts`, ebhA
 - **Catalog follow-through:**
   - After moves/consolidations, repoint `map.tsv`: `indike_library --update-moved --map-source LLM-<model> --apply`.
   - Then run `~/.cargo/bin/hugo-site audit [dirs...] --pramana-dups --check-catalog` for duplicate Pramāṇa citations and drifted site paths.
-- **Commit hygiene:** see the `git` skill and AGENTS.md; additionally:
-  - Work sequentially per target repo with `git commit --only` on exact paths.
-  - When `content/` is behind `origin/content` or has unrelated dirty state, push via a temp `git worktree` off `origin/content`.
+- **Commit hygiene:** see the `git` skill and `AGENTS.md` (work sequentially per target repo with `git commit --only` on exact paths in the shared checked-out `content/` directory — never push from a temp `git worktree`).
 
 ## Audio curation
 
@@ -288,7 +286,13 @@ Pure-stdlib Python CLI in `~/gitland/sanskrit-coders/audio_curation/audio_curati
 
 ## Blog and mail-stream archives
 
-- Archiving blogs (wordpress, medium, substack, mags etc.) — targets live in `doc_curation_projects/blog/targets.toml` (the old `from_html.py` was deleted; there is no Python runner). Add new publications there as data entries (`[[substack]]` with `urls` array + `dir_path` relative to `base_path`, likewise `[[wordpress]]`/`[[wordpress_monthly]]`/`[[blogspot]]`/`[[rss]]`/`[[mags]]`; commented-out/dead targets are kept as `enabled = false` with a `note`), never as code. Run via the Rust CLI: `doc-curation blog dump-targets --config doc_curation_projects/blog/targets.toml --list` (counts only) or `--section substack|wordpress|wordpress-monthly|blogspot|rss|substack-fix|mags [--dry-run]` (loader: `doc_curation::blog::targets`). Ad-hoc single Substack: `doc-curation blog substack-dump|substack-fix --url … --dir-path …`. Word-cloud entries in the TOML have no Rust runner yet — render with md_curation Python `library.dump_word_cloud` using `word_cloud_stop_words`/`word_cloud_dest_path` from the TOML (as in `mail_stream_dumper.py`).
+- Archiving blogs (wordpress, medium, substack, mags etc.) — targets live in `doc_curation_projects/blog/targets.toml` (no Python runner; `from_html.py` was deleted).
+- Add new publications to `targets.toml` as data entries (`[[substack]]`, `[[wordpress]]`, `[[wordpress_monthly]]`, `[[blogspot]]`, `[[rss]]`, `[[mags]]`; dead targets keep `enabled = false` + `note`), never as code.
+- Run via Rust CLI (`doc_curation::blog::targets`):
+  - List/counts: `doc-curation blog dump-targets --config doc_curation_projects/blog/targets.toml --list`.
+  - Section run: `--section substack|wordpress|wordpress-monthly|blogspot|rss|substack-fix|mags [--dry-run]`.
+  - Ad-hoc single Substack: `doc-curation blog substack-dump|substack-fix --url … --dir-path …`.
+- Word-cloud entries in `targets.toml` still use `md_curation` Python `library.dump_word_cloud` with `word_cloud_stop_words`/`word_cloud_dest_path` (as in `mail_stream_dumper.py`).
 - Archiving mail streams (googlegroups, mailman) — see `doc_curation_projects/mail_stream_dumper.py`.
 - Mailman lists need no browser: `doc_curation::mail_stream::mailman` scrapes Pipermail month/message pages over plain HTTP.
 

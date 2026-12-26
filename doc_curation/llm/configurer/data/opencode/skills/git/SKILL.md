@@ -12,7 +12,7 @@ Use scoped manual `git` only for single-repo edits.
 
 - Check `git status` before every commit; never sweep someone else's staged work into your commit message.
 - Commit only your own paths: `git commit --only <paths> -m "..."` (e.g. `local-diff-san` `Ctrl+A` scoped commit works this way).
-- Never `git pull --rebase --autostash` unconditionally before `git push`, and keep `.git/index` in sync on moves/deletes (`git mv`/`git rm`; no `AD` ghosts): both rules live in the "Git" section of `AGENTS.md` (canonical home; not repeated here).
+- Always edit, commit, and push in the shared checked-out directory (`~/gitland/...`), never via a temp `git worktree`; avoid `git pull --rebase --autostash` and keep `.git/index` in sync on moves/deletes (`git mv`/`git rm`; no `AD` ghosts): all three rules live in the "Git" section of `AGENTS.md` (canonical home; not repeated here).
 - Refuse detached HEADs and unmerged conflicts — inspect and resolve first, never commit/push over them.
 - Verify with `gh run list --repo <org>/<repo>` after pushes and `curl` the live URL where applicable.
 

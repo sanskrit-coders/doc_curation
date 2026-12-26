@@ -88,7 +88,8 @@ The local `~/gitland/python_venv` contains editable checkouts of sister repos (`
 
 See the git skill for single-repo rules plus bulk `github_helper` workflows (`status`/`push`/`pull-all`). Core safety rules (always apply):
 
-- **Do not run `git pull --rebase --autostash` unconditionally before `git push`:** When a repo has an `AD` entry (staged in `.git/index`, deleted on disk), `--autostash` re-materializes that stale staged blob back onto disk. Commit only your own paths (`git commit --only ...`), try `git push` directly (or `git fetch` first), and only rebase when `git rev-list --count HEAD..@{u} > 0` — checking `git status --porcelain` for `AD` or unrelated dirty entries first (or rebasing in a temporary `git worktree` instead of `--autostash`).
+- **Always edit, commit, and push in the shared checked-out directories (`~/gitland/...`):** All sessions must work on the same checked-out files. Never create temporary `git worktree`s or separate clones to work around dirty or behind state — pushing from a detached worktree advances `origin` while leaving the main checkout stale, causing conflicts for later sessions.
+- **Keep `.git/index` and upstream in sync without `--autostash`:** Before editing, fetch/fast-forward if clean; commit only your own paths (`git commit --only ...`), try `git push` directly (after `git fetch`), and only rebase when `git rev-list --count HEAD..@{u} > 0` after checking `git status --porcelain` for `AD` or unrelated dirty entries. Do **not** run `git pull --rebase --autostash` unconditionally: on an `AD` entry (staged in `.git/index`, deleted on disk), `--autostash` re-materializes the stale staged blob onto disk.
 - **Keep `.git/index` in sync on file moves and deletes:** When relocating or deleting tracked/staged files via scripts or shell, use `git mv` / `git rm` (or `git rm --cached` on the old path) so `.git/index` does not retain an `AD` ghost of the old path.
 
 ## Final report
