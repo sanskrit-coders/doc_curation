@@ -133,6 +133,7 @@ SUBSTACK_TARGETS = [
   # Dead publication (404): https://singhhakanksha02.substack.com/archive
   ("https://www.newdelhireviewofbooks.in/archive?sort=new", f"{BASE_PATH}/weblogs/non-hindu/delhi-book-review"),
   ("https://epbutler.substack.com/archive?sort=new", f"{BASE_PATH}/weblogs/non-hindu/epbutler"),
+  ("https://sarvamedha.substack.com/archive?sort=new", f"{BASE_PATH}/weblogs/sarvamedha"),
 ]
 
 

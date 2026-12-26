@@ -170,6 +170,11 @@ enum Commands {
         #[command(subcommand)]
         cmd: RemoteJobsCommands,
     },
+    /// Archive blogs (Substack etc.) into dated Markdown trees
+    Blog {
+        #[command(subcommand)]
+        cmd: BlogCommands,
+    },
     /// Download deduplicated PDFs from a Telegram channel
     TelegramPdfs {
         #[arg(long)]
@@ -728,6 +733,30 @@ enum RemoteJobsCommands {
         src_dir: PathBuf,
         #[arg(long, default_value_t = true)]
         allow_suggestions: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum BlogCommands {
+    /// Scrape free articles from a Substack archive index (repeat --url for mirrors)
+    SubstackDump {
+        #[arg(long = "url", required = true)]
+        urls: Vec<String>,
+        #[arg(long)]
+        dir_path: PathBuf,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Deduplicate a Substack archive and correct dates/titles from the archive API
+    SubstackFix {
+        #[arg(long = "url", required = true)]
+        urls: Vec<String>,
+        #[arg(long)]
+        dir_path: PathBuf,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        quarantine_dir: Option<PathBuf>,
     },
 }
 
@@ -1754,6 +1783,32 @@ fn run(cli: Cli) -> Result<(), String> {
             println!("{}", serde_json::to_string_pretty(&val).unwrap());
             Ok(())
         }
+        Commands::Blog { cmd } => match cmd {
+            BlogCommands::SubstackDump {
+                urls,
+                dir_path,
+                dry_run,
+            } => doc_curation::blog::substack::scrape_free_articles_from_index_anchors(
+                &urls,
+                &dir_path,
+                dry_run,
+            ),
+            BlogCommands::SubstackFix {
+                urls,
+                dir_path,
+                dry_run,
+                quarantine_dir,
+            } => {
+                let stats = doc_curation::blog::substack::fix_archive(
+                    &urls,
+                    &dir_path,
+                    dry_run,
+                    quarantine_dir.as_deref(),
+                )?;
+                println!("{}", serde_json::to_string_pretty(&stats).unwrap());
+                Ok(())
+            }
+        },
         Commands::Indike { cmd } => match cmd {
             IndikeCommands::Scan { out, workers, roots } => {
                 let recs = indike_batch::scan_pramana_roots(
