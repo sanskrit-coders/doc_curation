@@ -1,9 +1,25 @@
 ---
 name: review
-description: Reviews code and Sanskrit text diffs for correctness, modularity, and regressions, documents/invokes the diff_san review and editor tools (local-diff-san, pull_requests_san, pada_svara, edit-core-comm), and reviews dyuganga human-proofreader PRs (team dyumatsyah) on vishvAsa websites. Use when a diff, PR, Vedic accent review, core/commentary editing, proofreader PR, or set of edits needs review, verification, or diff tooling before merging or handing off.
+description: Reviews code, Sanskrit text diffs, and historical/epigraphical articles for correctness, modularity, and regressions; documents/invokes diff_san tools (`local-diff-san`, `pull_requests_san`, `pada_svara`, `edit-core-comm`) and reviews dyuganga proofreader PRs. Use when a diff, PR, Vedic accent review, core/commentary edit, proofreader PR, or historical/epigraphical article needs review or verification.
 ---
 
 Review the current changes. List findings in severity order with file and line references.
+
+## Historical review
+
+When reviewing historical, epigraphical, or archival articles (e.g. ingested presentations, dossiers, or temple histories):
+
+### Evidentiary checks
+
+- **Separate thesis from primary evidence:** Identify the author's core argument, then check whether quoted primary sources (*ARIE*, *MAR*, *SII*, court judgments, archival letters) actually support the claims made from them.
+- **Verify dates and calendar equivalents:** Cross-check Śaka/Vikrama/cyclic (*saṁvatsara*) dates, regnal years, and dynastic reigns (`jyotisha` or primary epigraphical indices), catching silent century jumps and mismatched dates.
+- **Check lineages and titles:** Verify *gotra*, *sūtra*, *śākhā*, and parentage against quoted texts; distinguish honorific/administrative titles (e.g. *Panta*, *Dīkṣita*) and occupational roles (e.g. *Tādanambi*) from family surnames.
+- **Restraint:** Flag only verifiable contradictions, misdatings, conflations, or uncorroborated claims with exact internal or primary references; never assert speculation as fact.
+
+### Placing review notes (`<details>`)
+
+- **Appropriate in-place locations:** Record findings in `<details><summary><MODEL_NAME></summary>...</details>` blocks placed directly at the relevant sections inside each affected article (plural blocks across articles/sections when multiple files or sections have issues).
+- **Model title:** Use your actual active underlying LLM model name as the `<summary>` title (e.g. `Gemini 4 Hydrogen`, never the harness name or another session's model).
 
 ## Code review rules
 
