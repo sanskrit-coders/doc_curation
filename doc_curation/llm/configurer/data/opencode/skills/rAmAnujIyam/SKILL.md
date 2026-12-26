@@ -18,7 +18,9 @@ Answer Viśiṣṭādvaita doctrine questions from the local rAmAnujIyam collect
   - `prameyAH/` (prameya notes): `devAH`, `jIvAnAM_sheShatvam`, `jaDatva-chetanatve`, `tattva-sankhyAnam`, `viShNu-pAramyam`.
   - `vAdaH/` (vāda/bheda notes).
   - Distinguish these notes (including `+++` queries and विश्वास-टिप्पनी layers) from the source mūla texts.
-- **LLM analysis notes:** `content/tattvam/venkaTa-nAtha-shAkhA/LLM/` (organized by topic, e.g. `laxmI/`, `prapatti/`) — record verified LLM-researched doctrinal findings here (distinct from primary texts and `vishvAsaH/` notes).
+- **LLM analysis notes:**
+  - Always capitalize the directory as **`LLM/`** and ensure it has an `_index.md` (`+++\ntitle = "+LLM"\n+++`), whether under `content/tattvam/venkaTa-nAtha-shAkhA/LLM/` (topic folders such as `laxmI/`, `prapatti/`) or a work folder (e.g. `.../rahasya-traya-jIvAtuH/LLM/`).
+  - Never link to `private/` paths, raw `.md`/`.txt` filesystem paths, or internal file line numbers in `LLM/` notes; link to public Hugo pages using site-root URLs (`/rAmAnujIyam/.../`, trailing `/`, preserving exact case).
 - **File naming:**
   - Hugo storage names use a Harvard-Kyoto-flavoured transliteration (`puruSha-kAra-mImAMsA`, `laxmy-upAyatva-dIpaH`, `sh`).
   - Page titles/frontmatter and block summaries are usually in Devanagari (`+पुरुषकार-मीमांसा`).
