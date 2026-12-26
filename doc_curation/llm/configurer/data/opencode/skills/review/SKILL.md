@@ -185,6 +185,7 @@ Each numbered item below is **one atomic task**: do the steps in order, one at a
 1. List recent GitHub notification mails (`notifications@github.com`, via `curation_utils.google.gmail`) — quick pointer only.
 2. Cross-check authoritatively: `gh search prs --owner vishvAsa --state open --author <member>` (or `pull_requests_san --owner vishvAsa`).
 3. Per PR, note what vvasuki already reviewed/commented (reviews, inline comments, issue comments); do not duplicate settled threads.
+4. **Merged PRs on request**: even an already-merged PR is liable to be reviewed (and receive inline/follow-up comments) when specially requested.
 
 #### 3. Sweep old threads of every author with a new PR
 
