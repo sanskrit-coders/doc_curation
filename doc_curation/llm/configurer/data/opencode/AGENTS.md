@@ -64,7 +64,7 @@ Before writing text-processing code, check these in `~/gitland/sanskrit-coders/d
 - `md_curation.library` has `apply_function` which is especially useful for bulk processing Markdown files within a path. Use it in combination with other functions as needed.
 - `doc_curation` (pure Rust crate/CLI `doc-curation` in `~/gitland/sanskrit-coders/doc_curation/src/sanskrit/`) includes `accent::sandhi_check` (forward-sandhi verification), `accent::reconciler` for `[[OLD|NEW]]` suggestions, `accent::validator` (for block integrity), and `fixer`.
 
-For files with Sanskrit names you output, use something like `curation_utils.file_helper.get_storage_name(SANSKRIT_TEXT, source_script=sanscript.IAST)`.
+For files and images you save to Hugo sites (standard Optitrans descriptive filenames via `curation_utils.file_helper.get_storage_name(SANSKRIT_TEXT, source_script=sanscript.IAST)`, avoiding text-only screenshots when text can be quoted), read and follow the `website` skill.
 
 
 ### Other libraries

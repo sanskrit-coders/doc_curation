@@ -72,7 +72,7 @@ Paid-LLM proofreading pending (do not treat as fully proofread).
 
 ### Proofreading, Hyphenation, and Validation
 
-Hand the extracted Markdown to the `proofreader-hyphenator` skill (and follow the `website` skill's "Content placement conventions" and "Content conventions" for Tamil → Devanāgarī transliteration, neighboring `*_alt.md` versions, and `private/` + `publish_date`):
+Hand the extracted Markdown to the `proofreader-hyphenator` skill (and follow the `website` skill's "Image galleries", "Content placement conventions", and "Content conventions" for saving images without text screenshots, descriptive Optitrans filenames, Tamil → Devanāgarī transliteration, neighboring `*_alt.md` versions, and `private/` + `publish_date`):
 - Hyphenate **Sanskrit only** (never English, Hindi, Kannada, or Tamil-origin prose/verses), and spot-check `doc-curation hyphenate` (`doc_curation::sanskrit::hyphenator::hyphene`) output before proofreading.
 - Proofread with Gemini 4 Hydrogen (keeping concurrency ≤ 2 subagents within RAM budget) and record `proofreader = ["Gemini 4 Hydrogen"]` in frontmatter (maintaining `<details><summary>LLM proofreading state</summary>` in `_index.md` for multi-volume/multi-Kāṇḍa checkpoints and removing it upon completion).
   - If that paid pass is deferred, follow `Pending paid-LLM proofreading` above instead of stamping it.

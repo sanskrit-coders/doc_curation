@@ -1,6 +1,6 @@
 ---
 name: website
-description: Builds and maintains the vishvAsa/sanskrit Hugo sites — repo layout and CI, sidebars, URL moves, uiLib JS rules, UI conventions, js_include prefilling, theme rollout, sitemaps/IndexNow, verification. Use for content moves, new site repos, link fixes, interactive pages, theme updates or deploys.
+description: Builds and maintains the vishvAsa/sanskrit Hugo sites — repo layout and CI, sidebars, URL moves, uiLib JS rules, UI conventions, js_include prefilling, theme rollout, sitemaps/IndexNow, verification, and image/filename conventions. Use for content moves, new site repos, link fixes, interactive pages, theme updates, deploys, saving images, or naming ingested files.
 ---
 
 # Website
@@ -269,6 +269,8 @@ Whenever `sanskrit-documentation-theme-hugo` changes must roll out everywhere, f
 
 ### Image galleries (`images/_index.md`)
 
+- **No text-only screenshots:** Do not save screenshots of standard published text (e.g., epigraphical reports, books, Wikipedia, Encumbrance Certificates, or auction listings) when the text can be quoted or OCR'd in Markdown; keep only genuine photographs, scans of unpublished/private originals, inscriptions, maps, diagrams, or coin photos.
+- **Descriptive Optitrans filenames (no bare/serial numbers):** Name saved images descriptively in standard Optitrans (avoid bare numbers like `p01.jpg` or leading `01_` serial prefixes unless preserving source plate/page numbers inside a descriptive stem).
 - Place images in an `images/` subfolder beside the referencing Markdown files (or under a sub-gallery directory) and link them in Markdown with site-root paths (`/repo/.../images/<file>`).
 - Add an `_index.md` inside each `images/` directory (and any nested image subdirectories) using the standard gallery template:
 
