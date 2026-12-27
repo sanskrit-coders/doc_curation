@@ -4,6 +4,7 @@ use clap::{Parser, Subcommand};
 use doc_curation::ebook::docx_to_md::{convert_docx_to_md, DocxToMdOptions};
 use doc_curation::colab_cdp::{run_colab_notebook_via_cdp, ColabRunOptions, DEFAULT_CDP_URL};
 use doc_curation::legal;
+use doc_curation::legal_redact;
 use doc_curation::legal_rti;
 use doc_curation::llm::configurer::{run_symlinks, run_sync};
 use doc_curation::llm::session::{airsession_to_transcript, list_airsession_prompts};
@@ -323,6 +324,48 @@ enum LegalCommands {
         otp: Option<String>,
         #[arg(long, default_value_t = 45)]
         otp_timeout_secs: u64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Detect and Gaussian-blur personal addresses, phone numbers, and IDs across scan images
+    RedactImages {
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        #[arg(long)]
+        out_dir: PathBuf,
+        #[arg(long)]
+        boxes_json: Option<PathBuf>,
+        #[arg(long)]
+        apply_only: bool,
+        #[arg(long)]
+        pii_hint: Vec<String>,
+        #[arg(long)]
+        prompt: Option<String>,
+        #[arg(long, default_value = legal_redact::DEFAULT_REDACT_MODEL)]
+        model: String,
+        #[arg(long, default_value = "gemini")]
+        api_key_path: Vec<String>,
+        #[arg(long, default_value = "MEDIUM")]
+        thinking_level: String,
+        #[arg(long, default_value_t = 6.0)]
+        pad_x: f64,
+        #[arg(long, default_value_t = 4.0)]
+        pad_y: f64,
+        #[arg(long, default_value_t = 20.0)]
+        blur_sigma: f32,
+        #[arg(long, default_value_t = 2)]
+        workers: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Audit .txt/.md OCR outputs for leaked PII regex patterns
+    AuditLeaks {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        #[arg(long, required = true)]
+        pattern: Vec<String>,
+        #[arg(long)]
+        ignore: Vec<String>,
         #[arg(long)]
         json: bool,
     },
@@ -2122,6 +2165,76 @@ fn run(cli: Cli) -> Result<(), String> {
                                 a.status
                             );
                         }
+                    }
+                }
+                Ok(())
+            }
+            LegalCommands::RedactImages {
+                inputs,
+                out_dir,
+                boxes_json,
+                apply_only,
+                pii_hint,
+                prompt,
+                model,
+                api_key_path,
+                thinking_level,
+                pad_x,
+                pad_y,
+                blur_sigma,
+                workers,
+                json: as_json,
+            } => {
+                let opts = legal_redact::RedactImagesOptions {
+                    model,
+                    api_key_paths: api_key_path,
+                    thinking_level,
+                    pii_hints: pii_hint,
+                    custom_prompt: prompt,
+                    pad_x,
+                    pad_y,
+                    blur_sigma,
+                    workers,
+                    apply_only,
+                    boxes_json,
+                    cred_path: None,
+                };
+                let summary = legal_redact::redact_images(&inputs, &out_dir, &opts)?;
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+                } else {
+                    println!(
+                        "Redacted {} images ({} boxes blurred, {} box anomalies, {} failed)",
+                        summary.processed,
+                        summary.blurred_boxes,
+                        summary.anomalies.len(),
+                        summary.failed_files.len()
+                    );
+                    for a in &summary.anomalies {
+                        println!(
+                            "  ANOMALY {}: {:?} ({}) text={:?}",
+                            a.file, a.box_2d, a.reason, a.text
+                        );
+                    }
+                    for f in &summary.failed_files {
+                        println!("  FAILED: {f}");
+                    }
+                }
+                Ok(())
+            }
+            LegalCommands::AuditLeaks {
+                paths,
+                pattern,
+                ignore,
+                json: as_json,
+            } => {
+                let hits = legal_redact::audit_text_for_leaks(&paths, &pattern, &ignore)?;
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&hits).unwrap());
+                } else {
+                    println!("Leak audit: {} hit(s)", hits.len());
+                    for h in &hits {
+                        println!("  {}:{} [{}] {}", h.file, h.line_no, h.pattern, h.snippet);
                     }
                 }
                 Ok(())

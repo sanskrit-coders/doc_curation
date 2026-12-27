@@ -881,7 +881,7 @@ where
     Err(LlmError::new(format!("Failed after {attempts} attempts")).with_status(429))
 }
 
-fn part_to_gemini_json(part: &LlmPart) -> Value {
+pub(crate) fn part_to_gemini_json(part: &LlmPart) -> Value {
     match part {
         LlmPart::Text(t) => json!({"text": t}),
         LlmPart::FileRef { uri, mime_type, .. } => json!({
@@ -899,11 +899,12 @@ fn part_to_gemini_json(part: &LlmPart) -> Value {
     }
 }
 
-fn call_gemini_generate(
+pub(crate) fn call_gemini_generate_with_config(
     api_key: &str,
     model: &str,
     system_instruction: Option<&str>,
     contents: &[Value],
+    generation_config: Option<&Value>,
 ) -> Result<(String, BTreeMap<String, Value>), LlmError> {
     let model_name = model.strip_prefix("models/").unwrap_or(model);
     let url = format!(
@@ -917,6 +918,11 @@ fn call_gemini_generate(
                 json!({"parts": [{"text": sys}]}),
             );
         }
+    }
+    if let Some(cfg) = generation_config {
+        body.as_object_mut()
+            .unwrap()
+            .insert("generationConfig".into(), cfg.clone());
     }
     let client = Client::builder()
         .timeout(Duration::from_secs(REQUEST_TIMEOUT_SECS))
@@ -953,6 +959,15 @@ fn call_gemini_generate(
         }
     }
     Ok((out, meta))
+}
+
+fn call_gemini_generate(
+    api_key: &str,
+    model: &str,
+    system_instruction: Option<&str>,
+    contents: &[Value],
+) -> Result<(String, BTreeMap<String, Value>), LlmError> {
+    call_gemini_generate_with_config(api_key, model, system_instruction, contents, None)
 }
 
 pub struct GeminiChat {

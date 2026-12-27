@@ -45,6 +45,7 @@ Fresh High Court and Supreme Court orders often appear here days before Indian K
    - `pdf-to-md` (court PDF/URL via `pdftotext -layout` -> clean Markdown)
    - `audit-citations` (check missing citations in a Markdown directory)
    - `archive-urls` (submit URLs politely to Wayback Machine) and `sha256-manifest` (generate `SHA256SUMS.txt` over an evidence directory)
+   - `redact-images` (detect via Gemini `box_2d` and Gaussian-blur personal addresses/phone numbers/IDs across scan images with `--boxes-json` caching and anomaly checks) and `audit-leaks` (scan OCR `.txt`/`.md` files for leaked PII patterns)
 3. Never rely solely on news summaries, social-media claims, or memory when the primary order is retrievable.
 
 ### 2.2 Check Operative Status & Appellate Chain
