@@ -319,6 +319,13 @@ enum GeniCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Convert a GeniGenealogy file between .json, .toml, and .toml.gz
+    Convert {
+        #[arg(long = "in")]
+        in_path: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -2404,14 +2411,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     .map(|s| s.to_ascii_lowercase())
                     .collect();
                 geni::apply_capped_branch_tags(&mut gen, &seeds, &pats, capped_max_hops);
-                if let Some(p) = out.parent() {
-                    fs::create_dir_all(p).map_err(|e| e.to_string())?;
-                }
-                fs::write(
-                    &out,
-                    serde_json::to_string_pretty(&gen).map_err(|e| e.to_string())?,
-                )
-                .map_err(|e| e.to_string())?;
+                geni::save_genealogy(&gen, &out)?;
                 println!(
                     "Imported {} people and {} unions to {}",
                     gen.total_people,
@@ -2432,9 +2432,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 stats,
                 json: as_json,
             } => {
-                let raw = fs::read_to_string(&file).map_err(|e| e.to_string())?;
-                let gen: geni::GeniGenealogy =
-                    serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                let gen = geni::load_genealogy(&file)?;
                 if stats {
                     let deceased = gen.people.values().filter(|p| p.deceased).count();
                     let capped = gen
@@ -2535,9 +2533,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 janah_dir,
                 json: as_json,
             } => {
-                let raw = fs::read_to_string(&file).map_err(|e| e.to_string())?;
-                let gen: geni::GeniGenealogy =
-                    serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                let gen = geni::load_genealogy(&file)?;
                 let matches = geni::match_janah_against_geni(&gen, &janah_dir)?;
                 if as_json {
                     println!("{}", serde_json::to_string_pretty(&matches).unwrap());
@@ -2555,6 +2551,17 @@ fn run(cli: Cli) -> Result<(), String> {
                         );
                     }
                 }
+                Ok(())
+            }
+            GeniCommands::Convert { in_path, out } => {
+                let gen = geni::load_genealogy(&in_path)?;
+                geni::save_genealogy(&gen, &out)?;
+                println!(
+                    "Converted {} people and {} unions to {}",
+                    gen.total_people,
+                    gen.unions.len(),
+                    out.display()
+                );
                 Ok(())
             }
         },

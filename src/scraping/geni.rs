@@ -7,12 +7,16 @@
 //! a normalized, queryable genealogy JSON dataset.
 
 use chrono::Utc;
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 use regex::Regex;
 use scraper::{Html, Selector};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
@@ -93,6 +97,58 @@ pub struct GeniGenealogy {
     pub people: BTreeMap<String, GeniPerson>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unions: Vec<GeniUnion>,
+}
+
+/// Load a `GeniGenealogy` from `.toml.gz`, `.toml`, or `.json` based on filename extension.
+pub fn load_genealogy(path: &Path) -> Result<GeniGenealogy, String> {
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if name.ends_with(".toml.gz") {
+        let bytes = fs::read(path).map_err(|e| format!("Failed reading {}: {e}", path.display()))?;
+        let mut dec = GzDecoder::new(&bytes[..]);
+        let mut raw = String::new();
+        dec.read_to_string(&mut raw)
+            .map_err(|e| format!("Failed gunzipping {}: {e}", path.display()))?;
+        toml::from_str::<GeniGenealogy>(&raw)
+            .map_err(|e| format!("Failed parsing TOML {}: {e}", path.display()))
+    } else if name.ends_with(".toml") {
+        let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        toml::from_str::<GeniGenealogy>(&raw)
+            .map_err(|e| format!("Failed parsing TOML {}: {e}", path.display()))
+    } else {
+        let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
+        serde_json::from_str::<GeniGenealogy>(&raw)
+            .map_err(|e| format!("Failed parsing JSON {}: {e}", path.display()))
+    }
+}
+
+/// Save a `GeniGenealogy` as `.toml.gz`, `.toml`, or `.json` based on filename extension.
+pub fn save_genealogy(gen: &GeniGenealogy, path: &Path) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if name.ends_with(".toml.gz") {
+        let toml_str = toml::to_string_pretty(gen).map_err(|e| e.to_string())?;
+        let mut enc = GzEncoder::new(Vec::new(), Compression::best());
+        enc.write_all(toml_str.as_bytes())
+            .map_err(|e| e.to_string())?;
+        let gz = enc.finish().map_err(|e| e.to_string())?;
+        fs::write(path, gz).map_err(|e| e.to_string())
+    } else if name.ends_with(".toml") {
+        let toml_str = toml::to_string_pretty(gen).map_err(|e| e.to_string())?;
+        fs::write(path, toml_str).map_err(|e| e.to_string())
+    } else {
+        let json_str = serde_json::to_string_pretty(gen).map_err(|e| e.to_string())?;
+        fs::write(path, json_str).map_err(|e| e.to_string())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -904,14 +960,7 @@ pub fn scrape_geni_via_cdp(opts: &GeniScrapeOptions) -> Result<GeniGenealogy, St
         apply_capped_branch_tags(&mut gen, &capped_seeds, &capped_pats, opts.capped_max_hops);
         gen.total_people = gen.people.len();
 
-        if let Some(parent) = opts.out_path.parent() {
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        fs::write(
-            &opts.out_path,
-            serde_json::to_string_pretty(&gen).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+        save_genealogy(&gen, &opts.out_path)?;
 
         Ok(gen)
     })();
@@ -1437,5 +1486,43 @@ mod tests {
         assert_eq!(gen.people["3"].capped_branch_hop, Some(0));
         assert_eq!(gen.people["4"].capped_branch_hop, Some(1));
         assert_eq!(gen.people["5"].capped_branch_hop, Some(2));
+    }
+
+    #[test]
+    fn test_save_and_load_toml_gz_roundtrip() {
+        let mut people = BTreeMap::new();
+        people.insert(
+            "6000000001408151471".into(),
+            GeniPerson {
+                id: "6000000001408151471".into(),
+                name: "Vishvas Iyengar Vasuki".into(),
+                url: "https://www.geni.com/people/Vishvas-Vasuki/6000000001408151471".into(),
+                gender: Some("m".into()),
+                birth: Some("February 19, 1982 Bengaluru, India".into()),
+                birth_year: Some("1982".into()),
+                parents: vec!["10".into(), "20".into()],
+                ..Default::default()
+            },
+        );
+        let gen = GeniGenealogy {
+            root_id: "6000000001408151471".into(),
+            spouse_root_id: Some("6000000008176366845".into()),
+            scraped_at: "2026-12-27T00:00:00Z".into(),
+            total_people: 1,
+            people,
+            unions: vec![GeniUnion {
+                union_id: "u1".into(),
+                status: Some("c".into()),
+                partners: vec!["10".into(), "20".into()],
+                children: vec!["6000000001408151471".into()],
+            }],
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let toml_gz = dir.path().join("tree.toml.gz");
+        save_genealogy(&gen, &toml_gz).unwrap();
+        let loaded = load_genealogy(&toml_gz).unwrap();
+        assert_eq!(loaded.total_people, 1);
+        assert_eq!(loaded.people["6000000001408151471"].name, "Vishvas Iyengar Vasuki");
+        assert_eq!(loaded.unions.len(), 1);
     }
 }
