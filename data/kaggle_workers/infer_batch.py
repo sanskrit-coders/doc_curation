@@ -261,15 +261,16 @@ def build_chunk_runner(
       tp = torch.cuda.device_count()
       awq_model = base_model if "AWQ" in base_model else f"{base_model}-AWQ"
       tokenizer = AutoTokenizer.from_pretrained(awq_model, trust_remote_code=True)
+      is_single_gpu = tp <= 1
       llm_kwargs = dict(
         model=awq_model,
         dtype="float16",
         quantization="awq",
         tensor_parallel_size=max(1, tp),
-        max_model_len=4096,
-        gpu_memory_utilization=0.72,
-        max_num_batched_tokens=4096,
-        max_num_seqs=16,
+        max_model_len=3584 if is_single_gpu else 4096,
+        gpu_memory_utilization=0.90 if is_single_gpu else 0.72,
+        max_num_batched_tokens=3584 if is_single_gpu else 4096,
+        max_num_seqs=8 if is_single_gpu else 16,
         enforce_eager=True,
         speculative_config={"method": "ngram", "num_speculative_tokens": 5, "prompt_lookup_max": 4},
       )
