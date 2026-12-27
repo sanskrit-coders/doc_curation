@@ -42,7 +42,7 @@ Run before staging or pushing anything, before launching a quota-heavy LLM wave,
 ### Other remote quotas
 
 - Google Drive OCR: quota profile in `text-extraction-ocr` (Option 1).
-- Hugging Face model downloads on a remote box: org/token locations in `llm-config` skill, "Published Hugging Face models".
+- Hugging Face model downloads on a remote box: org in `llm-config` skill ("Published Hugging Face models"); token location in the `keys` skill.
 
 ## LLM providers
 

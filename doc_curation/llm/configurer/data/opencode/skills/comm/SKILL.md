@@ -1,29 +1,27 @@
 ---
 name: comm
-description: Handles external communication — Gmail, Google Groups (own/manage; subscription toggles), Telegram MTProto (chats/channels/PDFs), LinkedIn, X, Instagram, YouTube (uploads, subtitles, playlists, end screens, comments, saved conversations), WhatsApp/Telegram Status drafts — plus local logs (Supr/Vajr education, ghaTanAH events, Goodreads/Letterboxd). Use for mailing-list threads, Google Groups management, Telegram reads/PDFs, YouTube publishing/moderation/archives, OAuth/MTProto auth, announcements, family/class logs, or Goodreads/Letterboxd lookups.
+description: Handles external communication — Gmail, Google Groups (own/manage; subscription toggles), Telegram MTProto (chats/channels/PDFs), LinkedIn, X, Instagram, YouTube (uploads, subtitles, playlists, end screens, comments, saved conversations), and WhatsApp/Telegram Status drafts. Use for mailing-list threads, Google Groups management, Telegram reads/PDFs, YouTube publishing/moderation/archives, OAuth/MTProto auth, or announcements.
 ---
 
 Inspect and publish external communications cleanly in `~/gitland/python_venv`.
 
 ## Channel Support Matrix
 
-All paths below `kunchikA/` are under `~/gitland/vvasuki-git/sysconf/` (`tokens.toml` is `~/gitland/vvasuki-git/sysconf/kunchikA/tokens.toml`). The Google OAuth client for Gmail and YouTube is `kunchikA/google/proofing/ocr_app_oauth.json`.
+Credential, OAuth client, token cache, and session file paths live in the `keys` skill (never print, log, or commit credential values).
 
 | Channel | Tooling | Credentials / Notes |
 |---|---|---|
-| **Gmail** | `curation_utils.google.gmail` | OAuth client above; token `kunchikA/google/proofing/gmail_tokens.json` |
-| **Google Groups** (own/manage list, subscriptions) | API first (Directory/Groups Settings — Workspace groups only); `chrome-agent` UI fallback for personal `@googlegroups.com` | Token `kunchikA/google/proofing/groups_tokens.json` (read scopes); see the Google Groups section |
-| **LinkedIn** | `curation_utils.social.linkedin` | `[linkedin]` in `tokens.toml`; token `kunchikA/social/linkedin_tokens.json` |
+| **Gmail** | `curation_utils.google.gmail` | Google OAuth client & Gmail token (`keys` skill) |
+| **Google Groups** (own/manage list, subscriptions) | API first (Directory/Groups Settings — Workspace groups only); `chrome-agent` UI fallback for personal `@googlegroups.com` | Read-only Groups token (`keys` skill); see the Google Groups section |
+| **LinkedIn** | `curation_utils.social.linkedin` | LinkedIn API credentials & token cache (`keys` skill) |
 | **X (`x.com`)** | Draft-only by default (`curation_utils.social.x_post`) | Posting needs paid API credits — see the X section |
-| **Instagram** | `curation_utils.social.instagram` | `[instagram]` in `tokens.toml`; token `kunchikA/social/instagram_tokens.json`; Business/Creator account + public `https://` media URL required |
-| **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (Telethon MTProto) | `[telegram]` in `tokens.toml`; session `kunchikA/social/telegram.session` (`0o600`); see the Telegram section |
+| **Instagram** | `curation_utils.social.instagram` | Instagram API credentials & token cache (`keys` skill); Business/Creator account + public `https://` media URL required |
+| **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (Telethon MTProto) | Telegram API credentials & MTProto session (`keys` skill); see the Telegram section |
 | **YouTube** (uploads, subtitles, playlists, comments, mentions) | Rust `video_curation` CLI; `chrome-agent` + Playwright for End screens, Viewer posts & Mentions | Channel `@vishvasv`; see the YouTube section |
 | **WhatsApp / Telegram Status** | Draft-only | No supported personal-account posting API here — prepare concise status text/links |
 | **GitHub** (issues, PRs, comments) | `gh` CLI | Prepend the attribution line (see Safety & Attribution Rules) |
-| **Goodreads** (book log) | Public web — no `curation_utils` tooling/API | Read-only by default; see the Book log section |
-| **Letterboxd** (video log) | Public web — no `curation_utils` tooling/API | Read-only by default; see the Video log section |
 
-Never print, log, or commit `tokens.toml` values or cached OAuth token JSON contents.
+Never print, log, or commit API keys, tokens, or session contents (`keys` skill). Local family/education/book/video logs live in the `logging` skill.
 
 ## Gmail (`curation_utils.google.gmail`)
 
@@ -50,7 +48,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 
 - **API first; browser only where the API cannot reach.** Try the official APIs below; fall back to the chrome-agent UI only on documented API ineligibility (account/domain type), never for convenience.
 - Setup (done; re-check before API use): APIs `admin.googleapis.com` + `groupssettings.googleapis.com` enabled in proofing project `921715142953` (`gcloud services enable admin.googleapis.com groupssettings.googleapis.com --project=921715142953`).
-- Token `kunchikA/google/proofing/groups_tokens.json` (`0o600`; same OAuth client as Gmail) holds `admin.directory.group.readonly`, `admin.directory.group.member.readonly`, `apps.groups.settings`.
+- Groups OAuth token (path and scopes in `keys` skill) holds readonly directory/settings scopes (`admin.directory.group.readonly`, `admin.directory.group.member.readonly`, `apps.groups.settings`).
 - Personal `@googlegroups.com` groups are API-ineligible — verified with correct scopes + enabled APIs, do not retry:
   - Directory API → `404 Domain not found` / members `403 Not Authorized`: a consumer account has no Workspace customer/domain.
   - Groups Settings API GET → `400 Invalid Value`; it also never covers email delivery/subscriptions (Google excludes those).
@@ -88,11 +86,8 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 
 > **Why MTProto instead of `botfather_http` (`jyotir_bot`):** Bot API tokens cannot read personal chats, private/subscribed channel histories (such as **Granthamala**), or files > 20 MB. `curation_utils.social.telegram` uses Telethon MTProto with a personal user session (`telethon` in `~/gitland/python_venv`) and downloads PDFs up to 2 GB.
 
-1. **One-time API credentials:**
-   - Create an app at `https://my.telegram.org` (**API development tools**).
-   - Add `api_id` / `bhaTa_api_id` (integer) and `api_hash` / `bhaTa_api_hash` (string) under `[telegram]` in `~/gitland/vvasuki-git/sysconf/kunchikA/tokens.toml`.
-   - Optional: `phone = "+91..."`.
-2. **One-time login** (caches `~/gitland/vvasuki-git/sysconf/kunchikA/social/telegram.session` with `0o600`):
+1. **One-time API credentials:** create an app at `https://my.telegram.org` (**API development tools**) and store credentials per the `keys` skill.
+2. **One-time login** (session cache path in the `keys` skill):
    - Phone + OTP (+ optional 2FA password): `python -m curation_utils.social.telegram auth`
    - Or QR code scan (Telegram app -> Settings -> Devices -> Link Desktop Device): `python -m curation_utils.social.telegram auth --qr`
    - Verify: `python -m curation_utils.social.telegram whoami`
@@ -119,10 +114,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 
 ## LinkedIn (`curation_utils.social.linkedin`)
 
-1. App setup:
-   - Enable **Share on LinkedIn** (`w_member_social`) and **Sign In with LinkedIn using OpenID Connect** (`openid`, `profile`).
-   - Register `http://localhost:18765/callback` in the app's **Auth** tab.
-   - Ensure `[linkedin]` in `tokens.toml` has `client_id` and `client_secret` (or `gen`), and `redirect_uri="http://localhost:18765/callback"`.
+1. App setup: enable **Share on LinkedIn** (`w_member_social`) and **Sign In with LinkedIn using OpenID Connect** (`openid`, `profile`), register `http://localhost:18765/callback`, and store app credentials per the `keys` skill.
 2. Authorize: `python -m curation_utils.social.linkedin auth` (or `exchange --code <CODE_OR_URL>`)
 3. Preview: `python -m curation_utils.social.linkedin post --body-file msg.txt --llm-name ... --prompt ... --dry-run`
 4. Post (after user approval): drop `--dry-run`.
@@ -135,17 +127,15 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 - Skip the `Sent by ...` attribution header on such short messages, or preview via `--dry-run` without `--llm-name`/`--prompt`.
 - Run steps 1–3 below only if the user explicitly confirms paid X API credits:
 
-1. In X Developer Portal (**User authentication settings**), enable **Read and write** and register callback `http://localhost:18766/callback`.
-2. Set `[x].client_id` in `tokens.toml` (or pass `--oauth1-json` with fresh OAuth 1.0a keys); the token is cached at `kunchikA/social/x_tokens.json`.
-3. Authorize: `python -m curation_utils.social.x_post auth`
-4. Preview & post: `python -m curation_utils.social.x_post post --body-file msg.txt --dry-run` (omit `--llm-name`/`--prompt` for short posts; drop `--dry-run` after user approval).
+1. In X Developer Portal (**User authentication settings**), enable **Read and write**, register callback `http://localhost:18766/callback`, and configure client/token storage per the `keys` skill.
+2. Authorize: `python -m curation_utils.social.x_post auth`
+3. Preview & post: `python -m curation_utils.social.x_post post --body-file msg.txt --dry-run` (omit `--llm-name`/`--prompt` for short posts; drop `--dry-run` after user approval).
 
 ## Instagram (`curation_utils.social.instagram`)
 
-1. Use a Business/Creator Instagram account with a Meta app (**Instagram API with Instagram Login**, scopes `instagram_business_basic,instagram_business_content_publish`).
-2. Set `[instagram].app_id`, `[instagram].app_secret` (and `redirect_uri`) in `tokens.toml`.
-3. Authorize: `python -m curation_utils.social.instagram auth` (or `exchange --code <CODE>` if Meta uses an HTTPS callback).
-4. Preview & post (requires public `https://` image URL): `python -m curation_utils.social.instagram post --image-url https://... --body-file caption.txt --dry-run`
+1. Use a Business/Creator Instagram account with a Meta app (**Instagram API with Instagram Login**, scopes `instagram_business_basic,instagram_business_content_publish`), and store app credentials per the `keys` skill.
+2. Authorize: `python -m curation_utils.social.instagram auth` (or `exchange --code <CODE>` if Meta uses an HTTPS callback).
+3. Preview & post (requires public `https://` image URL): `python -m curation_utils.social.instagram post --image-url https://... --body-file caption.txt --dry-run`
 
 ## YouTube (Rust `video_curation` CLI + `chrome-agent` for Viewer posts/Mentions)
 
@@ -169,8 +159,7 @@ Never print, log, or commit `tokens.toml` values or cached OAuth token JSON cont
 ### YouTube: Data API v3 via `video_curation`
 
 - **Binary:** pure Rust `video_curation` at `~/gitland/sanskrit-coders/video_curation/target/release/video_curation`.
-- **Credentials:** OAuth client `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/ocr_app_oauth.json`; token cache `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/youtube_tokens.json` (scope `youtube.force-ssl`).
-- Legacy `kashcit/yt_access_token.json` has a deleted OAuth client.
+- **Credentials:** Google OAuth client and YouTube token cache (`youtube.force-ssl` scope) live in the `keys` skill.
 - **Steps:**
   1. Authorize (one-time browser consent): `video_curation auth` (verify with `video_curation whoami`).
   2. List held comments awaiting approval: `video_curation comments list --moderation-status heldForReview --limit 50` (also supports `published` / `likelySpam`, `--video-id ...`, `--json`, `--markdown`).
@@ -239,107 +228,13 @@ Use for Viewer posts & Mentions not in Data API v3, or as a fallback if OAuth is
 3. **Viewer posts (published & held):** `https://studio.youtube.com/channel/UCaW_zLS-hoBprSNfSnbkJ1w/activity/viewer-posts/published` -> click `ytcp-chip#chip-0` -> `Held` -> `Apply` (`.../activity/viewer-posts/moderate?...`).
 4. **Mentions:** `https://studio.youtube.com/channel/UCaW_zLS-hoBprSNfSnbkJ1w/activity/mentions`
 
-## Education log
-
-Home-school education logs (local notes — not external communications; edit locally, do not send/post):
-
-- **Supr:** `/home/vvasuki/gitland/vishvAsa/notes/content/skills/education/home_school/india/case-snapshots/Supr.md`
-- **Vajr:** `/home/vvasuki/gitland/vishvAsa/notes/content/skills/education/home_school/india/case-snapshots/Vajr.md`
-
-When the user reports an education/class change for Supr or Vajr (starting/stopping/switching a class or teacher, frequency changes, self-study, sibling taking over a slot, etc.), log it in the relevant file(s) in the format already used there:
-
-1. Add/extend a `## YYYY-MM` section (current month) at the top of the dated log — newest first, directly after `## Routine` — with concise `-` bullets in the existing fragment style.
-2. Mirror the change in `## Current classes`: add new classes (including `(self)`), remove stopped ones.
-3. Mirror stopped classes in `## Past`, preserving the subject/teacher formatting used in `## Current classes`.
-4. Cross-reference siblings where applicable (e.g. “Started violin classes in Supr's place” in Vajr's file when he takes over Supr's slot).
-
-## Ghaṭanāḥ event log
-
-Family event log (घटनाः; local notes — not external communications; edit locally, do not send/post):
-
-- **Root:** `/home/vvasuki/gitland/vishvAsa/rahaShTippanyaH/content/ghaTanAH` (Hugo section `_index.md`, title `+घटनाः`, `order: reverseDate`).
-- `saMskArAH.md` at the root is the summary saṃskāra checklist per person.
-
-When the user reports a significant family/personal event to log (rather than a Supr/Vajr class change, which goes in the Education log above):
-
-1. **Location:** create one file per event in the closest existing topical/person subdirectory.
-   - Examples: `supratyayaH/`, `vajrayudhmaH/`, `bAlyam/`, `bhRtyatA/`, `vidyA-gRham/`, `svAsthyam/`, `lokAntaram/`, `pitR-parivAraH/`.
-   - A new subdirectory needs an `_index.md` with `+++ title = "+<name>" +++` frontmatter.
-2. **Filename:** `YYYY-MM-DD_<transliterated-slug>.md` (event date; slug as in neighbouring files, e.g. `2024-03-03_pUjA-naTanam.md`).
-3. **Frontmatter** (copy the shape of neighbouring files in that subdirectory):
-   ```yaml
-   ---
-   lastmod: 'YYYY-MM-DD'
-   cast:
-   - <Devanagari name>
-   date: 'YYYY-MM-DD'
-   rasyataa: 5
-   title: <Devanagari title>
-   topics:
-   - <Devanagari topic>
-   ---
-   ```
-4. **Body:** Sanskrit narrative prose (often `##` subheadings, hard line-breaks).
-   - Record only the facts the user reported — do not invent dialogue, dates, or details.
-   - Mark approximate dates as such, mirroring existing files.
-5. For saṃskāra-type events (birth, upanayana, marriage, etc.), also add the nested date/details bullet under the person's `##` heading in `saMskArAH.md`.
-
-## Book log
-
-Personal reading log on **Goodreads**, plus a Google Sheet text log for rāmānujīya texts.
-
-- Goodreads is a public, read-only reference — no API/OAuth tooling here.
-- The user shelves/rates/reviews in the web UI, so never claim an entry was logged unless the user confirms it.
-- Logged-in actions (shelving/rating/Librarians posts) go only via the chrome-agent session (see "Logged-in browser automation"), with approval.
-
-Reference locations:
-
-- **Profile (Vishvas, id `72455655-vishvas`):** https://www.goodreads.com/user/show/72455655-vishvas
-- **Read shelf:** https://www.goodreads.com/review/list/72455655?shelf=read (likewise `shelf=currently-reading`, `shelf=to-read`)
-- **Text log (rāmānujīya texts) — Google Sheet** (`chitrANi pustakAni kathAH`, `अकाल्पनिकग्रन्थाः` tab, filter `upagaNa = रामानुजीयम्`): https://docs.google.com/spreadsheets/d/1YTU1e2CIeUXqsu06z_pfugpt3lkMeXeZLbLauOtksCQ/edit?gid=1#gid=1
-- Distinct from Supr's account: https://www.goodreads.com/review/list/184092601?shelf=read (also referenced in `Supr.md` under `## Past`).
-
-When the user asks whether a book has been read, what shelf/rating it has, or reports finishing/starting a book:
-
-1. Look it up on the shelf/profile above (and, for rāmānujīya texts, the text-log sheet).
-2. Link the specific Goodreads book page — do not guess shelf, rating, or read dates.
-3. Goodreads redirects unauthenticated shelf requests to sign-in; use the signed-in browser session / `user/show` page as needed.
-4. For rāmānujīya texts from the sheet, check whether the specific text/edition already exists on Goodreads before suggesting the user add/shelve it.
-5. Propose a Goodreads book addition only where no suitable edition exists.
-
-#### Goodreads Librarians addition requests
-
-When a read text has no suitable Goodreads edition, follow the full **Goodreads Librarians Playbook** at `~/gitland/vishvAsa/notes/content/skills/communication/goodreads-librarians.md` (form/template, mandatory non-bookseller link rule, ≤3-topic rate-limit backoff via `chrome-agent`, and reply/5-star shelving follow-up; show drafts for approval before posting).
-
-## Video log
-
-Personal viewing log on **Letterboxd**, plus a Google Sheet for items not on Letterboxd.
-
-- Letterboxd is a public, read-only reference — no API/OAuth tooling here.
-- The user logs watches/ratings/reviews in the web UI, so never claim an entry was logged unless the user confirms it.
-- Logging goes only via the chrome-agent session (see "Logged-in browser automation"), with approval.
-
-Reference locations:
-
-- **Profile (username `vishvas`):** https://letterboxd.com/vishvas/ — diary, reviews, lists, and watchlist under the same prefix (`/diary/`, `/reviews/`, `/lists/`, `/watchlist/`)
-- **Supplemental sheet (items not on Letterboxd) — Google Sheet** (`chitrANi pustakAni kathAH`, `videos` tab): https://docs.google.com/spreadsheets/d/1YTU1e2CIeUXqsu06z_pfugpt3lkMeXeZLbLauOtksCQ/edit?gid=0#gid=0
-- **Local backup:** `/home/vvasuki/gitland/vishvAsa/kAvyam/content/AsvAdaH/videos/letterbox/` (`diary.csv`, `ratings.csv`, `reviews.csv`, `watched.csv`, `watchlist.csv`; last export 2024-06-29, so stale vs. the live site — prefer live).
-
-When the user asks whether a film/TV show/episode has been watched or logged, or reports watching something:
-
-1. Check the live profile and the supplemental sheet.
-2. Sweep all paginated `/vishvas/films/` pages plus `/watchlist/` and `/lists/` for the title/slug (TV episodes also appear in the films list).
-3. A `404` at `/vishvas/film/<slug>/` while the global `/film/<slug>/` exists means it is not in the Letterboxd log; check the sheet before concluding it was not watched.
-4. Link the specific Letterboxd film/review page rather than guessing dates or ratings.
-
 ### Logged-in browser automation — chrome-agent + Playwright (not the in-app browser)
 
-For web-UIs with no usable API here (Google Groups personal-group fallback: own/manage listing and subscription toggles; Goodreads shelving/rating and Librarians-group addition posts; Letterboxd logging), use the dedicated CDP Chrome — **not** the OpenCode in-app browser (a separate, unauthenticated profile) and **never** the user's main Chrome profile.
+For web-UIs with no usable API here (such as Google Groups personal-group fallback: own/manage listing and subscription toggles), use the dedicated CDP Chrome per the `browser` skill's agent-driven Chrome section — **not** the OpenCode in-app browser and **never** the user's main Chrome profile.
 
-- Mechanics (chrome-agent launch, CDP/Playwright connect, interactive-login pattern, never-the-main-profile rule): see the `browser` skill's agent-driven Chrome section.
-- Verify the logged-in state in the agent browser (e.g. username/avatar present, shelf URL not redirecting to sign-in) before acting.
-- Publishing actions in this browser (shelf/rating changes, group posts) still follow the Safety rules below: show the exact action/text and get approval first.
-- Then verify the result on the page (shelf state, rating, posted topic) before reporting it as done.
+- Verify the logged-in state in the agent browser before acting.
+- Publishing actions in this browser still follow the Safety rules below: show the exact action/text, get approval first, and verify the result on the page before reporting done.
+- For Goodreads/Letterboxd browser logging, use the `logging` skill.
 
 ## Safety & Attribution Rules
 

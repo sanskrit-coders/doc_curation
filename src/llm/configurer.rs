@@ -646,6 +646,16 @@ fn skill_id_re() -> &'static Regex {
   R.get_or_init(|| Regex::new(r"^[a-z0-9]+(?:-[a-z0-9]+)*$").unwrap())
 }
 
+fn credential_path_re() -> &'static Regex {
+  static R: OnceLock<Regex> = OnceLock::new();
+  R.get_or_init(|| {
+    Regex::new(
+      r"(?i)(?:kunchikA|tokens\.toml|[a-z0-9_]*tokens\.json|ocr_app_oauth\.json|yt_access_token\.json|client_secret\.json|antigravity-accounts\.json|\.config/(?:money|misc-rust|internetarchive)\b|\.kaggle/(?:access_token|kaggle\.json)\b|telegram\.session|\.yt_cookies\.local|\b(?:dhan|cas|simplefin|teller)\.env\b|\bia(?:_vishvas_vasuki)?\.ini\b)",
+    )
+    .unwrap()
+  })
+}
+
 pub fn check_skill_file(
   skill_dir_name: &str,
   skill_md: &Path,
@@ -784,6 +794,20 @@ pub fn check_skill_file(
           line: Some(ln),
           kind: "stale_skill_id",
           message: format!("stale skill id {stale:?}"),
+        });
+      }
+    }
+
+    if skill_dir_name != "keys" {
+      if let Some(m) = credential_path_re().find(line) {
+        issues.push(SkillIssue {
+          file: skill_md.to_path_buf(),
+          line: Some(ln),
+          kind: "credential_path",
+          message: format!(
+            "direct credential path {:?} belongs in the private keys skill",
+            m.as_str()
+          ),
         });
       }
     }
@@ -1052,7 +1076,7 @@ mod tests {
     assert_eq!(checked, 1);
     assert!(issues.is_empty(), "unexpected issues: {issues:?}");
 
-    // 2. Broken skill: invalid skill id, name mismatch, long description, long line, 3rd-level nesting, stale id
+    // 2. Broken skill: invalid skill id, name mismatch, long description, long line, 3rd-level nesting, stale id, credential path
     let bad_dir = skills.join("Bad_Skill");
     fs::create_dir_all(&bad_dir).unwrap();
     let long_desc = "x".repeat(710);
@@ -1060,7 +1084,7 @@ mod tests {
     fs::write(
       bad_dir.join("SKILL.md"),
       format!(
-        "---\nname: wrong-name\ndescription: {long_desc}\n---\n\n{long_line}\n    - too deep\nUse commentary_translation.\n"
+        "---\nname: wrong-name\ndescription: {long_desc}\n---\n\n{long_line}\n    - too deep\nUse commentary_translation.\nRead tokens.toml.\n"
       ),
     )
     .unwrap();
@@ -1073,6 +1097,19 @@ mod tests {
     assert!(kinds.contains(&"long_line"), "{kinds:?}");
     assert!(kinds.contains(&"deep_nesting"), "{kinds:?}");
     assert!(kinds.contains(&"stale_skill_id"), "{kinds:?}");
+    assert!(kinds.contains(&"credential_path"), "{kinds:?}");
+
+    // 3. The keys skill itself may document credential paths
+    let keys_dir = skills.join("keys");
+    fs::create_dir_all(&keys_dir).unwrap();
+    fs::write(
+      keys_dir.join("SKILL.md"),
+      "---\nname: keys\ndescription: Credential locations.\n---\n\n- Store in `tokens.toml` and `~/.config/money/dhan.env`.\n",
+    )
+    .unwrap();
+    let (checked3, issues3) = check_skills_and_refs(&ddir, &["keys".into()], 400, 700, STALE_SKILL_IDS).unwrap();
+    assert_eq!(checked3, 1);
+    assert!(issues3.is_empty(), "unexpected issues for keys skill: {issues3:?}");
   }
 
   #[test]

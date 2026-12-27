@@ -375,9 +375,8 @@ Workers clock in via the dyumatsyAH Shift Clock (<https://vishvasa.github.io/dyu
 #### Sheets API details (use the API first, not the Sheets UI)
 
 - Google Sheets API v4 on spreadsheet `1QxaP2bOIECnTphgmYgjxlD1tVyZA1zbHJKx4b78VKl0`, tab `Personnel`.
-- Credentials: the drive OAuth user token `~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/tokens.json` (carries `drive` scope).
-- Use `google.oauth2.credentials.Credentials.from_authorized_user_file(token)` (do not pass extra `scopes`, or refresh raises `invalid_scope`) + `googleapiclient.discovery.build("sheets", "v4", credentials=creds)` in `~/gitland/python_venv/bin/python`.
-- Never print/log the token or `pw` values — at most pw-set booleans.
+- Credentials and Sheets API auth snippet (`drive`-scoped token, `from_authorized_user_file` without extra `scopes`): use the `keys` skill in `~/gitland/python_venv/bin/python`.
+- Never print/log credentials or `pw` values — at most pw-set booleans.
 
 #### Setting or restoring the value
 

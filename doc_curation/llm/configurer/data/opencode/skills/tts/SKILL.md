@@ -11,7 +11,7 @@ Choose the TTS engine by target surface: `video_curation` (`gemini-3.8-flash-tts
 
 Sources live in `~/gitland/sanskrit-coders/video_curation/src/tts_deck.rs` and `ffmpeg_ops.rs` (`--help` for flags).
 
-- **Default engine (`tts-gen`):** `gemini-3.8-flash-tts` with `language_code = "kn-IN"` and `voice_name = "Sadaltager"` (rotates Gemini keys from `~/gitland/vvasuki-git/sysconf/kunchikA/tokens.toml` and `GEMINI_API_KEY`).
+- **Default engine (`tts-gen`):** `gemini-3.8-flash-tts` with `language_code = "kn-IN"` and `voice_name = "Sadaltager"` (rotates Gemini keys per the `keys` skill).
 - **Why `kn-IN` + `Sadaltager`:** Deep baritone-bass voice with South Indian phonology that preserves final short `-a` vowels; `Charon` slips into American rhotics and `ta-IN` falls back to General American on English sentences.
 - **Kannada script for Indic words:** Write Sanskrit/Tamil/Indic words in natural Kannada script with anusvāra `ಂ` (e.g., `ಅಹೋಬಿಲ ಮಠ`, `ಐತಿಹ್ಯ`, `ಉಪನ್ಯಾಸ`, `ದಶಾವತಾರ`, `ಸಂಪ್ರದಾಯ`, `ತೆಂಕಲೈ`, `ವಡಕಲೈ`, `ನಮ್ಮಾಳ್ವಾರ್`).
 - **Why Kannada over Devanagari:** Gemini's Devanagari reader applies Hindi schwa deletion (`मठ` → *Math*, `दशावतार` → *Dashavatar*), whereas Kannada script + `kn-IN` retains terminal `-a` vowels; avoid hyphenated `-s` plurals on Indic stems.

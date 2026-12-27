@@ -53,11 +53,10 @@ src_key=$(~/.cargo/bin/hugo-site catalog source-path "/media/vvasuki/vData/text/
 
 Interact with archive.org through the `ia` command line or `curation_utils.archive_utility` programmatically.
 
-### Accounts and `ia.ini`
+### Accounts and `ia` configs
 
-- Default `ia` config (`~/.config/internetarchive/ia.ini`, symlinked to `~/gitland/vvasuki-git/sysconf/kunchikA/internetarchive/ia.ini`) is logged in as `@kashcid_vipashcit` (`kashcidv@gmail.com`).
-- Alternate identity: `@vishvas_vasuki` (`vishvas.vasuki@gmail.com`, <https://archive.org/details/@vishvas_vasuki/>) shares the **same password** as `@kashcid_vipashcit`.
-- Keep `@vishvas_vasuki` in `~/.config/internetarchive/ia_vishvas_vasuki.ini` (symlinked to `~/gitland/vvasuki-git/sysconf/kunchikA/internetarchive/ia_vishvas_vasuki.ini`) and pass `ia -c <file>` (or `config_file_path=...` in `ArchiveItem`) rather than overwriting the default `ia.ini`.
+- Default `ia` identity is `@kashcid_vipashcit`; alternate identity is `@vishvas_vasuki` (<https://archive.org/details/@vishvas_vasuki/>).
+- Config file paths and password notes live in the `keys` skill; pass `ia -c <file>` (or `config_file_path=...` in `ArchiveItem`) for the alternate identity rather than overwriting the default config.
 
 ### Lookup: "do we have X?" / find the archive PDF for a work
 
@@ -82,8 +81,7 @@ the `varada-rAjaH_vyavahAra-nirNayaH/intro.md` works list):
    books — archive.org/details URLs in the `सङ्केतः` column),
    `map` (legacy ~15k-row source→archive→site mapping, predecessor of
    `map.tsv`), `अकाल्पनिकग्रन्थाः` / `काल्पनिकग्रन्थाः` (reading logs).
-   Read via Sheets API v4 with
-   `Credentials.from_authorized_user_file("~/gitland/vvasuki-git/sysconf/kunchikA/google/proofing/tokens.json")`;
+   Read via Google Sheets API v4 using the proofing token in the `keys` skill;
    search **all** tabs with roman + Devanagari needles. Verify any hit before
    trusting  it — `map.tsv`, not this Sheet, is canonical for site mappings.
 4. **archive.org itself:** `ia search` with plain words works best
@@ -196,7 +194,7 @@ archive_utility.update_item(
   - Slashed remote names are preserved by IA (`ia list` confirms); move earlier flat uploads with `ia move vishvasa-videos/<old> vishvasa-videos/<dir>/<old>`.
 - **Scope:** public videos only — never upload `unlisted`/`private` titles to this public item.
   - India-blocked public titles that `yt-dlp` cannot fetch are logged as failures and need a local-master upload instead.
-  - Bulk runs (~hundreds of videos) trigger YouTube's bot wall without cookies; pass refreshed `--cookies` (`audio_curation/scraping/.yt_cookies.local`, refreshed from the logged-in `chrome-agent` profile — see YouTube auth below) and keep workers low.
+  - Bulk runs (~hundreds of videos) trigger YouTube's bot wall without cookies; pass refreshed `--cookies` (cookie path and refresh steps in the `keys` skill) and keep workers low.
   - Even with cookies, YouTube rate-limits the session after ~200 downloads ("rate-limited for up to an hour"); rerun after a cooldown (with `--sleep-requests 1`) — the map makes each pass resumable, archiving ~170–190 more per pass.
 - **Map & index:** one row per archived video in `~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/private/yt-map.tsv`.
   - Columns: `yt_id`, `yt_url`, `archive_urls` (item page), `archive_file` (remote path incl. playlist dir), `site_path` (vishvAsa MD mentioning the ID, if any), `title`, `map_source`, `Pending`.
@@ -220,33 +218,8 @@ archive_utility.update_item(
 
 ### YouTube auth & refreshing cookies
 
-- Settings (`COOKIE_FILE = audio_curation/scraping/.yt_cookies.local`, `extractor-args`) and the two classic failure modes (`secretstorage` missing vs logged-out Chrome profile) live in `audio_curation/README.md`.
+- Cookie file path, Chrome cookie extraction, and verification steps live in the `keys` skill (classic `secretstorage` vs. logged-out Chrome failure modes live in `audio_curation/README.md`).
 - Update `yt-dlp` frequently if YouTube blocks extraction; stale cookies fail like no cookies — never trust file age/expiry dates without a `--skip-download` test.
-
-#### Step 1: log into YouTube in system Chrome
-
-1. Log into YouTube in **system `google-chrome`** on this machine (`DISPLAY :1`) — the OpenCode in-app browser uses a separate profile.
-2. Open `youtube.com` in that same profile and confirm the avatar shows logged in (`LOGIN_INFO` is only set on a youtube.com visit).
-
-#### Step 2: extract cookies
-
-1. Most reliable: install the **"Get cookies.txt LOCALLY"** extension in Chrome, export from logged-in `youtube.com`, and save to `audio_curation/scraping/.yt_cookies.local`.
-2. Fallback CLI extraction from a specific Chrome profile (`Default`, `Profile 1`, …):
-
-```bash
-~/gitland/python_venv/bin/python -c '
-import http.cookiejar
-from yt_dlp.cookies import extract_cookies_from_browser
-jar = http.cookiejar.MozillaCookieJar("audio_curation/scraping/.yt_cookies.local")
-for c in extract_cookies_from_browser("chrome", "Default"):
-    jar.set_cookie(c)
-jar.save(ignore_discard=True, ignore_expires=True)'
-```
-
-#### Step 3: verify authenticated cookies
-
-1. Confirm the exported file has real `SAPISID`, `LOGIN_INFO`, and `SID` values for `.youtube.com` (logged-out exports omit them).
-2. Verify with `yt-dlp --cookies <file> --skip-download <failing-video-URL>` before restarting any sync job.
 
 ### Direct archive.org audio item management
 
@@ -286,7 +259,7 @@ Pure-stdlib Python CLI in `~/gitland/sanskrit-coders/audio_curation/audio_curati
 #### Podcasts catalog spreadsheet
 
 - Whenever adding a new podcast feed or archive.org audio collection, update tab `Podcast-आवली` of `https://docs.google.com/spreadsheets/d/1KMhtMaHCQpucqxH3aVcmYmPvQyV9vmunvckV2ARvD4M/edit?gid=0#gid=0`.
-- Column schema (`A:Q`) lives in `~/gitland/sanskrit-coders/rss-feeds/README.md` ("Podcasts catalog spreadsheet"); access via Google Sheets API v4 using `tokens.json` (`money` skill).
+- Column schema (`A:Q`) lives in `~/gitland/sanskrit-coders/rss-feeds/README.md` ("Podcasts catalog spreadsheet"); access via Google Sheets API v4 using the `keys` skill.
 
 ## Blog and mail-stream archives
 

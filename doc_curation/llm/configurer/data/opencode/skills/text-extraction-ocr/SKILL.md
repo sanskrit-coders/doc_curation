@@ -117,13 +117,13 @@ In case you have a 2-page scan, or multi-column pages, consider splitting before
 Split large PDFs into small chunks before OCR — Drive's OCR quality degrades on long files:
 
 ```bash
-doc-curation pdf drive-ocr /path/to/book.pdf --google-key /path/to/ocr_app_oauth.json --small-pdf-pages 10
+doc-curation pdf drive-ocr /path/to/book.pdf [--google-key <OAUTH_JSON>] --small-pdf-pages 10
 ```
 
 - `doc_curation::pdf::drive_ocr::split_and_ocr_all` handles a whole directory; `split_and_ocr_on_drive` (and `doc-curation pdf drive-ocr`) a single file.
 - `small_pdf_pages` defaults to 25; pass 10 for better Drive OCR quality on dense or long books.
 - `detext=True` strips an existing text layer first — text in the input can fool the OCR. It defaults to `False` in `split_and_ocr_all` and `None` in `split_and_ocr_on_drive`; leave it unset when the text layer is sound.
-- `google_key` defaults to the local `ocr_app_oauth.json`; OCR fails when that credential is missing or unauthorized.
+- `google_key` defaults to the Google OAuth client credential in the `keys` skill; OCR fails when that credential is missing or unauthorized.
 - Segment files, tmp intermediates and `clear_tmp_files(base_dir=...)` cleanup live beside the source PDFs.
 
 ## Special tools — custom / bulk VLM OCR (Kaggle / Colab)
