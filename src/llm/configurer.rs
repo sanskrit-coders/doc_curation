@@ -616,7 +616,7 @@ pub fn run_symlinks(
   Ok(())
 }
 
-pub const STALE_SKILL_IDS: &[&str] = &["commentary_translation", "session-attribution"];
+pub const STALE_SKILL_IDS: &[&str] = &["commentary_translation", "session-attribution", "upavishvAsa"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SkillIssue {
@@ -641,6 +641,11 @@ fn fence_prefix(trimmed: &str) -> Option<char> {
   }
 }
 
+fn skill_id_re() -> &'static Regex {
+  static R: OnceLock<Regex> = OnceLock::new();
+  R.get_or_init(|| Regex::new(r"^[a-z0-9]+(?:-[a-z0-9]+)*$").unwrap())
+}
+
 pub fn check_skill_file(
   skill_dir_name: &str,
   skill_md: &Path,
@@ -649,6 +654,16 @@ pub fn check_skill_file(
   stale_ids: &[&str],
 ) -> Vec<SkillIssue> {
   let mut issues = Vec::new();
+  if !skill_id_re().is_match(skill_dir_name) || skill_dir_name.chars().count() > 64 {
+    issues.push(SkillIssue {
+      file: skill_md.to_path_buf(),
+      line: None,
+      kind: "skill_id",
+      message: format!(
+        "skill id {skill_dir_name:?} must match ^[a-z0-9]+(-[a-z0-9]+)*$ and be <= 64 chars"
+      ),
+    });
+  }
   let raw = match fs::read_to_string(skill_md) {
     Ok(s) => s,
     Err(e) => {
@@ -1037,8 +1052,8 @@ mod tests {
     assert_eq!(checked, 1);
     assert!(issues.is_empty(), "unexpected issues: {issues:?}");
 
-    // 2. Broken skill: name mismatch, long description, long line, 3rd-level nesting, stale id
-    let bad_dir = skills.join("bad-skill");
+    // 2. Broken skill: invalid skill id, name mismatch, long description, long line, 3rd-level nesting, stale id
+    let bad_dir = skills.join("Bad_Skill");
     fs::create_dir_all(&bad_dir).unwrap();
     let long_desc = "x".repeat(710);
     let long_line = "y".repeat(410);
@@ -1049,9 +1064,10 @@ mod tests {
       ),
     )
     .unwrap();
-    let (checked2, issues2) = check_skills_and_refs(&ddir, &["bad-skill".into()], 400, 700, STALE_SKILL_IDS).unwrap();
+    let (checked2, issues2) = check_skills_and_refs(&ddir, &["Bad_Skill".into()], 400, 700, STALE_SKILL_IDS).unwrap();
     assert_eq!(checked2, 1);
     let kinds: Vec<&str> = issues2.iter().map(|i| i.kind).collect();
+    assert!(kinds.contains(&"skill_id"), "{kinds:?}");
     assert!(kinds.contains(&"frontmatter_name"), "{kinds:?}");
     assert!(kinds.contains(&"frontmatter_description"), "{kinds:?}");
     assert!(kinds.contains(&"long_line"), "{kinds:?}");

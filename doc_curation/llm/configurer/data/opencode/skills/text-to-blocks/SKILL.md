@@ -1,5 +1,5 @@
 ---
-name: text_to_blocks
+name: text-to-blocks
 description: Splits Sanskrit Markdown text into finer विश्वास-प्रस्तुतिः, मूलम् and commentary details blocks, one sense-unit per block. Use when bare Sanskrit text must be wrapped in mUlam blocks or existing blocks must be split finer.
 ---
 
@@ -63,7 +63,7 @@ Sanskrit prose often joins multiple independent finite-verb or nominal sentences
   - repeated parallel clauses, e.g. serial prayers/invocations `मयि ... अग्निः ...; मयि ... इन्द्रः ...; मयि ... सूर्यः`;
   - comma-joined litanies like `The earth is the peace, the mid-region is the peace, the heaven is the peace...`.
 - Split both the Sanskrit (`विश्वास-प्रस्तुतिः` + `मूलम्`) and the translation cleanly in parallel.
-- Keep metrical Ṛks intact across internal `;`/`.` unless separate viniyogas require splitting (`text_to_blocks` Exception).
+- Keep metrical Ṛks intact across internal `;`/`.` unless separate viniyogas require splitting (`text-to-blocks` Exception).
 - Keep tight `yad`/`tad` correlatives or short quotative frames with their quotes unless compound/long.
 - Never split mid-akṣara across sandhi-fused Devanagari characters.
   - When prose clauses meet without sandhi (or across clean word boundaries), split both layers directly.

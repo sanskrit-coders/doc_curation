@@ -32,7 +32,7 @@ from md_curation.content_processor.commentary import helper, interleaver
 
 ### Generate or split `मूलम्` blocks if missing or coarse
 
-- If the files have no `<details><summary>मूलम्</summary>` blocks (or have coarse blocks that should be split to sense units), use the `text_to_blocks` skill first (`text_to_vipra_mula_blocks(..., use_local_hyphenator=True)` / local `hyphene` for fast clean-text hyphenation; `Qwen3-14B` `proofread_text` when OCR cleanup & discourse clause breaks are also needed).
+- If the files have no `<details><summary>मूलम्</summary>` blocks (or have coarse blocks that should be split to sense units), use the `text-to-blocks` skill first (`text_to_vipra_mula_blocks(..., use_local_hyphenator=True)` / local `hyphene` for fast clean-text hyphenation; `Qwen3-14B` `proofread_text` when OCR cleanup & discourse clause breaks are also needed).
 
 ### Ready translation & commentary source — Pramāṇa (`https://indike.org/pramana/`)
 
@@ -307,7 +307,7 @@ Applies across **all** commentary-bearing texts (Śāstric, Smṛti, Vedānta, G
 That allows another file to selectively embed individual verses via `<div class="js_include" ... detailsPattern="^विश्वास-प्रस्तुतिः - ५\.१(?:\s|$).*">` without splitting per-verse host files. Note that `wrap_commentaries_in_details` / `wrap_vedic_details` (`vp_pattern=r"विश्वास-प्रस्तुति"`) preserve suffixed headers as `विश्वास-प्रस्तुतिः` boundaries.
 
 ### Commentary Splitting
-- Core Text splitting was explained in the `text_to_blocks` skill.
+- Core Text splitting was explained in the `text-to-blocks` skill.
 - **Distributing multi-sentence commentary across fine `मूलम्` blocks:** When commentary blocks span multiple `मूलम्` blocks, split commentary sentences quote-safely (respecting quotes and parentheses so quoted verses/mantras with internal `।`/`॥` are not broken) and align them monotonically to the `मूलम्` blocks using pratīka matching (`... इति`, quoted phrases, and normalized Devanagari stems).
 
 #### Viniyoga and AvatArikA separation

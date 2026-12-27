@@ -1,9 +1,9 @@
 ---
-name: rAmAnujIyam
+name: raamaanujiiyam
 description: Answers Viśiṣṭādvaita / rAmAnujIyam doctrine questions from our local collection (`~/gitland/vishvAsa/rAmAnujIyam/content/tattvam`, `static/tattvam`) — especially Lakṣmī questions (puruṣakāra/upāya; śarīra/prakāra/apr̥thak-siddha viśeṣaṇa; whether Nārāyaṇa is Lakṣmī's śarīri), grounded per work in Puruṣakāra-mīmāṃsā, Maṇidīpikā, Tattva-siddhāñjana and Lakṣmī-upāyatva-dīpa. Use for any rAmAnujIyam tattva, śākhā-lineage (venkaṭanātha/ahobila/parakāla, lokācārya), or puruṣakāra/prapatti question about this collection.
 ---
 
-# Skill: rAmAnujIyam
+# Skill: raamaanujiiyam
 
 Answer Viśiṣṭādvaita doctrine questions from the local rAmAnujIyam collection first. Quote the Sanskrit actually present in the files (with file path), per work, before generalizing about "the Viśiṣṭādvaita view" — later masters in different śākhās do not always gloss a term the same way.
 
@@ -131,7 +131,7 @@ Verified per-work findings on *"is Nārāyaṇa Lakṣmī's śarīri?"* (line-nu
 
 - `commentary-translation` — `<details>` block structure for विश्वास-प्रस्तुतिः/मूलम् and commentary layers in these Markdown files.
 - `proofreader-hyphenator` — proofreading/hyphenating the Sanskrit of these files.
-- `text_to_blocks` — splitting bare Sanskrit in this collection into sense-unit blocks.
+- `text-to-blocks` — splitting bare Sanskrit in this collection into sense-unit blocks.
 - `website` — Hugo site structure, `js_include`s and prefills for the vishvAsa sites.
 - `archival-cataloging` — looking up / archiving a work (e.g. a missing MD or TS) on archive.org.
 - `pdf-to-md` + `text-extraction-ocr` — converting a print/PDF copy of a work into the collection.

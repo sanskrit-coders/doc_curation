@@ -66,7 +66,7 @@ For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarv
 
 `md_curation.content_processor.details` has several nifty utilities; see its `common`, `model`, `maker`, `transformer`, `seeker` modules.
 
-- Wrapping bare Sanskrit text into `विश्वास-प्रस्तुतिः` / `मूलम्` details blocks, or splitting coarse blocks into fine sense-unit blocks: `text_to_blocks` skill.
+- Wrapping bare Sanskrit text into `विश्वास-प्रस्तुतिः` / `मूलम्` details blocks, or splitting coarse blocks into fine sense-unit blocks: `text-to-blocks` skill.
 - Cluster anatomy, commentary/translation interleaving, and wrapping non-`विश्वास-प्रस्तुतिः` clusters into `सर्वा अवतारिकाः` / `सर्वाष् टीकाः`: `commentary-translation` skill.
 #### Never hand-parse `<details>` blocks
 

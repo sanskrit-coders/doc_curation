@@ -1,7 +1,7 @@
 ---
 description: Splits Sanskrit Markdown text into fine विश्वास-प्रस्तुतिः, मूलम् and टीका details blocks, one sense-unit per block.
 ---
-Load the text_to_blocks skill and split the given Markdown text into blocks:
+Load the text-to-blocks skill and split the given Markdown text into blocks:
 
 $ARGUMENTS
 

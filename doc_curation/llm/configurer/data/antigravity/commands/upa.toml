@@ -1,7 +1,7 @@
 name = "upa"
-description = """Personal assistant tasks and calendar reminders via the upavishvAsa skill — managing log.md items under rahaShTippanyaH/content/{vyApAraH,comm/legal} and syncing dated reminders to Google Calendar."""
+description = """Personal assistant tasks and calendar reminders via the upavishvaasa skill — managing log.md items under rahaShTippanyaH/content/{vyApAraH,comm/legal} and syncing dated reminders to Google Calendar."""
 prompt = """
-Load the upavishvAsa skill and carry out the requested personal-assistant task:
+Load the upavishvaasa skill and carry out the requested personal-assistant task:
 
 {{args}}
 

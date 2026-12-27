@@ -63,5 +63,5 @@ Disambiguate with:
   - See `grammar` skill §6 for padasvara/prakṛti-svara lookups.
 - **Commentaries, translations & wrappers (`commentary-translation` skill):** alignment of `*विनियोगः`, `*- अवतारिका`, `विश्वास-प्रस्तुतिः`, translations, `मूलम्`, `*-टीका`; `सर्वाष् टीकाः` / `सर्वा अवतारिकाः` wrapping; `js_include` `title` rules (`audit_vp_include_titles`).
 - **Markdown structure & bulk transforms (`md-processing` skill):** `js_include` divs as atomic boundaries, `<details>` invariants, and `include.*` / `MdFile` APIs.
-- **Sense-unit block creation/splitting (`text_to_blocks` skill):** paired `विश्वास-प्रस्तुतिः` / `मूलम्` clusters.
+- **Sense-unit block creation/splitting (`text-to-blocks` skill):** paired `विश्वास-प्रस्तुतिः` / `मूलम्` clusters.
 - **Includes, prefills & selective patterns (`website` and `commentary-translation` skills):** URL path resolution, `surgical_prefill_transitive` refreshes, and `suutra_includer.make_details_pattern` regex rules.
