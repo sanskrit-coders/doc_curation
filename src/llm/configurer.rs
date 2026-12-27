@@ -365,7 +365,7 @@ pub fn default_data_dir() -> PathBuf {
 
 pub fn default_private_skills_root() -> PathBuf {
   let raw = std::env::var("DOC_CURATION_PRIVATE_SKILLS_ROOT")
-    .unwrap_or_else(|_| "~/gitland/vishvAsa/rahaShTippanyaH/content/opencode/skills".to_string());
+    .unwrap_or_else(|_| "~/gitland/vishvAsa/rahaShTippanyaH/static/opencode/skills".to_string());
   PathBuf::from(crate::hugo_site::expanduser(&raw))
 }
 

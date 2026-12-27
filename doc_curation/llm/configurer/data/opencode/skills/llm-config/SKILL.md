@@ -33,7 +33,7 @@ cargo run --manifest-path ~/gitland/sanskrit-coders/doc_curation/Cargo.toml --bi
 
 A skill that must not live in the public `doc_curation` repo (personal/family data, tokens-adjacent tooling) lives in a private vault instead.
 
-- Current vault: `~/gitland/vishvAsa/rahaShTippanyaH/content/opencode/skills/<name>/` (`PRIVATE_SKILLS_ROOT` in the configurer `common` module; override with env `DOC_CURATION_PRIVATE_SKILLS_ROOT`).
+- Current vault: `~/gitland/vishvAsa/rahaShTippanyaH/static/opencode/skills/<name>/` (`PRIVATE_SKILLS_ROOT` in the configurer `common` module; override with env `DOC_CURATION_PRIVATE_SKILLS_ROOT`).
 - Management is identical to canonical skills, via one relative symlink:
 
 - The canonical dir holds only a symlink `data/opencode/skills/<name> -> <relative path to the private dir>`.
