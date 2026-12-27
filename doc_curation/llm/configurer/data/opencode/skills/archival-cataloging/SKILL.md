@@ -51,9 +51,13 @@ src_key=$(~/.cargo/bin/hugo-site catalog source-path "/media/vvasuki/vData/text/
 
 ## archive.org
 
-Interact with archive.org through the `ia` command line (already configured at
-`~/.config/internetarchive/ia.ini`) or `curation_utils.archive_utility`
-programmatically.
+Interact with archive.org through the `ia` command line or `curation_utils.archive_utility` programmatically.
+
+### Accounts and `ia.ini`
+
+- Default `ia` config (`~/.config/internetarchive/ia.ini`, symlinked to `~/gitland/vvasuki-git/sysconf/kunchikA/internetarchive/ia.ini`) is logged in as `@kashcid_vipashcit` (`kashcidv@gmail.com`).
+- Alternate identity: `@vishvas_vasuki` (`vishvas.vasuki@gmail.com`, <https://archive.org/details/@vishvas_vasuki/>) shares the **same password** as `@kashcid_vipashcit`.
+- Keep `@vishvas_vasuki` in `~/.config/internetarchive/ia_vishvas_vasuki.ini` (symlinked to `~/gitland/vvasuki-git/sysconf/kunchikA/internetarchive/ia_vishvas_vasuki.ini`) and pass `ia -c <file>` (or `config_file_path=...` in `ArchiveItem`) rather than overwriting the default `ia.ini`.
 
 ### Lookup: "do we have X?" / find the archive PDF for a work
 
