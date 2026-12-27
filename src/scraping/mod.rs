@@ -1,5 +1,6 @@
 //! Port of `doc_curation.scraping`.
 
+pub mod geni;
 pub mod html_scraper;
 pub mod misc_sites;
 pub mod sacred_texts;

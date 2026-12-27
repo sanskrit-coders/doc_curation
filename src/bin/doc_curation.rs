@@ -38,6 +38,7 @@ use doc_curation::sanskrit::accent::stats::{
 use doc_curation::sanskrit::grammar_lookup;
 use doc_curation::sanskrit::hyphenator::hyphene;
 use doc_curation::sanskrit::proofread_check::check_markdown;
+use doc_curation::scraping::geni;
 use doc_curation::scraping::misc_sites::{indike, indike_batch, meghamaalaa};
 use doc_curation::scraping::telegram::channel_pdfs::{download_channel_pdfs, DEFAULT_EXTENSIONS};
 use std::collections::{BTreeMap, HashSet};
@@ -238,6 +239,85 @@ enum Commands {
         no_hyphenate: bool,
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Scrape, query, and match Geni.com family genealogy trees
+    Geni {
+        #[command(subcommand)]
+        cmd: GeniCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum GeniCommands {
+    /// Expand and scrape Geni.com genealogy tree via chrome-agent CDP (capping non-brāhmaṇa branches)
+    Scrape {
+        #[arg(long, default_value = "6000000001408151471")]
+        root_id: String,
+        #[arg(long, default_value = "6000000008176366845")]
+        spouse_root_id: Option<String>,
+        #[arg(long, default_value = DEFAULT_CDP_URL)]
+        cdp_url: String,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        cache: Option<PathBuf>,
+        #[arg(long = "capped-seed")]
+        capped_seeds: Vec<String>,
+        #[arg(long = "capped-name")]
+        capped_name_patterns: Vec<String>,
+        #[arg(long, default_value_t = 2)]
+        capped_max_hops: usize,
+        #[arg(long, default_value_t = 6000)]
+        max_profiles: usize,
+    },
+    /// Normalize an existing geni_cache.json into a queryable GeniGenealogy JSON file
+    ImportCache {
+        #[arg(long)]
+        cache: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "6000000001408151471")]
+        root_id: String,
+        #[arg(long, default_value = "6000000008176366845")]
+        spouse_root_id: Option<String>,
+        #[arg(long = "capped-seed")]
+        capped_seeds: Vec<String>,
+        #[arg(long = "capped-name")]
+        capped_name_patterns: Vec<String>,
+        #[arg(long, default_value_t = 2)]
+        capped_max_hops: usize,
+    },
+    /// Query a saved GeniGenealogy JSON file (by name/ID, kinship path, ancestors, or descendants)
+    Query {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        search: Option<String>,
+        #[arg(long)]
+        id: Option<String>,
+        #[arg(long, num_args = 2)]
+        path: Vec<String>,
+        #[arg(long)]
+        ancestors: Option<String>,
+        #[arg(long)]
+        descendants: Option<String>,
+        #[arg(long, default_value_t = 4)]
+        depth: usize,
+        #[arg(long)]
+        brahmana_only: bool,
+        #[arg(long)]
+        stats: bool,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Cross-reference a janaH/ dossier directory against a saved GeniGenealogy JSON file
+    MatchJanah {
+        #[arg(long)]
+        file: PathBuf,
+        #[arg(long)]
+        janah_dir: PathBuf,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -2260,6 +2340,224 @@ fn run(cli: Cli) -> Result<(), String> {
             println!("{}", serde_json::to_string_pretty(&rep).unwrap());
             Ok(())
         }
+        Commands::Geni { cmd } => match cmd {
+            GeniCommands::Scrape {
+                root_id,
+                spouse_root_id,
+                cdp_url,
+                out,
+                cache,
+                capped_seeds,
+                capped_name_patterns,
+                capped_max_hops,
+                max_profiles,
+            } => {
+                let mut opts = geni::GeniScrapeOptions {
+                    root_id,
+                    spouse_root_id,
+                    cdp_url,
+                    out_path: out,
+                    cache_path: cache,
+                    capped_max_hops,
+                    max_profiles,
+                    ..Default::default()
+                };
+                if !capped_seeds.is_empty() {
+                    opts.capped_seeds = capped_seeds;
+                }
+                if !capped_name_patterns.is_empty() {
+                    opts.capped_name_patterns = capped_name_patterns;
+                }
+                let gen = geni::scrape_geni_via_cdp(&opts)?;
+                println!(
+                    "Saved {} people and {} unions to {}",
+                    gen.total_people,
+                    gen.unions.len(),
+                    opts.out_path.display()
+                );
+                Ok(())
+            }
+            GeniCommands::ImportCache {
+                cache,
+                out,
+                root_id,
+                spouse_root_id,
+                capped_seeds,
+                capped_name_patterns,
+                capped_max_hops,
+            } => {
+                let raw = fs::read_to_string(&cache).map_err(|e| e.to_string())?;
+                let val: serde_json::Value =
+                    serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                let mut gen = geni::build_genealogy_from_cache_value(
+                    &val,
+                    &root_id,
+                    spouse_root_id.as_deref(),
+                );
+                let seeds: HashSet<String> = if capped_seeds.is_empty() {
+                    ["6000000012581896354".to_string()].into_iter().collect()
+                } else {
+                    capped_seeds.into_iter().collect()
+                };
+                let pats: Vec<String> = capped_name_patterns
+                    .into_iter()
+                    .map(|s| s.to_ascii_lowercase())
+                    .collect();
+                geni::apply_capped_branch_tags(&mut gen, &seeds, &pats, capped_max_hops);
+                if let Some(p) = out.parent() {
+                    fs::create_dir_all(p).map_err(|e| e.to_string())?;
+                }
+                fs::write(
+                    &out,
+                    serde_json::to_string_pretty(&gen).map_err(|e| e.to_string())?,
+                )
+                .map_err(|e| e.to_string())?;
+                println!(
+                    "Imported {} people and {} unions to {}",
+                    gen.total_people,
+                    gen.unions.len(),
+                    out.display()
+                );
+                Ok(())
+            }
+            GeniCommands::Query {
+                file,
+                search,
+                id,
+                path,
+                ancestors,
+                descendants,
+                depth,
+                brahmana_only,
+                stats,
+                json: as_json,
+            } => {
+                let raw = fs::read_to_string(&file).map_err(|e| e.to_string())?;
+                let gen: geni::GeniGenealogy =
+                    serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                if stats {
+                    let deceased = gen.people.values().filter(|p| p.deceased).count();
+                    let capped = gen
+                        .people
+                        .values()
+                        .filter(|p| p.capped_branch_hop.is_some())
+                        .count();
+                    let with_parents = gen.people.values().filter(|p| !p.parents.is_empty()).count();
+                    let obj = serde_json::json!({
+                        "root_id": gen.root_id,
+                        "total_people": gen.total_people,
+                        "unions": gen.unions.len(),
+                        "deceased": deceased,
+                        "living": gen.total_people - deceased,
+                        "with_parents": with_parents,
+                        "capped_branch_people": capped,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&obj).unwrap());
+                    return Ok(());
+                }
+                if path.len() == 2 {
+                    let a = geni::find_people(&gen, &path[0]);
+                    let b = geni::find_people(&gen, &path[1]);
+                    let pa = a.first().ok_or_else(|| format!("Not found: {}", path[0]))?;
+                    let pb = b.first().ok_or_else(|| format!("Not found: {}", path[1]))?;
+                    if let Some(steps) = geni::shortest_kinship_path(&gen, &pa.id, &pb.id) {
+                        if as_json {
+                            println!("{}", serde_json::to_string_pretty(&steps).unwrap());
+                        } else {
+                            for (pid, lbl) in steps {
+                                let nm = gen
+                                    .people
+                                    .get(&pid)
+                                    .map(|x| x.name.as_str())
+                                    .unwrap_or(&pid);
+                                println!("  --[{lbl}]--> {nm} [{pid}]");
+                            }
+                        }
+                    } else {
+                        println!("No kinship path found between {} and {}", pa.name, pb.name);
+                    }
+                    return Ok(());
+                }
+                if let Some(q) = ancestors.as_deref().or(descendants.as_deref()) {
+                    let is_anc = ancestors.is_some();
+                    let hits = geni::find_people(&gen, q);
+                    let start = hits.first().ok_or_else(|| format!("Not found: {q}"))?;
+                    let walked = geni::walk_lineage(&gen, &start.id, is_anc, depth);
+                    if as_json {
+                        println!("{}", serde_json::to_string_pretty(&walked).unwrap());
+                    } else {
+                        println!(
+                            "{} of {} [{}] (depth <= {depth}):",
+                            if is_anc { "Ancestors" } else { "Descendants" },
+                            start.name,
+                            start.id
+                        );
+                        for (d, pid) in walked {
+                            if let Some(p) = gen.people.get(&pid) {
+                                let yr = p.birth_year.as_deref().unwrap_or("?");
+                                println!("  gen {d}: {} [{pid}] (b. {yr})", p.name);
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
+                if let Some(pid) = id {
+                    let p = gen
+                        .people
+                        .get(&pid)
+                        .ok_or_else(|| format!("Profile not found: {pid}"))?;
+                    if as_json {
+                        println!("{}", serde_json::to_string_pretty(p).unwrap());
+                    } else {
+                        println!("{}", geni::format_person_summary(&gen, p));
+                    }
+                    return Ok(());
+                }
+                if let Some(q) = search {
+                    let hits: Vec<&geni::GeniPerson> = geni::find_people(&gen, &q)
+                        .into_iter()
+                        .filter(|p| !brahmana_only || p.capped_branch_hop.is_none())
+                        .collect();
+                    if as_json {
+                        println!("{}", serde_json::to_string_pretty(&hits).unwrap());
+                    } else {
+                        println!("Found {} match(es):", hits.len());
+                        for p in hits.iter().take(40) {
+                            println!("{}\n", geni::format_person_summary(&gen, p));
+                        }
+                    }
+                    return Ok(());
+                }
+                Err("Pass --stats, --search, --id, --path A B, --ancestors, or --descendants".into())
+            }
+            GeniCommands::MatchJanah {
+                file,
+                janah_dir,
+                json: as_json,
+            } => {
+                let raw = fs::read_to_string(&file).map_err(|e| e.to_string())?;
+                let gen: geni::GeniGenealogy =
+                    serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                let matches = geni::match_janah_against_geni(&gen, &janah_dir)?;
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&matches).unwrap());
+                } else {
+                    println!("Matched {} janaH files:", matches.len());
+                    for m in matches {
+                        println!(
+                            "- {} ({}) [unit: {}] => {} [{}] ({})",
+                            m.file,
+                            m.title,
+                            m.family_unit,
+                            m.geni_name,
+                            m.geni_id,
+                            m.rel_to_root.as_deref().unwrap_or("-")
+                        );
+                    }
+                }
+                Ok(())
+            }
+        },
     }
 }
 
