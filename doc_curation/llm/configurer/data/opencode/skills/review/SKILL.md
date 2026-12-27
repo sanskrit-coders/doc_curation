@@ -225,7 +225,7 @@ Use `doc-curation proofread-check` (`doc_curation::sanskrit::proofread_check`) o
 3. Unresolved `[[OLD|NEW]]` or stray `[[??]]` left in touched commentary blocks.
 4. For every `[[??]]` in touched files: whether its source picture exists on <https://github.com/vishvAsa/dyumatsyAH/discussions> or is linked in the PR thread (missing picture = draft finding).
 5. Changes made inside `<div class="js_include" ...>...</div>` blocks instead of the included canonical files (`find_js_include_edits`).
-6. OCR junk lines (lone `""`, `A`, `HODAI`).
+6. OCR junk lines (lone `""`, `A`, `HODAI` — except triple `""` used intentionally by `Vidyadharbhat` as an "only proofread until here" bookmark; see his profile).
 7. Deletions/moves of lines or blocks versus base.
 8. Scope findings to the lines and commentary `<details>` block(s) the PR actually edits — never flag untouched `[[OLD|NEW]]` or `(यान्त्रिक-पाठः)` inside sibling commentaries (`व्याख्यानान्तरम्`).
 
