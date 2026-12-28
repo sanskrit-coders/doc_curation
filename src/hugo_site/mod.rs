@@ -4,6 +4,7 @@ pub mod appscript_client;
 pub mod audit;
 pub mod catalog_tsv;
 pub mod indike_library;
+pub mod janah_xetrasha;
 pub mod repo_ops;
 pub mod search_console;
 pub mod tsv_store;

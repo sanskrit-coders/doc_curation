@@ -10,6 +10,7 @@ use doc_curation::hugo_site::catalog_tsv::{get_catalog_source_path, TsvRow};
 use doc_curation::hugo_site::indike_library::{
   discover_indike_mappings, sync_indike_to_sheet, DEFAULT_MAP_SOURCE,
 };
+use doc_curation::hugo_site::janah_xetrasha::generate_xetrasha_indexes;
 use doc_curation::hugo_site::repo_ops::{
   enable_hugo_minify, rewrite_url_prefixes, scaffold_sister_repo, update_sibling_sidebars,
   DEFAULT_THEME_URL,
@@ -58,6 +59,15 @@ enum Commands {
   Catalog {
     #[command(subcommand)]
     cmd: CatalogCommands,
+  },
+  /// Generate location/channel compatibility indexes under `janaH/xetrashaH/`
+  JanahXetrasha {
+    #[arg(long, default_value = "~/gitland/vishvAsa/rahaShTippanyaH/content/janaH")]
+    janah_dir: String,
+    #[arg(long, default_value = "2026-12-28")]
+    date: String,
+    #[arg(long, default_value = "google/antigravity-gemini-4-hydrogen-xhigh")]
+    scribe: String,
   },
 }
 
@@ -722,6 +732,15 @@ fn run() -> Result<ExitCode, String> {
     }
     Commands::Catalog { cmd } => {
       run_catalog(cmd)?;
+    }
+    Commands::JanahXetrasha {
+      janah_dir,
+      date,
+      scribe,
+    } => {
+      let jdir = PathBuf::from(expanduser(&janah_dir));
+      let files = generate_xetrasha_indexes(&jdir, &date, &scribe)?;
+      println!("Generated {} xetrashaH index file(s).", files.len());
     }
   }
   Ok(ExitCode::SUCCESS)
