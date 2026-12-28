@@ -397,7 +397,12 @@ pub fn kosha_subanta_info_full(bare_deva: &str) -> KoshaSubantaSummary {
                 if SPURIOUS_KOSHA_DHATUS.contains(&dh_slp.as_str()) {
                     continue;
                 }
-                let st_deva = slp1_to_devanagari(s.pratipadika_entry().lemma());
+                let st_deva = match s.pratipadika_entry() {
+                    PratipadikaEntry::Basic(b) => slp1_to_devanagari(b.pratipadika().text()),
+                    // vidyut_kosha's KrdantaEntry::lemma() returns dhatu_text() (e.g. "यज्"),
+                    // not the derived pratipadika stem (e.g. "यज्ञ").
+                    PratipadikaEntry::Krdanta(_) => String::new(),
+                };
                 out.krt_list.push((dh_slp, krt_short, st_deva, vib));
             }
         }

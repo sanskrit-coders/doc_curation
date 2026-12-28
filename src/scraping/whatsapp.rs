@@ -200,7 +200,7 @@ pub fn phone_key_from_str(s: &str) -> String {
 fn phone_span_re() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        Regex::new(r"[\+\d\u{0966}-\u{096F}][\d\u{0966}-\u{096F}\s\-\(\)]{7,18}[\d\u{0966}-\u{096F}]")
+        Regex::new(r"(?:\+\d{1,3}[\s\-]?)?(?:\(\d{2,4}\)[\s\-]?)?[\d\u{0966}-\u{096F}][\d\u{0966}-\u{096F}\s\-]{6,14}[\d\u{0966}-\u{096F}]")
             .unwrap()
     })
 }
@@ -1312,7 +1312,7 @@ mod tests {
         .unwrap();
         fs::write(
             jd.join("deva_notes.md"),
-            "+++\ntitle = \"C\"\n+++\n\n### Google Contacts Notes\n९८१८१४७९०३\n",
+            "+++\ntitle = \"C\"\n+++\n\n### Google Contacts Notes\n९८१८१४७९०३\nAuld - 6502009870 ((650) 273-0901??)\n",
         )
         .unwrap();
 
@@ -1320,6 +1320,8 @@ mod tests {
         assert_eq!(idx["9021109990"].notes_only, false);
         assert_eq!(idx["9845830632"].notes_only, true);
         assert_eq!(idx["9818147903"].notes_only, true);
+        assert_eq!(idx["6502009870"].notes_only, true);
+        assert_eq!(idx["6502730901"].notes_only, true);
     }
 
     #[test]
