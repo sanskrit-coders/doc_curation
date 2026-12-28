@@ -815,7 +815,7 @@ fn build_trad_padas_from_us(padas_us: &[String], mula_raw: Option<&str>) -> Vec<
     out
 }
 
-/// Format a justified bulleted `<details><summary>पद-पाठः (यान्त्रिकः)</summary>` block
+/// Format a justified bulleted `<details><summary>{summary}</summary>` block
 /// combining verified Pāṇinian/Uṇādi/Phiṭ derivations (`vyutpatti`) with cross-corpus counts
 /// (`provenance::VedicCorpusCounter`) and dictionary fallbacks (`UnifiedVedicLexicon`).
 pub fn format_justified_padapatha_details(
@@ -826,8 +826,28 @@ pub fn format_justified_padapatha_details(
     counter: &VedicCorpusCounter,
     forbid_corpus: Option<&str>,
 ) -> String {
+    format_justified_padapatha_details_with_summary(
+        padas_us,
+        "पद-पाठः (यान्त्रिकः)",
+        mula_raw,
+        lex,
+        tables,
+        counter,
+        forbid_corpus,
+    )
+}
+
+pub fn format_justified_padapatha_details_with_summary(
+    padas_us: &[String],
+    summary: &str,
+    mula_raw: Option<&str>,
+    lex: &mut UnifiedVedicLexicon,
+    tables: &GrammarTables,
+    counter: &VedicCorpusCounter,
+    forbid_corpus: Option<&str>,
+) -> String {
     if padas_us.is_empty() {
-        return "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n\n</details>".to_string();
+        return format!("<details><summary>{summary}</summary>\n\n\n</details>");
     }
     let trad_padas = build_trad_padas_from_us(padas_us, mula_raw);
     let ctx_text = mula_raw
@@ -971,12 +991,30 @@ pub fn format_justified_padapatha_details(
         }
     }
     format!(
-        "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n{}\n</details>",
+        "<details><summary>{summary}</summary>\n\n{}\n</details>",
         lines.join("\n")
     )
 }
 
-/// Upgrade bare `।`-separated `<details><summary>पद-पाठः (यान्त्रिकः)</summary>` blocks
+fn infer_forbid_corpus_from_title(title: &str) -> Option<&'static str> {
+    if title.contains("तैत्तिरीय-ब्राह्मणम्") {
+        Some("TB")
+    } else if title.contains("तैत्तिरीय-काठकम्") {
+        Some("TK")
+    } else if title.contains("काठकम्") {
+        Some("KS")
+    } else if title.contains("मैत्रायणीयम्") {
+        Some("MS")
+    } else if title.contains("माध्यन्दिन-ब्राह्मणम्") {
+        Some("SB-M")
+    } else if title.contains("काण्व-ब्राह्मणम्") {
+        Some("SB-K")
+    } else {
+        None
+    }
+}
+
+/// Upgrade bare `।`-separated `<details><summary>पद-पाठः (यान्त्रिकः...)</summary>` blocks
 /// (outside `js_include` spans) into justified bulleted blocks. Already-bulleted blocks are preserved.
 pub fn justify_bare_padapathas_in_markdown(
     markdown_text: &str,
@@ -1006,7 +1044,7 @@ pub fn justify_bare_padapathas_in_markdown(
 
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     for (idx, m) in matches.iter().enumerate() {
-        if m.title != "पद-पाठः (यान्त्रिकः)" {
+        if !m.title.starts_with("पद-पाठः (यान्त्रिकः") {
             continue;
         }
         let body = m.body_raw.trim();
@@ -1023,7 +1061,7 @@ pub fn justify_bare_padapathas_in_markdown(
         }
         // Locate preceding `मूलम्` block in the same cluster for pāda-break context
         let mut mula_raw: Option<&str> = None;
-        for j in (idx.saturating_sub(4)..idx).rev() {
+        for j in (idx.saturating_sub(6)..idx).rev() {
             let jh = matches[j].title.as_str();
             if jh.starts_with("विश्वास-प्रस्तुतिः") {
                 break;
@@ -1033,13 +1071,15 @@ pub fn justify_bare_padapathas_in_markdown(
                 break;
             }
         }
-        let justified = format_justified_padapatha_details(
+        let eff_forbid = infer_forbid_corpus_from_title(&m.title).or(forbid_corpus);
+        let justified = format_justified_padapatha_details_with_summary(
             &padas_us,
+            &m.title,
             mula_raw,
             lex,
             tables,
             counter,
-            forbid_corpus,
+            eff_forbid,
         );
         edits.push((cmap.byte_index(m.start), cmap.byte_index(m.end), justified));
     }
@@ -1089,29 +1129,49 @@ pub fn justify_paths(
     files.sort();
     files.dedup();
 
-    let mut lex = UnifiedVedicLexicon::load_or_build(true, false);
+    let base_lex = UnifiedVedicLexicon::load_or_build(true, false);
     let tables = load_grammar_tables(None);
     let counter = VedicCorpusCounter::load_or_build(None, None, None, false);
 
-    let mut files_changed = 0usize;
-    let mut blocks_upgraded = 0usize;
-    for fp in &files {
+    let process_one = |fp: &Path, lex: &mut UnifiedVedicLexicon| -> Result<(usize, usize), String> {
         let Ok(orig) = fs::read_to_string(fp) else {
-            continue;
+            return Ok((0, 0));
         };
-        if !orig.contains("पद-पाठः (यान्त्रिकः)") {
-            continue;
+        if !orig.contains("पद-पाठः (यान्त्रिकः") {
+            return Ok((0, 0));
         }
         let eff_forbid = forbid_corpus.or_else(|| infer_forbid_corpus_from_path(fp));
         let (updated, n_blks) =
-            justify_bare_padapathas_in_markdown(&orig, &mut lex, &tables, &counter, eff_forbid);
+            justify_bare_padapathas_in_markdown(&orig, lex, &tables, &counter, eff_forbid);
         if n_blks > 0 && updated != orig {
-            files_changed += 1;
-            blocks_upgraded += n_blks;
             if write {
                 fs::write(fp, updated).map_err(|e| format!("write {}: {e}", fp.display()))?;
             }
+            Ok((1, n_blks))
+        } else {
+            Ok((0, 0))
         }
+    };
+
+    let results: Vec<Result<(usize, usize), String>> =
+        if let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(2).build() {
+            pool.install(|| {
+                files
+                    .par_iter()
+                    .map_init(|| base_lex.clone(), |lex, fp| process_one(fp, lex))
+                    .collect()
+            })
+        } else {
+            let mut lex = base_lex;
+            files.iter().map(|fp| process_one(fp, &mut lex)).collect()
+        };
+
+    let mut files_changed = 0usize;
+    let mut blocks_upgraded = 0usize;
+    for r in results {
+        let (fc, nb) = r?;
+        files_changed += fc;
+        blocks_upgraded += nb;
     }
     Ok(json!({
         "files_scanned": files.len(),

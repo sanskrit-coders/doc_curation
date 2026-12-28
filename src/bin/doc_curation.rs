@@ -506,8 +506,10 @@ enum AccentCommands {
         #[arg(long, default_value_t = 2)]
         workers: usize,
     },
-    /// Pure-Rust rebuild of `kyv-tb-pada-svara` and `kyv-tb-prakRti-svara` Babylon dictionaries
+    /// Pure-Rust rebuild of `kyv-tb-*` and/or `kyv-tk-*` Babylon dictionaries
     RebuildTbDicts {
+        #[arg(long, default_value = "tb")]
+        corpus: String,
         #[arg(long)]
         source_dir: Option<PathBuf>,
         #[arg(long)]
@@ -1298,16 +1300,27 @@ fn run(cli: Cli) -> Result<(), String> {
                 Ok(())
             }
             AccentCommands::RebuildTbDicts {
+                corpus,
                 source_dir,
                 padasvara_dest,
                 prakrti_dest,
             } => {
-                let st = doc_curation::sanskrit::accent::tb_dicts::rebuild_tb_dicts(
-                    source_dir.as_deref(),
-                    padasvara_dest.as_deref(),
-                    prakrti_dest.as_deref(),
-                )?;
-                println!("{st:?}");
+                if corpus.eq_ignore_ascii_case("all") {
+                    for cp in ["tb", "tk"] {
+                        let st = doc_curation::sanskrit::accent::tb_dicts::rebuild_taittiriya_dicts(
+                            cp, None, None, None,
+                        )?;
+                        println!("{cp}: {st:?}");
+                    }
+                } else {
+                    let st = doc_curation::sanskrit::accent::tb_dicts::rebuild_taittiriya_dicts(
+                        &corpus,
+                        source_dir.as_deref(),
+                        padasvara_dest.as_deref(),
+                        prakrti_dest.as_deref(),
+                    )?;
+                    println!("{corpus}: {st:?}");
+                }
                 Ok(())
             }
             AccentCommands::JustifyPadapatha {

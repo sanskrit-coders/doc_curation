@@ -29,6 +29,15 @@ pub const TB_PADASVARA_DEST: &str =
     "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/kyv-tb-pada-svara";
 pub const TB_PRAKRTI_DEST: &str =
     "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/kyv-tb-prakRti-svara";
+
+pub const TK_SOURCE_DIR: &str =
+    "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/taittirIyam/sArasvata-vibhAgaH/kAThakam/sarva-prastutiH";
+pub const TK_STATIC_URL_PREFIX: &str =
+    "/vedAH_yajuH/taittirIyam/sArasvata-vibhAgaH/kAThakam/";
+pub const TK_PADASVARA_DEST: &str =
+    "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/kyv-tk-pada-svara";
+pub const TK_PRAKRTI_DEST: &str =
+    "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/kyv-tk-prakRti-svara";
 pub const VISHVASA_ROOT: &str = "/home/vvasuki/gitland/vishvAsa";
 pub const VEDAWEB_RK_DIR: &str =
     "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/sarvASh_TIkAH";
@@ -608,14 +617,82 @@ pub struct TbDictBuildStats {
     pub prakrti_dhatus: usize,
 }
 
+fn locus_for_tk_file(rel: &Path) -> Option<(Vec<i64>, String)> {
+    let fname = rel.file_name()?.to_str()?;
+    if fname.starts_with('_') || fname == "file_list.md" {
+        return None;
+    }
+    let mut nums: Vec<i64> = Vec::new();
+    let comps: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
+    for part in &comps[..comps.len().saturating_sub(1)] {
+        let head = part.split('_').next().unwrap_or("");
+        if !head.is_empty() && head.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(n) = head.parse::<i64>() {
+                nums.push(n);
+            }
+        }
+    }
+    let stem = rel.file_stem()?.to_str()?;
+    let stem_parts: Vec<&str> = stem.split('_').collect();
+    if let Some(&s0) = stem_parts.first() {
+        if !s0.is_empty() && s0.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(n) = s0.parse::<i64>() {
+                nums.push(n);
+            }
+            if let Some(&s1) = stem_parts.get(1) {
+                if !s1.is_empty() && s1.chars().all(|c| c.is_ascii_digit()) {
+                    if let Ok(n) = s1.parse::<i64>() {
+                        nums.push(n);
+                    }
+                }
+            }
+        }
+    }
+    if nums.is_empty() {
+        return None;
+    }
+    let loc = nums
+        .iter()
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(".");
+    Some((nums, loc))
+}
+
 /// Build `kyv-tb-pada-svara` in pure Rust (including TB-owned `js_include` static files).
 pub fn build_tb_padasvara(
     source_dir: &Path,
     dest_dir: &Path,
     vishvasa_root: &Path,
 ) -> Result<(usize, usize, usize), String> {
+    build_taittiriya_padasvara("tb", source_dir, dest_dir, vishvasa_root)
+}
+
+/// Build `kyv-tb-pada-svara` or `kyv-tk-pada-svara` in pure Rust.
+pub fn build_taittiriya_padasvara(
+    corpus: &str,
+    source_dir: &Path,
+    dest_dir: &Path,
+    vishvasa_root: &Path,
+) -> Result<(usize, usize, usize), String> {
     assert_writable_dict_dest(dest_dir)?;
-    let existing_bab = dest_dir.join("kyv-tb-pada-svara.babylon");
+    let is_tk = corpus.eq_ignore_ascii_case("tk");
+    let dict_name = if is_tk {
+        "kyv-tk-pada-svara"
+    } else {
+        "kyv-tb-pada-svara"
+    };
+    let static_url_prefix = if is_tk {
+        TK_STATIC_URL_PREFIX
+    } else {
+        TB_STATIC_URL_PREFIX
+    };
+    let title_desc = if is_tk {
+        "Kṛṣṇa Yajurveda Taittirīya Kāṭhaka padapāṭha"
+    } else {
+        "Kṛṣṇa Yajurveda Taittirīya Brāhmaṇa padapāṭha"
+    };
+    let existing_bab = dest_dir.join(format!("{dict_name}.babylon"));
     let (existing_briefs, existing_derivs) = load_existing_babylon_metadata(&existing_bab);
 
     let mut md_items: Vec<(Vec<i64>, String, PathBuf)> = Vec::new();
@@ -628,7 +705,12 @@ pub fn build_tb_padasvara(
             continue;
         }
         if let Ok(rel) = p.strip_prefix(source_dir) {
-            if let Some((sk, loc)) = locus_for_tb_file(rel) {
+            let loc_opt = if is_tk {
+                locus_for_tk_file(rel)
+            } else {
+                locus_for_tb_file(rel)
+            };
+            if let Some((sk, loc)) = loc_opt {
                 md_items.push((sk, loc, p.to_path_buf()));
             }
         }
@@ -723,8 +805,8 @@ pub fn build_tb_padasvara(
                     });
                 ingest_derivs(dpairs, &mut deriv_counts);
 
-                // TB-owned static padapāṭhas
-                if url.starts_with(TB_STATIC_URL_PREFIX)
+                // Corpus-owned static padapāṭhas
+                if url.starts_with(static_url_prefix)
                     && !url.contains("/vishvAsa-prastutiH/")
                 {
                     let (spadas, ssk) = static_pp_cache
@@ -842,10 +924,12 @@ pub fn build_tb_padasvara(
         }
     }
 
-    write_babylon_file(dest_dir, "kyv-tb-pada-svara", &defs)?;
-    let readme = "## kyv-tb-pada-svara\n\
-- Kṛṣṇa Yajurveda Taittirīya Brāhmaṇa padapāṭha (US accent notation).\n\
-- Built by pure-Rust `doc-curation accent rebuild-tb-dicts` from `पद-पाठः (यान्त्रिकः)` blocks.\n";
+    write_babylon_file(dest_dir, dict_name, &defs)?;
+    let readme = format!(
+        "## {dict_name}\n\
+- {title_desc} (US accent notation).\n\
+- Built by pure-Rust `doc-curation accent rebuild-tb-dicts` from `पद-पाठः (यान्त्रिकः)` blocks.\n"
+    );
     let _ = fs::write(dest_dir.join("README.md"), readme);
 
     let total_tokens: usize = counts.values().sum();
@@ -2255,11 +2339,36 @@ pub fn build_tb_prakrti_svara(
     dest_dir: &Path,
     vedaweb_dir: &Path,
 ) -> Result<(usize, usize, usize), String> {
+    build_taittiriya_prakrti_svara("tb", padasvara_dir, dest_dir, vedaweb_dir)
+}
+
+pub fn build_taittiriya_prakrti_svara(
+    corpus: &str,
+    padasvara_dir: &Path,
+    dest_dir: &Path,
+    vedaweb_dir: &Path,
+) -> Result<(usize, usize, usize), String> {
     assert_writable_dict_dest(dest_dir)?;
-    let src_bab = padasvara_dir.join("kyv-tb-pada-svara.babylon");
+    let is_tk = corpus.eq_ignore_ascii_case("tk");
+    let src_name = if is_tk {
+        "kyv-tk-pada-svara"
+    } else {
+        "kyv-tb-pada-svara"
+    };
+    let dest_name = if is_tk {
+        "kyv-tk-prakRti-svara"
+    } else {
+        "kyv-tb-prakRti-svara"
+    };
+    let title_desc = if is_tk {
+        "Kṛṣṇa Yajurveda Taittirīya Kāṭhaka prakṛti-svara"
+    } else {
+        "Kṛṣṇa Yajurveda Taittirīya Brāhmaṇa prakṛti-svara"
+    };
+    let src_bab = padasvara_dir.join(format!("{src_name}.babylon"));
     let src_txt = fs::read_to_string(&src_bab).map_err(|e| format!("read {}: {e}", src_bab.display()))?;
 
-    let existing_prak = dest_dir.join("kyv-tb-prakRti-svara.babylon");
+    let existing_prak = dest_dir.join(format!("{dest_name}.babylon"));
     let (existing_stem_briefs, _) = load_existing_babylon_metadata(&existing_prak);
     let (pada_briefs, pada_derivs) = load_existing_babylon_metadata(&src_bab);
 
@@ -2659,27 +2768,49 @@ pub fn build_tb_prakrti_svara(
         emitted_dhatus += 1;
     }
 
-    write_babylon_file(dest_dir, "kyv-tb-prakRti-svara", &defs)?;
-    let readme = "## kyv-tb-prakRti-svara\n\
-- Kṛṣṇa Yajurveda Taittirīya Brāhmaṇa prakṛti-svara (stems & dhātus, US notation).\n\
-- Built by pure-Rust `doc-curation accent rebuild-tb-dicts` from `kyv-tb-pada-svara`.\n";
+    write_babylon_file(dest_dir, dest_name, &defs)?;
+    let readme = format!(
+        "## {dest_name}\n\
+- {title_desc} (stems & dhātus, US notation).\n\
+- Built by pure-Rust `doc-curation accent rebuild-tb-dicts` from `{src_name}`.\n"
+    );
     let _ = fs::write(dest_dir.join("README.md"), readme);
 
     Ok((defs.len(), emitted_nominals, emitted_dhatus))
 }
 
-pub fn rebuild_tb_dicts(
+pub fn rebuild_taittiriya_dicts(
+    corpus: &str,
     source_dir: Option<&Path>,
     padasvara_dest: Option<&Path>,
     prakrti_dest: Option<&Path>,
 ) -> Result<TbDictBuildStats, String> {
-    let src = source_dir.unwrap_or_else(|| Path::new(TB_SOURCE_DIR));
-    let ps_dest = padasvara_dest.unwrap_or_else(|| Path::new(TB_PADASVARA_DEST));
-    let pr_dest = prakrti_dest.unwrap_or_else(|| Path::new(TB_PRAKRTI_DEST));
+    let is_tk = corpus.eq_ignore_ascii_case("tk");
+    let src = source_dir.unwrap_or_else(|| {
+        Path::new(if is_tk {
+            TK_SOURCE_DIR
+        } else {
+            TB_SOURCE_DIR
+        })
+    });
+    let ps_dest = padasvara_dest.unwrap_or_else(|| {
+        Path::new(if is_tk {
+            TK_PADASVARA_DEST
+        } else {
+            TB_PADASVARA_DEST
+        })
+    });
+    let pr_dest = prakrti_dest.unwrap_or_else(|| {
+        Path::new(if is_tk {
+            TK_PRAKRTI_DEST
+        } else {
+            TB_PRAKRTI_DEST
+        })
+    });
     let (ps_entries, ps_tokens, ps_skipped) =
-        build_tb_padasvara(src, ps_dest, Path::new(VISHVASA_ROOT))?;
+        build_taittiriya_padasvara(corpus, src, ps_dest, Path::new(VISHVASA_ROOT))?;
     let (pr_entries, pr_noms, pr_dhatus) =
-        build_tb_prakrti_svara(ps_dest, pr_dest, Path::new(VEDAWEB_RK_DIR))?;
+        build_taittiriya_prakrti_svara(corpus, ps_dest, pr_dest, Path::new(VEDAWEB_RK_DIR))?;
     Ok(TbDictBuildStats {
         padasvara_entries: ps_entries,
         padasvara_tokens: ps_tokens,
@@ -2688,6 +2819,14 @@ pub fn rebuild_tb_dicts(
         prakrti_nominals: pr_noms,
         prakrti_dhatus: pr_dhatus,
     })
+}
+
+pub fn rebuild_tb_dicts(
+    source_dir: Option<&Path>,
+    padasvara_dest: Option<&Path>,
+    prakrti_dest: Option<&Path>,
+) -> Result<TbDictBuildStats, String> {
+    rebuild_taittiriya_dicts("tb", source_dir, padasvara_dest, prakrti_dest)
 }
 
 #[cfg(test)]
