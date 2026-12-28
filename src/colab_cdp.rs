@@ -240,6 +240,15 @@ impl CdpSession {
     }
 
     pub fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        self.call_with_timeout(method, params, 30)
+    }
+
+    pub fn call_with_timeout(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout_s: u64,
+    ) -> Result<Value, String> {
         let id = self.next_id;
         self.next_id += 1;
         let payload = json!({
@@ -247,15 +256,16 @@ impl CdpSession {
             "method": method,
             "params": params,
         });
+        let dur = Duration::from_secs(timeout_s.max(5));
         self.rt.block_on(async {
             self.ws
                 .send(WsMessage::Text(payload.to_string().into()))
                 .await
                 .map_err(|e| e.to_string())?;
 
-            let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+            let deadline = tokio::time::Instant::now() + dur;
             while tokio::time::Instant::now() < deadline {
-                let frame = tokio::time::timeout(Duration::from_secs(30), self.ws.next())
+                let frame = tokio::time::timeout(dur, self.ws.next())
                     .await
                     .map_err(|_| format!("CDP {method} timed out"))?;
                 let Some(msg_res) = frame else {
@@ -280,7 +290,16 @@ impl CdpSession {
     }
 
     pub fn eval_js(&mut self, expression: &str, await_promise: bool) -> Result<Value, String> {
-        let res = self.call(
+        self.eval_js_with_timeout(expression, await_promise, 30)
+    }
+
+    pub fn eval_js_with_timeout(
+        &mut self,
+        expression: &str,
+        await_promise: bool,
+        timeout_s: u64,
+    ) -> Result<Value, String> {
+        let res = self.call_with_timeout(
             "Runtime.evaluate",
             json!({
                 "expression": expression,
@@ -288,6 +307,7 @@ impl CdpSession {
                 "awaitPromise": await_promise,
                 "userGesture": true,
             }),
+            timeout_s,
         )?;
         if let Some(exc) = res.get("exceptionDetails") {
             return Err(format!("JS exception: {exc}"));
