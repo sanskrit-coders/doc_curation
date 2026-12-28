@@ -19,7 +19,8 @@ Answer Viśiṣṭādvaita doctrine questions from the local rAmAnujIyam collect
   - `vAdaH/` (vāda/bheda notes).
   - Distinguish these notes (including `+++` queries and विश्वास-टिप्पनी layers) from the source mūla texts.
 - **LLM analysis notes:**
-  - Always capitalize the directory as **`LLM/`** and ensure it has an `_index.md` (`+++\ntitle = "+LLM"\n+++`), whether under `content/tattvam/venkaTa-nAtha-shAkhA/LLM/` (topic folders such as `laxmI/`, `prapatti/`) or a work folder (e.g. `.../rahasya-traya-jIvAtuH/LLM/`).
+  - Always place LLM-generated analysis/summary notes in an **`LLM/`** subdirectory (capitalized) with an `_index.md` (`+++\ntitle = "+LLM"\n+++`), never directly in a work or topic folder.
+  - This applies across `content/tattvam/` and `content/kriyA/` — whether under a topic folder (e.g. `content/tattvam/venkaTa-nAtha-shAkhA/LLM/laxmI/`) or a work folder (e.g. `.../rahasya-traya-jIvAtuH/LLM/`, `.../varadarAja-sad-anuShThAna-darpaNam/LLM/`).
   - Never link to `private/` paths, raw `.md`/`.txt` filesystem paths, or internal file line numbers in `LLM/` notes; link to public Hugo pages using site-root URLs (`/rAmAnujIyam/.../`, trailing `/`, preserving exact case).
 - **File naming:**
   - Hugo storage names use a Harvard-Kyoto-flavoured transliteration (`puruSha-kAra-mImAMsA`, `laxmy-upAyatva-dIpaH`, `sh`).
