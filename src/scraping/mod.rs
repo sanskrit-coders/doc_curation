@@ -5,5 +5,6 @@ pub mod html_scraper;
 pub mod misc_sites;
 pub mod sacred_texts;
 pub mod telegram;
+pub mod whatsapp;
 pub mod wikisource;
 pub mod wisdom_lib;

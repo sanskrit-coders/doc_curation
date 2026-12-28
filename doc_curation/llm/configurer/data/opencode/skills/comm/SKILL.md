@@ -18,7 +18,7 @@ Credential, OAuth client, token cache, and session file paths live in the `keys`
 | **Instagram** | `curation_utils.social.instagram` | Instagram API credentials & token cache (`keys` skill); Business/Creator account + public `https://` media URL required |
 | **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (Telethon MTProto) | Telegram API credentials & MTProto session (`keys` skill); see the Telegram section |
 | **YouTube** (uploads, subtitles, playlists, comments, mentions) | Rust `video_curation` CLI; `chrome-agent` + Playwright for End screens, Viewer posts & Mentions | Channel `@vishvasv`; see the YouTube section |
-| **WhatsApp / Telegram Status** | Draft-only | No supported personal-account posting API here — prepare concise status text/links |
+| **WhatsApp** (offline archive & audit; Status drafts) | `doc-curation whatsapp` (`audit`, `salient`, `person`); Status is draft-only | Reads `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/`; no supported personal-account sending API here |
 | **GitHub** (issues, PRs, comments) | `gh` CLI | Prepend the attribution line (see Safety & Attribution Rules) |
 
 Never print, log, or commit API keys, tokens, or session contents (`keys` skill). Local family/education/book/video logs live in the `logging` skill.
@@ -256,3 +256,12 @@ For web-UIs with no usable API here (such as Google Groups personal-group fallba
   - Never use a harness, CLI, or IDE name (`Antigravity`, `OpenCode`, `Copilot`, `Kilo`, `Muse`, `Vibe`, `Junie`, `IntelliJ Air`, `Claude Code`).
   - If the active model name is not already explicit in context, check the harness session log or settings (e.g., `~/.gemini/antigravity-cli/log/acp-server-*.log` or `~/.gemini/antigravity-cli/settings.json`) before drafting.
 - Never bypass expired/missing OAuth consent or scrape browser cookies/sessions; run the official OAuth consent flow or report the missing credential cleanly.
+
+## Contacts & WhatsApp Archive (`doc-curation whatsapp`)
+
+- **Google Contacts `notes` vs. structured `phone` field:**
+  - Numbers kept only in Google Contacts `notes` (and mirrored under `### Google Contacts Notes` in `janaH/`) are placed there so WhatsApp and other phone-syncing apps do **not** share contact/status updates with those people.
+  - **Never** promote a `notes`-only phone number into Google Contacts' structured `phoneNumbers` field or `janaH/` frontmatter `phone = ...` without explicit user approval.
+- **Offline WhatsApp audit & `ME:`-anchored scan:**
+  - Run `doc-curation whatsapp audit`, `doc-curation whatsapp salient` (anchored on Vishvas's `from_me = 1` / `] ME:` lines to skip bystander noise), or `doc-curation whatsapp person --query <PHONE|NAME>` against `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/`.
+  - The matcher resolves `@lid` via `jid_map` + `wa.db` (`wa_contacts` / `wa_block_list`) and indexes both frontmatter `phone` and body/`### Google Contacts Notes` numbers (ASCII and Devanāgarī digits).
