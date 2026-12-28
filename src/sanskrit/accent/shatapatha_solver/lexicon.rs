@@ -1144,51 +1144,17 @@ impl UnifiedVedicLexicon {
                                 vibhakti: s.vibhakti().as_str().to_string(),
                             });
                         }
-                        PratipadikaEntry::Basic(_) => {
+                        PratipadikaEntry::Basic(b) => {
                             info.has_non_krt_subanta = true;
+                            if b.is_avyaya() {
+                                info.is_avyaya = true;
+                            }
                         }
                     }
                     if !lemma.is_empty() && seen_stems.insert(lemma.clone()) {
                         info.sub_stems.push(lemma);
                     }
                 }
-                PadaEntry::Avyaya(s) => {
-                    info.is_avyaya = true;
-                    info.is_subanta = true;
-                    let is_voc = s.vibhakti() == vidyut_prakriya::args::Vibhakti::Sambodhana;
-                    if is_voc {
-                        info.voc_possible = true;
-                    } else {
-                        info.has_non_voc_subanta = true;
-                    }
-                    let lemma = s.pratipadika_entry().lemma().to_string();
-                    match s.pratipadika_entry() {
-                        PratipadikaEntry::Krdanta(k) => {
-                            info.is_krdanta = true;
-                            let d = k.dhatu();
-                            info.krt_entries.push(KrtInfo {
-                                prefixes: d.prefixes().to_vec(),
-                                clean_text: k.dhatu_text().to_string(),
-                                gana: match d {
-                                    vidyut_prakriya::args::Dhatu::Mula(m) => format!("{:?}", m.gana()),
-                                    vidyut_prakriya::args::Dhatu::Nama(_) => "Nama".to_string(),
-                                },
-                                sanadi: d.sanadi().iter().map(|sa| sa.as_str().to_string()).collect(),
-                                krt: k.krt().as_str().to_string(),
-                                prayoga: k.prayoga().map(|p| p.as_str().to_string()).unwrap_or_default(),
-                                lakara: k.lakara().map(|l| l.aupadeshika().to_string()).unwrap_or_default(),
-                                vibhakti: s.vibhakti().as_str().to_string(),
-                            });
-                        }
-                        PratipadikaEntry::Basic(_) => {
-                            info.has_non_krt_subanta = true;
-                        }
-                    }
-                    if !lemma.is_empty() && seen_stems.insert(lemma.clone()) {
-                        info.sub_stems.push(lemma);
-                    }
-                }
-                PadaEntry::Unknown => {}
             }
         }
         self.morph_cache.insert(key, info.clone());

@@ -17,8 +17,8 @@ md_curation = "0.1.4"
 curation_utils = "0.3.0"
 sanscript = "0.3.5"
 font_converter = "0.2.0"
-vidyut-kosha = "0.2.0"
-vidyut-prakriya = "0.2.0"
+vidyut-kosha = { git = "https://github.com/ambuda-org/vidyut", rev = "f3ba416" }
+vidyut-prakriya = { git = "https://github.com/ambuda-org/vidyut", rev = "f3ba416" }
 vidyut-lipi = "0.2"
 fst = "0.4"
 ort = { version = "=2.0.0-rc.11", default-features = false, features = ["std", "ndarray", "load-dynamic"] }

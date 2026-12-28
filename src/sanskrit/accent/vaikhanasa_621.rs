@@ -499,14 +499,14 @@ mod tests {
     fn test_repair_vaikhanasa_621_overrides_and_reverts_and_unwraps_vp() {
         let md = concat!(
             "<details open><summary>विश्वास-प्रस्तुतिः (2/3 व्यत्यस्त-स्वराः)</summary>\n\n",
-            "[[महात्मा|म᳓हात्मा]] [[स्त᳓थ्सवितु᳓र्व᳓रेण्यम्|स्त᳓थ्सवितुर्वरेण्यम्]] आ᳓पश्शि ।\n",
+            "[[महात्मा|म᳓हात्मा]] [[ख᳓र्गप᳓ट्टम्|ख᳓र्गपट्टम्]] आ᳓पश्शि ।\n",
             "</details>\n",
             "<details><summary>मूलम् - १९४५</summary>\n\n",
-            "महात्मा स्तथ्सवितुर्वरेण्यम् आपश्शि ।\n",
+            "महात्मा खर्गपट्टम् आपश्शि ।\n",
             "</details>\n",
             "<details><summary>पद-पाठः (यान्त्रिकः - 2/3 व्यत्यस्त-स्वराः)</summary>\n\n",
             "- महात्मा → **म᳓हात्मा** (बहुव्रीहौ/तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.१–२)\n",
-            "- स्त᳓थ्सवितु᳓र्व᳓रेण्यम् → **स्त᳓थ्सवितुर्वरेण्यम्** (अनेकोदात्त-दोषः पा॰ ६.१.१५८, बहुव्रीहौ/तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.१–२)\n",
+            "- ख᳓र्गप᳓ट्टम् → **ख᳓र्गपट्टम्** (अनेकोदात्त-दोषः पा॰ ६.१.१५८, बहुव्रीहौ/तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.१–२)\n",
             "- आ᳓पश्शि (बहुव्रीहौ/तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.१–२)\n",
             "</details>\n",
         );
@@ -514,7 +514,7 @@ mod tests {
         let (out, st) = repair_vaikhanasa_621_markdown(md, &mut lex);
         assert!(!out.contains(CATCHALL_RULE), "catch-all rule must be eliminated:\n{out}");
         assert!(out.contains("**महा᳓-आत्मा**"), "महात्मा should be fixed to महा᳓-आत्मा:\n{out}");
-        assert!(out.contains("- स्त᳓थ्सवितु᳓र्व᳓रेण्यम् (मूल-पाठः)"), "unsplit fused chunk must revert rather than strip accents:\n{out}");
+        assert!(out.contains("- ख᳓र्गप᳓ट्टम् (मूल-पाठः)"), "unsplit fused chunk must revert rather than strip accents:\n{out}");
         assert!(out.contains("- आ᳓पश्शि (मूल-पाठः)"), "unhyphenated non-arrow catch-all must clean to मूल-पाठः:\n{out}");
         assert_eq!(st.override_fixed, 1);
         assert_eq!(st.reverted_mula, 1);

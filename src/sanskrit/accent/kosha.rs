@@ -320,7 +320,7 @@ pub fn kosha_stems_deva(bare_deva: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     for ent in kosha_get_deva(bare_deva) {
-        if let PadaEntry::Subanta(s) | PadaEntry::Avyaya(s) = ent {
+        if let PadaEntry::Subanta(s) = ent {
             if let PratipadikaEntry::Basic(b) = s.pratipadika_entry() {
                 let st_deva = slp1_to_devanagari(b.pratipadika().text());
                 if !st_deva.is_empty() && seen.insert(st_deva.clone()) {
@@ -337,7 +337,7 @@ pub fn kosha_all_stems_deva(bare_deva: &str) -> Vec<String> {
     let mut seen = HashSet::new();
     for ent in kosha_get_deva(bare_deva) {
         let st_deva = match ent {
-            PadaEntry::Subanta(s) | PadaEntry::Avyaya(s) => slp1_to_devanagari(s.pratipadika_entry().lemma()),
+            PadaEntry::Subanta(s) => slp1_to_devanagari(s.pratipadika_entry().lemma()),
             _ => continue,
         };
         if !st_deva.is_empty() && seen.insert(st_deva.clone()) {

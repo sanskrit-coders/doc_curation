@@ -506,6 +506,15 @@ enum AccentCommands {
         #[arg(long, default_value_t = 2)]
         workers: usize,
     },
+    /// Pure-Rust rebuild of `kyv-tb-pada-svara` and `kyv-tb-prakRti-svara` Babylon dictionaries
+    RebuildTbDicts {
+        #[arg(long)]
+        source_dir: Option<PathBuf>,
+        #[arg(long)]
+        padasvara_dest: Option<PathBuf>,
+        #[arg(long)]
+        prakrti_dest: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1278,6 +1287,19 @@ fn run(cli: Cli) -> Result<(), String> {
                     }
                     println!("{}: {}", p.display(), val);
                 }
+                Ok(())
+            }
+            AccentCommands::RebuildTbDicts {
+                source_dir,
+                padasvara_dest,
+                prakrti_dest,
+            } => {
+                let st = doc_curation::sanskrit::accent::tb_dicts::rebuild_tb_dicts(
+                    source_dir.as_deref(),
+                    padasvara_dest.as_deref(),
+                    prakrti_dest.as_deref(),
+                )?;
+                println!("{st:?}");
                 Ok(())
             }
         },
