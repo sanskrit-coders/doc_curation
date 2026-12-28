@@ -12,6 +12,13 @@
 - When delegating to a subagent, pass the model explicitly via the `model` parameter, e.g. `opencode-go/muse-ember-1.1-free#high`.
 - Reserve stronger/paid models for judgment calls, verification of free/lighter-model output, and tasks where the lighter model is unsuitable.
 
+## Automations
+
+- **Prefer non-LLM checks (`type: "shell"` or `type: "code"`):** For polling, watchdogs, and threshold monitors, use `action: { type: "shell" }` or `action: { type: "code" }` (zero LLM calls while waiting) instead of `type: "prompt"` or waking a frontier/paid session.
+- **Notify via unread self-email for non-agent alerts:** When a `type: "shell"` check succeeds and only needs to alert the user, send an unread self-email (`~/gitland/python_venv/bin/python -m curation_utils.google.gmail --no-interactive send --to self --subject "..." --body-file - --mark-unread`, gated by a sentinel/state check so it alerts once) plus an optional `DISPLAY=:1 notify-send`, rather than waking an LLM session just to relay a status message.
+- **No unsolicited autolaunch:** Never autolaunch interactive browsers (`chrome-agent --headed`) or heavy sessions from background automations unless explicitly requested by the user.
+- **When an LLM turn *is* genuinely required on trigger:** Pass a zero-cost/lightweight model explicitly via `to: { subagent: "...", model: "..." }` (e.g., `opencode/muse-ember-1.1-free#medium`); note that automation-spawned subagents do not report back to the creating chat, so instruct them to notify via unread self-email or `~/.local/bin/ask-gui` if user action is needed.
+
 
 ## Compute
 
