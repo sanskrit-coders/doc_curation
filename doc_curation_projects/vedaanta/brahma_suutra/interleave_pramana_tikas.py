@@ -70,11 +70,13 @@ CANONICAL_ORDER = [
     "पद्मपादः - पञ्चपादिका",
     "उत्तमज्ञयतिः - वक्तव्यकाशिका",
     "प्रकाशात्मयतिः - पञ्चपादिकाविवरणम् (यान्त्रिक-पाठः)",
+    "अखण्डानन्द-मुनिः - विवरणतत्त्वदीपनम् (यान्त्रिक-पाठः)",
     "विष्णुभट्टः - ऋजुविवरणम् (यान्त्रिक-पाठः)",
     "विद्यारण्यः - विवरणप्रमेयसङ्ग्रहः",
     "रामानन्द-सरस्वती - विवरणोपन्यासः (यान्त्रिक-पाठः)",
     # Bhāmatī / Kalpataru / Parimala lineage
     "वाचस्पति-मिश्रः - भामती",
+    "अखण्डानन्द-सरस्वती - ऋजुप्रकाशिका (यान्त्रिक-पाठः)",
     "अमलानन्दः - वेदान्तकल्पतरुः",
     "अप्पय्य-दीक्षितः - कल्पतरुपरिमलः",
     "अल्लालासूरिः - भामतीतिलकम् (यान्त्रिक-पाठः)",
@@ -84,6 +86,9 @@ CANONICAL_ORDER = [
     "पूर्णानन्द-सरस्वती - पूर्णानन्दीया",
     # Other direct Śaṅkarabhāṣya commentaries
     "आनन्दगिरिः - न्यायनिर्णयः",
+    "चित्सुखः - भाष्यभावप्रकाशिका (यान्त्रिक-पाठः)",
+    "प्रदीपः (यान्त्रिक-पाठः)",
+    "शारीरकमीमांसाभाष्यवार्तिकम् (यान्त्रिक-पाठः)",
     "अद्वैतानन्दः - ब्रह्मविद्याभरणम् (यान्त्रिक-पाठः)",
     "अनुभूतिस्वरूपाचार्यः - प्रकटार्थविवरणम् (यान्त्रिक-पाठः)",
     "त्र्यम्बक-शास्त्री - भाष्यभानुप्रभा (यान्त्रिक-पाठः)",
@@ -237,6 +242,7 @@ class HostFileInfo:
     self.mula_texts = [cl.mula_body for cl in self.clusters]
     self.thibaut_map = extract_cluster_layer_text(self.tokens, ["Thibaut"])
     self.pp_map = extract_cluster_layer_text(self.tokens, ["पद्मपादः - पञ्चपादिका"])
+    self.viv_map = extract_cluster_layer_text(self.tokens, ["प्रकाशात्मयतिः - पञ्चपादिकाविवरणम् (यान्त्रिक-पाठः)"])
     self.bm_map = extract_cluster_layer_text(self.tokens, ["वाचस्पति-मिश्रः - भामती"])
     self.rp_map = extract_cluster_layer_text(self.tokens, ["गोविन्दानन्दः - रत्नप्रभा"])
     self.first_sutra_idx = find_first_sutra_cluster(self.clusters)
@@ -484,6 +490,11 @@ def align_bhashya_tika_across_files(
         if not t.strip():
           continue
         ctx = t + "\n" + info.mula_texts[cl.idx]
+      elif layer_mode == "viv":
+        t = info.viv_map.get(cl.idx, "")
+        if not t.strip():
+          continue
+        ctx = t + "\n" + info.pp_map.get(cl.idx, "") + "\n" + info.mula_texts[cl.idx]
       elif layer_mode == "bm":
         t = info.bm_map.get(cl.idx, "")
         if not t.strip():
@@ -722,6 +733,161 @@ def align_catussutri_works(adhyasa: HostFileInfo, by_pada: Dict, stats: Counter,
     )
 
 
+def align_tattvadipana_and_akhandananda(
+    adhyasa: HostFileInfo,
+    by_pada: Dict,
+    stats: Counter,
+    src_ch: Counter,
+    dst_ch: Counter,
+) -> None:
+  """Align अखण्डानन्द-मुनिः - विवरणतत्त्वदीपनम् (Adhyāsa + 1.1.1-4) and the 4 new Catuḥsūtrī works
+  extracted from the composite 1933 Madras edition (`bhamati!akhandananda-sarasvati`)."""
+  f111, f112, f113, f114 = by_pada[(1, 1)][:4]
+
+  # 6. अखण्डानन्द-मुनिः - विवरणतत्त्वदीपनम् (Varṇakas 1-9 across Adhyāsa + 1.1.1..1.1.4)
+  d_td = load_pramana("in.darsana.vedanta.brahmasutra-works.brahmasutra!sankara!pancapadika!vivarana!tattvadipana")
+  passages_td = d_td["passages"]
+
+  def clean_td_dev(txt: str) -> str:
+    dev = iast_to_dev(txt)
+    for old, new in [
+        ("प्रयोजनस्यैवोFolderपस", "[[प्रयोजनस्यैवोFolderपस|प्रयोजनस्यैवोपस]]"),
+        ("माLocationर्थक्ये", "[[माLocationर्थक्ये|म् अनर्थक्ये]]"),
+        ("तदर्थप्रमितिHorizonशेष", "[[तदर्थप्रमितिHorizonशेष|तदर्थप्रमिति-शेष]]"),
+        ("तत्प्रमितिHorizonशेष", "[[तत्प्रमितिHorizonशेष|तत्प्रमिति-शेष]]"),
+    ]:
+      dev = dev.replace(old, new)
+    return dev
+
+  # Reorder tail at loc=49: 49.14 (idx=1015, navamavarṇakaṃ ca samāptam) belongs after 49.24 (idx=1023)
+  ordered_td = []
+  for idx, p in enumerate(passages_td):
+    if idx == 1015:
+      continue
+    ordered_td.append((idx, p["loc"], (p.get("text") or "").strip()))
+  ordered_td.append((1015, passages_td[1015]["loc"], (passages_td[1015].get("text") or "").strip()))
+
+  td_ad, td_111, td_112, td_113, td_114 = [], [], [], [], []
+  for orig_idx, loc, txt in ordered_td:
+    if not txt:
+      continue
+    if orig_idx <= 396:
+      td_ad.append(clean_td_dev(txt))
+    elif orig_idx < 794:
+      td_111.append(clean_td_dev(txt))
+    elif orig_idx == 794:
+      marker = "prathamasūtraṃ ca samāptam |"
+      pos = txt.find(marker)
+      assert pos != -1, "Missing 1.1.1 colophon split in Tattvadīpana idx=794"
+      cut = pos + len(marker)
+      part1, part2 = txt[:cut].strip(), txt[cut:].strip()
+      if part1:
+        td_111.append(clean_td_dev(part1))
+      if part2:
+        td_112.append(clean_td_dev(part2))
+    elif orig_idx <= 845:
+      td_112.append(clean_td_dev(txt))
+    elif orig_idx <= 868:
+      td_113.append(clean_td_dev(txt))
+    else:
+      td_114.append(clean_td_dev(txt))
+
+  for segs, flist in [
+      (td_ad, [adhyasa]),
+      (td_111, [f111]),
+      (td_112, [f112]),
+      (td_113, [f113]),
+      (td_114, [f114]),
+  ]:
+    align_bhashya_tika_across_files(
+        segs,
+        flist,
+        "अखण्डानन्द-मुनिः - विवरणतत्त्वदीपनम् (यान्त्रिक-पाठः)",
+        "TD",
+        "viv",
+        stats,
+        src_ch,
+        dst_ch,
+        prior_weight=0.35,
+    )
+
+  # 7. Composite 1933 Madras Catuḥsūtrī edition (bhamati!akhandananda-sarasvati):
+  # Extract the 4 new works (skipping PP/VIV/RV/TD already present in full and 3 stray English editorial lines)
+  d_ak = load_pramana("in.darsana.vedanta.brahmasutra-works.brahmasutra!sankara!bhamati!akhandananda-sarasvati")
+  prefix_pat = re.compile(
+      r"^[•'\"‘“\.\s]*(ṛjupakāśikā|ṛjuprāśikā|ṛjuprakāśikā|"
+      r"bhāṣyabhāvaprakāśikā|bhāgyabhāvaprakāśikā|"
+      r"pradīpaḥ|vārtikam|pañcapādikāvivaraṇam|pañcapādikā|"
+      r"tattvadīpanam|ṛjuvivaraṇam|ṛjupavivaraṇam|ṛjukavivaraṇam)\b\s*",
+      re.I,
+  )
+  norm_key = {
+      "ṛjupakāśikā": "RP_AK",
+      "ṛjuprāśikā": "RP_AK",
+      "ṛjuprakāśikā": "RP_AK",
+      "bhāṣyabhāvaprakāśikā": "BBP_CIT",
+      "bhāgyabhāvaprakāśikā": "BBP_CIT",
+      "pradīpaḥ": "PRAD",
+      "vārtikam": "VART",
+      "pañcapādikā": "PP",
+      "pañcapādikāvivaraṇam": "VIV",
+      "tattvadīpanam": "TD",
+      "ṛjuvivaraṇam": "RV",
+      "ṛjupavivaraṇam": "RV",
+      "ṛjukavivaraṇam": "RV",
+  }
+  top_to_file = {1: f111, 2: f112, 3: f113, 6: f113, 7: f114, 8: f114}
+  work_segs: Dict[Tuple[str, HostFileInfo], List[str]] = defaultdict(list)
+  cur_work = None
+  for idx, p in enumerate(d_ak["passages"]):
+    txt = (p.get("text") or "").strip()
+    if not txt:
+      continue
+    if idx in (1597, 1610, 1612) or txt.startswith(("Main text:", "In pañcapādikā", "In tattvadīpanam")):
+      continue
+    top = int(p["loc"].split(".")[0])
+    m = prefix_pat.match(txt)
+    if m:
+      cur_work = norm_key[m.group(1).lower()]
+      body = txt[m.end():].strip()
+    else:
+      body = txt
+      tl = txt.lower()
+      if "bhāṣyabhāvaprakāśikā" in tl:
+        cur_work = "BBP_CIT"
+      elif "ṛjupakāśikā" in tl or "ṛjuprāśikā" in tl or "ṛjuprakāśikā" in tl:
+        cur_work = "RP_AK"
+      elif "pradīp" in tl and ("samāpt" in tl or "saṃpūrṇ" in tl):
+        cur_work = "PRAD"
+      elif "bhāṣyavārtike" in tl:
+        cur_work = "VART"
+      elif "tattvadīpane" in tl:
+        cur_work = "TD"
+      elif "pañcapādikā" in tl or "vivaraṇe" in tl or "śāṅkarabhāṣye" in tl:
+        cur_work = "SKIP"
+    if cur_work in ("RP_AK", "BBP_CIT", "PRAD", "VART") and body:
+      tl = body.lower()
+      if "jijñāsādhikaraṇaṃ" in tl and ("samāpt" in tl or "saṃpūrṇ" in tl):
+        target_f = f111
+      elif "janmādyadhikaraṇaṃ" in tl and ("samāpt" in tl or "saṃpūrṇ" in tl):
+        target_f = f112
+      else:
+        target_f = top_to_file[top]
+      work_segs[(cur_work, target_f)].append(iast_to_dev(body))
+
+  work_specs = [
+      ("RP_AK", "अखण्डानन्द-सरस्वती - ऋजुप्रकाशिका (यान्त्रिक-पाठः)", "bm"),
+      ("BBP_CIT", "चित्सुखः - भाष्यभावप्रकाशिका (यान्त्रिक-पाठः)", "mula"),
+      ("PRAD", "प्रदीपः (यान्त्रिक-पाठः)", "mula"),
+      ("VART", "शारीरकमीमांसाभाष्यवार्तिकम् (यान्त्रिक-पाठः)", "mula"),
+  ]
+  for key, title, lmode in work_specs:
+    for tf in (f111, f112, f113, f114):
+      segs = work_segs.get((key, tf), [])
+      if segs:
+        align_bhashya_tika_across_files(segs, [tf], title, key, lmode, stats, src_ch, dst_ch, prior_weight=0.30)
+
+
 def run_stages_bcd() -> None:
   print("Indexing all 192 sarva-prastutiH files...")
   adhyasa, adh_list, by_pada, by_sutra = build_corpus_index()
@@ -802,8 +968,11 @@ def run_stages_bcd() -> None:
   print("8/9 Aligning अनुभूतिस्वरूपाचार्यः - प्रकटार्थविवरणम्...")
   align_anubhuti(by_pada, stats, src_ch, dst_ch)
 
-  print("9/9 Aligning Catuḥsūtrī subcommentaries (भाष्यभानुप्रभा, विवरणम्, भामतीतिलकम्, प्रकाशः, विवरणोपन्यासः)...")
+  print("9/10 Aligning Catuḥsūtrī subcommentaries (भाष्यभानुप्रभा, विवरणम्, भामतीतिलकम्, प्रकाशः, विवरणोपन्यासः)...")
   align_catussutri_works(adhyasa, by_pada, stats, src_ch, dst_ch)
+
+  print("10/10 Aligning विवरणतत्त्वदीपनम् + ऋजुप्रकाशिका / भाष्यभावप्रकाशिका / प्रदीपः / भाष्यवार्तिकम्...")
+  align_tattvadipana_and_akhandananda(adhyasa, by_pada, stats, src_ch, dst_ch)
 
   PRAMANA_TITLES = {
       "Gambhirananda (यान्त्रिक-पाठः)",
@@ -816,8 +985,13 @@ def run_stages_bcd() -> None:
       "अनुभूतिस्वरूपाचार्यः - प्रकटार्थविवरणम् (यान्त्रिक-पाठः)",
       "त्र्यम्बक-शास्त्री - भाष्यभानुप्रभा (यान्त्रिक-पाठः)",
       "प्रकाशात्मयतिः - पञ्चपादिकाविवरणम् (यान्त्रिक-पाठः)",
+      "अखण्डानन्द-मुनिः - विवरणतत्त्वदीपनम् (यान्त्रिक-पाठः)",
       "अल्लालासूरिः - भामतीतिलकम् (यान्त्रिक-पाठः)",
       "लक्ष्मीनाथ-झा - प्रकाशः (यान्त्रिक-पाठः)",
+      "अखण्डानन्द-सरस्वती - ऋजुप्रकाशिका (यान्त्रिक-पाठः)",
+      "चित्सुखः - भाष्यभावप्रकाशिका (यान्त्रिक-पाठः)",
+      "प्रदीपः (यान्त्रिक-पाठः)",
+      "शारीरकमीमांसाभाष्यवार्तिकम् (यान्त्रिक-पाठः)",
       "रामानन्द-सरस्वती - विवरणोपन्यासः (यान्त्रिक-पाठः)",
   }
 
@@ -840,10 +1014,61 @@ def run_stages_bcd() -> None:
       written += 1
 
   print(f"\n=== Stages B+C+D+E Complete (updated {written} files) ===")
-  for k in ["GAMB", "VIR", "AMJ", "SD", "SADA", "VSM", "ADV", "PV", "BBP", "VIV", "BT", "LK", "VU"]:
+  for k in ["GAMB", "VIR", "AMJ", "SD", "SADA", "VSM", "ADV", "PV", "BBP", "VIV", "TD", "BT", "LK", "RP_AK", "BBP_CIT", "PRAD", "VART", "VU"]:
     assert src_ch[k] == dst_ch[k], f"Char mismatch for {k}: {src_ch[k]} != {dst_ch[k]}"
-    print(f"  {k:5s}: {stats[k]:5d} blocks inserted | {dst_ch[k]:9,d} non-ws chars (100% coverage)")
+    print(f"  {k:8s}: {stats[k]:5d} blocks inserted | {dst_ch[k]:9,d} non-ws chars (100% coverage)")
+
+
+def run_catussutri_extra_only() -> None:
+  """Interleave only विवरणतत्त्वदीपनम् + the 4 new works from bhamati!akhandananda-sarasvati
+  into the 5 Catuḥsūtrī host files without touching the rest of the corpus."""
+  adhyasa = HostFileInfo(os.path.join(SARVA_DIR, "0_adhyAsa-bhAShyam.md"), 0, 0, 0)
+  f111 = HostFileInfo(os.path.join(SARVA_DIR, "01/01/01_jijnAsAdhikaraNam.md"), 1, 1, 1)
+  f112 = HostFileInfo(os.path.join(SARVA_DIR, "01/01/02_janmAdyadhikaraNam.md"), 1, 1, 2)
+  f113 = HostFileInfo(os.path.join(SARVA_DIR, "01/01/03_shAstrayonitvAdhikaraNam.md"), 1, 1, 3)
+  f114 = HostFileInfo(os.path.join(SARVA_DIR, "01/01/04_samanvayAdhikaraNam.md"), 1, 1, 4)
+  by_pada = {(1, 1): [f111, f112, f113, f114]}
+  target_infos = [adhyasa, f111, f112, f113, f114]
+
+  stats = Counter()
+  src_ch = Counter()
+  dst_ch = Counter()
+  align_tattvadipana_and_akhandananda(adhyasa, by_pada, stats, src_ch, dst_ch)
+
+  EXTRA_TITLES = {
+      "अखण्डानन्द-मुनिः - विवरणतत्त्वदीपनम् (यान्त्रिक-पाठः)",
+      "अखण्डानन्द-सरस्वती - ऋजुप्रकाशिका (यान्त्रिक-पाठः)",
+      "चित्सुखः - भाष्यभावप्रकाशिका (यान्त्रिक-पाठः)",
+      "प्रदीपः (यान्त्रिक-पाठः)",
+      "शारीरकमीमांसाभाष्यवार्तिकम् (यान्त्रिक-पाठः)",
+  }
+
+  written = 0
+  for info in target_infos:
+    full_replace = {cl.idx: EXTRA_TITLES for cl in info.clusters}
+    updated = sarva_merger.insert_commentaries_into_wrapped_host(
+        info.fm,
+        info.tokens,
+        info.insertions,
+        rename_mula_to=None,
+        replace_titles_by_cluster=full_replace,
+    )
+    updated = reorder_all_wrappers_in_markdown(updated)
+    assert details_common.has_balanced_details(updated), f"Unbalanced details in {info.fp}"
+    if updated != info.raw:
+      with open(info.fp, "w") as out_f:
+        out_f.write(updated)
+      written += 1
+
+  print(f"\n=== Catuḥsūtrī Extra Interleaving Complete (updated {written} files) ===")
+  for k in ["TD", "RP_AK", "BBP_CIT", "PRAD", "VART"]:
+    assert src_ch[k] == dst_ch[k], f"Char mismatch for {k}: {src_ch[k]} != {dst_ch[k]}"
+    print(f"  {k:8s}: {stats[k]:5d} blocks inserted | {dst_ch[k]:9,d} non-ws chars (100% coverage)")
 
 
 if __name__ == "__main__":
-  run_stages_bcd()
+  import sys
+  if "--extra-only" in sys.argv:
+    run_catussutri_extra_only()
+  else:
+    run_stages_bcd()
