@@ -3,10 +3,10 @@ name: transliteration
 description: "Transliterates Sanskrit and phonetic Tamil across scripts with the sanscript Rust crate (wrapped in Python by indic_transliteration and in JS by sanscript.js); covers Keyman/m17n input methods. Use when text must be converted between scripts or typed with an Indic IME. For Vedic accent marks, use the accenting skill."
 ---
 
-Transliterate Sanskrit and Tamil with the **`sanscript` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust`, crates.io `sanscript >= 0.3.3`).
+Transliterate Sanskrit and Tamil with the **`sanscript` Rust crate** (`~/gitland/indic-transliteration/sanscript.rust`, crates.io `sanscript >= 0.3.6`).
 
 - It compiles all **89 `common_maps` schemes** directly from vendored TOMLs (`common_maps/`).
-- It also owns `tamil` (phonetic Tamil → Devanagari/Indic and `manipravaalify`), `dedup`, `roman_numerals`, `sacred_texts_scheme`, and `tamil_tools` (`extras`).
+- It also owns `tamil` (phonetic Tamil → Devanagari/Indic and `manipravaalify`), `phonetic` (`normalize_indic_token`, `consonant_skeleton`, `fold_latin_diacritics`, `damerau_levenshtein_max`), `dedup`, `roman_numerals`, `sacred_texts_scheme`, and `tamil_tools` (`extras`).
 - Legacy PDF/text font decoders, pure-Rust OpenType `GSUB` inversion, and multi-font RTF decoding live in the standalone **`font_converter` Rust crate** (`~/gitland/indic-transliteration/font_converter/`, `data/*.toml`, crates.io `font_converter >= 0.2.0`).
 - Wrappers over these crates: the Python package `indic_transliteration` (PyO3 `_core`, venv `~/gitland/python_venv`) and the JS package `@indic-transliteration/sanscript` (WASM).
 
@@ -27,6 +27,11 @@ Transliterate Sanskrit and Tamil with the **`sanscript` Rust crate** (`~/gitland
   ```
 
 Always specify source and target schemes explicitly (`sanscript.DEVANAGARI`, `sanscript.SLP1`, `sanscript.IAST`, etc.).
+
+### Phonetic / fuzzy Indic normalization
+
+- **Rust:** `sanscript::normalize_indic_token` (folds Brahmic scripts, IAST/ISO diacritics, Optitrans/HK markers like `prakRti`→`prakriti` and `harIsha`→`haris`, aspirates, long vowels, and final schwa), `sanscript::consonant_skeleton`, and `sanscript::damerau_levenshtein_max`.
+- **Consumers:** `genealogy_core` / `genealogy_wasm` (wrapped by `vishvAsa.github.io/static/js/genealogy-lookup.js`).
 
 Do not add or drop accent marks here — see the `accenting` skill.
 

@@ -10,9 +10,17 @@ use chrono::Utc;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
+pub use genealogy_core::{
+    annotate_path_levels, find_common_ancestors, find_kinship_paths_detailed,
+    find_kinship_paths_detailed_with_rev, find_people, find_people_indexed,
+    find_people_with_options, format_person_summary, parse_genealogy_toml, shortest_kinship_path,
+    shortest_kinship_paths, walk_lineage, AnnotatedPathStep, CommonAncestor, CommonAncestorsResult,
+    GeniGenealogy, GeniPerson, GeniUnion, KinshipPathsResult, PathOptions, PathStep, ReverseAdj,
+    SearchIndex, SearchOptions,
+};
 use regex::Regex;
 use scraper::{Html, Selector};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
@@ -28,77 +36,6 @@ use crate::colab_cdp::{
 
 pub const DEFAULT_GENI_ROOT_URL: &str = "https://www.geni.com/family-tree/index/6000000001408151471";
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub struct GeniPerson {
-    pub id: String,
-    pub name: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub url: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub first_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub middle_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_name: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub gender: Option<String>,
-    #[serde(default)]
-    pub deceased: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub birth: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub birth_year: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub death: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub death_year: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub location: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rel_to_root: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rel_to_spouse: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub immediate_family_text: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub parents: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub spouses: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub children: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub siblings: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub managed_by: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub privacy: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub capped_branch_hop: Option<usize>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub struct GeniUnion {
-    pub union_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub status: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub partners: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub children: Vec<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-pub struct GeniGenealogy {
-    pub root_id: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub spouse_root_id: Option<String>,
-    pub scraped_at: String,
-    pub total_people: usize,
-    pub people: BTreeMap<String, GeniPerson>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub unions: Vec<GeniUnion>,
-}
-
 /// Load a `GeniGenealogy` from `.toml.gz`, `.toml`, or `.json` based on filename extension.
 pub fn load_genealogy(path: &Path) -> Result<GeniGenealogy, String> {
     let name = path
@@ -112,11 +49,11 @@ pub fn load_genealogy(path: &Path) -> Result<GeniGenealogy, String> {
         let mut raw = String::new();
         dec.read_to_string(&mut raw)
             .map_err(|e| format!("Failed gunzipping {}: {e}", path.display()))?;
-        toml::from_str::<GeniGenealogy>(&raw)
+        parse_genealogy_toml(&raw)
             .map_err(|e| format!("Failed parsing TOML {}: {e}", path.display()))
     } else if name.ends_with(".toml") {
         let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
-        toml::from_str::<GeniGenealogy>(&raw)
+        parse_genealogy_toml(&raw)
             .map_err(|e| format!("Failed parsing TOML {}: {e}", path.display()))
     } else {
         let raw = fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -1686,184 +1623,6 @@ pub fn apply_capped_branch_tags(
         u.children.retain(|x| keep_ids.contains(x));
     }
     gen.total_people = gen.people.len();
-}
-
-/// Resolve a query string (exact profile ID or case-insensitive name substring) to matching people.
-pub fn find_people<'a>(gen: &'a GeniGenealogy, query: &str) -> Vec<&'a GeniPerson> {
-    let q = query.trim();
-    if let Some(exact) = gen.people.get(q) {
-        return vec![exact];
-    }
-    let ql = q.to_ascii_lowercase();
-    let mut hits: Vec<&GeniPerson> = gen
-        .people
-        .values()
-        .filter(|p| p.name.to_ascii_lowercase().contains(&ql))
-        .collect();
-    hits.sort_by_key(|p| {
-        let rel_len = p
-            .rel_to_root
-            .as_deref()
-            .map(str::len)
-            .unwrap_or(999);
-        (rel_len, p.name.clone())
-    });
-    hits
-}
-
-/// Shortest kinship path between two profile IDs in `GeniGenealogy`.
-pub fn shortest_kinship_path(
-    gen: &GeniGenealogy,
-    from_id: &str,
-    to_id: &str,
-) -> Option<Vec<(String, String)>> {
-    if from_id == to_id {
-        return Some(vec![(from_id.to_string(), "self".to_string())]);
-    }
-    let mut visited: HashSet<String> = HashSet::new();
-    let mut parent_map: HashMap<String, (String, String)> = HashMap::new();
-    let mut q: VecDeque<String> = VecDeque::new();
-    visited.insert(from_id.to_string());
-    q.push_back(from_id.to_string());
-
-    while let Some(cur) = q.pop_front() {
-        let Some(p) = gen.people.get(&cur) else {
-            continue;
-        };
-        let mut edges: Vec<(&str, &str)> = Vec::new();
-        for par in &p.parents {
-            let lbl = match gen.people.get(par).and_then(|x| x.gender.as_deref()) {
-                Some("m") => "father",
-                Some("f") => "mother",
-                _ => "parent",
-            };
-            edges.push((par.as_str(), lbl));
-        }
-        for sp in &p.spouses {
-            let lbl = match gen.people.get(sp).and_then(|x| x.gender.as_deref()) {
-                Some("m") => "husband",
-                Some("f") => "wife",
-                _ => "spouse",
-            };
-            edges.push((sp.as_str(), lbl));
-        }
-        for ch in &p.children {
-            let lbl = match gen.people.get(ch).and_then(|x| x.gender.as_deref()) {
-                Some("m") => "son",
-                Some("f") => "daughter",
-                _ => "child",
-            };
-            edges.push((ch.as_str(), lbl));
-        }
-        for sib in &p.siblings {
-            let lbl = match gen.people.get(sib).and_then(|x| x.gender.as_deref()) {
-                Some("m") => "brother",
-                Some("f") => "sister",
-                _ => "sibling",
-            };
-            edges.push((sib.as_str(), lbl));
-        }
-        for (nxt, lbl) in edges {
-            if visited.insert(nxt.to_string()) {
-                parent_map.insert(nxt.to_string(), (cur.clone(), lbl.to_string()));
-                if nxt == to_id {
-                    let mut path = Vec::new();
-                    let mut trace = to_id.to_string();
-                    while let Some((prev, edge_lbl)) = parent_map.get(&trace) {
-                        path.push((trace.clone(), edge_lbl.clone()));
-                        trace = prev.clone();
-                    }
-                    path.push((from_id.to_string(), "start".to_string()));
-                    path.reverse();
-                    return Some(path);
-                }
-                q.push_back(nxt.to_string());
-            }
-        }
-    }
-    None
-}
-
-/// Collect ancestors or descendants up to `max_depth`.
-pub fn walk_lineage(
-    gen: &GeniGenealogy,
-    start_id: &str,
-    ancestors: bool,
-    max_depth: usize,
-) -> Vec<(usize, String)> {
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    let mut q = VecDeque::new();
-    seen.insert(start_id.to_string());
-    q.push_back((start_id.to_string(), 0));
-    while let Some((cur, d)) = q.pop_front() {
-        if d >= max_depth {
-            continue;
-        }
-        let Some(p) = gen.people.get(&cur) else {
-            continue;
-        };
-        let next_ids = if ancestors { &p.parents } else { &p.children };
-        for nxt in next_ids {
-            if seen.insert(nxt.clone()) {
-                out.push((d + 1, nxt.clone()));
-                q.push_back((nxt.clone(), d + 1));
-            }
-        }
-    }
-    out
-}
-
-/// Render a readable summary for a person in `GeniGenealogy`.
-pub fn format_person_summary(gen: &GeniGenealogy, p: &GeniPerson) -> String {
-    let mut lines = Vec::new();
-    lines.push(format!("{} [{}] ({})", p.name, p.id, p.url));
-    if let Some(r) = &p.rel_to_root {
-        lines.push(format!("  Relationship to root: {r}"));
-    }
-    if let Some(rs) = &p.rel_to_spouse {
-        lines.push(format!("  Relationship to spouse: {rs}"));
-    }
-    if let Some(g) = &p.gender {
-        lines.push(format!("  Gender: {g} | Deceased: {}", p.deceased));
-    }
-    if let Some(b) = &p.birth {
-        lines.push(format!("  Birth: {b}"));
-    } else if let Some(by) = &p.birth_year {
-        lines.push(format!("  Birth year: {by}"));
-    }
-    if let Some(d) = &p.death {
-        lines.push(format!("  Death: {d}"));
-    } else if let Some(dy) = &p.death_year {
-        lines.push(format!("  Death year: {dy}"));
-    }
-    if let Some(loc) = &p.location {
-        lines.push(format!("  Location: {loc}"));
-    }
-    let resolve_names = |ids: &[String]| -> String {
-        ids.iter()
-            .map(|id| {
-                gen.people
-                    .get(id)
-                    .map(|x| format!("{} [{}]", x.name, id))
-                    .unwrap_or_else(|| id.clone())
-            })
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    if !p.parents.is_empty() {
-        lines.push(format!("  Parents: {}", resolve_names(&p.parents)));
-    }
-    if !p.spouses.is_empty() {
-        lines.push(format!("  Spouses: {}", resolve_names(&p.spouses)));
-    }
-    if !p.children.is_empty() {
-        lines.push(format!("  Children: {}", resolve_names(&p.children)));
-    }
-    if !p.siblings.is_empty() {
-        lines.push(format!("  Siblings: {}", resolve_names(&p.siblings)));
-    }
-    lines.join("\n")
 }
 
 #[derive(Debug, Clone, Serialize)]

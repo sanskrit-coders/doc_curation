@@ -39,6 +39,7 @@ use doc_curation::sanskrit::grammar_lookup;
 use doc_curation::sanskrit::hyphenator::hyphene;
 use doc_curation::sanskrit::proofread_check::check_markdown;
 use doc_curation::scraping::geni;
+use doc_curation::scraping::whatsapp;
 use doc_curation::scraping::misc_sites::{indike, indike_batch, meghamaalaa};
 use doc_curation::scraping::telegram::channel_pdfs::{download_channel_pdfs, DEFAULT_EXTENSIONS};
 use std::collections::{BTreeMap, HashSet};
@@ -245,6 +246,76 @@ enum Commands {
         #[command(subcommand)]
         cmd: GeniCommands,
     },
+    /// Audit WhatsApp dumps (msgstore.db + wa.db + chats/) against janaH/ and scan ME-anchored salient events
+    Whatsapp {
+        #[command(subcommand)]
+        cmd: WhatsappCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum WhatsappCommands {
+    /// Audit WhatsApp DMs & active groups against janaH/ dossiers (including Notes-only phone numbers)
+    Audit {
+        #[arg(long)]
+        dump_dir: Option<PathBuf>,
+        #[arg(long)]
+        janah_dir: Option<PathBuf>,
+        #[arg(long, default_value_t = 50)]
+        min_dm: i64,
+        #[arg(long, default_value_t = 5)]
+        min_me_group: i64,
+        #[arg(long, default_value_t = 150)]
+        min_group_peer: i64,
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Scan WhatsApp chats anchored on ME: messages for emotionally salient / boundary interactions
+    Salient {
+        #[arg(long)]
+        dump_dir: Option<PathBuf>,
+        #[arg(long)]
+        janah_dir: Option<PathBuf>,
+        #[arg(long, default_value_t = 5)]
+        min_me_group: i64,
+        #[arg(long, default_value_t = 30)]
+        min_dm: i64,
+        #[arg(long, default_value_t = 3)]
+        anchor_radius: usize,
+        #[arg(long)]
+        after: Option<String>,
+        #[arg(long)]
+        chat: Option<String>,
+        #[arg(long, default_value_t = 3)]
+        min_score: i32,
+        #[arg(long)]
+        exclude_politics: bool,
+        #[arg(long, default_value_t = 60)]
+        max_chats: usize,
+        #[arg(long, default_value_t = 12)]
+        max_windows: usize,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Extract all DM and shared-group threads for a person (phone, LID, or name)
+    Person {
+        #[arg(long)]
+        dump_dir: Option<PathBuf>,
+        #[arg(long)]
+        query: String,
+        #[arg(long)]
+        anchor_only: bool,
+        #[arg(long, default_value_t = 2)]
+        anchor_radius: usize,
+        #[arg(long)]
+        out: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -287,7 +358,7 @@ enum GeniCommands {
         #[arg(long, default_value_t = 2)]
         capped_max_hops: usize,
     },
-    /// Query a saved GeniGenealogy JSON file (by name/ID, kinship path, ancestors, or descendants)
+    /// Query a saved GeniGenealogy file (by name/ID/fuzzy/regex, n shortest paths, common ancestors, or lineage)
     Query {
         #[arg(long)]
         file: PathBuf,
@@ -297,12 +368,22 @@ enum GeniCommands {
         id: Option<String>,
         #[arg(long, num_args = 2)]
         path: Vec<String>,
+        #[arg(long, default_value_t = 3)]
+        n: usize,
+        #[arg(long)]
+        detours: bool,
+        #[arg(long, num_args = 2)]
+        common_ancestors: Vec<String>,
         #[arg(long)]
         ancestors: Option<String>,
         #[arg(long)]
         descendants: Option<String>,
-        #[arg(long, default_value_t = 4)]
+        #[arg(long, default_value_t = 8)]
         depth: usize,
+        #[arg(long)]
+        no_fuzzy: bool,
+        #[arg(long)]
+        regex: bool,
         #[arg(long)]
         brahmana_only: bool,
         #[arg(long)]
@@ -2511,14 +2592,23 @@ fn run(cli: Cli) -> Result<(), String> {
                 search,
                 id,
                 path,
+                n,
+                detours,
+                common_ancestors,
                 ancestors,
                 descendants,
                 depth,
+                no_fuzzy,
+                regex,
                 brahmana_only,
                 stats,
                 json: as_json,
             } => {
                 let gen = geni::load_genealogy(&file)?;
+                let search_opts = geni::SearchOptions {
+                    fuzzy: !no_fuzzy,
+                    regex,
+                };
                 if stats {
                     let deceased = gen.people.values().filter(|p| p.deceased).count();
                     let capped = gen
@@ -2539,32 +2629,78 @@ fn run(cli: Cli) -> Result<(), String> {
                     println!("{}", serde_json::to_string_pretty(&obj).unwrap());
                     return Ok(());
                 }
+                if common_ancestors.len() == 2 {
+                    let a = geni::find_people_with_options(&gen, &common_ancestors[0], false, search_opts)?;
+                    let b = geni::find_people_with_options(&gen, &common_ancestors[1], false, search_opts)?;
+                    let pa = a.first().ok_or_else(|| format!("Not found: {}", common_ancestors[0]))?;
+                    let pb = b.first().ok_or_else(|| format!("Not found: {}", common_ancestors[1]))?;
+                    let res = geni::find_common_ancestors(&gen, &pa.id, &pb.id, depth);
+                    if as_json {
+                        println!("{}", serde_json::to_string_pretty(&res).unwrap());
+                    } else {
+                        println!(
+                            "{} common ancestor(s) between {} [{}] and {} [{}] within {} generations:",
+                            res.common.len(),
+                            pa.name,
+                            pa.id,
+                            pb.name,
+                            pb.id,
+                            res.max_generations
+                        );
+                        for c in &res.common {
+                            let nm = gen.people.get(&c.id).map(|p| p.name.as_str()).unwrap_or(&c.id);
+                            let tag = if c.is_lowest { " [MRCA]" } else { "" };
+                            println!("  genA={}, genB={}{} | {} [{}]", c.gen_a, c.gen_b, tag, nm, c.id);
+                        }
+                    }
+                    return Ok(());
+                }
                 if path.len() == 2 {
-                    let a = geni::find_people(&gen, &path[0]);
-                    let b = geni::find_people(&gen, &path[1]);
+                    let a = geni::find_people_with_options(&gen, &path[0], false, search_opts)?;
+                    let b = geni::find_people_with_options(&gen, &path[1], false, search_opts)?;
                     let pa = a.first().ok_or_else(|| format!("Not found: {}", path[0]))?;
                     let pb = b.first().ok_or_else(|| format!("Not found: {}", path[1]))?;
-                    if let Some(steps) = geni::shortest_kinship_path(&gen, &pa.id, &pb.id) {
-                        if as_json {
-                            println!("{}", serde_json::to_string_pretty(&steps).unwrap());
-                        } else {
-                            for (pid, lbl) in steps {
+                    let res = geni::find_kinship_paths_detailed(
+                        &gen,
+                        &pa.id,
+                        &pb.id,
+                        n.max(1),
+                        geni::PathOptions {
+                            chordless: !detours,
+                            ..Default::default()
+                        },
+                    );
+                    if as_json {
+                        println!("{}", serde_json::to_string_pretty(&res).unwrap());
+                    } else if res.paths.is_empty() {
+                        println!("No kinship path found between {} and {}", pa.name, pb.name);
+                    } else {
+                        println!(
+                            "Found {} path(s) between {} [{}] and {} [{}] (n={}):",
+                            res.paths.len(),
+                            pa.name,
+                            pa.id,
+                            pb.name,
+                            pb.id,
+                            n.max(1)
+                        );
+                        for (idx, steps) in res.paths.iter().enumerate() {
+                            println!("Path {} ({} hops):", idx + 1, steps.len().saturating_sub(1));
+                            for s in steps {
                                 let nm = gen
                                     .people
-                                    .get(&pid)
+                                    .get(&s.id)
                                     .map(|x| x.name.as_str())
-                                    .unwrap_or(&pid);
-                                println!("  --[{lbl}]--> {nm} [{pid}]");
+                                    .unwrap_or(&s.id);
+                                println!("  --[{}]--> {} [{}]", s.edge, nm, s.id);
                             }
                         }
-                    } else {
-                        println!("No kinship path found between {} and {}", pa.name, pb.name);
                     }
                     return Ok(());
                 }
                 if let Some(q) = ancestors.as_deref().or(descendants.as_deref()) {
                     let is_anc = ancestors.is_some();
-                    let hits = geni::find_people(&gen, q);
+                    let hits = geni::find_people_with_options(&gen, q, false, search_opts)?;
                     let start = hits.first().ok_or_else(|| format!("Not found: {q}"))?;
                     let walked = geni::walk_lineage(&gen, &start.id, is_anc, depth);
                     if as_json {
@@ -2598,10 +2734,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     return Ok(());
                 }
                 if let Some(q) = search {
-                    let hits: Vec<&geni::GeniPerson> = geni::find_people(&gen, &q)
-                        .into_iter()
-                        .filter(|p| !brahmana_only || p.capped_branch_hop.is_none())
-                        .collect();
+                    let hits = geni::find_people_with_options(&gen, &q, brahmana_only, search_opts)?;
                     if as_json {
                         println!("{}", serde_json::to_string_pretty(&hits).unwrap());
                     } else {
@@ -2612,7 +2745,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     }
                     return Ok(());
                 }
-                Err("Pass --stats, --search, --id, --path A B, --ancestors, or --descendants".into())
+                Err("Pass --stats, --search, --id, --path A B, --common-ancestors A B, --ancestors, or --descendants".into())
             }
             GeniCommands::MatchJanah {
                 file,
@@ -2648,6 +2781,122 @@ fn run(cli: Cli) -> Result<(), String> {
                     gen.unions.len(),
                     out.display()
                 );
+                Ok(())
+            }
+        },
+        Commands::Whatsapp { cmd } => match cmd {
+            WhatsappCommands::Audit {
+                dump_dir,
+                janah_dir,
+                min_dm,
+                min_me_group,
+                min_group_peer,
+                limit,
+                json: as_json,
+            } => {
+                let ddir = whatsapp::resolve_dump_dir(dump_dir.as_deref())?;
+                let jdir = janah_dir.unwrap_or_else(whatsapp::default_janah_dir);
+                let rep = whatsapp::audit_whatsapp(
+                    &ddir,
+                    &jdir,
+                    min_dm,
+                    min_me_group,
+                    min_group_peer,
+                    limit,
+                )?;
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+                } else {
+                    print!("{}", whatsapp::format_audit_report(&rep));
+                }
+                Ok(())
+            }
+            WhatsappCommands::Salient {
+                dump_dir,
+                janah_dir,
+                min_me_group,
+                min_dm,
+                anchor_radius,
+                after,
+                chat,
+                min_score,
+                exclude_politics,
+                max_chats,
+                max_windows,
+                out,
+                json: as_json,
+            } => {
+                let ddir = whatsapp::resolve_dump_dir(dump_dir.as_deref())?;
+                let jdir = janah_dir.unwrap_or_else(whatsapp::default_janah_dir);
+                let reports = whatsapp::scan_salient_anchored(
+                    &ddir,
+                    Some(&jdir),
+                    min_me_group,
+                    min_dm,
+                    anchor_radius,
+                    after.as_deref(),
+                    chat.as_deref(),
+                    min_score,
+                    exclude_politics,
+                )?;
+                let rendered = if as_json {
+                    serde_json::to_string_pretty(&reports).unwrap()
+                } else {
+                    whatsapp::format_salient_reports(&reports, max_chats, max_windows)
+                };
+                if let Some(p) = out {
+                    fs::write(&p, &rendered).map_err(|e| format!("write {}: {e}", p.display()))?;
+                    println!("Wrote {} salient chat(s) to {}", reports.len(), p.display());
+                } else {
+                    print!("{rendered}");
+                }
+                Ok(())
+            }
+            WhatsappCommands::Person {
+                dump_dir,
+                query,
+                anchor_only,
+                anchor_radius,
+                out,
+                json: as_json,
+            } => {
+                let ddir = whatsapp::resolve_dump_dir(dump_dir.as_deref())?;
+                let rep = whatsapp::inspect_person(&ddir, &query, anchor_only, anchor_radius)?;
+                let rendered = if as_json {
+                    serde_json::to_string_pretty(&rep).unwrap()
+                } else {
+                    let mut s = format!(
+                        "Person query '{}' in {} | matched JIDs: {:?} | chats: {}\n",
+                        rep.query, rep.dump_dir, rep.matched_jids, rep.chats.len()
+                    );
+                    for c in &rep.chats {
+                        let kind = if c.is_dm { "DM" } else { "GRP" };
+                        s.push_str(&format!(
+                            "\n=== [{kind} {}] {} | hits={} | windows={} | {} ===\n",
+                            c.cid,
+                            c.title,
+                            c.matched_msgs,
+                            c.windows.len(),
+                            c.rel_path
+                        ));
+                        for w in c.windows.iter().take(25) {
+                            s.push_str(&format!(
+                                "  --- L{}..L{} ({}) ---\n",
+                                w.start_line, w.end_line, w.date_hint
+                            ));
+                            for l in &w.lines {
+                                s.push_str(&format!("  {l}\n"));
+                            }
+                        }
+                    }
+                    s
+                };
+                if let Some(p) = out {
+                    fs::write(&p, &rendered).map_err(|e| format!("write {}: {e}", p.display()))?;
+                    println!("Wrote {} chat(s) to {}", rep.chats.len(), p.display());
+                } else {
+                    print!("{rendered}");
+                }
                 Ok(())
             }
         },
