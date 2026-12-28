@@ -267,7 +267,7 @@ enum GeniCommands {
         capped_name_patterns: Vec<String>,
         #[arg(long, default_value_t = 2)]
         capped_max_hops: usize,
-        #[arg(long, default_value_t = 6000)]
+        #[arg(long, default_value_t = 100000)]
         max_profiles: usize,
     },
     /// Normalize an existing geni_cache.json into a queryable GeniGenealogy JSON file
@@ -495,6 +495,16 @@ enum AccentCommands {
         dirs: Vec<PathBuf>,
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Generate missing mechanical US-accented `पद-पाठः (यान्त्रिकः)` blocks for Taittirīya Brāhmaṇa/Kāṭhaka files
+    TaittiriyaPadapatha {
+        paths: Vec<PathBuf>,
+        #[arg(long)]
+        write: bool,
+        #[arg(long)]
+        overwrite: bool,
+        #[arg(long, default_value_t = 2)]
+        workers: usize,
     },
 }
 
@@ -1251,6 +1261,23 @@ fn run(cli: Cli) -> Result<(), String> {
             AccentCommands::RepairVaikhanasa621 { dirs, dry_run } => {
                 let st = doc_curation::sanskrit::accent::vaikhanasa_621::repair_vaikhanasa_621_dirs(&dirs, dry_run)?;
                 println!("{st:?} (dry_run={dry_run})");
+                Ok(())
+            }
+            AccentCommands::TaittiriyaPadapatha {
+                paths,
+                write,
+                overwrite,
+                workers,
+            } => {
+                for p in &paths {
+                    let mut val = doc_curation::sanskrit::accent::taittiriya_padapatha::process_directory(
+                        p, write, overwrite, workers,
+                    )?;
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.remove("per_file");
+                    }
+                    println!("{}: {}", p.display(), val);
+                }
                 Ok(())
             }
         },
@@ -2402,7 +2429,10 @@ fn run(cli: Cli) -> Result<(), String> {
                     spouse_root_id.as_deref(),
                 );
                 let seeds: HashSet<String> = if capped_seeds.is_empty() {
-                    ["6000000012581896354".to_string()].into_iter().collect()
+                    geni::GeniScrapeOptions::default()
+                        .capped_seeds
+                        .into_iter()
+                        .collect()
                 } else {
                     capped_seeds.into_iter().collect()
                 };

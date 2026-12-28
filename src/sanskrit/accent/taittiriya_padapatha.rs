@@ -730,29 +730,87 @@ pub fn format_taittiriya_padapatha_details(padas_us: &[String]) -> String {
     format!("<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n{body}\n</details>")
 }
 
+fn is_target_taittiriya_mula(title: &str) -> bool {
+    matches!(
+        title,
+        "मूलम्" | "मूलम् - तैत्तिरीय-ब्राह्मणम्" | "मूलम् - तैत्तिरीय-काठकम्"
+    )
+}
+
+fn is_trad_padapatha_title(title: &str) -> bool {
+    title == "पद-पाठः"
+        || title == "पदपाठः"
+        || title.starts_with("पद-पाठः -")
+        || title.starts_with("पद-पाठः-")
+        || title.starts_with("पदपाठः -")
+        || title.starts_with("पदपाठः-")
+}
+
+fn is_mech_padapatha_title(title: &str) -> bool {
+    title.starts_with("पद-पाठः (यान्त्रिकः")
+}
+
+fn strip_frontmatter_body(txt: &str) -> &str {
+    let trimmed = txt.trim_start();
+    for delim in ["+++", "---"] {
+        if let Some(rest) = trimmed.strip_prefix(delim) {
+            if let Some(nl) = rest.find('\n') {
+                let after_open = &rest[nl + 1..];
+                let needle = format!("\n{delim}");
+                if let Some(end_pos) = after_open.find(&needle) {
+                    let after_close = &after_open[end_pos + needle.len()..];
+                    return after_close.trim_start_matches(['\r', '\n']);
+                }
+            }
+        }
+    }
+    txt
+}
+
 pub fn add_padapathas_to_markdown(
     markdown_text: &str,
     lex: &mut UnifiedVedicLexicon,
     overwrite_existing_mechanical: bool,
 ) -> (String, Vec<BlockPadapathaResult>) {
-    let matches = details_common::parse_details(markdown_text, None, false, true, false, true)
+    add_padapathas_to_markdown_with_vp(markdown_text, None, lex, overwrite_existing_mechanical)
+}
+
+pub fn add_padapathas_to_markdown_with_vp(
+    markdown_text: &str,
+    external_vp_raw: Option<&str>,
+    lex: &mut UnifiedVedicLexicon,
+    overwrite_existing_mechanical: bool,
+) -> (String, Vec<BlockPadapathaResult>) {
+    let raw_matches = details_common::parse_details(markdown_text, None, false, true, false, true)
         .unwrap_or_default();
-    if matches.is_empty() {
+    if raw_matches.is_empty() {
         return (markdown_text.to_string(), Vec::new());
     }
     let cmap = md_curation::charmap::CharMap::new(markdown_text);
+    let js_spans: Vec<(usize, usize)> = details_common::get_js_include_spans(markdown_text)
+        .into_iter()
+        .map(|(a, b)| (cmap.byte_index(a), cmap.byte_index(b)))
+        .collect();
+    let in_js_include = |byte_pos: usize| js_spans.iter().any(|&(a, b)| byte_pos >= a && byte_pos < b);
+    let matches: Vec<_> = raw_matches
+        .into_iter()
+        .filter(|m| !in_js_include(cmap.byte_index(m.start)))
+        .collect();
+    if matches.is_empty() {
+        return (markdown_text.to_string(), Vec::new());
+    }
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     let mut results = Vec::new();
     let mut handled_vp_indices = HashSet::new();
 
     for (idx, m) in matches.iter().enumerate() {
-        if m.title != "मूलम्" {
+        if !is_target_taittiriya_mula(m.title.as_str()) {
             continue;
         }
-        let mut vp_raw: Option<&str> = None;
-        for j in (idx.saturating_sub(3)..idx).rev() {
+        let mut vp_raw: Option<&str> = external_vp_raw;
+        for j in (idx.saturating_sub(8)..idx).rev() {
             let jh = matches[j].title.as_str();
-            if jh == "मूलम्" {
+            if is_target_taittiriya_mula(jh) {
                 break;
             }
             if jh.starts_with("विश्वास-प्रस्तुतिः") {
@@ -761,20 +819,33 @@ pub fn add_padapathas_to_markdown(
                 break;
             }
         }
-        let next_m = matches.get(idx + 1);
-        let next_hdr = next_m.map(|b| b.title.as_str()).unwrap_or("");
-        let next_between = if let Some(nm) = next_m {
-            &markdown_text[cmap.byte_index(m.end)..cmap.byte_index(nm.start)]
-        } else {
-            ""
-        };
-        let has_adj_trad = next_m.is_some()
-            && next_between.trim().is_empty()
-            && (next_hdr == "पद-पाठः" || next_hdr.starts_with("पद-पाठः-"));
-        let has_adj_mech = next_m.is_some()
-            && next_between.trim().is_empty()
-            && next_hdr.starts_with("पद-पाठः (यान्त्रिकः");
-        if has_adj_trad || (has_adj_mech && !overwrite_existing_mechanical) {
+        // Scan all sibling blocks in the same cluster (stopping when the enclosing
+        // `सर्वाष् टीकाः` closes, a `js_include` intervenes, or a new cluster begins).
+        let mut has_cluster_trad = false;
+        let mut existing_mech_idx: Option<usize> = None;
+        for k in (idx + 1)..matches.len() {
+            let prev_end = cmap.byte_index(matches[k - 1].end);
+            let cur_start = cmap.byte_index(matches[k].start);
+            let between = &markdown_text[prev_end..cur_start];
+            if between.contains("</details>")
+                || between.contains("js_include")
+                || between.contains("\n## ")
+                || matches[k].title.starts_with("विश्वास-प्रस्तुतिः")
+                || matches[k].title == "सर्वाष् टीकाः"
+                || matches[k].title == "सर्वा अवतारिकाः"
+            {
+                break;
+            }
+            let kh = matches[k].title.as_str();
+            if is_trad_padapatha_title(kh) {
+                has_cluster_trad = true;
+                break;
+            }
+            if is_mech_padapatha_title(kh) && existing_mech_idx.is_none() {
+                existing_mech_idx = Some(k);
+            }
+        }
+        if has_cluster_trad || (existing_mech_idx.is_some() && !overwrite_existing_mechanical) {
             continue;
         }
         let res = build_block_padapatha(Some(&m.body_raw), vp_raw, lex);
@@ -783,8 +854,8 @@ pub fn add_padapathas_to_markdown(
         }
         let pp_block = format_taittiriya_padapatha_details(&res.padas_us);
         results.push(res);
-        if has_adj_mech {
-            let nm = next_m.unwrap();
+        if let Some(mk) = existing_mech_idx {
+            let nm = &matches[mk];
             edits.push((cmap.byte_index(nm.start), cmap.byte_index(nm.end), pp_block));
         } else {
             let ins = cmap.byte_index(m.end);
@@ -796,8 +867,18 @@ pub fn add_padapathas_to_markdown(
         if handled_vp_indices.contains(&idx) || !m.title.starts_with("विश्वास-प्रस्तुतिः") {
             continue;
         }
+        let m_end_b = cmap.byte_index(m.end);
+        let next_start_b = matches
+            .get(idx + 1)
+            .map(|nm| cmap.byte_index(nm.start))
+            .unwrap_or(markdown_text.len());
+        // If a `js_include` (e.g. `सर्वाष् टीकाः`) follows this VP block, never insert
+        // a mechanical padapāṭha directly after VP; the included static file owns it.
+        if js_spans.iter().any(|&(a, _)| a >= m_end_b && a < next_start_b) {
+            continue;
+        }
         let mut has_mula = false;
-        for j in (idx + 1)..matches.len().min(idx + 4) {
+        for j in (idx + 1)..matches.len().min(idx + 8) {
             let jh = matches[j].title.as_str();
             if jh.starts_with("विश्वास-प्रस्तुतिः") {
                 break;
@@ -813,13 +894,13 @@ pub fn add_padapathas_to_markdown(
         let next_m = matches.get(idx + 1);
         let next_hdr = next_m.map(|b| b.title.as_str()).unwrap_or("");
         let next_between = if let Some(nm) = next_m {
-            &markdown_text[cmap.byte_index(m.end)..cmap.byte_index(nm.start)]
+            &markdown_text[m_end_b..cmap.byte_index(nm.start)]
         } else {
             ""
         };
         let has_adj_mech = next_m.is_some()
             && next_between.trim().is_empty()
-            && next_hdr.starts_with("पद-पाठः (यान्त्रिकः");
+            && is_mech_padapatha_title(next_hdr);
         if has_adj_mech && !overwrite_existing_mechanical {
             continue;
         }
@@ -833,8 +914,7 @@ pub fn add_padapathas_to_markdown(
             let nm = next_m.unwrap();
             edits.push((cmap.byte_index(nm.start), cmap.byte_index(nm.end), pp_block));
         } else {
-            let ins = cmap.byte_index(m.end);
-            edits.push((ins, ins, format!("\n\n{pp_block}")));
+            edits.push((m_end_b, m_end_b, format!("\n\n{pp_block}")));
         }
     }
 
@@ -859,25 +939,51 @@ pub fn process_directory(
     overwrite_existing_mechanical: bool,
     max_workers: usize,
 ) -> Result<Value, String> {
-    let mut files: Vec<PathBuf> = WalkDir::new(root_dir)
-        .into_iter()
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file())
-        .map(|e| e.into_path())
-        .filter(|p| {
-            p.extension().and_then(|s| s.to_str()) == Some("md")
-                && !matches!(
+    let mut files: Vec<PathBuf> = if root_dir.is_file() {
+        vec![root_dir.to_path_buf()]
+    } else {
+        WalkDir::new(root_dir)
+            .into_iter()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_file())
+            .map(|e| e.into_path())
+            .filter(|p| {
+                if p.extension().and_then(|s| s.to_str()) != Some("md") {
+                    return false;
+                }
+                if matches!(
                     p.file_name().and_then(|s| s.to_str()),
                     Some("_index.md" | "file_list.md")
-                )
-        })
-        .collect();
+                ) {
+                    return false;
+                }
+                let ps = p.to_string_lossy();
+                !ps.contains("/vishvAsa-prastutiH/") && !ps.contains("/mUlam/")
+            })
+            .collect()
+    };
     files.sort_by(|a, b| a.strip_prefix(root_dir).unwrap_or(a).cmp(b.strip_prefix(root_dir).unwrap_or(b)));
 
     let base_lex = UnifiedVedicLexicon::load_or_build(true, false);
     let process_one = |p: &Path, lex: &mut UnifiedVedicLexicon| -> Value {
         let orig = fs::read_to_string(p).unwrap_or_default();
-        let (updated, results) = add_padapathas_to_markdown(&orig, lex, overwrite_existing_mechanical);
+        let ext_vp: Option<String> = {
+            let ps = p.to_string_lossy();
+            if ps.contains("/sarvASh_TIkAH/") {
+                let vp_path = PathBuf::from(ps.replacen("/sarvASh_TIkAH/", "/vishvAsa-prastutiH/", 1));
+                fs::read_to_string(&vp_path)
+                    .ok()
+                    .map(|t| strip_frontmatter_body(&t).to_string())
+            } else {
+                None
+            }
+        };
+        let (updated, results) = add_padapathas_to_markdown_with_vp(
+            &orig,
+            ext_vp.as_deref(),
+            lex,
+            overwrite_existing_mechanical,
+        );
         let changed = updated != orig;
         if write && changed {
             let _ = fs::write(p, updated);
@@ -906,11 +1012,16 @@ pub fn process_directory(
     let per_file: Vec<Value> = if max_workers <= 1 {
         let mut lex = base_lex;
         files.iter().map(|p| process_one(p, &mut lex)).collect()
+    } else if let Ok(pool) = rayon::ThreadPoolBuilder::new().num_threads(max_workers).build() {
+        pool.install(|| {
+            files
+                .par_iter()
+                .map_init(|| base_lex.clone(), |lex, p| process_one(p, lex))
+                .collect()
+        })
     } else {
-        files
-            .par_iter()
-            .map_init(|| base_lex.clone(), |lex, p| process_one(p, lex))
-            .collect()
+        let mut lex = base_lex;
+        files.iter().map(|p| process_one(p, &mut lex)).collect()
     };
 
     Ok(json!({
@@ -935,5 +1046,35 @@ mod tests {
         assert_eq!(normalize_taittiriya_orthography("आतपँ॒ स्तप॑न्"), "आतपं॒स्तप॑न्");
         assert_eq!(normalize_taittiriya_orthography("सं वत्सरः"), "संवत्सरः");
         assert_eq!(normalize_taittiriya_orthography("क्ष॒त्त्रम् र्त्तम्"), "क्ष॒त्रम् र्तम्");
+    }
+
+    #[test]
+    fn test_add_padapathas_skips_js_include_and_handles_tb_mula() {
+        let mut lex = UnifiedVedicLexicon::default();
+        // 1. Inside js_include must NEVER be edited; VP followed by js_include must NOT get a stray padapatha.
+        let host_md = "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\nइ᳓न्द्रः ।\n</details>\n\n<div class=\"js_include\" title=\"सर्वाष् टीकाः\" url=\"/foo/bar.md\">\n<details open><summary><h4>सर्वाष् टीकाः …{Loading}…</h4></summary>\n<details><summary>मूलम् - तैत्तिरीय-ब्राह्मणम्</summary>\n\nअ॒भिति॑ष्ठ पृतन्य॒तः ।\n</details>\n</details>\n</div>\n";
+        let (out_host, res_host) = add_padapathas_to_markdown(host_md, &mut lex, false);
+        assert_eq!(out_host, host_md);
+        assert!(res_host.is_empty());
+
+        // 2. Native `मूलम् - तैत्तिरीय-ब्राह्मणम्` without padapatha gets one directly below it.
+        let static_md = "+++\ntitle = \"test\"\n+++\n\n<details><summary>मूलम् - तैत्तिरीय-ब्राह्मणम्</summary>\n\nअध॑रे सन्तु॒ शत्र॑वः ।\n</details>\n\n<details><summary>सायण-टीका</summary>\n\nव्याख्या ।\n</details>\n";
+        let (out_static, res_static) = add_padapathas_to_markdown(static_md, &mut lex, false);
+        assert_eq!(res_static.len(), 1);
+        assert!(out_static.contains("<details><summary>पद-पाठः (यान्त्रिकः)</summary>"));
+        assert!(
+            out_static.find("पद-पाठः (यान्त्रिकः)").unwrap()
+                < out_static.find("सायण-टीका").unwrap()
+        );
+        // Idempotent second pass:
+        let (out_static2, res_static2) = add_padapathas_to_markdown(&out_static, &mut lex, false);
+        assert_eq!(out_static2, out_static);
+        assert!(res_static2.is_empty());
+
+        // 3. Cluster that already has a canonical `पदपाठः` after a sibling `मूलम्` is skipped.
+        let shared_md = "<details><summary>मूलम् - तैत्तिरीय-ब्राह्मणम्</summary>\n\nअध॑रे सन्तु॒ शत्र॑वः ।\n</details>\n\n<details><summary>मूलम् - शौनकम्</summary>\n\nअध॑रे ।\n</details>\n\n<details><summary>पदपाठः</summary>\n\nअध॑रे ।\n</details>\n";
+        let (out_shared, res_shared) = add_padapathas_to_markdown(shared_md, &mut lex, false);
+        assert_eq!(out_shared, shared_md);
+        assert!(res_shared.is_empty());
     }
 }
