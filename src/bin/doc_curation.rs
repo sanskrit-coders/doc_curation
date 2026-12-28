@@ -515,6 +515,14 @@ enum AccentCommands {
         #[arg(long)]
         prakrti_dest: Option<PathBuf>,
     },
+    /// Upgrade bare `।`-separated `पद-पाठः (यान्त्रिकः)` blocks to justified bulleted blocks with Pāṇinian rules & cross-corpus counts
+    JustifyPadapatha {
+        paths: Vec<PathBuf>,
+        #[arg(long)]
+        forbid_corpus: Option<String>,
+        #[arg(long)]
+        write: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1300,6 +1308,19 @@ fn run(cli: Cli) -> Result<(), String> {
                     prakrti_dest.as_deref(),
                 )?;
                 println!("{st:?}");
+                Ok(())
+            }
+            AccentCommands::JustifyPadapatha {
+                paths,
+                forbid_corpus,
+                write,
+            } => {
+                let st = doc_curation::sanskrit::accent::taittiriya_padapatha::justify_paths(
+                    &paths,
+                    forbid_corpus.as_deref(),
+                    write,
+                )?;
+                println!("{st}");
                 Ok(())
             }
         },

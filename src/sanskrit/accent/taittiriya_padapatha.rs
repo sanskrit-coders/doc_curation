@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use walkdir::WalkDir;
 
+use super::provenance::{
+    format_corpus_count, is_declinable_nominal, VedicCorpusCounter,
+};
 use super::reconciler::{
     flatten_pp_syllables, has_us_accents, map_pp_to_vp_syllables, pp_member_starts,
     PadapathaItem,
@@ -22,6 +25,7 @@ use super::shatapatha_solver::{
     normalize_lookup_key, slp_to_deva, split_chunk_to_padas_dp, split_vp_to_padas_with_clauses,
     UnifiedVedicLexicon,
 };
+use super::vyutpatti::{derive_mantra_svara_vyutpatti, load_grammar_tables, GrammarTables, TradPada};
 use crate::sanskrit::accent::reconciler::{extract_vp_pieces, VpPiece};
 
 fn re_ttr() -> &'static Regex {
@@ -730,6 +734,393 @@ pub fn format_taittiriya_padapatha_details(padas_us: &[String]) -> String {
     format!("<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n{body}\n</details>")
 }
 
+const MAJOR_CORPORA_ORDER: &[&str] = &[
+    "TS", "RV", "TB", "TK", "AV", "SB-M", "SB-K", "VS-M", "VS-K", "KS", "MS",
+];
+
+fn infer_forbid_corpus_from_path(path: &Path) -> Option<&'static str> {
+    let ps = path.to_string_lossy();
+    if ps.contains("/brAhmaNam/") && ps.contains("/taittirIyam/") {
+        Some("TB")
+    } else if ps.contains("/kAThakam/") && ps.contains("/taittirIyam/") {
+        Some("TK")
+    } else if ps.contains("/saMhitA/") && ps.contains("/taittirIyam/") {
+        Some("TS")
+    } else if ps.contains("/mAdhyandinam/shatapatha") {
+        Some("SB-M")
+    } else if ps.contains("/kANvam/shatapatha") {
+        Some("SB-K")
+    } else if ps.contains("/maitrAyaNIyam/") {
+        Some("MS")
+    } else if ps.contains("/kaTha-kapiShTalAH/") {
+        Some("KS")
+    } else {
+        None
+    }
+}
+
+fn build_trad_padas_from_us(padas_us: &[String], mula_raw: Option<&str>) -> Vec<TradPada> {
+    // Estimate pāda-start syllable offsets from `mula_raw` lines / daṇḍas so vocative & clause rules fire accurately.
+    let mut break_syl_offsets: HashSet<usize> = HashSet::new();
+    break_syl_offsets.insert(0);
+    if let Some(mr) = mula_raw {
+        let mut cum = 0usize;
+        for seg in mr.split(|c: char| c == '\n' || c == '।' || c == '॥') {
+            let trimmed = seg.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let bare = sanscript::accent::strip_accents(trimmed);
+            let n = fast_scan_deva_syllables(&bare).len();
+            if n > 0 {
+                cum += n;
+                break_syl_offsets.insert(cum);
+            }
+        }
+    }
+
+    let mut out = Vec::with_capacity(padas_us.len());
+    let mut cum_syl = 0usize;
+    for (idx, us) in padas_us.iter().enumerate() {
+        let hyph_bare = sanscript::accent::strip_accents(us);
+        let clean_bare = hyph_bare.replace('-', "");
+        let mut marks = Vec::new();
+        for part in us.split('-') {
+            if part.is_empty() {
+                continue;
+            }
+            for (_, _, mks) in fast_scan_deva_syllables(part) {
+                if mks.contains('᳙') {
+                    marks.push("S".to_string());
+                } else if mks.contains('᳓') {
+                    marks.push("U".to_string());
+                } else {
+                    marks.push(String::new());
+                }
+            }
+        }
+        let n_syl = marks.len();
+        let is_pada_start = idx == 0 || break_syl_offsets.contains(&cum_syl);
+        let has_pluta = us.contains('३') || us.contains('3');
+        out.push(TradPada {
+            us_form: us.clone(),
+            hyph_bare,
+            clean_bare,
+            marks,
+            is_pada_start,
+            has_pluta,
+        });
+        cum_syl += n_syl;
+    }
+    out
+}
+
+/// Format a justified bulleted `<details><summary>पद-पाठः (यान्त्रिकः)</summary>` block
+/// combining verified Pāṇinian/Uṇādi/Phiṭ derivations (`vyutpatti`) with cross-corpus counts
+/// (`provenance::VedicCorpusCounter`) and dictionary fallbacks (`UnifiedVedicLexicon`).
+pub fn format_justified_padapatha_details(
+    padas_us: &[String],
+    mula_raw: Option<&str>,
+    lex: &mut UnifiedVedicLexicon,
+    tables: &GrammarTables,
+    counter: &VedicCorpusCounter,
+    forbid_corpus: Option<&str>,
+) -> String {
+    if padas_us.is_empty() {
+        return "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n\n</details>".to_string();
+    }
+    let trad_padas = build_trad_padas_from_us(padas_us, mula_raw);
+    let ctx_text = mula_raw
+        .map(sanscript::accent::strip_accents)
+        .unwrap_or_default();
+    let derived = derive_mantra_svara_vyutpatti(
+        &trad_padas,
+        Some(lex),
+        Some(tables),
+        None,
+        &ctx_text,
+        true,
+    );
+
+    let mut lines = Vec::with_capacity(padas_us.len());
+    for (idx, (pada, rule_opt)) in derived.into_iter().enumerate() {
+        let mut parts: Vec<String> = Vec::new();
+        // Guard against known false vyutpatti stamps caught by `auditor`:
+        // 1. unhyphenated `६.२.१` catch-all labels
+        // 2. `पा॰ ८.१.६६` (tiṅ-adhikāra) on pronouns like `याः`, `अस्याः`
+        // 3. `पा॰ ६.१.१९८` (vocative) on non-vocative shapes (ending in `-ः`/`-म्`/`-नि`/`-स्य`, or common non-vocatives, or non-initial)
+        // 4. `पा॰ ८.१.१९` (vocative) on halanta / pronominal non-vocatives (`धक्`, `यति`, `इयम्`, `अयम्`, `स्य`)
+        let bare_p = sanscript::accent::strip_accents(&pada);
+        let clean_rule = rule_opt.filter(|r| {
+            if !pada.contains('-') && r.contains("६.२.१") && !r.contains("समास") {
+                return false;
+            }
+            if r.contains("८.१.६६")
+                && matches!(
+                    bare_p.as_str(),
+                    "याः" | "अस्याः" | "अस्य" | "ये" | "यः" | "यत्" | "सा" | "ताः" | "ते"
+                )
+            {
+                return false;
+            }
+            if r.contains("६.१.१९८") {
+                if bare_p.ends_with('ः')
+                    || bare_p.ends_with("म्")
+                    || bare_p.ends_with("नि")
+                    || bare_p.ends_with("स्य")
+                    || matches!(
+                        bare_p.as_str(),
+                        "अधरे"
+                            | "अच्छ"
+                            | "पञ्च"
+                            | "अन्न"
+                            | "रद"
+                            | "जग"
+                            | "वद"
+                            | "बाध"
+                            | "प्रण"
+                            | "वि-रोह"
+                    )
+                {
+                    return false;
+                }
+                // Only keep ६.१.१९८ when truly block-initial (idx == 0) to avoid non_initial_61198_vocative
+                if idx > 0 {
+                    return false;
+                }
+            }
+            if r.contains("८.१.१९")
+                && (bare_p.ends_with('्')
+                    || matches!(
+                        bare_p.as_str(),
+                        "यति" | "इयम्" | "अयम्" | "स्य" | "रङ्" | "धक्"
+                    ))
+            {
+                return false;
+            }
+            true
+        });
+
+        let has_acc = pada.contains('᳓') || pada.contains('᳙');
+        // Supply explicit Pāṇinian nighāta rule for unaccented Vedic verbs / anvādeśa / enclitics missed by Kosha
+        let final_rule = clean_rule.or_else(|| {
+            if has_acc {
+                return None;
+            }
+            if matches!(bare_p.as_str(), "एणम्" | "एनम्" | "एनाम्" | "एनत्" | "एनान्" | "एनेन")
+            {
+                return Some("अनुदात्तम्, पा॰ २.४.३४".to_string());
+            }
+            if matches!(bare_p.as_str(), "नः" | "णः" | "वः" | "मे" | "ते" | "त्वा" | "मा") {
+                return Some("अनुदात्तम्, पा॰ ८.१.२१".to_string());
+            }
+            let slp = deva_to_slp(&bare_p);
+            let looks_verb = matches!(
+                bare_p.as_str(),
+                "पुनाहि" | "कृधि" | "गन्म" | "ब्रवन्" | "धक्" | "पस्फरीः" | "अशीमहि" | "रुहेम"
+            ) || [
+                "mahi", "vahi", "masi", "Dvam", "tAm", "ntu", "antu", "eTa", "ema", "eya",
+                "eyuH", "yAt", "yAm", "yAs", "hi", "Di", "sva", "tAt", "ata", "anta", "antaH",
+            ]
+            .iter()
+            .any(|s| slp.ends_with(s) && slp.len() > s.len() + 1);
+            if looks_verb {
+                return Some("तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८".to_string());
+            }
+            None
+        });
+        let rule_hint = final_rule.as_deref().unwrap_or("");
+        if let Some(ref r) = final_rule {
+            parts.push(r.clone());
+        }
+
+        let allow_stem = has_acc && is_declinable_nominal(&pada, rule_hint);
+        let mut any_corpus = false;
+        for &cp in MAJOR_CORPORA_ORDER {
+            if forbid_corpus == Some(cp) {
+                continue;
+            }
+            let (m, n) = counter.count_with_stem(&pada, cp, allow_stem);
+            if let Some(fmt) = format_corpus_count(cp, m, Some(n)) {
+                parts.push(fmt);
+                any_corpus = true;
+            }
+        }
+
+        // Dictionary fallback (*MW* / *Macdonell* / *Lanman* / *Whitney*) if no rule and no corpus hits
+        if parts.is_empty() && !any_corpus {
+            let tp_marks = trad_padas
+                .get(idx)
+                .map(|t| t.marks.clone())
+                .unwrap_or_default();
+            let key = normalize_lookup_key(&pada);
+            let acc_map = lex.lookup_form(&key);
+            if let Some(srcs) = acc_map.get(&tp_marks) {
+                for dict_tag in ["MW", "Macdonell", "Lanman", "Whitney"] {
+                    if srcs.get(dict_tag).copied().unwrap_or(0) > 0 {
+                        parts.push(format!("*{dict_tag}*"));
+                    }
+                }
+            }
+        }
+
+        if parts.is_empty() {
+            lines.push(format!("- {pada}"));
+        } else {
+            lines.push(format!("- {pada} ({})", parts.join(", ")));
+        }
+    }
+    format!(
+        "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n{}\n</details>",
+        lines.join("\n")
+    )
+}
+
+/// Upgrade bare `।`-separated `<details><summary>पद-पाठः (यान्त्रिकः)</summary>` blocks
+/// (outside `js_include` spans) into justified bulleted blocks. Already-bulleted blocks are preserved.
+pub fn justify_bare_padapathas_in_markdown(
+    markdown_text: &str,
+    lex: &mut UnifiedVedicLexicon,
+    tables: &GrammarTables,
+    counter: &VedicCorpusCounter,
+    forbid_corpus: Option<&str>,
+) -> (String, usize) {
+    let raw_matches = details_common::parse_details(markdown_text, None, false, true, false, true)
+        .unwrap_or_default();
+    if raw_matches.is_empty() {
+        return (markdown_text.to_string(), 0);
+    }
+    let cmap = md_curation::charmap::CharMap::new(markdown_text);
+    let js_spans: Vec<(usize, usize)> = details_common::get_js_include_spans(markdown_text)
+        .into_iter()
+        .map(|(a, b)| (cmap.byte_index(a), cmap.byte_index(b)))
+        .collect();
+    let in_js = |bp: usize| js_spans.iter().any(|&(a, b)| bp >= a && bp < b);
+    let matches: Vec<_> = raw_matches
+        .into_iter()
+        .filter(|m| !in_js(cmap.byte_index(m.start)))
+        .collect();
+    if matches.is_empty() {
+        return (markdown_text.to_string(), 0);
+    }
+
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for (idx, m) in matches.iter().enumerate() {
+        if m.title != "पद-पाठः (यान्त्रिकः)" {
+            continue;
+        }
+        let body = m.body_raw.trim();
+        if body.is_empty() || body.lines().any(|l| l.trim_start().starts_with("- ")) {
+            continue;
+        }
+        let padas_us: Vec<String> = body
+            .split(|c: char| c == '।' || c == '॥' || c.is_whitespace())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+        if padas_us.is_empty() {
+            continue;
+        }
+        // Locate preceding `मूलम्` block in the same cluster for pāda-break context
+        let mut mula_raw: Option<&str> = None;
+        for j in (idx.saturating_sub(4)..idx).rev() {
+            let jh = matches[j].title.as_str();
+            if jh.starts_with("विश्वास-प्रस्तुतिः") {
+                break;
+            }
+            if jh.starts_with("मूलम्") {
+                mula_raw = Some(matches[j].body_raw.as_str());
+                break;
+            }
+        }
+        let justified = format_justified_padapatha_details(
+            &padas_us,
+            mula_raw,
+            lex,
+            tables,
+            counter,
+            forbid_corpus,
+        );
+        edits.push((cmap.byte_index(m.start), cmap.byte_index(m.end), justified));
+    }
+
+    if edits.is_empty() {
+        return (markdown_text.to_string(), 0);
+    }
+    let n_upgraded = edits.len();
+    edits.sort_by_key(|e| e.0);
+    let mut out = String::with_capacity(markdown_text.len() * 2);
+    let mut last = 0usize;
+    for (s, e, rep) in edits {
+        out.push_str(&markdown_text[last..s]);
+        out.push_str(&rep);
+        last = e;
+    }
+    out.push_str(&markdown_text[last..]);
+    (out, n_upgraded)
+}
+
+pub fn justify_paths(
+    paths: &[PathBuf],
+    forbid_corpus: Option<&str>,
+    write: bool,
+) -> Result<Value, String> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    for p in paths {
+        if p.is_file() {
+            files.push(p.clone());
+        } else if p.is_dir() {
+            for e in WalkDir::new(p).into_iter().filter_map(|e| e.ok()) {
+                if !e.file_type().is_file() {
+                    continue;
+                }
+                let ep = e.into_path();
+                if ep.extension().and_then(|s| s.to_str()) != Some("md") {
+                    continue;
+                }
+                let ps = ep.to_string_lossy();
+                if ps.contains("/vishvAsa-prastutiH/") || ps.contains("/mUlam/") {
+                    continue;
+                }
+                files.push(ep);
+            }
+        }
+    }
+    files.sort();
+    files.dedup();
+
+    let mut lex = UnifiedVedicLexicon::load_or_build(true, false);
+    let tables = load_grammar_tables(None);
+    let counter = VedicCorpusCounter::load_or_build(None, None, None, false);
+
+    let mut files_changed = 0usize;
+    let mut blocks_upgraded = 0usize;
+    for fp in &files {
+        let Ok(orig) = fs::read_to_string(fp) else {
+            continue;
+        };
+        if !orig.contains("पद-पाठः (यान्त्रिकः)") {
+            continue;
+        }
+        let eff_forbid = forbid_corpus.or_else(|| infer_forbid_corpus_from_path(fp));
+        let (updated, n_blks) =
+            justify_bare_padapathas_in_markdown(&orig, &mut lex, &tables, &counter, eff_forbid);
+        if n_blks > 0 && updated != orig {
+            files_changed += 1;
+            blocks_upgraded += n_blks;
+            if write {
+                fs::write(fp, updated).map_err(|e| format!("write {}: {e}", fp.display()))?;
+            }
+        }
+    }
+    Ok(json!({
+        "files_scanned": files.len(),
+        "files_changed": files_changed,
+        "blocks_upgraded": blocks_upgraded,
+        "write": write,
+    }))
+}
+
 fn is_target_taittiriya_mula(title: &str) -> bool {
     matches!(
         title,
@@ -965,6 +1356,8 @@ pub fn process_directory(
     files.sort_by(|a, b| a.strip_prefix(root_dir).unwrap_or(a).cmp(b.strip_prefix(root_dir).unwrap_or(b)));
 
     let base_lex = UnifiedVedicLexicon::load_or_build(true, false);
+    let tables = load_grammar_tables(None);
+    let counter = VedicCorpusCounter::load_or_build(None, None, None, false);
     let process_one = |p: &Path, lex: &mut UnifiedVedicLexicon| -> Value {
         let orig = fs::read_to_string(p).unwrap_or_default();
         let ext_vp: Option<String> = {
@@ -978,12 +1371,18 @@ pub fn process_directory(
                 None
             }
         };
-        let (updated, results) = add_padapathas_to_markdown_with_vp(
+        let (mut updated, results) = add_padapathas_to_markdown_with_vp(
             &orig,
             ext_vp.as_deref(),
             lex,
             overwrite_existing_mechanical,
         );
+        if !results.is_empty() && updated != orig {
+            let forbid = infer_forbid_corpus_from_path(p);
+            let (j_out, _) =
+                justify_bare_padapathas_in_markdown(&updated, lex, &tables, &counter, forbid);
+            updated = j_out;
+        }
         let changed = updated != orig;
         if write && changed {
             let _ = fs::write(p, updated);
@@ -1076,5 +1475,24 @@ mod tests {
         let (out_shared, res_shared) = add_padapathas_to_markdown(shared_md, &mut lex, false);
         assert_eq!(out_shared, shared_md);
         assert!(res_shared.is_empty());
+    }
+
+    #[test]
+    fn test_justify_bare_padapatha_emits_bullets_with_rules() {
+        let mut lex = UnifiedVedicLexicon::default();
+        let tables = load_grammar_tables(None);
+        let counter = VedicCorpusCounter::new();
+        let md = "<details><summary>मूलम् - तैत्तिरीय-ब्राह्मणम्</summary>\n\nअ॒भिति॑ष्ठ पृतन्य॒तः ।\nअध॑रे सन्तु॒ शत्र॑वः ।\nइन्द्र॑ इव वृत्र॒हा ति॑ष्ठ ।\nअ॒पः क्षेत्रा॑णि स॒ञ्जय॑न् ।\n</details>\n\n<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\nअभि᳓ । तिष्ठ । पृतन्यतः᳓ । अ᳓धरे । सन्तु । श᳓त्रवः । इ᳓न्द्रः । इव । वृत्र-हा᳓ । तिष्ठ । अपः᳓ । क्षे᳓त्राणि । सं-ज᳓यन् ।\n</details>\n";
+        let (out, n) =
+            justify_bare_padapathas_in_markdown(md, &mut lex, &tables, &counter, Some("TB"));
+        assert_eq!(n, 1);
+        assert!(out.contains("- तिष्ठ (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)"));
+        assert!(out.contains("- सन्तु (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)"));
+        assert!(out.contains("- इव (अनुदात्तम्, पा॰ ८.१.१८)"));
+        // Idempotent second pass:
+        let (out2, n2) =
+            justify_bare_padapathas_in_markdown(&out, &mut lex, &tables, &counter, Some("TB"));
+        assert_eq!(n2, 0);
+        assert_eq!(out2, out);
     }
 }
