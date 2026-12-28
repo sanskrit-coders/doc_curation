@@ -283,6 +283,12 @@ Pure-stdlib Python CLI in `~/gitland/sanskrit-coders/audio_curation/audio_curati
 - **Browser/Selenium scrape** (`doc_curation::mail_stream::google_groups::scrape_threads_backwards`) remains required for full-history backfill (incl. pre-membership), No-email subscriptions, and public non-member groups.
   - Uses fresh unauthenticated browser profiles on public pages — never inject personal session cookies/profiles into archiving.
 
+## WhatsApp & Chat Archives
+
+- Store dated WhatsApp database & text dumps under `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/` (`0700` dir, `0600` DB files — never leave decrypted databases in `/tmp` or git; sibling Discord dumps live under `/media/vvasuki/vData/text/discord/dump/`).
+- Pull `/sdcard/Android/media/com.whatsapp/WhatsApp/Databases/msgstore.db.crypt15` and `Backups/wa.db.crypt15` via `adb pull`, and decrypt with `wa-crypt-tools` (`wadecrypt`) in a disposable venv using `[whatsapp].backup_key_64` (`keys` skill).
+- Optionally export resolved per-chat `.txt` transcripts (`jid_map` + `wa.db` + Google Contacts) alongside `msgstore.db` and `wa.db` for fast `rg`/text analysis.
+
 ## Etext collection updates
 1. Check the UT dharmashAstra library etexts https://sites.utexas.edu/sanskrit/resources/dharmasastra/ for new items.
    - New items are generally dumped to `/home/vvasuki/gitland/vishvAsa/kalpAntaram/content/dharmaH/nibandhaH`.
