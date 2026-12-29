@@ -182,7 +182,7 @@ When the `default` Colab account hits GPU usage limits (`Cannot connect to GPU b
      --account-hint kashcidv@gmail.com \
      --notebook <drive-id-or-url> --per-cell-timeout-s 1800
    ```
-4. Retrieve the results zip either from the secondary account's Drive (share its `remote_jobs/` output folder back with `vishvas.vasuki@gmail.com` once) or from `~/Downloads` via Colab's `files.download`.
+4. Retrieve the results zip either from `~/Downloads` via Colab's `files.download` (after enabling `Browser.setDownloadBehavior` on the target CDP port per `browser` skill — lets you skip `drive.mount` with `--cells` to avoid first-time Drive OAuth loops) or from the secondary account's Drive.
 
 ### Live tunnel (interactive endpoint)
 

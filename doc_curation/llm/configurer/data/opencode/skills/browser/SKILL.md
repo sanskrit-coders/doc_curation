@@ -43,17 +43,18 @@ Three surfaces, picked by login needs:
 
 ### Multi-account profiles (`chrome-agent --account`)
 
-Run `~/.local/bin/chrome-agent --list-accounts` for the full registry. Each alias maps to an isolated `--user-data-dir` and dedicated localhost CDP port (so accounts run concurrently without port or process clashes):
+Run `~/.local/bin/chrome-agent --list-accounts` for the full registry. Each alias maps to an isolated `--user-data-dir`, dedicated localhost CDP port, and log `/tmp/opencode/chrome-agent[-<alias>].log`, detached via `setsid` so accounts run concurrently without port or process clashes:
 
-| Alias | CDP port | Google account | Agent profile dir |
-|---|---:|---|---|
-| `default` (`vishvas`) | `9222` | `vishvas.vasuki@gmail.com` | `~/.config/google-chrome-agent` |
-| `kashcid` (`kas`) | `9223` | `kashcidv@gmail.com` | `~/.config/google-chrome-agent-kashcid` |
-| `sb` (`samskritabharati`) | `9224` | `samskritabharatisf@gmail.com` | `~/.config/google-chrome-agent-sb` |
-| `shruthi` | `9225` | `shruthi.viswanath@gmail.com` | `~/.config/google-chrome-agent-shruthi` |
+| Alias | Main Chrome profile | CDP port | Google account | Agent profile dir |
+|---|---|---:|---|---|
+| `default` (`vishvas`) | `Default` | `9222` | `vishvas.vasuki@gmail.com` | `~/.config/google-chrome-agent` |
+| `kashcid` (`kas`, `kashcit`) | `Profile 1` | `9223` | `kashcidv@gmail.com` | `~/.config/google-chrome-agent-kashcid` |
+| `sb` (`samskritabharati`) | `Profile 2` | `9224` | `samskritabharatisf@gmail.com` | `~/.config/google-chrome-agent-sb` |
+| `shruthi` | `Profile 3` | `9225` | `shruthi.viswanath@gmail.com` | `~/.config/google-chrome-agent-shruthi` |
 
-- Launch headless (default): `~/.local/bin/chrome-agent --account kashcid` (or set `CHROME_AGENT_ACCOUNT=kashcid`).
-- First-time sign-in: launch `~/.local/bin/chrome-agent --account <alias> --headed https://colab.research.google.com/`, let the user complete Google sign-in/2FA in that window, verify logged-in state, then return it to headless (`~/.local/bin/chrome-agent --account <alias> --headless`).
+- All four profiles are signed into Google/Colab. Launch headlessly with `~/.local/bin/chrome-agent --account <alias>` (or `CHROME_AGENT_ACCOUNT=<alias>`).
+- Re-authentication (if a session expires): launch `~/.local/bin/chrome-agent --account <alias> --headed https://colab.research.google.com/`, let the user complete sign-in/2FA in that window, verify logged-in state, then switch back with `--headless`.
+- Headless downloads: send CDP `Browser.setDownloadBehavior` (`behavior: "allow"`, `downloadPath: "~/Downloads"`) to `http://127.0.0.1:<port>/json/version`'s `webSocketDebuggerUrl` before triggering downloads (such as Colab `files.download`).
 - Never copy cookies or databases from `~/.config/google-chrome/Profile *` into agent profile dirs; always sign in interactively once per account.
 
 Consuming skills keep only their own workflows and point here for mechanics: `remote-execution` (Kaggle/Colab web UI), `comm` (Google Groups / YouTube Studio), `logging` (Goodreads / Letterboxd), `review` (GitHub pending-review UI edits), `money` (MF Central/Ally login + statement downloads).
