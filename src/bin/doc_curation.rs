@@ -41,6 +41,7 @@ use doc_curation::sanskrit::proofread_check::check_markdown;
 use doc_curation::scraping::geni;
 use doc_curation::scraping::whatsapp;
 use doc_curation::scraping::misc_sites::{indike, indike_batch, meghamaalaa};
+use doc_curation::scraping::telegram::audit as telegram_audit;
 use doc_curation::scraping::telegram::channel_pdfs::{download_channel_pdfs, DEFAULT_EXTENSIONS};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -250,6 +251,36 @@ enum Commands {
     Whatsapp {
         #[command(subcommand)]
         cmd: WhatsappCommands,
+    },
+    /// Audit Telegram user DMs against janaH/ dossiers (single-session MTProto)
+    Telegram {
+        #[command(subcommand)]
+        cmd: TelegramCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum TelegramCommands {
+    /// Audit Telegram user DMs against janaH/ dossiers (by tg_id, @username, and phone)
+    Audit {
+        #[arg(long)]
+        janah_dir: Option<PathBuf>,
+        #[arg(long, default_value_t = 4)]
+        min_dm: usize,
+        #[arg(long, default_value_t = 10)]
+        sample_limit: usize,
+        #[arg(long, default_value_t = 0)]
+        max_dialogs: usize,
+        #[arg(long)]
+        only_named: bool,
+        #[arg(long, default_value_t = 100)]
+        limit: usize,
+        #[arg(long)]
+        session_file: Option<String>,
+        #[arg(long)]
+        tokens_toml: Option<String>,
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -2896,6 +2927,37 @@ fn run(cli: Cli) -> Result<(), String> {
                     println!("Wrote {} chat(s) to {}", rep.chats.len(), p.display());
                 } else {
                     print!("{rendered}");
+                }
+                Ok(())
+            }
+        },
+        Commands::Telegram { cmd } => match cmd {
+            TelegramCommands::Audit {
+                janah_dir,
+                min_dm,
+                sample_limit,
+                max_dialogs,
+                only_named,
+                limit,
+                session_file,
+                tokens_toml,
+                json: as_json,
+            } => {
+                let jdir = janah_dir.unwrap_or_else(whatsapp::default_janah_dir);
+                let rep = telegram_audit::audit_telegram_dms(
+                    &jdir,
+                    min_dm,
+                    sample_limit,
+                    max_dialogs,
+                    only_named,
+                    limit,
+                    session_file.as_deref(),
+                    tokens_toml.as_deref(),
+                )?;
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+                } else {
+                    print!("{}", telegram_audit::format_audit_report(&rep));
                 }
                 Ok(())
             }

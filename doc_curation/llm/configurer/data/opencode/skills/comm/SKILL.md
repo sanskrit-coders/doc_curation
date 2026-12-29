@@ -16,7 +16,7 @@ Credential, OAuth client, token cache, and session file paths live in the `keys`
 | **LinkedIn** | `curation_utils.social.linkedin` | LinkedIn API credentials & token cache (`keys` skill) |
 | **X (`x.com`)** | Draft-only by default (`curation_utils.social.x_post`) | Posting needs paid API credits — see the X section |
 | **Instagram** | `curation_utils.social.instagram` | Instagram API credentials & token cache (`keys` skill); Business/Creator account + public `https://` media URL required |
-| **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (Telethon MTProto) | Telegram API credentials & MTProto session (`keys` skill); see the Telegram section |
+| **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (`grammers` MTProto) + `doc-curation telegram audit` | Telegram API credentials & MTProto session (`keys` skill); see the Telegram section |
 | **YouTube** (uploads, subtitles, playlists, comments, mentions) | Rust `video_curation` CLI; `chrome-agent` + Playwright for End screens, Viewer posts & Mentions | Channel `@vishvasv`; see the YouTube section |
 | **WhatsApp** (offline archive & audit; Status drafts) | `doc-curation whatsapp` (`audit`, `salient`, `person`); Status is draft-only | Reads `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/`; no supported personal-account sending API here |
 | **GitHub** (issues, PRs, comments) | `gh` CLI | Prepend the attribution line (see Safety & Attribution Rules) |
@@ -111,6 +111,7 @@ Never print, log, or commit API keys, tokens, or session contents (`keys` skill)
    - `--log-file` (`download_log.jsonl`) makes runs resumable.
    - Failed ids go to `<out-dir>/failed_ids.jsonl`.
 7. **Send a message (only after `--dry-run` + user approval):** `python -m curation_utils.social.telegram send --chat ... --body-file msg.md --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
+8. **Audit user DMs against `janaH/` dossiers:** `doc-curation telegram audit --min-dm 4` (single-session MTProto scan via `curation_utils::social::telegram::audit_user_dms_sync`; matches `tg_id`, `@username`/`t.me/`, and phone against `janaH/`, reporting `missing_dm_janah`, `stale_dm_janah`, and `newer_dm_janah`; supports `--json`, `--sample-limit`, `--max-dialogs`, `--only-named`).
 
 ## LinkedIn (`curation_utils.social.linkedin`)
 

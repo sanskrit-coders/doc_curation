@@ -14,7 +14,7 @@ include = ["/src/**/*", "/Cargo.toml", "/README.md", "/LICENSE*", "/doc_curation
 
 [dependencies]
 md_curation = "0.1.4"
-curation_utils = "0.3.0"
+curation_utils = "0.3.1"
 genealogy_core = { path = "genealogy_core" }
 sanscript = "0.3.6"
 font_converter = "0.2.0"

@@ -205,7 +205,7 @@ fn phone_span_re() -> &'static Regex {
     })
 }
 
-fn extract_phone_keys(text: &str) -> Vec<String> {
+pub fn extract_phone_keys(text: &str) -> Vec<String> {
     let mut keys = Vec::new();
     let mut seen = HashSet::new();
     for m in phone_span_re().find_iter(text) {
