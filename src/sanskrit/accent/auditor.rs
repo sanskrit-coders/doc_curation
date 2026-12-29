@@ -823,6 +823,25 @@ pub fn audit_padapatha_markdown(
         for (idx_it, (ln, it)) in flat.iter().enumerate() {
             let prov = it.prov.clone();
             if has_inherited_note && prov.is_empty() { continue; }
+            let trimmed_prov = prov.trim();
+            if trimmed_prov.is_empty()
+                || matches!(
+                    trimmed_prov,
+                    "मूल-पाठः"
+                        | "आरण्यक-पाठः"
+                        | "शाखा-पाठः"
+                        | "पाठान्तरम्"
+                        | "मूल-पाठः (अनाम्नातम्)"
+                        | "आरण्यक-पाठः (अनाम्नातम्)"
+                )
+            {
+                findings.push(AuditFinding {
+                    category: "bare_mula_provenance".into(),
+                    path: path.to_string(),
+                    line: ln.clone(),
+                    detail: "पद-पाठः bullet lacks vyākaraṇa/corpus/lexicon justification (bare or मूल-पाठः only)".into(),
+                });
+            }
             let ar = it.ar.clone();
             let rref = it.r#ref.clone();
             let is_arrow = it.vyat;
@@ -1812,5 +1831,23 @@ mod tests {
         let (findings, _) = audit_padapatha_markdown(md, "faux_prov.md", None, None, None, None);
         let hits: Vec<_> = findings.iter().filter(|f| f.category == "faux_svara_provenance").collect();
         assert_eq!(hits.len(), 2, "expected 2 faux_svara_provenance findings (skipping antodatta देवः᳓), got {:?}", hits);
+    }
+
+    #[test]
+    fn test_audit_flags_bare_mula_provenance() {
+        let md = r#"
+<details><summary>मूलम्</summary>
+
+वि॒प्रस॑न्ने अधमः ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- विप्र᳓सन्ने (मूल-पाठः)
+- अध᳓मः
+</details>
+"#;
+        let (findings, _) = audit_padapatha_markdown(md, "mula.md", None, None, None, None);
+        let hits: Vec<_> = findings.iter().filter(|f| f.category == "bare_mula_provenance").collect();
+        assert_eq!(hits.len(), 2, "expected both bare (मूल-पाठः) and no-parens bullets to be flagged: {findings:?}");
     }
 }

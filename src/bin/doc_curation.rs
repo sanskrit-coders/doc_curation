@@ -688,6 +688,12 @@ enum AccentCommands {
         #[arg(long)]
         write: bool,
     },
+    /// Replace bare `(मूल-पाठः)` and no-parens bullets in `पद-पाठः (यान्त्रिकः)` blocks with vyākaraṇa/corpus/lexicon justifications
+    RecoverMula {
+        paths: Vec<PathBuf>,
+        #[arg(long)]
+        write: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1528,6 +1534,13 @@ fn run(cli: Cli) -> Result<(), String> {
                     &paths,
                     forbid_corpus.as_deref(),
                     write,
+                )?;
+                println!("{st}");
+                Ok(())
+            }
+            AccentCommands::RecoverMula { paths, write } => {
+                let st = doc_curation::sanskrit::accent::mula_recovery::recover_mula_paths(
+                    &paths, write,
                 )?;
                 println!("{st}");
                 Ok(())

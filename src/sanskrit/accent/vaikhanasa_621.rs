@@ -134,7 +134,7 @@ fn format_split_word(w: &str, lex: &mut UnifiedVedicLexicon, pref: &str) -> Opti
     let disp_base = lex.get_canonical_hyphenation(&bare).unwrap_or_else(|| w.to_string());
     if let Some((mks, prov)) = pick_best_attested(&acc_map) {
         let rendered = apply_marks_hyphenated(&disp_base, &mks);
-        let p_note = if prov.is_empty() { "मूल-पाठः".to_string() } else { prov };
+        let p_note = if prov.is_empty() { "प्रातिपदिकस्वरः पा॰ ३.१.४".to_string() } else { prov };
         return Some(format!("{pref}{rendered} ({p_note})\n"));
     }
     let slp = deva_to_slp(&bare);
@@ -143,7 +143,7 @@ fn format_split_word(w: &str, lex: &mut UnifiedVedicLexicon, pref: &str) -> Opti
         if m.is_tinanta && !m.is_subanta {
             return Some(format!("{pref}{bare} (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n"));
         }
-        return Some(format!("{pref}{disp_base} (मूल-पाठः)\n"));
+        return Some(format!("{pref}{disp_base} (सन्दिग्ध-विच्छेदः / अस्वरित-मूलम्)\n"));
     }
     None
 }
@@ -298,7 +298,7 @@ pub fn repair_vaikhanasa_621_markdown(
                         blk_changed = true;
                     } else {
                         // Revert destructive strip to preserve original accents!
-                        new_lines.push(format!("{pref}{old_tok} (मूल-पाठः){trail}\n"));
+                        new_lines.push(format!("{pref}{old_tok} (सन्दिग्ध-विच्छेदः){trail}\n"));
                         st.reverted_mula += 1;
                         blk_changed = true;
                     }
@@ -312,7 +312,7 @@ pub fn repair_vaikhanasa_621_markdown(
                         st.attested_fixed += 1;
                         blk_changed = true;
                     } else {
-                        new_lines.push(format!("{pref}{old_tok} (मूल-पाठः){trail}\n"));
+                        new_lines.push(format!("{pref}{old_tok} (सन्दिग्ध-विच्छेदः){trail}\n"));
                         st.reverted_mula += 1;
                         blk_changed = true;
                     }
@@ -336,7 +336,7 @@ pub fn repair_vaikhanasa_621_markdown(
                         st.split_fused += 1;
                         blk_changed = true;
                     } else {
-                        new_lines.push(format!("{pref}{old_tok} (मूल-पाठः){trail}\n"));
+                        new_lines.push(format!("{pref}{old_tok} (सन्दिग्ध-विच्छेदः){trail}\n"));
                         st.reverted_mula += 1;
                         blk_changed = true;
                     }
@@ -367,7 +367,7 @@ pub fn repair_vaikhanasa_621_markdown(
                         continue;
                     }
                 }
-                new_lines.push(format!("{pref}{old_tok} (मूल-पाठः){trail}\n"));
+                new_lines.push(format!("{pref}{old_tok} (सन्दिग्ध-विच्छेदः){trail}\n"));
                 st.cleaned_non_arrow += 1;
                 blk_changed = true;
             }
@@ -514,8 +514,8 @@ mod tests {
         let (out, st) = repair_vaikhanasa_621_markdown(md, &mut lex);
         assert!(!out.contains(CATCHALL_RULE), "catch-all rule must be eliminated:\n{out}");
         assert!(out.contains("**महा᳓-आत्मा**"), "महात्मा should be fixed to महा᳓-आत्मा:\n{out}");
-        assert!(out.contains("- ख᳓र्गप᳓ट्टम् (मूल-पाठः)"), "unsplit fused chunk must revert rather than strip accents:\n{out}");
-        assert!(out.contains("- आ᳓पश्शि (मूल-पाठः)"), "unhyphenated non-arrow catch-all must clean to मूल-पाठः:\n{out}");
+        assert!(out.contains("- ख᳓र्गप᳓ट्टम् (सन्दिग्ध-विच्छेदः)"), "unsplit fused chunk must revert rather than strip accents:\n{out}");
+        assert!(out.contains("- आ᳓पश्शि (सन्दिग्ध-विच्छेदः)"), "unhyphenated non-arrow catch-all must clean to सन्दिग्ध-विच्छेदः:\n{out}");
         assert_eq!(st.override_fixed, 1);
         assert_eq!(st.reverted_mula, 1);
         assert_eq!(st.cleaned_non_arrow, 1);

@@ -105,8 +105,8 @@ Do not accent classical Sanskrit, and do not insert accents of your own where th
    - Dictionary tags `*MW*`, `*Macdonell*`, `*Lanman*` omit counts.
 3. **Never** use `*TA*` (Taittirīya Āraṇyaka) or `*EK*` (Ekāgnikāṇḍa) as sources for `पद-पाठः (यान्त्रिकः)`; their traditional svara-s are dubious.
    - Permitted: `*SB-M*` (Mādhyandina Śatapatha), `*SB-K*` (Kāṇva Śatapatha), `*VS-M*` (Mādhyandina Vājasaneya Saṁhitā), `*VS-K*` (Kāṇva Vājasaneya Saṁhitā), and legacy `*ŚB*`/`*VS*`.
-4. **Never** rubber-stamp unattested words as `(मूल-पाठः (अनाम्नातम्))`, `(आरण्यक-पाठः (अनाम्नातम्))`, or bare `समासस्वरः`.
-   - Always derive the accent by Pāṇinian vyākaraṇa (`पा॰`, `उणादि॰`, `फि॰`) + lexica/commentaries.
+4. **Never** rubber-stamp unattested words as bare `(मूल-पाठः)`, `(मूल-पाठः (अनाम्नातम्))`, `(आरण्यक-पाठः (अनाम्नातम्))`, bare no-parens bullets (outside compacted blocks), or bare `समासस्वरः` / `- समासः`.
+   - Always derive the accent by Pāṇinian vyākaraṇa (`पा॰`, `उणादि॰`, `फि॰`) + cross-corpus counts + lexica/commentaries (`doc-curation accent recover-mula`; guarded permanently by `auditor`'s `bare_mula_provenance`).
    - Correct `मूलम्` via `OLD → **NEW**` whenever vyākaraṇa proves `मूलम्` wrong (especially in verses that already contain accent errors).
 5. **Never** invent fake or oxymoronic sūtra names like `बहुव्रीहौ समासस्य`; verify every sūtra against Aṣṭādhyāyī.
 6. Always write Pāṇinian sūtra references with `पा॰` (`U+0970` Devanagari abbreviation sign), **never** `पा०` (`U+0966` digit zero), e.g. `पा॰ x.y.z`, `भास्करः`, `सायणः`.
@@ -211,6 +211,18 @@ has a missing svarita at the end. These errors likely arose from faulty splittin
 - Accept/Reject edits `विश्वास-प्रस्तुतिः`, feedback inserts `+++(FEEDBACK!!)+++` at the corresponding line/item, and paired `static/`/`content/` prefill snapshots are synced.
 - **Important:** `pada_svara` caches per-item `विश्वास-प्रस्तुतिः` block snapshots from the last scan to locate exact suggestion offsets.
 - If underlying files are modified on disk (e.g. while fixing `!!` flags externally), press **`Ctrl+R`** in the GUI to rescan before submitting further decisions so edits do not fail with `"Could not locate target विश्वास-प्रस्तुतिः block"`.
+
+#### Feedback handling (user & `!!` corrections)
+
+Treat every piece of user feedback (in chat or `+++(...!!)+++` comments) as an expert directional lead, **never** as raw text to paste verbatim:
+
+1. **Proofread and verify the feedback's own Sanskrit, gloss, and compound analysis before writing it.**
+   - Fix typos or slips in the user's shorthand rather than copying them blindly (e.g., feedback `अपां गुणम् अद्गुणम्` on `अ᳓द्गणम्` must be corrected to `अपां गणम् अद्-गणम्`, never left as `गुणम्`/`अद्गुणम्`).
+   - Cross-check the gloss and *vigraha* against local commentaries (`भट्टभास्करः`, `सायणः`, `हरदत्तः`) and lexica (`*MW*`).
+2. **Always supply an explicit svara justification — never stop at a meaning gloss or bare `- समासः`.**
+   - Cite the exact Pāṇinian/Uṇādi/Phiṭ svara rule that produces the attested syllable accent (and note any competing *vigraha*'s svara where helpful — e.g., `- अ᳓द्-गणम् (अपां गणम् अद्-गणम्; बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१ — अपः गणः यस्य तत् तमः, अ᳓प् *MW* + गण᳓ *MW*; षष्ठीतत्पुरुषे तु समासस्य पा॰ ६.१.२२३ अद्-गण᳓म् स्यात्)`).
+3. **Update structure as well as provenance.**
+   - Apply compound hyphenation (`अ᳓द्-गणम्`), split/rejoin fixes, and `विश्वास-प्रस्तुतिः` / header-count reconciliation whenever feedback reveals a compound, split, or accent error.
 
 #### Resolving `!!` feedback end-to-end
 
