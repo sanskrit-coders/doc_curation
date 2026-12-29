@@ -610,60 +610,57 @@ pub fn audit_whatsapp(
             }
         }
 
-        // Top peers across ME-active groups (me_cnt >= 20)
+        // Top peers across ME-active groups (me_cnt >= 20) in a single grouped pass
         let mut top_group_peers = Vec::new();
         let mut missing_group_peer_janah = Vec::new();
         {
             let mut rows = mcon
                 .query(
-                    "SELECT COALESCE(jm.jid_row_id, m.sender_jid_row_id) as uid, COUNT(*) as cnt
+                    "WITH active_grp AS (
+                         SELECT m.chat_row_id AS cid, COALESCE(c.subject, '') AS subj
+                         FROM message m
+                         JOIN chat c ON m.chat_row_id = c._id
+                         JOIN jid j ON c.jid_row_id = j._id
+                         WHERE j.raw_string LIKE '%@g.us' AND m.from_me = 1
+                         GROUP BY m.chat_row_id
+                         HAVING COUNT(*) >= 20
+                     )
+                     SELECT COALESCE(jm.jid_row_id, m.sender_jid_row_id) AS uid,
+                            ag.subj,
+                            COUNT(*) AS cnt
                      FROM message m
-                     JOIN chat c ON m.chat_row_id = c._id
-                     JOIN jid cj ON c.jid_row_id = cj._id
+                     JOIN active_grp ag ON m.chat_row_id = ag.cid
                      LEFT JOIN jid_map jm ON m.sender_jid_row_id = jm.lid_row_id
-                     WHERE cj.raw_string LIKE '%@g.us'
-                       AND m.from_me = 0
+                     WHERE m.from_me = 0
                        AND m.sender_jid_row_id IS NOT NULL
-                       AND c._id IN (
-                           SELECT m2.chat_row_id FROM message m2
-                           JOIN chat c2 ON m2.chat_row_id = c2._id
-                           JOIN jid cj2 ON c2.jid_row_id = cj2._id
-                           WHERE cj2.raw_string LIKE '%@g.us'
-                           GROUP BY m2.chat_row_id
-                           HAVING SUM(CASE WHEN m2.from_me=1 THEN 1 ELSE 0 END) >= 20
-                       )
-                     GROUP BY uid
-                     HAVING cnt >= ?1
-                     ORDER BY cnt DESC",
-                    [min_group_peer],
+                     GROUP BY uid, ag.cid",
+                    (),
                 )
                 .await
                 .map_err(|e| e.to_string())?;
-            let mut peer_uids = Vec::new();
+
+            let mut by_uid: HashMap<i64, (i64, Vec<(String, i64)>)> = HashMap::new();
             while let Some(r) = rows.next().await.map_err(|e| e.to_string())? {
-                peer_uids.push((
-                    r.get::<i64>(0).map_err(|e| e.to_string())?,
-                    r.get::<i64>(1).map_err(|e| e.to_string())?,
-                ));
+                let uid: i64 = r.get(0).map_err(|e| e.to_string())?;
+                let subj: String = r.get(1).map_err(|e| e.to_string())?;
+                let cnt: i64 = r.get(2).map_err(|e| e.to_string())?;
+                let entry = by_uid.entry(uid).or_insert_with(|| (0, Vec::new()));
+                entry.0 += cnt;
+                entry.1.push((subj, cnt));
             }
 
-            let peer_stmt = mcon
-                .prepare(
-                    "SELECT COALESCE(c.subject, ''), COUNT(*) as n
-                     FROM message m
-                     JOIN chat c ON m.chat_row_id = c._id
-                     LEFT JOIN jid_map jm ON m.sender_jid_row_id = jm.lid_row_id
-                     WHERE COALESCE(jm.jid_row_id, m.sender_jid_row_id) = ?1
-                       AND c._id IN (
-                           SELECT m2.chat_row_id FROM message m2
-                           WHERE m2.from_me=1 GROUP BY m2.chat_row_id HAVING COUNT(*) >= 20
-                       )
-                     GROUP BY c._id ORDER BY n DESC LIMIT 6",
-                )
-                .await
-                .map_err(|e| e.to_string())?;
+            let mut peer_uids: Vec<(i64, i64, Vec<(String, i64)>)> = by_uid
+                .into_iter()
+                .filter(|(_, (tot, _))| *tot >= min_group_peer)
+                .map(|(uid, (tot, mut grps))| {
+                    grps.sort_by(|a, b| b.1.cmp(&a.1));
+                    grps.truncate(6);
+                    (uid, tot, grps)
+                })
+                .collect();
+            peer_uids.sort_by(|a, b| b.1.cmp(&a.1));
 
-            for (uid, cnt) in peer_uids.into_iter().take(limit * 2) {
+            for (uid, cnt, top_groups) in peer_uids.into_iter().take(limit * 2) {
                 let raw = lookup.jid_by_id.get(&uid).cloned().unwrap_or_default();
                 if raw.is_empty() || raw.contains("13135550002") || raw.contains("867051314767696") {
                     continue;
@@ -674,15 +671,6 @@ pub fn audit_whatsapp(
                 } else {
                     None
                 };
-                let mut top_groups = Vec::new();
-                if let Ok(mut grps) = peer_stmt.query([uid]).await {
-                    while let Ok(Some(g)) = grps.next().await {
-                        if let (Ok(subj), Ok(n)) = (g.get::<String>(0), g.get::<i64>(1)) {
-                            top_groups.push((subj, n));
-                        }
-                    }
-                }
-                let _ = peer_stmt.reset();
                 let peer = GroupPeerSummary {
                     phone_or_jid: if pkey.is_empty() { raw } else { pkey },
                     display_name: name,
