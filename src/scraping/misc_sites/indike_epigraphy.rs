@@ -7,6 +7,7 @@
 
 use crate::scraping::misc_sites::indike_builder;
 use fancy_regex::Regex as FRegex;
+use rayon::prelude::*;
 use regex::Regex;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -162,14 +163,280 @@ pub fn transliterate_native_spans(text: &str) -> String {
 }
 
 pub fn latin_indic_to_deva(text: &str, dravidian: bool) -> String {
+    let is_hunt = detect_hunterian_roman(text);
+    latin_indic_to_deva_opts(text, dravidian, is_hunt)
+}
+
+fn encode_placeholder(idx: usize) -> String {
+    let mut out = String::from('\u{E000}');
+    let hex = format!("{idx:x}");
+    for b in hex.bytes() {
+        let val = match b {
+            b'0'..=b'9' => (b - b'0') as u32,
+            b'a'..=b'f' => (b - b'a' + 10) as u32,
+            _ => 0,
+        };
+        out.push(char::from_u32(0xE010 + val).unwrap());
+    }
+    out.push('\u{E001}');
+    out
+}
+
+fn decode_placeholders(text: &str, saved: &[String]) -> String {
+    let mut out = String::with_capacity(text.len());
+    let chars: Vec<char> = text.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '\u{E000}' {
+            let mut j = i + 1;
+            let mut idx = 0usize;
+            let mut ok = true;
+            while j < chars.len() && chars[j] != '\u{E001}' {
+                let c = chars[j] as u32;
+                if (0xE010..=0xE01F).contains(&c) {
+                    idx = idx * 16 + (c - 0xE010) as usize;
+                    j += 1;
+                } else {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok && j < chars.len() && chars[j] == '\u{E001}' && idx < saved.len() {
+                out.push_str(&saved[idx]);
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
+}
+
+fn detect_hunterian_roman(text: &str) -> bool {
+    static RE_CH: OnceLock<Regex> = OnceLock::new();
+    static RE_CHH: OnceLock<Regex> = OnceLock::new();
+    static RE_C_BARE: OnceLock<Regex> = OnceLock::new();
+    let ch_cnt = RE_CH
+        .get_or_init(|| Regex::new(r"(?i)ch").unwrap())
+        .find_iter(text)
+        .count();
+    let c_bare = RE_C_BARE
+        .get_or_init(|| Regex::new(r"(?i)c").unwrap())
+        .find_iter(text)
+        .count()
+        .saturating_sub(ch_cnt);
+    let has_chh = RE_CHH
+        .get_or_init(|| Regex::new(r"(?i)chh").unwrap())
+        .is_match(text);
+    has_chh || (ch_cnt >= 2 && c_bare == 0)
+}
+
+fn protect_inline_english(text: &str) -> (String, Vec<String>) {
+    static RE_PARENS: OnceLock<Regex> = OnceLock::new();
+    static RE_DIAC: OnceLock<Regex> = OnceLock::new();
+    static RE_ENG_KW: OnceLock<Regex> = OnceLock::new();
+    static RE_ROM_PLATE: OnceLock<Regex> = OnceLock::new();
+    static RE_STANDALONE_ENG: OnceLock<Regex> = OnceLock::new();
+
+    let re_parens = RE_PARENS.get_or_init(|| Regex::new(r"\([^()\n]{1,120}\)|\[[^\[\]\n]{1,120}\]").unwrap());
+    let re_diac = RE_DIAC.get_or_init(|| {
+        Regex::new(r"[āīūṛṝḷḹēōṃṁḥṅñṭḍṇśṣṟḻṉĀĪŪṚḸĒŌṂṀḤṄÑṬḌṆŚṢâêîôûÂÊÎÔÛšŠ]").unwrap()
+    });
+    let re_eng_kw = RE_ENG_KW.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:usual|final|verses?|phrases?|imprecatory|imprecation|worn|effaced|lost|missing|damaged|gone|broken|front|back|side|face|east|west|north|south|left|right|top|bottom|lines?|plate|here|follow|following|details?|gift|boundaries|rates|specified|stops|continued|rest|after|above|below|illegible|blank|unreadable|space|omitted|defaced|part|first|second|third|fourth|fifth|sixth|same|stone|pillar|slab|copper|grant|record|seal|ring|margin|edge|fragment|fragmentary|incomplete|repeated|witnesses|shrine|door|frame|beside|more|writing|further|names|titles|descent|taluk|dated|about|field|figure|translated|etc)\b").unwrap()
+    });
+    let re_rom_plate = RE_ROM_PLATE.get_or_init(|| {
+        Regex::new(r"^(?:\((?:[IVX]{1,4}\.?\s*[ab]\.?|[IVX]{2,4}[ab]|I[ab]|II|III|IV|VI|VII|VIII|IX|XI|XII|XIII|XIV|XV)\)|\[(?:[IVX]{1,4}\s*[ab]|(?:First|Second|Third|Fourth|Fifth)\s+(?:Face|Side|Plate)\.?)\])$").unwrap()
+    });
+    let re_standalone_eng = RE_STANDALONE_ENG.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:TRANSLITERATION|in\s+lines?\s+\d+(?:\s*[-–]\s*\d+)?|etc\.?)\b").unwrap()
+    });
+
+    let mut saved = Vec::new();
+    let stage1 = re_parens
+        .replace_all(text, |caps: &regex::Captures| {
+            let m = &caps[0];
+            if !re_diac.is_match(m) && (re_eng_kw.is_match(m) || re_rom_plate.is_match(m)) {
+                let ph = encode_placeholder(saved.len());
+                saved.push(m.to_string());
+                ph
+            } else {
+                m.to_string()
+            }
+        })
+        .into_owned();
+
+    let stage2 = re_standalone_eng
+        .replace_all(&stage1, |caps: &regex::Captures| {
+            let m = &caps[0];
+            let ph = encode_placeholder(saved.len());
+            saved.push(m.to_string());
+            ph
+        })
+        .into_owned();
+
+    (stage2, saved)
+}
+
+fn normalize_latin_variants(text: &str, dravidian: bool, is_hunt: bool) -> String {
+    static RE_S_APOS_UP: OnceLock<Regex> = OnceLock::new();
+    static RE_S_APOS_LO: OnceLock<Regex> = OnceLock::new();
+    static RE_S_APOS_END: OnceLock<Regex> = OnceLock::new();
+    static RE_RI_DOT: OnceLock<Regex> = OnceLock::new();
+    static RE_TAMIL_R_VOW: OnceLock<Regex> = OnceLock::new();
+    static RE_CHH: OnceLock<Regex> = OnceLock::new();
+    static RE_CH: OnceLock<Regex> = OnceLock::new();
+    static RE_KSH: OnceLock<Regex> = OnceLock::new();
+    static RE_SH_RETRO: OnceLock<Regex> = OnceLock::new();
+    static RE_SH_ANY: OnceLock<Regex> = OnceLock::new();
+    static RE_HAS_S_DIAC: OnceLock<Regex> = OnceLock::new();
+
     let mut s = text
+        .replace('š', "ś")
+        .replace('Š', "Ś")
+        .replace('ŝ', "ś")
+        .replace('Ŝ', "Ś")
+        .replace('â', "ā")
+        .replace('Â', "Ā")
+        .replace('î', "ī")
+        .replace('Î', "Ī")
+        .replace('û', "ū")
+        .replace('Û', "Ū")
+        .replace('ḫ', "ḥ")
+        .replace('Ḫ', "Ḥ")
+        .replace('ḿ', "ṁ")
+        .replace('Ḿ', "Ṁ")
+        .replace('ņ', "ṇ")
+        .replace('Ņ', "Ṇ")
+        .replace('ḅ', "b")
+        .replace('Ḅ', "B")
+        .replace('ä', "ā")
+        .replace('Ä', "Ā")
+        .replace('ạ', "a")
+        .replace('Ạ', "A")
+        .replace('ẹ', "e")
+        .replace('Ẹ', "E")
+        .replace('ị', "i")
+        .replace('Ị', "I")
+        .replace('ụ', "u")
+        .replace('Ụ', "U")
+        .replace('ĕ', "e")
+        .replace('Ĕ', "E")
+        .replace('ŏ', "o")
+        .replace('Ŏ', "O")
+        .replace('ŭ', "u")
+        .replace('Ŭ', "U")
+        .replace('ḱ', "k")
+        .replace('Ḱ', "K")
         .replace('ï', "i")
         .replace('ü', "u")
         .replace("[||*]", "॥")
         .replace("[|*]", "।");
+
+    if dravidian {
+        s = s
+            .replace('ê', "ē")
+            .replace('Ê', "Ē")
+            .replace('ô', "ō")
+            .replace('Ô', "Ō");
+    } else {
+        s = s
+            .replace('ê', "e")
+            .replace('Ê', "E")
+            .replace('ô', "o")
+            .replace('Ô', "O");
+    }
+
+    s = RE_S_APOS_UP
+        .get_or_init(|| Regex::new(r"S['’]([a-zāīūṛṝḷēō])").unwrap())
+        .replace_all(&s, "Ś$1")
+        .into_owned();
+    s = RE_S_APOS_LO
+        .get_or_init(|| Regex::new(r"s['’]([a-zāīūṛṝḷēō])").unwrap())
+        .replace_all(&s, "ś$1")
+        .into_owned();
+    s = RE_S_APOS_END
+        .get_or_init(|| Regex::new(r"([a-zāīū])s['’]-").unwrap())
+        .replace_all(&s, "${1}ś-")
+        .into_owned();
+
+    if is_hunt {
+        s = RE_CHH
+            .get_or_init(|| Regex::new(r"(?i)chh").unwrap())
+            .replace_all(&s, "\u{E002}")
+            .into_owned();
+        s = RE_CH
+            .get_or_init(|| Regex::new(r"(?i)ch").unwrap())
+            .replace_all(&s, "c")
+            .into_owned();
+        s = s.replace('\u{E002}', "ch");
+        s = RE_KSH
+            .get_or_init(|| Regex::new(r"(?i)ksh").unwrap())
+            .replace_all(&s, "kṣ")
+            .into_owned();
+        s = RE_SH_RETRO
+            .get_or_init(|| Regex::new(r"(?i)sh([ṭṇkp]|r|ya|va|at|aṇ)").unwrap())
+            .replace_all(&s, "ṣ$1")
+            .into_owned();
+        if !RE_HAS_S_DIAC
+            .get_or_init(|| Regex::new(r"[śṣŚṢ]").unwrap())
+            .is_match(&s)
+        {
+            s = RE_SH_ANY
+                .get_or_init(|| Regex::new(r"(?i)sh").unwrap())
+                .replace_all(&s, "ś")
+                .into_owned();
+        } else {
+            s = RE_SH_ANY
+                .get_or_init(|| Regex::new(r"(?i)([iuoēō]|\br)sh").unwrap())
+                .replace_all(&s, "${1}ṣ")
+                .into_owned();
+        }
+    }
+
+    // Older editions write `ṛi` / `r̥i` for vocalic `ṛ`.
+    s = RE_RI_DOT
+        .get_or_init(|| Regex::new(r"(?:[ṛṚ]|r\u{0323}|r\u{0325})i").unwrap())
+        .replace_all(&s, "r\u{0325}")
+        .into_owned();
+
+    if dravidian {
+        // Tamil Romanization sometimes uses `ṛ` for alveolar `ṟ` before vowels or doubled (`enṛum`, `onṛukku`, `maṛṛum`).
+        s = RE_TAMIL_R_VOW
+            .get_or_init(|| Regex::new(r"[ṛṚ]([aāuūeēoōṛṚ])").unwrap())
+            .replace_all(&s, |caps: &regex::Captures| {
+                let next = &caps[1];
+                if next == "ṛ" || next == "Ṛ" {
+                    "ṟṟ".to_string()
+                } else {
+                    format!("ṟ{next}")
+                }
+            })
+            .into_owned();
+        // Map remaining vocalic `ṛ`/`ṝ` to ISO-15919 `r̥`/`r̥̄` so `Iso15919` yields `ऋ`/`ृ`, never Hindi `ड़`.
+        s = s
+            .replace("r\u{0323}\u{0304}", "r\u{0325}\u{0304}")
+            .replace("r\u{0304}\u{0323}", "r\u{0325}\u{0304}")
+            .replace("r\u{0323}", "r\u{0325}")
+            .replace('ṝ', "r\u{0325}\u{0304}")
+            .replace('Ṝ', "r\u{0325}\u{0304}")
+            .replace('ṛ', "r\u{0325}")
+            .replace('Ṛ', "r\u{0325}");
+    }
+    s
+}
+
+pub fn latin_indic_to_deva_opts(text: &str, dravidian: bool, is_hunt: bool) -> String {
+    let (masked, saved) = protect_inline_english(text);
+    let mut s = normalize_latin_variants(&masked, dravidian, is_hunt);
     let d = if dravidian {
         s = s.replace('ṃ', "ṁ").replace('Ṃ', "Ṁ");
-        sanscript::transliterate(&s.to_lowercase(), sanscript::Scheme::Iso15919, sanscript::Scheme::Devanagari)
+        sanscript::transliterate(
+            &s.to_lowercase(),
+            sanscript::Scheme::Iso15919,
+            sanscript::Scheme::Devanagari,
+        )
     } else {
         s = s
             .replace('ē', "e")
@@ -178,20 +445,27 @@ pub fn latin_indic_to_deva(text: &str, dravidian: bool) -> String {
             .replace('Ō', "O")
             .replace('ṁ', "ṃ")
             .replace('Ṁ', "Ṃ");
-        sanscript::transliterate(&s.to_lowercase(), sanscript::Scheme::Iast, sanscript::Scheme::Devanagari)
+        sanscript::transliterate(
+            &s.to_lowercase(),
+            sanscript::Scheme::Iast,
+            sanscript::Scheme::Devanagari,
+        )
     };
-    fix_deva_hygiene(&d)
+    let restored = decode_placeholders(&d, &saved);
+    fix_deva_hygiene(&restored)
 }
 
 fn re_iast_diac() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"[āīūṛṝḷḹēōṃṁḥṅñṭḍṇśṣṟḻṉĀĪŪṚḸĒŌṂṀḤṄÑṬḌṆŚṢ]").unwrap())
+    R.get_or_init(|| {
+        Regex::new(r"[āīūṛṝḷḹēōṃṁḥṅñṭḍṇśṣṟḻṉĀĪŪṚḸĒŌṂṀḤṄÑṬḌṆŚṢâêîôûÂÊÎÔÛšŠ]").unwrap()
+    })
 }
 
 fn re_non_indic_hint() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:the|and|with|from|this|that|which|plate|inscription|copper|stone|temple|king|year|lines?|side|obverse|reverse)\b").unwrap()
+        Regex::new(r"(?i)\b(?:the|and|with|from|this|that|which|plate|inscription|copper|stone|temple|king|year|lines?|side|obverse|reverse|usual|final|verses?|phrases?|imprecatory|effaced|worn|front|back|face|east|west|north|south|left|right|details?|gift|boundaries|rates|specified|stops|continued|omitted|transliteration|rest)\b").unwrap()
     })
 }
 
@@ -200,7 +474,21 @@ fn re_deva_any() -> &'static Regex {
     R.get_or_init(|| Regex::new(r"[\u{0900}-\u{097F}]").unwrap())
 }
 
+fn is_deva_dominant(text: &str) -> bool {
+    let mut deva = 0usize;
+    let mut latn = 0usize;
+    for ch in text.chars() {
+        if ('\u{0900}'..='\u{097F}').contains(&ch) {
+            deva += 1;
+        } else if ch.is_ascii_alphabetic() || ('\u{00C0}'..='\u{024F}').contains(&ch) || ('\u{1E00}'..='\u{1EFF}').contains(&ch) {
+            latn += 1;
+        }
+    }
+    deva > latn || (deva >= 10 && latn < 15)
+}
+
 pub fn convert_inscription_text(text: &str, lang: &str, script: &str) -> (String, bool) {
+    static RE_SPLIT_TRANSLIT: OnceLock<Regex> = OnceLock::new();
     let cleaned = clean_epig_markup(text);
     if cleaned.is_empty() {
         return (String::new(), false);
@@ -208,41 +496,68 @@ pub fn convert_inscription_text(text: &str, lang: &str, script: &str) -> (String
     let is_drav = DRAVIDIAN_LATN_LANGS.contains(&lang);
     let is_indic_latn = INDIC_LATN_LANGS.contains(&lang);
 
-    let span_conv = transliterate_native_spans(&cleaned);
-    if span_conv != cleaned {
-        if is_indic_latn && re_iast_diac().is_match(&span_conv) && !re_non_indic_hint().is_match(&span_conv) {
-            return (latin_indic_to_deva(&span_conv, is_drav), true);
+    // Some EC Kannada blobs append `TRANSLITERATION ...` in Roman; only convert the native-script portion.
+    let working = if script == "Knda" {
+        if let Some(m) = RE_SPLIT_TRANSLIT
+            .get_or_init(|| Regex::new(r"\s+TRANSLITERATION\b").unwrap())
+            .find(&cleaned)
+        {
+            cleaned[..m.start()].trim().to_string()
+        } else {
+            cleaned.clone()
         }
-        return (fix_deva_hygiene(&span_conv), true);
-    }
+    } else {
+        cleaned.clone()
+    };
 
-    if script == "Deva" || re_deva_any().is_match(&cleaned) {
-        return (fix_deva_hygiene(&cleaned), false);
-    }
-
-    if script == "Latn" {
-        if is_indic_latn {
+    let span_conv = transliterate_native_spans(&working);
+    if span_conv != working {
+        if is_indic_latn && re_iast_diac().is_match(&span_conv) && !is_deva_dominant(&span_conv) {
+            let is_hunt = detect_hunterian_roman(&span_conv);
             let mut out_lines = Vec::new();
-            let mut did = false;
-            for ln in cleaned.split('\n') {
+            for ln in span_conv.split('\n') {
                 let s = ln.trim();
                 if s.is_empty() {
                     out_lines.push(String::new());
                 } else if re_non_indic_hint().is_match(s) && !re_iast_diac().is_match(s) {
                     out_lines.push(s.to_string());
                 } else {
-                    out_lines.push(latin_indic_to_deva(s, is_drav));
+                    out_lines.push(latin_indic_to_deva_opts(s, is_drav, is_hunt));
+                }
+            }
+            return (out_lines.join("\n"), true);
+        }
+        return (fix_deva_hygiene(&span_conv), true);
+    }
+
+    if script == "Deva" || is_deva_dominant(&working) {
+        return (fix_deva_hygiene(&working), false);
+    }
+
+    if script == "Latn" {
+        if is_indic_latn {
+            let is_hunt = detect_hunterian_roman(&working);
+            let mut out_lines = Vec::new();
+            let mut did = false;
+            for ln in working.split('\n') {
+                let s = ln.trim();
+                if s.is_empty() {
+                    out_lines.push(String::new());
+                } else if re_non_indic_hint().is_match(s) && !re_iast_diac().is_match(s) {
+                    out_lines.push(s.to_string());
+                } else {
+                    out_lines.push(latin_indic_to_deva_opts(s, is_drav, is_hunt));
                     did = true;
                 }
             }
             return (out_lines.join("\n"), did);
         }
-        if lang == "und" && re_iast_diac().is_match(&cleaned) && !re_non_indic_hint().is_match(&cleaned) {
-            return (latin_indic_to_deva(&cleaned, false), true);
+        if lang == "und" && re_iast_diac().is_match(&working) && !re_non_indic_hint().is_match(&working) {
+            return (latin_indic_to_deva(&working, false), true);
         }
     }
 
-    (fix_deva_hygiene(&cleaned), false)
+    (fix_deva_hygiene(&working), false)
 }
 
 pub fn extract_metadata(
@@ -1010,6 +1325,361 @@ pub fn collate_short_inscriptions(
     Ok(stats)
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct EpigraphyFixStats {
+    pub files_scanned: usize,
+    pub files_modified: usize,
+    pub blocks_fixed_from_knda: usize,
+    pub blocks_fixed_from_latn: usize,
+    pub blocks_converted_raw_latn: usize,
+    pub blocks_repaired_deva_only: usize,
+}
+
+fn should_skip_epig_rel_path(rel: &str) -> bool {
+    let norm = rel.replace('\\', "/");
+    let first = norm.split('/').next().unwrap_or("");
+    if matches!(first, "corpora" | "archaeology" | "coins") || norm.starts_with('.') {
+        return true;
+    }
+    norm.starts_with("abroad/kroraina")
+        || norm.starts_with("abroad/khotan")
+        || norm.starts_with("abroad/china")
+        || norm.starts_with("abroad/varia")
+}
+
+fn is_non_dev_epig_lang(lang: &str) -> bool {
+    matches!(
+        lang,
+        "omx" | "mnw" | "pyx" | "okz" | "ocm" | "kaw" | "la" | "en" | "fr" | "de"
+    )
+}
+
+fn has_spurious_dev_or_raw_latn(mulam: &str, latn_opt: Option<&str>, lang: &str) -> bool {
+    static RE_SPURIOUS: OnceLock<Regex> = OnceLock::new();
+    static RE_DRAV_FLAP: OnceLock<Regex> = OnceLock::new();
+    static RE_INDO_FLAP: OnceLock<Regex> = OnceLock::new();
+    static RE_DEVA_CONSONANT_DD: OnceLock<Regex> = OnceLock::new();
+    static RE_ENG_TRANSLIT: OnceLock<Regex> = OnceLock::new();
+    static RE_MIXED_W: OnceLock<Regex> = OnceLock::new();
+
+    if RE_SPURIOUS
+        .get_or_init(|| {
+            Regex::new(r"[šŠŝŜạẹịụĕŏŭ]|[\u{0900}-\u{097F}][âîûêôäḅçḫḡḱḿņ]|[âîûêôäḅçḫḡḱḿņ][\u{0900}-\u{097F}]").unwrap()
+        })
+        .is_match(mulam)
+    {
+        return true;
+    }
+    if DRAVIDIAN_LATN_LANGS.contains(&lang) {
+        if RE_DRAV_FLAP
+            .get_or_init(|| Regex::new(r"[\u{0921}\u{0922}]\u{093C}|\u{095C}|\u{095D}").unwrap())
+            .is_match(mulam)
+        {
+            return true;
+        }
+    } else if RE_INDO_FLAP
+        .get_or_init(|| {
+            Regex::new(r"(?:\u{0921}\u{093C}|\u{095C}|\u{0922}\u{093C}|\u{095D})\u{094D}|ब्(?:\u{0922}\u{093C}|\u{095D})|ग्(?:\u{0922}\u{093C}|\u{095D})").unwrap()
+        })
+        .is_match(mulam)
+    {
+        return true;
+    }
+    if RE_DEVA_CONSONANT_DD
+        .get_or_init(|| {
+            Regex::new(r"[क-ह]्(?:\u{0921}\u{093C}|\u{095C}|\u{0922}\u{093C}|\u{095D})[िीुूेैोौ]").unwrap()
+        })
+        .is_match(mulam)
+    {
+        return true;
+    }
+    if RE_ENG_TRANSLIT
+        .get_or_init(|| {
+            Regex::new(r"wऒर्न्|उसुअल्|ट्रन्स्ल|इम्प्रॆच|बच्क्|सॊउथ्|wऎस्त्|नॊर्थ्|ऎअस्त्|रैघ्त्|दॆतैल्स्|ऎफ़्फ़चॆ|एफ़्फ़चे|वॆर्सॆ|वेर्से|फ्रसॆ|फ्रेसे|तलुक़्|बॆसिदॆ|\((?:इ\s*अ|इ\s*ब्|इइ[\.\s]*अ\.?|इइ[\.\s]*ब्|इइइ[\.\s]*अ\.?|इइइ[\.\s]*ब्|इइ|इइइ|इइब्|इइअ|इइइअ|इइइब्|xविइइ|xxइइ|xxइइइ|लिने\s*[१-९]|अबोउत्\s+ओने)\)|इन् लिनॆ|(?:ऒ|ओ)(?:\u{092B}\u{093C}|\u{095E})्|(?:\u{092B}\u{093C}|\u{095E})(?:िनल्|ॊल्लॊw|ोल्लोw|चॆ|चे|िर्स्त्|्रॊन्त्|्रोन्त्|ोउर्थ्|िफ़्थ्|िगुरॆ|्रग्मे|्रग्मॆ)|गि(?:\u{092B}\u{093C}|\u{095E})्त्|लॆ(?:\u{092B}\u{093C}|\u{095E})्त्|ले(?:\u{092B}\u{093C}|\u{095E})्त्|स्पॆचि(?:\u{092B}\u{093C}|\u{095E})ि|\((?:\u{092B}\u{093C}|\u{095E})्\)").unwrap()
+        })
+        .is_match(mulam)
+    {
+        return true;
+    }
+    if RE_MIXED_W
+        .get_or_init(|| Regex::new(r"[\u{0900}-\u{097F}]w|w[\u{0900}-\u{097F}]").unwrap())
+        .is_match(mulam)
+    {
+        return true;
+    }
+
+    // Untransliterated Latin inside मूलम् (देवनागरी)
+    let lat_c = mulam.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    let deva_c = mulam
+        .chars()
+        .filter(|c| ('\u{0900}'..='\u{097F}').contains(c))
+        .count();
+    if lat_c > 15 && deva_c * 4 < lat_c && (INDIC_LATN_LANGS.contains(&lang) || lang.is_empty()) {
+        return true;
+    }
+
+    // Hunterian mismatch: original Latn is Hunterian (`ch`/`sh`/`ṛi`) and Devanagari shows `छ` / `स्ह` / `ड़ि`
+    if let Some(latn) = latn_opt {
+        if detect_hunterian_roman(latn) && (mulam.contains('छ') || mulam.contains("स्ह")) {
+            return true;
+        }
+        // Also catch `S'` / `s'` in Latn that produced `स्'` / `स्ऽ`
+        if (latn.contains("S'") || latn.contains("s'"))
+            && (mulam.contains("स्'") || mulam.contains("स्’") || mulam.contains("स्ऽ"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn repair_deva_fallback(text: &str) -> String {
+    static RE_S_CARON_MAP: OnceLock<Regex> = OnceLock::new();
+    static RE_DD_VIRAMA: OnceLock<Regex> = OnceLock::new();
+
+    let mut out = RE_DD_VIRAMA
+        .get_or_init(|| {
+            Regex::new(r"([क-ह])्(?:\u{0921}\u{093C}|\u{095C})\u{094D}").unwrap()
+        })
+        .replace_all(text, "${1}ृ")
+        .into_owned();
+
+    // Fix stray `š`/`Š` inside Devanagari text
+    out = RE_S_CARON_MAP
+        .get_or_init(|| Regex::new(r"[šŠ]([अआइईउऊऋएऐओऔऎऒक-ह])?").unwrap())
+        .replace_all(&out, |caps: &regex::Captures| match caps.get(1).map(|m| m.as_str()) {
+            Some("अ") => "श".to_string(),
+            Some("आ") => "शा".to_string(),
+            Some("इ") => "शि".to_string(),
+            Some("ई") => "शी".to_string(),
+            Some("उ") => "शु".to_string(),
+            Some("ऊ") => "शू".to_string(),
+            Some("ऋ") => "शृ".to_string(),
+            Some("ए") => "शे".to_string(),
+            Some("ऐ") => "शै".to_string(),
+            Some("ओ") => "शो".to_string(),
+            Some("औ") => "शौ".to_string(),
+            Some("ऎ") => "शॆ".to_string(),
+            Some("ऒ") => "शॊ".to_string(),
+            Some(c) => format!("श्{c}"),
+            None => "श्".to_string(),
+        })
+        .into_owned();
+
+    fix_deva_hygiene(&out)
+}
+
+pub fn fix_epigraphy_section(section: &str, rel_path: &str, stats: &mut EpigraphyFixStats) -> (String, bool) {
+    static RE_LANG: OnceLock<Regex> = OnceLock::new();
+    static RE_MULAM: OnceLock<Regex> = OnceLock::new();
+    static RE_ORIG: OnceLock<Regex> = OnceLock::new();
+    static RE_TRANSLIT_SPLIT: OnceLock<Regex> = OnceLock::new();
+
+    if should_skip_epig_rel_path(rel_path) {
+        return (section.to_string(), false);
+    }
+
+    let lang = RE_LANG
+        .get_or_init(|| Regex::new(r"\*\*Language:\*\*\s*`([^`]+)`").unwrap())
+        .captures(section)
+        .map(|c| c[1].trim().to_string())
+        .unwrap_or_default();
+    if is_non_dev_epig_lang(&lang) {
+        return (section.to_string(), false);
+    }
+
+    let re_mulam = RE_MULAM.get_or_init(|| {
+        Regex::new(r"(?s)(<details[^>]*><summary>मूलम् \(देवनागरी\)</summary>\s*)(.*?)(\s*</details>)").unwrap()
+    });
+    let Some(m_mulam) = re_mulam.captures(section) else {
+        return (section.to_string(), false);
+    };
+    let mulam_start = m_mulam.get(0).unwrap().start();
+    let mulam_end = m_mulam.get(0).unwrap().end();
+    let mulam_prefix = m_mulam[1].to_string();
+    let mulam_body = m_mulam[2].to_string();
+    let mulam_suffix = m_mulam[3].to_string();
+
+    let re_orig = RE_ORIG.get_or_init(|| {
+        Regex::new(r"(?s)<details[^>]*><summary>Original / Transliteration \(([^)]+)\)</summary>\s*(.*?)\s*</details>").unwrap()
+    });
+    let mut knda_body: Option<String> = None;
+    let mut latn_body: Option<String> = None;
+    for cap in re_orig.captures_iter(section) {
+        match cap[1].trim() {
+            "Knda" => knda_body = Some(cap[2].to_string()),
+            "Latn" => latn_body = Some(cap[2].to_string()),
+            _ => {}
+        }
+    }
+
+    if !has_spurious_dev_or_raw_latn(&mulam_body, latn_body.as_deref(), &lang) {
+        return (section.to_string(), false);
+    }
+
+    let lang_use = if lang.is_empty() { "kn" } else { lang.as_str() };
+
+    if let Some(ref knda) = knda_body {
+        let has_translit_marker = RE_TRANSLIT_SPLIT
+            .get_or_init(|| Regex::new(r"\s+TRANSLITERATION\b").unwrap())
+            .is_match(knda);
+        if has_translit_marker || !mulam_body.chars().any(|c| c.is_ascii_alphabetic()) {
+            let (new_deva, _) = convert_inscription_text(knda, lang_use, "Knda");
+            if !new_deva.is_empty() && new_deva != mulam_body {
+                let mut out = String::with_capacity(section.len());
+                out.push_str(&section[..mulam_start]);
+                out.push_str(&mulam_prefix);
+                out.push_str(&new_deva);
+                out.push_str(&mulam_suffix);
+                out.push_str(&section[mulam_end..]);
+                stats.blocks_fixed_from_knda += 1;
+                return (out, true);
+            }
+        }
+    }
+
+    if let Some(ref latn) = latn_body {
+        let (new_deva, did) = convert_inscription_text(latn, lang_use, "Latn");
+        if did && !new_deva.is_empty() && new_deva != mulam_body {
+            let mut out = String::with_capacity(section.len());
+            out.push_str(&section[..mulam_start]);
+            out.push_str(&mulam_prefix);
+            out.push_str(&new_deva);
+            out.push_str(&mulam_suffix);
+            out.push_str(&section[mulam_end..]);
+            stats.blocks_fixed_from_latn += 1;
+            return (out, true);
+        }
+    }
+
+    // No Original / Transliteration block: check if mulam_body is raw untransliterated Latin
+    let lat_c = mulam_body.chars().filter(|c| c.is_ascii_alphabetic()).count();
+    let deva_c = mulam_body
+        .chars()
+        .filter(|c| ('\u{0900}'..='\u{097F}').contains(c))
+        .count();
+    if lat_c > 15 && deva_c * 4 < lat_c && (INDIC_LATN_LANGS.contains(&lang_use) || lang.is_empty()) {
+        let (new_deva, did) = convert_inscription_text(&mulam_body, lang_use, "Latn");
+        if did && !new_deva.is_empty() && new_deva != mulam_body {
+            let mut out = String::with_capacity(section.len() + mulam_body.len() + 80);
+            out.push_str(&section[..mulam_start]);
+            out.push_str(&mulam_prefix);
+            out.push_str(&new_deva);
+            out.push_str(&mulam_suffix);
+            if latn_body.is_none() {
+                out.push_str("\n\n<details><summary>Original / Transliteration (Latn)</summary>\n\n");
+                out.push_str(mulam_body.trim());
+                out.push_str("\n</details>");
+            }
+            out.push_str(&section[mulam_end..]);
+            stats.blocks_converted_raw_latn += 1;
+            return (out, true);
+        }
+    }
+
+    let repaired = repair_deva_fallback(&mulam_body);
+    if repaired != mulam_body {
+        let mut out = String::with_capacity(section.len());
+        out.push_str(&section[..mulam_start]);
+        out.push_str(&mulam_prefix);
+        out.push_str(&repaired);
+        out.push_str(&mulam_suffix);
+        out.push_str(&section[mulam_end..]);
+        stats.blocks_repaired_deva_only += 1;
+        return (out, true);
+    }
+
+    (section.to_string(), false)
+}
+
+pub fn fix_epigraphy_file_content(txt: &str, rel_path: &str) -> (String, EpigraphyFixStats) {
+    let mut stats = EpigraphyFixStats::default();
+    let is_bundle = Path::new(rel_path)
+        .file_name()
+        .and_then(|s| s.to_str())
+        == Some("00_short_inscriptions.md");
+
+    if !is_bundle {
+        let (new_txt, changed) = fix_epigraphy_section(txt, rel_path, &mut stats);
+        if changed {
+            stats.files_modified = 1;
+        }
+        return (new_txt, stats);
+    }
+
+    // Split bundle on `\n## `
+    let mut parts = Vec::new();
+    let mut any_changed = false;
+    let mut iter = txt.split("\n## ");
+    if let Some(head) = iter.next() {
+        parts.push(head.to_string());
+    }
+    for sec in iter {
+        let full_sec = format!("## {sec}");
+        let (fixed_sec, changed) = fix_epigraphy_section(&full_sec, rel_path, &mut stats);
+        if changed {
+            any_changed = true;
+        }
+        let body = fixed_sec.strip_prefix("## ").unwrap_or(&fixed_sec).to_string();
+        parts.push(body);
+    }
+    if any_changed {
+        stats.files_modified = 1;
+        (parts.join("\n## "), stats)
+    } else {
+        (txt.to_string(), stats)
+    }
+}
+
+pub fn fix_epigraphy_tree(epig_content_dir: &Path, dry_run: bool) -> Result<EpigraphyFixStats, String> {
+    let mut md_files = Vec::new();
+    collect_md_recursive(epig_content_dir, &mut md_files)?;
+    md_files.retain(|p| {
+        let fname = p.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if fname == "_index.md" {
+            return false;
+        }
+        let rel = p
+            .strip_prefix(epig_content_dir)
+            .ok()
+            .and_then(|r| r.to_str())
+            .unwrap_or("");
+        !should_skip_epig_rel_path(rel)
+    });
+    md_files.sort();
+
+    let per_file: Vec<EpigraphyFixStats> = md_files
+        .par_iter()
+        .map(|p| {
+            let rel = p
+                .strip_prefix(epig_content_dir)
+                .ok()
+                .and_then(|r| r.to_str())
+                .unwrap_or("");
+            let Ok(txt) = fs::read_to_string(p) else {
+                return EpigraphyFixStats::default();
+            };
+            let (new_txt, mut st) = fix_epigraphy_file_content(&txt, rel);
+            st.files_scanned = 1;
+            if st.files_modified > 0 && !dry_run {
+                let _ = fs::write(p, new_txt);
+            }
+            st
+        })
+        .collect();
+
+    let mut total = EpigraphyFixStats::default();
+    for st in per_file {
+        total.files_scanned += st.files_scanned;
+        total.files_modified += st.files_modified;
+        total.blocks_fixed_from_knda += st.blocks_fixed_from_knda;
+        total.blocks_fixed_from_latn += st.blocks_fixed_from_latn;
+        total.blocks_converted_raw_latn += st.blocks_converted_raw_latn;
+        total.blocks_repaired_deva_only += st.blocks_repaired_deva_only;
+    }
+    Ok(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1033,6 +1703,81 @@ mod tests {
         let (ta_native, did_tn) = convert_inscription_text("முதல்", "ta", "Taml");
         assert!(did_tn);
         assert_eq!(ta_native, "मुदल्");
+    }
+
+    #[test]
+    fn test_spurious_translit_fixes_ec_hunterian_tamil_and_english_notes() {
+        // 1. EC `š` + vocalic `ṛ` in Kannada + inline English notes
+        let (kn_ec, did_kn) = convert_inscription_text(
+            "(I a) Šubham astu | Hēmādri-kalašā yatra dhātrī chatra-šriyaṁ dadhau || Mahišūra śrī-Kṛṣṇa (Usual final verses)",
+            "kn",
+            "Latn",
+        );
+        assert!(did_kn);
+        assert!(kn_ec.contains("(I a) शुभम् अस्तु"), "{kn_ec}");
+        assert!(kn_ec.contains("हेमाद्रि-कलशा यत्र धात्री छत्र-श्रियं दधौ"), "{kn_ec}");
+        assert!(kn_ec.contains("महिशूर श्री-कृष्ण"), "{kn_ec}");
+        assert!(kn_ec.contains("(Usual final verses)"), "{kn_ec}");
+        assert!(!kn_ec.contains('š') && !kn_ec.contains("ड़्") && !kn_ec.contains("उसुअल्"), "{kn_ec}");
+
+        // 2. Tamil `ṛ` as vocalic `r̥` vs alveolar `ṟ`
+        let (ta_r, did_ta) = convert_inscription_text(
+            "vṛścika-nāyaṟṟu ṛṣabham onṛukku enṛum maṛṛum",
+            "ta",
+            "Latn",
+        );
+        assert!(did_ta);
+        assert!(ta_r.contains("वृश्चिक-नायऱ्ऱु ऋषभम् ऒन्ऱुक्कु ऎन्ऱुम् मऱ्ऱुम्"), "{ta_r}");
+
+        // 3. Hunterian `ch`/`chh`/`ṛi`/`sh` + circumflexes
+        let (hunt, did_h) = convert_inscription_text(
+            "Śrīmach-chāru-Chaḷukya-vaṁśa nṛipāla saṁghṛishṭ Hêmâdri-kîrtti",
+            "kn",
+            "Latn",
+        );
+        assert!(did_h);
+        assert!(hunt.contains("श्रीमच्-चारु-चळुक्य-वंश नृपाल संघृष्ट् हेमाद्रि-कीर्त्ति"), "{hunt}");
+
+        // 4. Stray Devanagari danda inside Latin passage shouldn't block conversion
+        let (stray, did_s) = convert_inscription_text("Utaro Pigahaputo kâṇîṭho [॥]", "pra", "Latn");
+        assert!(did_s);
+        assert!(stray.contains("उतरो पिगहपुतो काणीठो"), "{stray}");
+    }
+
+    #[test]
+    fn test_fix_epigraphy_section_from_latn_and_raw_latn() {
+        let md_broken = "\
++++
+title = \"Test\"
+unicode_script = \"devanagari\"
++++
+
+- **Pramāṇa:** [`x`](https://indike.org/pramana/x) · **Language:** `kn`
+
+<details open><summary>मूलम् (देवनागरी)</summary>
+
+(इ अ) šउभम् अस्तु हेमाद्रि-कलšआ यत्र धात्री छत्र-šरियं दधौ || श्री-क्ड़्ष्ण (उसुअल् फ़िनल् वॆर्सॆस्)
+</details>
+
+<details><summary>Original / Transliteration (Latn)</summary>
+
+(I a) Šubham astu Hēmādri-kalašā yatra dhātrī chatra-šriyaṁ dadhau || śrī-Kṛṣṇa (Usual final verses)
+</details>";
+        let (fixed, st) = fix_epigraphy_file_content(md_broken, "mysore-wodeyar/test.md");
+        assert_eq!(st.blocks_fixed_from_latn, 1);
+        assert!(fixed.contains("(I a) शुभम् अस्तु हेमाद्रि-कलशा यत्र धात्री छत्र-श्रियं दधौ || श्री-कृष्ण (Usual final verses)"), "{fixed}");
+
+        let md_raw = "\
+- **Language:** `sa`
+
+<details open><summary>मूलम् (देवनागरी)</summary>
+
+Svastī śrīmad-anādy-anta-Dharmēśvara-śāsanam ॥
+</details>";
+        let (fixed_raw, st_raw) = fix_epigraphy_file_content(md_raw, "vijayanagara/test.md");
+        assert_eq!(st_raw.blocks_converted_raw_latn, 1);
+        assert!(fixed_raw.contains("स्वस्ती श्रीमद्-अनाद्य्-अन्त-धर्मेश्वर-शासनम् ॥"), "{fixed_raw}");
+        assert!(fixed_raw.contains("<summary>Original / Transliteration (Latn)</summary>"), "{fixed_raw}");
     }
 
     #[test]
