@@ -293,6 +293,9 @@ enum Commands {
         /// Skip prefilling js_include blocks in overall/YYYY-MM-DD.md
         #[arg(long)]
         no_prefill: bool,
+        /// Re-group and re-render existing on-disk reports + overall/ without scraping X
+        #[arg(long)]
+        reformat_only: bool,
         /// Scrape without writing output Markdown files
         #[arg(long)]
         dry_run: bool,
@@ -3019,6 +3022,7 @@ fn run(cli: Cli) -> Result<(), String> {
             include_empty,
             max_scrolls,
             no_prefill,
+            reformat_only,
             dry_run,
             json: as_json,
         } => {
@@ -3035,6 +3039,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 include_empty,
                 max_scrolls,
                 prefill: !no_prefill,
+                reformat_only,
                 dry_run,
             };
             let summary = x_lists::run_x_news(&opts)?;

@@ -863,6 +863,16 @@ pub fn render_post_section(post: &XPost) -> RenderedPostEntry {
     }
 }
 
+/// Extract an existing `<details...><summary>Summary...</summary>...</details>` block (if present)
+/// so refreshes preserve list summaries (`Summary` or `Summary - <MODEL_NAME>`) until regenerated.
+pub fn extract_summary_details_block(md_content: &str) -> Option<String> {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?s)<details\b[^>]*>\s*<summary>\s*Summary(?:\s*-\s*[^<]+)?\s*</summary>.*?</details>").unwrap()
+    });
+    re.find(md_content).map(|m| m.as_str().trim().to_string())
+}
+
 /// Parse existing post sections (`###### ... [post](...)` or legacy `## ... [post](...)`) from an
 /// existing list report so refreshing merges new posts and upgrades legacy formats seamlessly.
 pub fn parse_existing_post_sections(md_content: &str) -> Vec<RenderedPostEntry> {
@@ -877,7 +887,7 @@ pub fn parse_existing_post_sections(md_content: &str) -> Vec<RenderedPostEntry> 
         Regex::new(r"^##\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+UTC)\s+—\s+(.+?)\s+\(`@([^`]+)`\)\s+·\s+\[post\]\(([^)]+)\)").unwrap()
     });
 
-    let Some(details_end) = md_content.find("</details>") else {
+    let Some(details_end) = md_content.rfind("</details>") else {
         return Vec::new();
     };
     let after_details = &md_content[details_end + "</details>".len()..];
@@ -986,8 +996,36 @@ pub fn render_list_report_from_entries(
     window_start_utc: DateTime<Utc>,
     window_end_utc: DateTime<Utc>,
 ) -> String {
+    render_list_report_from_entries_with_summary(
+        list,
+        entries,
+        page_date,
+        cadence,
+        period,
+        compiled_at_local,
+        window_start_utc,
+        window_end_utc,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_list_report_from_entries_with_summary(
+    list: &XListMeta,
+    entries: &[RenderedPostEntry],
+    page_date: &str,
+    cadence: Cadence,
+    period: &str,
+    compiled_at_local: &str,
+    window_start_utc: DateTime<Utc>,
+    window_end_utc: DateTime<Utc>,
+    summary_block: Option<&str>,
+) -> String {
     let title = format!("{page_date} — {}", list.title);
     let mut body_check = title.clone();
+    if let Some(sb) = summary_block {
+        body_check.push_str(sb);
+    }
     for e in entries {
         body_check.push_str(&e.section_md);
     }
@@ -1024,6 +1062,12 @@ pub fn render_list_report_from_entries(
         list.title, list.url
     ));
     out.push_str(&format!("- **Posts**: {}\n\n</details>\n", entries.len()));
+
+    if let Some(sb) = summary_block.map(str::trim).filter(|s| !s.is_empty()) {
+        out.push('\n');
+        out.push_str(sb);
+        out.push('\n');
+    }
 
     if entries.is_empty() {
         out.push_str("\nNo posts in this period.\n");
@@ -1324,6 +1368,7 @@ pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
                         continue;
                     };
                     let raw = fs::read_to_string(&fp).map_err(|e| e.to_string())?;
+                    let existing_summary = extract_summary_details_block(&raw);
                     let parsed = parse_existing_post_sections(&raw);
                     let merged = merge_post_entries(Vec::new(), parsed);
                     let n = merged.len();
@@ -1333,7 +1378,7 @@ pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
                     if !opts.dry_run {
                         let idx_p = list_dir.join("_index.md");
                         fs::write(&idx_p, render_list_index(list)).map_err(|e| e.to_string())?;
-                        let md = render_list_report_from_entries(
+                        let md = render_list_report_from_entries_with_summary(
                             list,
                             &merged,
                             &pd,
@@ -1342,6 +1387,7 @@ pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
                             &compiled_at_local,
                             cutoff_utc,
                             now_utc,
+                            existing_summary.as_deref(),
                         );
                         fs::write(&fp, md).map_err(|e| e.to_string())?;
                     }
@@ -1432,12 +1478,17 @@ pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
             for (pd, fresh_entries) in bucketed {
                 affected_page_dates.insert(pd.clone());
                 let rp = list_dir.join(format!("{pd}.md"));
-                let existing_entries = if rp.is_file() {
+                let (existing_entries, existing_summary) = if rp.is_file() {
                     fs::read_to_string(&rp)
-                        .map(|raw| parse_existing_post_sections(&raw))
+                        .map(|raw| {
+                            (
+                                parse_existing_post_sections(&raw),
+                                extract_summary_details_block(&raw),
+                            )
+                        })
                         .unwrap_or_default()
                 } else {
-                    Vec::new()
+                    (Vec::new(), None)
                 };
                 let merged = merge_post_entries(existing_entries, fresh_entries);
                 let merged_len = merged.len();
@@ -1447,7 +1498,7 @@ pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
                     fs::create_dir_all(&list_dir).map_err(|e| e.to_string())?;
                     let idx_path = list_dir.join("_index.md");
                     fs::write(&idx_path, render_list_index(list)).map_err(|e| e.to_string())?;
-                    let md = render_list_report_from_entries(
+                    let md = render_list_report_from_entries_with_summary(
                         list,
                         &merged,
                         &pd,
@@ -1456,6 +1507,7 @@ pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
                         &compiled_at_local,
                         cutoff_utc,
                         now_utc,
+                        existing_summary.as_deref(),
                     );
                     fs::write(&rp, md).map_err(|e| e.to_string())?;
                 }
@@ -1747,7 +1799,7 @@ mod tests {
         let merged = merge_post_entries(parsed_existing, vec![render_post_section(&post2)]);
         assert_eq!(merged.len(), 2);
 
-        let list_md = render_list_report_from_entries(
+        let list_md = render_list_report_from_entries_with_summary(
             &meta,
             &merged,
             "2026-12-28",
@@ -1756,8 +1808,14 @@ mod tests {
             "2026-12-29T09:00:00+05:30",
             cutoff,
             now,
+            Some("<details open><summary>Summary - Muse Ember 1.1</summary>\n\n- Key takeaway.\n\n</details>"),
         );
         assert!(list_md.contains("<details open><summary>Compilation metadata</summary>"));
+        assert!(list_md.contains("<details open><summary>Summary - Muse Ember 1.1</summary>"));
+        assert_eq!(
+            extract_summary_details_block(&list_md).as_deref(),
+            Some("<details open><summary>Summary - Muse Ember 1.1</summary>\n\n- Key takeaway.\n\n</details>")
+        );
         assert!(!list_md.contains("via `@"));
         assert!(list_md.contains("- **Posts**: 2"));
         assert!(list_md.contains("###### OpIndia.com (`@OpIndia_com`)"));
