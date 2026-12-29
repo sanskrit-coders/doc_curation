@@ -41,6 +41,21 @@ Three surfaces, picked by login needs:
 - Screenshots: `page.screenshot(path="/tmp/opencode/<name>.png")`, then `read()` it (mind the 1-in-5 vision budget from AGENTS.md). Some sites (PayPal/Xoom) hang >170 s under automation (bot-checks) — fall back to the user's own browser + `--sort-downloads` filing scripts.
 - Publishing actions done through this browser still need the consuming skill's approval gates (exact action/text shown, explicit approval, verify result on page).
 
+### Multi-account profiles (`chrome-agent --account`)
+
+Run `~/.local/bin/chrome-agent --list-accounts` for the full registry. Each alias maps to an isolated `--user-data-dir` and dedicated localhost CDP port (so accounts run concurrently without port or process clashes):
+
+| Alias | CDP port | Google account | Agent profile dir |
+|---|---:|---|---|
+| `default` (`vishvas`) | `9222` | `vishvas.vasuki@gmail.com` | `~/.config/google-chrome-agent` |
+| `kashcid` (`kas`) | `9223` | `kashcidv@gmail.com` | `~/.config/google-chrome-agent-kashcid` |
+| `sb` (`samskritabharati`) | `9224` | `samskritabharatisf@gmail.com` | `~/.config/google-chrome-agent-sb` |
+| `shruthi` | `9225` | `shruthi.viswanath@gmail.com` | `~/.config/google-chrome-agent-shruthi` |
+
+- Launch headless (default): `~/.local/bin/chrome-agent --account kashcid` (or set `CHROME_AGENT_ACCOUNT=kashcid`).
+- First-time sign-in: launch `~/.local/bin/chrome-agent --account <alias> --headed https://colab.research.google.com/`, let the user complete Google sign-in/2FA in that window, verify logged-in state, then return it to headless (`~/.local/bin/chrome-agent --account <alias> --headless`).
+- Never copy cookies or databases from `~/.config/google-chrome/Profile *` into agent profile dirs; always sign in interactively once per account.
+
 Consuming skills keep only their own workflows and point here for mechanics: `remote-execution` (Kaggle/Colab web UI), `comm` (Google Groups / YouTube Studio), `logging` (Goodreads / Letterboxd), `review` (GitHub pending-review UI edits), `money` (MF Central/Ally login + statement downloads).
 
 ## User's own Chrome — Tampermonkey customization

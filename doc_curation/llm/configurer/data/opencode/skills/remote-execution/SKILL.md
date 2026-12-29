@@ -168,6 +168,22 @@ doc-curation remote-jobs kaggle-run \
   - OCR: `text-extraction-ocr` (`sansar_ocr` / `qwen_vl` `--colab --drive-upload`, `package-colab`, result loaders).
   - Proofreader batch: `proofreader-hyphenator` (`kaggle_runner.prepare_colab_batch` / `apply_colab_results`).
 
+### Multi-account Colab rotation
+
+When the `default` Colab account hits GPU usage limits (`Cannot connect to GPU backend`), rotate to another Google account configured via `chrome-agent --account <alias>` (account table, ports `9222–9225`, and one-time `--headed` sign-in flow live in the `browser` skill):
+
+1. Start the secondary agent profile headlessly: `~/.local/bin/chrome-agent --account kashcid` (port `9223`; or `sb` on `9224`, `shruthi` on `9225`).
+2. Share the staged Drive notebook and batch zip with the secondary account (or make the batch zip link-readable so the notebook can fetch it with `gdown <file_id>`).
+   - Secondary accounts mount *their own* `MyDrive/`, not `vishvas.vasuki`'s `MyDrive/` — either fetch the batch zip by Drive file ID (`gdown`) or add a Drive shortcut to the shared folder in the secondary account's `MyDrive/`.
+3. Run `colab-run` targeting that account's CDP port and email hint:
+   ```bash
+   doc-curation remote-jobs colab-run \
+     --cdp-url http://127.0.0.1:9223 \
+     --account-hint kashcidv@gmail.com \
+     --notebook <drive-id-or-url> --per-cell-timeout-s 1800
+   ```
+4. Retrieve the results zip either from the secondary account's Drive (share its `remote_jobs/` output folder back with `vishvas.vasuki@gmail.com` once) or from `~/Downloads` via Colab's `files.download`.
+
 ### Live tunnel (interactive endpoint)
 
 - When a job must serve a model to a local client (e.g. a `vLLM` tunnel for the proofreader/interleaver), the domain README owns the serve command (`doc_curation/llm/proofreader/kaggle_jobs/README.md`, section A).
