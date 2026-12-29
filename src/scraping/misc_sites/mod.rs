@@ -17,6 +17,7 @@ pub mod iskcon_vedabase;
 pub mod koil;
 pub mod meghamaalaa;
 pub mod muktabodha;
+pub mod nyasabhakti;
 pub mod parankusha;
 pub mod prexaa;
 pub mod sambhashana_sandesha;

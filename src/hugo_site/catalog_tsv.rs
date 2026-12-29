@@ -7,11 +7,13 @@ pub const UT_DHARMA_PREFIX: &str = "ut-dharma:";
 pub const MUKTABODHA_PREFIX: &str = "muktabodha:";
 pub const INDIKE_PREFIX: &str = "indike:";
 pub const ADVAITA_SHARADA_PREFIX: &str = "advaitasharada:";
+pub const NYASABHAKTI_PREFIX: &str = "nyasabhakti:";
 
 const GRANTHA_MARKER: &str = "granthasangraha";
 const UT_SANSKRIT_MARKER: &str = "sites.utexas.edu/sanskrit";
 const INDIKE_PRAMANA_MARKER: &str = "indike.org/pramana";
 const ADVAITA_SHARADA_MARKER: &str = "advaitasharada.sringeri.net";
+const NYASABHAKTI_MARKER: &str = "nyasabhakti.com";
 
 pub const HEADER: [&str; 5] = [
   "source_path",
@@ -90,6 +92,35 @@ fn advaita_sharada_slug(url: &str) -> String {
   String::new()
 }
 
+fn nyasabhakti_book_id(url: &str) -> String {
+  let low = url.to_lowercase();
+  let Some(idx) = low.find(NYASABHAKTI_MARKER) else {
+    return String::new();
+  };
+  let rest = &url[idx + NYASABHAKTI_MARKER.len()..];
+  if let Some(q_idx) = rest.find('?') {
+    let query = rest[q_idx + 1..].split('#').next().unwrap_or("");
+    for pair in query.split('&') {
+      if let Some((k, v)) = pair.split_once('=') {
+        if k.eq_ignore_ascii_case("book") {
+          let decoded = percent_decode(v).trim().to_string();
+          if !decoded.is_empty() {
+            return decoded;
+          }
+        }
+      }
+    }
+  }
+  let base = strip_query_frag(rest).trim_matches('/');
+  let parts: Vec<&str> = base.split('/').filter(|p| !p.is_empty()).collect();
+  for i in 0..parts.len() {
+    if parts[i] == "books" && i + 1 < parts.len() {
+      return percent_decode(parts[i + 1]).trim().to_string();
+    }
+  }
+  String::new()
+}
+
 pub fn get_catalog_source_path(source_path: &str) -> String {
   let sp = source_path.trim();
   if sp.is_empty() {
@@ -101,16 +132,27 @@ pub fn get_catalog_source_path(source_path: &str) -> String {
     MUKTABODHA_PREFIX,
     INDIKE_PREFIX,
     ADVAITA_SHARADA_PREFIX,
+    NYASABHAKTI_PREFIX,
   ] {
     if let Some(rest) = sp.strip_prefix(prefix) {
       let mut body = rest.trim();
-      if matches!(prefix, VV_PDFS_PREFIX | INDIKE_PREFIX | ADVAITA_SHARADA_PREFIX) {
+      if matches!(
+        prefix,
+        VV_PDFS_PREFIX | INDIKE_PREFIX | ADVAITA_SHARADA_PREFIX | NYASABHAKTI_PREFIX
+      ) {
         body = body.trim_start_matches('/');
       }
       return format!("{}{}", prefix, body);
     }
   }
   let low = sp.to_lowercase();
+  if low.contains(NYASABHAKTI_MARKER) {
+    let id = nyasabhakti_book_id(sp);
+    if !id.is_empty() {
+      return format!("{}{}", NYASABHAKTI_PREFIX, id);
+    }
+    return sp.to_string();
+  }
   if low.contains(ADVAITA_SHARADA_MARKER) {
     let slug = advaita_sharada_slug(sp);
     if !slug.is_empty() {
@@ -463,6 +505,14 @@ mod tests {
     assert_eq!(
       get_catalog_source_path("https://advaitasharada.sringeri.net/split/brahmasutra-bhashya/1/BM/"),
       "advaitasharada:brahmasutra-bhashya/BM"
+    );
+    assert_eq!(
+      get_catalog_source_path("https://nyasabhakti.com/book-reader/?book=Sribhashya_RGM&wc=Sribhashya_RGM-text-style-v0001-20261110&page=page-0001"),
+      "nyasabhakti:Sribhashya_RGM"
+    );
+    assert_eq!(
+      get_catalog_source_path("https://nyasabhakti.com/book-reader/books/gitabhashya-nsa-kannada/book.json"),
+      "nyasabhakti:gitabhashya-nsa-kannada"
     );
   }
 }

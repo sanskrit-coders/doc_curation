@@ -103,7 +103,7 @@ For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarv
 - **Frontmatter vs. horizontal rules:**
   - Anchor frontmatter regexes to the start of the file: `\A(?:\+\+\+.*?^\+\+\+|---.*?^---)`.
   - Why: an unanchored `^---.*?^---` with `MULTILINE`/`DOTALL` swallows content between mid-file `---` horizontal rules.
-  - Preserve mid-file separators (`____________`, `---`) and headings in place.
+  - Preserve mid-file separators (`_____`) and headings in place; replace standalone `-+` / `---` mid-file separators with `_____` per `proofreader-hyphenator` so they are never parsed as Setext H2 faux headings.
 - **Verify invariants before writing** (for any block splitting, merging, or commentary/avatārikā separation), assert that:
   1. The whitespace-stripped character stream of each layer (`विश्वास-प्रस्तुतिः`, translations, `मूलम्`, `*टीका`, `*अवतारिका`/`*विनियोगः`) is unchanged before and after (except where text is intentionally moved between layers).
   2. `<details>` / `</details>` and `<div` / `</div>` tag counts are balanced (`details.common.has_balanced_details` / `details.common.count_details_tags`).

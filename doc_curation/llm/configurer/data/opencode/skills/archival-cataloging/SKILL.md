@@ -107,7 +107,7 @@ the `varada-rAjaH_vyavahAra-nirNayaH/intro.md` works list):
 - **Layout (mūlam + English details, interleaved):** follow `commentary-translation` skill layout.
   - Within each section/subsection, wrap the transcript paragraphs in `<details open><summary>मूलम्</summary>\n\n...\n\n</details>` (with blank lines around the body so paragraphs render properly; never put `#` headings inside `<details>`).
   - Immediately below it, add an interleaved `<details><summary>English</summary>\n\n...\n\n</details>` translation block; do not dump the whole English translation only at the end.
-- **Script/transliteration:** transliterate Tamil to **Devanagari** using `aksharamukha_helper.transliterate_tamil` (see `transliteration` skill), not IAST or Tamil script, unless the source/context specifically requires Tamil script; preserve Sanskrit terms faithfully.
+- **Script/transliteration:** transliterate Tamil and Kannada to **Devanagari** per the `website` skill (`aksharamukha_helper.transliterate_tamil` / `sanscript`; see `transliteration` skill), not IAST or Tamil/Kannada script, unless the source/context specifically requires the native script; preserve Sanskrit terms faithfully.
 - **Long audio / LLM:** for long audio use an existing Gemini/LLM workflow (chunk as needed, grounding timestamps to VTT cue indices); if a paid-LLM pass is pending, record a `<details><summary>TODO: Pending</summary>` block (do not claim done).
 
 ## Markdown deduplication

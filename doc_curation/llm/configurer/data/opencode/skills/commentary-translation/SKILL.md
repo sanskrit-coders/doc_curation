@@ -413,6 +413,7 @@ Applies to `js_include` targets (`vishvAsa-prastutiH` / `sarvASh_TIkAH` / shared
 - Remove Pandoc's 72-column soft-wrap ("fake") newlines inside prose paragraphs and bullet continuations.
   - Pass `--wrap=none` to Pandoc.
   - Join soft line wraps while preserving intentional `  \n` line breaks, `\n\n` paragraph breaks, list items, blockquotes, and bold heading lines.
+  - Replace standalone `-+` lines (`-`, `---`, `----`) with `_____` per the `proofreader-hyphenator` skill so Setext H2 faux headings are never created.
 
 ## Build technique (no retyping, ever)
 - Work from the source file plus a saved copy of the pre-change host page (back it up before overwriting); once installed, the page is already re-cut and the script is not re-runnable.

@@ -41,7 +41,7 @@ use doc_curation::sanskrit::proofread_check::check_markdown;
 use doc_curation::scraping::geni;
 use doc_curation::scraping::whatsapp;
 use doc_curation::scraping::x_lists;
-use doc_curation::scraping::misc_sites::{indike, indike_batch, meghamaalaa};
+use doc_curation::scraping::misc_sites::{indike, indike_batch, meghamaalaa, nyasabhakti};
 use doc_curation::scraping::telegram::audit as telegram_audit;
 use doc_curation::scraping::telegram::channel_pdfs::{download_channel_pdfs, DEFAULT_EXTENSIONS};
 use std::collections::{BTreeMap, HashSet};
@@ -206,6 +206,11 @@ enum Commands {
     Meghamaalaa {
         #[command(subcommand)]
         cmd: MeghamaalaaCommands,
+    },
+    /// Scrape and ingest missing Kannada books from nyasabhakti.com
+    Nyasabhakti {
+        #[command(subcommand)]
+        cmd: NyasabhaktiCommands,
     },
     /// Convert a .docx file to Markdown and extract/optimize embedded images as JPEGs
     DocxToMd {
@@ -1145,6 +1150,39 @@ enum MeghamaalaaCommands {
         spec: PathBuf,
         #[arg(long)]
         dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum NyasabhaktiCommands {
+    Ingest {
+        #[arg(long, default_value = nyasabhakti::DEFAULT_CACHE_DIR)]
+        cache_dir: PathBuf,
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa")]
+        vishvasa_dir: PathBuf,
+        #[arg(long, default_value_t = 12)]
+        workers: usize,
+        /// Optional book_root_id filter (default: all 3 missing Kannada books)
+        #[arg(long)]
+        book: Option<String>,
+    },
+    /// Interleave Devanāgarified Gītābhāṣya Kannada (NSA) into sarvASh_TIkAH + prefill host js_includes
+    InterleaveGitabhashya {
+        #[arg(long, default_value = nyasabhakti::DEFAULT_CACHE_DIR)]
+        cache_dir: PathBuf,
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa")]
+        vishvasa_dir: PathBuf,
+        #[arg(long, default_value_t = 12)]
+        workers: usize,
+    },
+    /// Interleave Devanāgarified Tiruppāvai Kannada into 02_tirup-pAvai_ANDAL_474-503/_index.md (and fix -+ faux headings)
+    InterleaveTiruppavai {
+        #[arg(long, default_value = nyasabhakti::DEFAULT_CACHE_DIR)]
+        cache_dir: PathBuf,
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa")]
+        vishvasa_dir: PathBuf,
+        #[arg(long, default_value_t = 12)]
+        workers: usize,
     },
 }
 
@@ -2309,6 +2347,46 @@ fn run(cli: Cli) -> Result<(), String> {
                 println!("Dumped {n} file(s)");
                 Ok(())
             }
+        },
+        Commands::Nyasabhakti { cmd } => match cmd {
+            NyasabhaktiCommands::Ingest {
+                cache_dir,
+                vishvasa_dir,
+                workers,
+                book,
+            } => match book.as_deref() {
+                None => nyasabhakti::ingest_all_missing(&cache_dir, &vishvasa_dir, workers)
+                    .map_err(|e| e.to_string()),
+                Some("gitabhashya-nsa-kannada") => {
+                    nyasabhakti::ingest_gitabhashya_nsa_kannada(&cache_dir, &vishvasa_dir, workers)
+                        .map_err(|e| e.to_string())
+                }
+                Some("sribhashya-nsa-kannada-editor") => {
+                    nyasabhakti::ingest_sribhashya_nsa_kannada(&cache_dir, &vishvasa_dir, workers)
+                        .map_err(|e| e.to_string())
+                }
+                Some("tiruppavai-kannada-single-page") => {
+                    nyasabhakti::ingest_tiruppavai_kannada(&cache_dir, &vishvasa_dir, workers)
+                        .map_err(|e| e.to_string())
+                }
+                Some(other) => Err(format!("Unsupported book for ingest: {other}")),
+            },
+            NyasabhaktiCommands::InterleaveGitabhashya {
+                cache_dir,
+                vishvasa_dir,
+                workers,
+            } => nyasabhakti::interleave_gitabhashya_to_sarvash_tikah(
+                &cache_dir,
+                &vishvasa_dir,
+                workers,
+            )
+            .map_err(|e| e.to_string()),
+            NyasabhaktiCommands::InterleaveTiruppavai {
+                cache_dir,
+                vishvasa_dir,
+                workers,
+            } => nyasabhakti::interleave_tiruppavai_into_sarva(&cache_dir, &vishvasa_dir, workers)
+                .map_err(|e| e.to_string()),
         },
         Commands::DocxToMd {
             docx_path,

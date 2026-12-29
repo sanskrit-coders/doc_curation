@@ -101,13 +101,14 @@ interrupted, rate-limited, or pruned agent sessions:
   (and `मूलम्` context, if present) unmistakably shows two separate sentences or
   commentary glosses fused without punctuation (never add `।` mid-clause).
 - Remove wasteful newlines, like those before `</details>` or between half-verses.
+- **Replace standalone `-+` lines (`-`, `---`, `----`) with `_____`:** Outside YAML frontmatter and Markdown tables, standalone `-+` lines can be parsed as Setext H2 faux headings (when preceded by non-blank text) or noisy horizontal rules; replace them with `_____`.
 - Preserve intentional styles like **bold** and *italic*.
 - **Preserve editorial notes `+++(...)+++` and broken-sandhi `+` markers:**
   - `+++(...)+++` marks an inline editorial gloss/note, and a standalone `+` adjacent to a word marks a deliberately broken sandhi (e.g. `+अनुमित–`, `स्वान्तस्य + आन्तर...`).
   - When a broken-sandhi `+` sits immediately before or after an editorial note, they concatenate into **`++++(...)+++`** (4 leading `+`, 3 trailing `+` — e.g. `स्वान्तस्य ++++(सुखाद्य्-)+++आन्तरगुणाधारतावभास`, `न ++++(प्रधान-)+++अनुमानापेक्षा`, `स्वकीयेन ++++(जीव-)+++आत्मना`) or **`+++(...)++++`** (3 leading, 4 trailing). Two adjacent notes form **`+++(...)++++++(...)+++`** (6 `+` in the middle).
   - **Never strip** an asymmetric 4-plus opener/closer at a potential sandhi joint or a 6-plus seam between adjacent notes. Only collapse clearly accidental symmetric multi-wrapping (e.g. `++++++(...)++++++`, `+++++++++(...)+++++++++`) or `++++(` where no sandhi is possible (e.g. immediately after `।`/`॥` or before `।`).
 - Preserve existing titles, headings, and paragraphs; when adding or reorganizing navigation headings (see **Navigation headings** below), build cleanly around existing headings rather than dropping them.
-- **Tamil script, `_alt` versions, and `publish_date`:** Follow the `website` skill ("Content conventions") — always transliterate Tamil/Maṇipravāḷam (including embedded Tamil quotes) to Devanāgarī (leaving Tamil-origin Devanāgarī unhyphenated), place distinct alternate witnesses as neighboring `*_alt.md` files, and mark scheduled releases in `private/` with `publish_date`.
+- **Tamil and Kannada scripts, `_alt` versions, and `publish_date`:** Follow the `website` skill ("Content conventions") — always transliterate Tamil/Maṇipravāḷam and Kannada (including embedded quotes) to Devanāgarī (leaving non-Sanskrit Devanāgarī unhyphenated), place distinct alternate witnesses as neighboring `*_alt.md` files, and mark scheduled releases in `private/` with `publish_date`.
 
 ## Source errors and doubtful readings
 

@@ -13,7 +13,7 @@ categories = ["text-processing"]
 include = ["/src/**/*", "/Cargo.toml", "/README.md", "/LICENSE*", "/doc_curation/llm/proofreader/data/*.toml"]
 
 [dependencies]
-md_curation = "0.1.4"
+md_curation = "0.1.6"
 curation_utils = "0.3.1"
 genealogy_core = { path = "genealogy_core" }
 sanscript = "0.3.6"
