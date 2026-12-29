@@ -937,7 +937,7 @@ pub fn format_justified_padapatha_details_with_summary(
             let slp = deva_to_slp(&bare_p);
             let looks_verb = matches!(
                 bare_p.as_str(),
-                "पुनाहि" | "कृधि" | "गन्म" | "ब्रवन्" | "धक्" | "पस्फरीः" | "अशीमहि" | "रुहेम"
+                "पुनाहि" | "कृधि" | "गन्म" | "ब्रवन्" | "धक्" | "पस्फरीः" | "अशीमहि" | "रुहेम" | "तिष्ठ"
             ) || [
                 "mahi", "vahi", "masi", "Dvam", "tAm", "ntu", "antu", "eTa", "ema", "eya",
                 "eyuH", "yAt", "yAm", "yAs", "hi", "Di", "sva", "tAt", "ata", "anta", "antaH",
