@@ -244,20 +244,21 @@ fn protect_inline_english(text: &str) -> (String, Vec<String>) {
         Regex::new(r"[āīūṛṝḷḹēōṃṁḥṅñṭḍṇśṣṟḻṉĀĪŪṚḸĒŌṂṀḤṄÑṬḌṆŚṢâêîôûÂÊÎÔÛšŠ]").unwrap()
     });
     let re_eng_kw = RE_ENG_KW.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:usual|final|verses?|phrases?|imprecatory|imprecation|worn|effaced|lost|missing|damaged|gone|broken|front|back|side|face|east|west|north|south|left|right|top|bottom|lines?|plate|here|follow|following|details?|gift|boundaries|rates|specified|stops|continued|rest|after|above|below|illegible|blank|unreadable|space|omitted|defaced|part|first|second|third|fourth|fifth|sixth|same|stone|pillar|slab|copper|grant|record|seal|ring|margin|edge|fragment|fragmentary|incomplete|repeated|witnesses|shrine|door|frame|beside|more|writing|further|names|titles|descent|taluk|dated|about|field|figure|translated|etc)\b").unwrap()
+        Regex::new(r"(?i)\b(?:usual|final|verses?|phrases?|imprecatory|imprecation|worn|effaced|lost|missing|damaged|gone|broken|front|back|side|face|east|west|north|south|northern|southern|eastern|western|left|right|top|topmost|bottom|lines?|plate|here|follow|follows|following|details?|gift|gifts|boundaries|rates|specified|stops|continued|rest|after|above|below|illegible|blank|unreadable|space|omitted|omitting|repetitions?|defaced|part|portion|first|second|third|fourth|fifth|sixth|twelfth|thirteenth|fourteenth|fifteenth|same|stone|pillar|slab|copper|grant|grants|record|seal|sealings?|ring|margin|edge|fragment|fragmentary|incomplete|unfinished|repeated|witnesses|shrine|ṣrine|brass|door|frame|beside|more|writing|further|names?|named|titles?|descent|taluk|dated|about|field|figure|figures|translated|others?|other|villages?|settis?|nayakas?|heggades?|some|moon|sun|lists?|vrittis?|vṛttis?|vrittidars?|vṛttidārs?|their|vide|separate|page|this|also|effect|another|verandah|mortar|images?|mixed|characters?|letter|letters|centuries|century|contain|containing|share|holders?|columns?|displayed|probably|fish|symbol|symbols|emblem|fol|remainder|corresponds?|down|section|spiral|motif|flower|floral|obverse|reverse|edition|preparation|reading|cunningham|concordance|number|together|lotus|indicating|help|daughter|subject|earnt|own|money|panel|few|species|sandalwood|asafoetida|pine|sultan|perhaps|insertion|made|body|wanting|representation|lance|piece|stanzas?|beginning|previous|proper|hooded|etc)\b").unwrap()
     });
     let re_rom_plate = RE_ROM_PLATE.get_or_init(|| {
-        Regex::new(r"^(?:\((?:[IVX]{1,4}\.?\s*[ab]\.?|[IVX]{2,4}[ab]|I[ab]|II|III|IV|VI|VII|VIII|IX|XI|XII|XIII|XIV|XV)\)|\[(?:[IVX]{1,4}\s*[ab]|(?:First|Second|Third|Fourth|Fifth)\s+(?:Face|Side|Plate)\.?)\])$").unwrap()
+        Regex::new(r"^(?:\((?:[IVX]{1,4}\.?\s*[ab]\.?|[IVX]{2,4}[ab]|I[ab]|II|III|IV|VI|VII|VIII|IX|XI|XII|XIII|XIV|XV|ff?\.?|No\.?\s*\d+\s+of\s+\d+)\)|\[(?:[IVX]{1,4}\.?\s*[ab]?|ff?\*?|(?:First|Second|Third|Fourth|Fifth)\s+(?:Face|Side|Plate)\.?)\])$").unwrap()
     });
     let re_standalone_eng = RE_STANDALONE_ENG.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:TRANSLITERATION|in\s+lines?\s+\d+(?:\s*[-–]\s*\d+)?|etc\.?)\b").unwrap()
+        Regex::new(r"(?i)\b(?:TRANSLITERATION|completl?y\s+worn\s*out|in\s+lines?\s+\d+(?:\s*[-–]\s*\d+)?|etc\.?)\b").unwrap()
     });
 
     let mut saved = Vec::new();
     let stage1 = re_parens
         .replace_all(text, |caps: &regex::Captures| {
             let m = &caps[0];
-            if !re_diac.is_match(m) && (re_eng_kw.is_match(m) || re_rom_plate.is_match(m)) {
+            let eng_hits = re_eng_kw.find_iter(m).count();
+            if eng_hits >= 2 || (!re_diac.is_match(m) && (eng_hits >= 1 || re_rom_plate.is_match(m))) {
                 let ph = encode_placeholder(saved.len());
                 saved.push(m.to_string());
                 ph
@@ -465,7 +466,7 @@ fn re_iast_diac() -> &'static Regex {
 fn re_non_indic_hint() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?i)\b(?:the|and|with|from|this|that|which|plate|inscription|copper|stone|temple|king|year|lines?|side|obverse|reverse|usual|final|verses?|phrases?|imprecatory|effaced|worn|front|back|face|east|west|north|south|left|right|details?|gift|boundaries|rates|specified|stops|continued|omitted|transliteration|rest)\b").unwrap()
+        Regex::new(r"(?i)\b(?:the|and|with|from|this|that|which|plate|inscription|copper|stone|temple|king|year|lines?|side|obverse|reverse|usual|final|verses?|phrases?|imprecatory|effaced|worn|front|back|face|east|west|north|south|left|right|details?|gift|boundaries|rates|specified|stops|continued|omitted|transliteration|rest|same|other|others|named|shrine|ṣrine|door|frame|brass|names|list|lists|follow|follows|following|contain|containing)\b").unwrap()
     })
 }
 
@@ -519,7 +520,14 @@ pub fn convert_inscription_text(text: &str, lang: &str, script: &str) -> (String
                 let s = ln.trim();
                 if s.is_empty() {
                     out_lines.push(String::new());
-                } else if re_non_indic_hint().is_match(s) && !re_iast_diac().is_match(s) {
+                } else if (re_non_indic_hint().is_match(s) && !re_iast_diac().is_match(s))
+                    || (((s.starts_with('(') && (s.ends_with(')') || s.ends_with(").")))
+                        || (s.starts_with('[') && (s.ends_with(']') || s.ends_with("]."))))
+                        && !s.contains("||")
+                        && !s.contains('।')
+                        && !s.contains('⟨')
+                        && re_non_indic_hint().find_iter(s).count() >= 2)
+                {
                     out_lines.push(s.to_string());
                 } else {
                     out_lines.push(latin_indic_to_deva_opts(s, is_drav, is_hunt));
@@ -543,7 +551,14 @@ pub fn convert_inscription_text(text: &str, lang: &str, script: &str) -> (String
                 let s = ln.trim();
                 if s.is_empty() {
                     out_lines.push(String::new());
-                } else if re_non_indic_hint().is_match(s) && !re_iast_diac().is_match(s) {
+                } else if (re_non_indic_hint().is_match(s) && !re_iast_diac().is_match(s))
+                    || (((s.starts_with('(') && (s.ends_with(')') || s.ends_with(").")))
+                        || (s.starts_with('[') && (s.ends_with(']') || s.ends_with("]."))))
+                        && !s.contains("||")
+                        && !s.contains('।')
+                        && !s.contains('⟨')
+                        && re_non_indic_hint().find_iter(s).count() >= 2)
+                {
                     out_lines.push(s.to_string());
                 } else {
                     out_lines.push(latin_indic_to_deva_opts(s, is_drav, is_hunt));
@@ -552,8 +567,30 @@ pub fn convert_inscription_text(text: &str, lang: &str, script: &str) -> (String
             }
             return (out_lines.join("\n"), did);
         }
-        if lang == "und" && re_iast_diac().is_match(&working) && !re_non_indic_hint().is_match(&working) {
-            return (latin_indic_to_deva(&working, false), true);
+        if lang == "und" && re_iast_diac().is_match(&working) {
+            let und_drav = working.contains(['ē', 'ō', 'ṟ', 'ḻ', 'ṉ', 'Ē', 'Ō']);
+            let is_hunt = detect_hunterian_roman(&working);
+            let mut out_lines = Vec::new();
+            let mut did = false;
+            for ln in working.split('\n') {
+                let s = ln.trim();
+                if s.is_empty() {
+                    out_lines.push(String::new());
+                } else if (re_non_indic_hint().is_match(s) && !re_iast_diac().is_match(s))
+                    || (((s.starts_with('(') && (s.ends_with(')') || s.ends_with(").")))
+                        || (s.starts_with('[') && (s.ends_with(']') || s.ends_with("]."))))
+                        && !s.contains("||")
+                        && !s.contains('।')
+                        && !s.contains('⟨')
+                        && re_non_indic_hint().find_iter(s).count() >= 2)
+                {
+                    out_lines.push(s.to_string());
+                } else {
+                    out_lines.push(latin_indic_to_deva_opts(s, und_drav, is_hunt));
+                    did = true;
+                }
+            }
+            return (out_lines.join("\n"), did);
         }
     }
 
@@ -1395,7 +1432,7 @@ fn has_spurious_dev_or_raw_latn(mulam: &str, latn_opt: Option<&str>, lang: &str)
     }
     if RE_ENG_TRANSLIT
         .get_or_init(|| {
-            Regex::new(r"wऒर्न्|उसुअल्|ट्रन्स्ल|इम्प्रॆच|बच्क्|सॊउथ्|wऎस्त्|नॊर्थ्|ऎअस्त्|रैघ्त्|दॆतैल्स्|ऎफ़्फ़चॆ|एफ़्फ़चे|वॆर्सॆ|वेर्से|फ्रसॆ|फ्रेसे|तलुक़्|बॆसिदॆ|\((?:इ\s*अ|इ\s*ब्|इइ[\.\s]*अ\.?|इइ[\.\s]*ब्|इइइ[\.\s]*अ\.?|इइइ[\.\s]*ब्|इइ|इइइ|इइब्|इइअ|इइइअ|इइइब्|xविइइ|xxइइ|xxइइइ|लिने\s*[१-९]|अबोउत्\s+ओने)\)|इन् लिनॆ|(?:ऒ|ओ)(?:\u{092B}\u{093C}|\u{095E})्|(?:\u{092B}\u{093C}|\u{095E})(?:िनल्|ॊल्लॊw|ोल्लोw|चॆ|चे|िर्स्त्|्रॊन्त्|्रोन्त्|ोउर्थ्|िफ़्थ्|िगुरॆ|्रग्मे|्रग्मॆ)|गि(?:\u{092B}\u{093C}|\u{095E})्त्|लॆ(?:\u{092B}\u{093C}|\u{095E})्त्|ले(?:\u{092B}\u{093C}|\u{095E})्त्|स्पॆचि(?:\u{092B}\u{093C}|\u{095E})ि|\((?:\u{092B}\u{093C}|\u{095E})्\)").unwrap()
+            Regex::new(r"wऒर्न्|उसुअल्|ट्रन्स्ल|इम्प्रॆच|बच्क्|सॊउथ्|wऎस्त्|नॊर्थ्|ऎअस्त्|रैघ्त्|दॆतैल्स्|ऎफ़्फ़चॆ|एफ़्फ़चे|वॆर्सॆ|वेर्से|फ्रसॆ|फ्रेसे|तलुक़्|बॆसिदॆ|\((?:इ\s*अ|इ\s*ब्|इइ[\.\s]*अ\.?|इइ[\.\s]*ब्|इइइ[\.\s]*अ\.?|इइइ[\.\s]*ब्|इइ|इइइ|इइब्|इइअ|इइइअ|इइइब्|xविइइ|xxइइ|xxइइइ|लिने\s*[१-९]|अबोउत्\s+ओने|ऒथॆर्|सॊमॆ\s+ऒथॆर्स्|ऒमित्तिन्ग्|ऒन्\s+थॆ|ऒन्\s+अनॊथॆर्|इन्\s+थॆ|इन्\s+मिxऎद्|ब्य्\s+थॆ|रॊउन्द्\s+थॆ|हॆरॆ\s+फ़ॊल्लॊw|हेरे\s+फ़ोल्लोw|थॆ\s+उप्पॆर्|थॆ\s+रॆमैन्दॆर्|विदे\s+सेपरते|अल्सॊ\s+इन्|लेत्तेर्\s+म|नॊ\.\s*[0-9०-९]+|उन्फ़िनिस्हॆद्|स्पिरल्-मोतिफ़्|wइथ्\s+थे|ओफ़्\s+मित्रा|इ\.ए\.|आ\s+फ़ॆw|स्पेचिएस्|असफ़ोएतिद|अ\s+स्पेचिएस्|पॆर्हप्स्|ओने\s+लेत्तेर्|लन्चे\s+ओफ़्|ऒन्\s+थॆ|इन्\s+थॆ|थॆ\s+त्wऒ|सॆवॆरल्\s+ऒथॆर्|अन्द्\s+मन्य्|फ़ुर्थेर्\s+प्लतेस्|फ़्रॊम्\s+हॆरॆ|फ़्रोम्\s+हेरे|[0-9०-९]+\s+लिनॆस्\s+फ़ॊल्लॊwइन्ग्|[0-9०-९]+\s+लिनॆस्\s+मॊरॆ)|चोम्प्लेत्ल्य्\s+wओर्नोउत्|इन् लिनॆ|(?:ऒ|ओ)(?:\u{092B}\u{093C}|\u{095E})्|(?:\u{092B}\u{093C}|\u{095E})(?:िनल्|ॊल्लॊw|ोल्लोw|चॆ|चे|िर्स्त्|्रॊन्त्|्रोन्त्|ोउर्थ्|िफ़्थ्|िगुरॆ|्रग्मे|्रग्मॆ|ोल्\.|िस्ह्|्लोwएर्|्लॊरल्)|गि(?:\u{092B}\u{093C}|\u{095E})्त्|लॆ(?:\u{092B}\u{093C}|\u{095E})्त्|ले(?:\u{092B}\u{093C}|\u{095E})्त्|स्पॆचि(?:\u{092B}\u{093C}|\u{095E})ि|[\(\[](?:\u{092B}\u{093C}|\u{095E})्\*?[\)\]]|\[(?:सेचोन्द्|फ़िर्स्त्|थिर्द्|फ़ोउर्थ्|बच्क्|इ\s*फ़चे|इइ\s*फ़चे|इइइ\s*फ़चे|इइ\s*पिऎचॆ|अनॊथॆर्\s*पिऎचॆ|लिस्त्\s+ओफ़्|त्wऎल्फ़्थ्|फ़ॊउर्तॆऎन्थ्|फ़िफ़्तॆऎन्थ्|ऒब्वॆर्सॆ|थ्रॆऎ\s+फ़्लॊरल्|एदिचिओ|अ\s+नुम्बेर्|एअर्न्त्|ऒन्\s+थॆ|ऒन्\s+अ|ऒन्\s+अनॊथॆर्|रेप्रेसेन्ततिओन्|तोप्\s+पोर्तिओन्|तॊप्\s+पॊर्तिऒन्|ऒथॆर्स्\s+नमॆद्)").unwrap()
         })
         .is_match(mulam)
     {
