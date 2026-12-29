@@ -769,11 +769,9 @@ pub fn render_list_index(list: &XListMeta) -> String {
     }
     fm.push_str("+++\n\n");
     format!(
-        "{fm}Curated X list [{title}]({url}) from `{owner}` (via `@{account}`, list ID `{id}`).\n",
+        "{fm}Curated X list [{title}]({url}) (list ID `{id}`).\n",
         title = list.title,
         url = list.url,
-        owner = list.owner_handle,
-        account = list.account,
         id = list.list_id
     )
 }
@@ -1022,8 +1020,8 @@ pub fn render_list_report_from_entries(
     };
     out.push_str(&format!("- **Period**: {period_desc}\n"));
     out.push_str(&format!(
-        "- **Source list**: [{}]({}) (`{}`, via `@{}`)\n",
-        list.title, list.url, list.owner_handle, list.account
+        "- **Source list**: [{}]({})\n",
+        list.title, list.url
     ));
     out.push_str(&format!("- **Posts**: {}\n\n</details>\n", entries.len()));
 
@@ -1117,7 +1115,7 @@ pub fn render_overall_report(
     compiled_at_local: &str,
     window_start_utc: DateTime<Utc>,
     window_end_utc: DateTime<Utc>,
-    accounts: &[String],
+    _accounts: &[String],
 ) -> String {
     let total_posts: usize = rows.iter().map(|r| r.post_count).sum();
     let lists_with_posts = rows.iter().filter(|r| r.has_report && r.post_count > 0).count();
@@ -1147,35 +1145,28 @@ pub fn render_overall_report(
         ),
     };
     out.push_str(&format!("- **Period**: {period_desc}\n"));
-    let mut account_order: Vec<String> = accounts.to_vec();
-    for r in rows {
-        if !account_order.contains(&r.account) {
-            account_order.push(r.account.clone());
-        }
-    }
-
-    out.push_str(&format!(
-        "- **Accounts**: {}\n",
-        account_order
-            .iter()
-            .map(|a| format!("[`@{a}`](https://x.com/{a}/lists)"))
-            .collect::<Vec<_>>()
-            .join(", ")
-    ));
     out.push_str(&format!(
         "- **Lists with posts**: {lists_with_posts} / {} ({total_posts} total posts)\n\n",
         rows.len()
     ));
-    out.push_str("| Account | List | Posts | Report |\n|---|---|---:|---|\n");
-    for r in rows {
+
+    let mut sorted_rows: Vec<&OverallListRow> = rows.iter().collect();
+    sorted_rows.sort_by(|a, b| {
+        a.title
+            .to_lowercase()
+            .cmp(&b.title.to_lowercase())
+            .then_with(|| a.slug.cmp(&b.slug))
+    });
+
+    out.push_str("| List | Posts | Report |\n|---|---:|---|\n");
+    for r in &sorted_rows {
         let rep_link = if r.has_report {
             format!("[`{}/{page_date}`](/xnews/{}/{page_date}/)", r.slug, r.slug)
         } else {
             "—".to_string()
         };
         out.push_str(&format!(
-            "| `@{}` | [{}]({}) | {} | {} |\n",
-            r.account,
+            "| [{}]({}) | {} | {} |\n",
             r.title.replace('|', "\\|"),
             r.url,
             r.post_count,
@@ -1184,23 +1175,16 @@ pub fn render_overall_report(
     }
     out.push_str("\n</details>\n");
 
-    for acct in account_order {
-        let items: Vec<&OverallListRow> = rows
-            .iter()
-            .filter(|r| r.account == acct && r.has_report)
-            .collect();
-        if items.is_empty() {
+    for r in sorted_rows {
+        if !r.has_report {
             continue;
         }
-        out.push_str(&format!("\n## @{acct}\n"));
-        for r in items {
-            let inc_url = format!("/xnews/{}/{page_date}", r.slug);
-            let title_attr = escape_html_attr(&r.title);
-            let title_html = sanitize_md_text(&r.title);
-            out.push_str(&format!(
-                "\n<div class=\"js_include\" url=\"{inc_url}\" newLevelForH1=\"3\" includeTitle=\"true\" title=\"{title_attr}\"><details open><summary><h3>{title_html} …{{Loading}}…</h3></summary>\n\n</details></div>\n"
-            ));
-        }
+        let inc_url = format!("/xnews/{}/{page_date}", r.slug);
+        let title_attr = escape_html_attr(&r.title);
+        let title_html = sanitize_md_text(&r.title);
+        out.push_str(&format!(
+            "\n<div class=\"js_include\" url=\"{inc_url}\" newLevelForH1=\"2\" includeTitle=\"true\" title=\"{title_attr}\"><details open><summary><h2>{title_html} …{{Loading}}…</h2></summary>\n\n</details></div>\n"
+        ));
     }
 
     out
@@ -1347,6 +1331,8 @@ pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
                     pages_updated.insert(pd.clone(), n);
                     affected_page_dates.insert(pd.clone());
                     if !opts.dry_run {
+                        let idx_p = list_dir.join("_index.md");
+                        fs::write(&idx_p, render_list_index(list)).map_err(|e| e.to_string())?;
                         let md = render_list_report_from_entries(
                             list,
                             &merged,
@@ -1460,9 +1446,7 @@ pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
                 if !opts.dry_run {
                     fs::create_dir_all(&list_dir).map_err(|e| e.to_string())?;
                     let idx_path = list_dir.join("_index.md");
-                    if !idx_path.is_file() {
-                        fs::write(&idx_path, render_list_index(list)).map_err(|e| e.to_string())?;
-                    }
+                    fs::write(&idx_path, render_list_index(list)).map_err(|e| e.to_string())?;
                     let md = render_list_report_from_entries(
                         list,
                         &merged,
@@ -1774,6 +1758,7 @@ mod tests {
             now,
         );
         assert!(list_md.contains("<details open><summary>Compilation metadata</summary>"));
+        assert!(!list_md.contains("via `@"));
         assert!(list_md.contains("- **Posts**: 2"));
         assert!(list_md.contains("###### OpIndia.com (`@OpIndia_com`)"));
         assert!(list_md.contains("###### First Author (`@first_user`)"));
@@ -1820,6 +1805,8 @@ mod tests {
         assert!(prefilled.contains("Sample headline"));
         assert!(prefilled.contains("Older post in same week"));
         assert!(prefilled.contains("…{Loading}…"));
+        assert!(!prefilled.contains("## @"));
+        assert!(!prefilled.contains("**Accounts**"));
         fs::write(&overall_fp, &prefilled).unwrap();
 
         let audit = audit_markdown_tree(
