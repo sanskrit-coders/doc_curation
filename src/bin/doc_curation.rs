@@ -694,6 +694,12 @@ enum AccentCommands {
         #[arg(long)]
         write: bool,
     },
+    /// Repair flagged `सन्दिग्ध-विच्छेदः` / `उत्तरपद-खण्डः` split/sandhi fragments via exact rejoins, attested compound rejoins, and sandhi normalization
+    RepairSplits {
+        paths: Vec<PathBuf>,
+        #[arg(long)]
+        write: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1514,6 +1520,13 @@ fn run(cli: Cli) -> Result<(), String> {
                         )?;
                         println!("{cp}: {st:?}");
                     }
+                } else if corpus.eq_ignore_ascii_case("kyv") {
+                    for cp in ["tb", "tk", "ms", "ks"] {
+                        let st = doc_curation::sanskrit::accent::tb_dicts::rebuild_taittiriya_dicts(
+                            cp, None, None, None,
+                        )?;
+                        println!("{cp}: {st:?}");
+                    }
                 } else {
                     let st = doc_curation::sanskrit::accent::tb_dicts::rebuild_taittiriya_dicts(
                         &corpus,
@@ -1540,6 +1553,13 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             AccentCommands::RecoverMula { paths, write } => {
                 let st = doc_curation::sanskrit::accent::mula_recovery::recover_mula_paths(
+                    &paths, write,
+                )?;
+                println!("{st}");
+                Ok(())
+            }
+            AccentCommands::RepairSplits { paths, write } => {
+                let st = doc_curation::sanskrit::accent::split_repair::repair_splits_paths(
                     &paths, write,
                 )?;
                 println!("{st}");

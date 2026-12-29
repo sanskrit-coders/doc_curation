@@ -38,6 +38,23 @@ pub const TK_PADASVARA_DEST: &str =
     "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/kyv-tk-pada-svara";
 pub const TK_PRAKRTI_DEST: &str =
     "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/kyv-tk-prakRti-svara";
+
+pub const MS_SOURCE_DIR: &str =
+    "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/maitrAyaNIyam/saMhitA/sarva-prastutiH";
+pub const MS_STATIC_URL_PREFIX: &str = "/vedAH_yajuH/maitrAyaNIyam/saMhitA/";
+pub const MS_PADASVARA_DEST: &str =
+    "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/kyv-ms-pada-svara";
+pub const MS_PRAKRTI_DEST: &str =
+    "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/kyv-ms-prakRti-svara";
+
+pub const KS_SOURCE_DIR: &str =
+    "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/kAThakam/kaTha-kapiShTalAH/saMhitA/sarva-prastutiH";
+pub const KS_STATIC_URL_PREFIX: &str = "/vedAH_yajuH/kAThakam/kaTha-kapiShTalAH/saMhitA/";
+pub const KS_PADASVARA_DEST: &str =
+    "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/kyv-ks-pada-svara";
+pub const KS_PRAKRTI_DEST: &str =
+    "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/kyv-ks-prakRti-svara";
+
 pub const VISHVASA_ROOT: &str = "/home/vvasuki/gitland/vishvAsa";
 pub const VEDAWEB_RK_DIR: &str =
     "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/sarvASh_TIkAH";
@@ -659,6 +676,71 @@ fn locus_for_tk_file(rel: &Path) -> Option<(Vec<i64>, String)> {
     Some((nums, loc))
 }
 
+fn locus_for_ms_file(rel: &Path) -> Option<(Vec<i64>, String)> {
+    let fname = rel.file_name()?.to_str()?;
+    if fname.starts_with('_') || fname == "file_list.md" {
+        return None;
+    }
+    let mut nums: Vec<i64> = Vec::new();
+    let comps: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
+    for part in &comps[..comps.len().saturating_sub(1)] {
+        let head = part.split('_').next().unwrap_or("");
+        if !head.is_empty() && head.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(n) = head.parse::<i64>() {
+                nums.push(n);
+            }
+        }
+    }
+    let stem = rel.file_stem()?.to_str()?;
+    let lead = stem.split(['_', '-']).next().unwrap_or("");
+    if !lead.is_empty() && lead.chars().all(|c| c.is_ascii_digit()) {
+        if let Ok(n) = lead.parse::<i64>() {
+            nums.push(n);
+        }
+    }
+    if nums.is_empty() {
+        return None;
+    }
+    let loc = nums
+        .iter()
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(".");
+    Some((nums, loc))
+}
+
+fn locus_for_ks_file(rel: &Path) -> Option<(Vec<i64>, String)> {
+    let fname = rel.file_name()?.to_str()?;
+    if fname.starts_with('_') || fname == "file_list.md" {
+        return None;
+    }
+    let comps: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
+    let mut dir_nums: Vec<i64> = Vec::new();
+    for part in &comps[..comps.len().saturating_sub(1)] {
+        let head = part.split('_').next().unwrap_or("");
+        if !head.is_empty() && head.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(n) = head.parse::<i64>() {
+                dir_nums.push(n);
+            }
+        }
+    }
+    let stem = rel.file_stem()?.to_str()?;
+    let lead = stem.split(['_', '-']).next().unwrap_or("");
+    let file_num = lead.parse::<i64>().ok()?;
+    if dir_nums.len() >= 2 && dir_nums[0] == 5 {
+        let sk = vec![dir_nums[0], dir_nums[1], file_num];
+        let loc = format!("{}.{}.{}", dir_nums[0], dir_nums[1], file_num);
+        return Some((sk, loc));
+    }
+    if let Some(&sth) = dir_nums.last() {
+        let mut sk = dir_nums.clone();
+        sk.push(file_num);
+        let loc = format!("{sth}.{file_num}");
+        return Some((sk, loc));
+    }
+    None
+}
+
 /// Build `kyv-tb-pada-svara` in pure Rust (including TB-owned `js_include` static files).
 pub fn build_tb_padasvara(
     source_dir: &Path,
@@ -668,7 +750,7 @@ pub fn build_tb_padasvara(
     build_taittiriya_padasvara("tb", source_dir, dest_dir, vishvasa_root)
 }
 
-/// Build `kyv-tb-pada-svara` or `kyv-tk-pada-svara` in pure Rust.
+/// Build `kyv-{tb,tk,ms,ks}-pada-svara` in pure Rust.
 pub fn build_taittiriya_padasvara(
     corpus: &str,
     source_dir: &Path,
@@ -676,21 +758,28 @@ pub fn build_taittiriya_padasvara(
     vishvasa_root: &Path,
 ) -> Result<(usize, usize, usize), String> {
     assert_writable_dict_dest(dest_dir)?;
-    let is_tk = corpus.eq_ignore_ascii_case("tk");
-    let dict_name = if is_tk {
-        "kyv-tk-pada-svara"
-    } else {
-        "kyv-tb-pada-svara"
-    };
-    let static_url_prefix = if is_tk {
-        TK_STATIC_URL_PREFIX
-    } else {
-        TB_STATIC_URL_PREFIX
-    };
-    let title_desc = if is_tk {
-        "Kṛṣṇa Yajurveda Taittirīya Kāṭhaka padapāṭha"
-    } else {
-        "Kṛṣṇa Yajurveda Taittirīya Brāhmaṇa padapāṭha"
+    let cp = corpus.to_ascii_lowercase();
+    let (dict_name, static_url_prefix, title_desc) = match cp.as_str() {
+        "tk" => (
+            "kyv-tk-pada-svara",
+            TK_STATIC_URL_PREFIX,
+            "Kṛṣṇa Yajurveda Taittirīya Kāṭhaka padapāṭha",
+        ),
+        "ms" => (
+            "kyv-ms-pada-svara",
+            MS_STATIC_URL_PREFIX,
+            "Kṛṣṇa Yajurveda Maitrāyaṇī Saṃhitā padapāṭha",
+        ),
+        "ks" => (
+            "kyv-ks-pada-svara",
+            KS_STATIC_URL_PREFIX,
+            "Kṛṣṇa Yajurveda Kāṭhaka Saṃhitā padapāṭha",
+        ),
+        _ => (
+            "kyv-tb-pada-svara",
+            TB_STATIC_URL_PREFIX,
+            "Kṛṣṇa Yajurveda Taittirīya Brāhmaṇa padapāṭha",
+        ),
     };
     let existing_bab = dest_dir.join(format!("{dict_name}.babylon"));
     let (existing_briefs, existing_derivs) = load_existing_babylon_metadata(&existing_bab);
@@ -705,10 +794,11 @@ pub fn build_taittiriya_padasvara(
             continue;
         }
         if let Ok(rel) = p.strip_prefix(source_dir) {
-            let loc_opt = if is_tk {
-                locus_for_tk_file(rel)
-            } else {
-                locus_for_tb_file(rel)
+            let loc_opt = match cp.as_str() {
+                "tk" => locus_for_tk_file(rel),
+                "ms" => locus_for_ms_file(rel),
+                "ks" => locus_for_ks_file(rel),
+                _ => locus_for_tb_file(rel),
             };
             if let Some((sk, loc)) = loc_opt {
                 md_items.push((sk, loc, p.to_path_buf()));
@@ -2349,21 +2439,28 @@ pub fn build_taittiriya_prakrti_svara(
     vedaweb_dir: &Path,
 ) -> Result<(usize, usize, usize), String> {
     assert_writable_dict_dest(dest_dir)?;
-    let is_tk = corpus.eq_ignore_ascii_case("tk");
-    let src_name = if is_tk {
-        "kyv-tk-pada-svara"
-    } else {
-        "kyv-tb-pada-svara"
-    };
-    let dest_name = if is_tk {
-        "kyv-tk-prakRti-svara"
-    } else {
-        "kyv-tb-prakRti-svara"
-    };
-    let title_desc = if is_tk {
-        "Kṛṣṇa Yajurveda Taittirīya Kāṭhaka prakṛti-svara"
-    } else {
-        "Kṛṣṇa Yajurveda Taittirīya Brāhmaṇa prakṛti-svara"
+    let cp = corpus.to_ascii_lowercase();
+    let (src_name, dest_name, title_desc) = match cp.as_str() {
+        "tk" => (
+            "kyv-tk-pada-svara",
+            "kyv-tk-prakRti-svara",
+            "Kṛṣṇa Yajurveda Taittirīya Kāṭhaka prakṛti-svara",
+        ),
+        "ms" => (
+            "kyv-ms-pada-svara",
+            "kyv-ms-prakRti-svara",
+            "Kṛṣṇa Yajurveda Maitrāyaṇī Saṃhitā prakṛti-svara",
+        ),
+        "ks" => (
+            "kyv-ks-pada-svara",
+            "kyv-ks-prakRti-svara",
+            "Kṛṣṇa Yajurveda Kāṭhaka Saṃhitā prakṛti-svara",
+        ),
+        _ => (
+            "kyv-tb-pada-svara",
+            "kyv-tb-prakRti-svara",
+            "Kṛṣṇa Yajurveda Taittirīya Brāhmaṇa prakṛti-svara",
+        ),
     };
     let src_bab = padasvara_dir.join(format!("{src_name}.babylon"));
     let src_txt = fs::read_to_string(&src_bab).map_err(|e| format!("read {}: {e}", src_bab.display()))?;
@@ -2785,28 +2882,16 @@ pub fn rebuild_taittiriya_dicts(
     padasvara_dest: Option<&Path>,
     prakrti_dest: Option<&Path>,
 ) -> Result<TbDictBuildStats, String> {
-    let is_tk = corpus.eq_ignore_ascii_case("tk");
-    let src = source_dir.unwrap_or_else(|| {
-        Path::new(if is_tk {
-            TK_SOURCE_DIR
-        } else {
-            TB_SOURCE_DIR
-        })
-    });
-    let ps_dest = padasvara_dest.unwrap_or_else(|| {
-        Path::new(if is_tk {
-            TK_PADASVARA_DEST
-        } else {
-            TB_PADASVARA_DEST
-        })
-    });
-    let pr_dest = prakrti_dest.unwrap_or_else(|| {
-        Path::new(if is_tk {
-            TK_PRAKRTI_DEST
-        } else {
-            TB_PRAKRTI_DEST
-        })
-    });
+    let cp = corpus.to_ascii_lowercase();
+    let (def_src, def_ps, def_pr) = match cp.as_str() {
+        "tk" => (TK_SOURCE_DIR, TK_PADASVARA_DEST, TK_PRAKRTI_DEST),
+        "ms" => (MS_SOURCE_DIR, MS_PADASVARA_DEST, MS_PRAKRTI_DEST),
+        "ks" => (KS_SOURCE_DIR, KS_PADASVARA_DEST, KS_PRAKRTI_DEST),
+        _ => (TB_SOURCE_DIR, TB_PADASVARA_DEST, TB_PRAKRTI_DEST),
+    };
+    let src = source_dir.unwrap_or_else(|| Path::new(def_src));
+    let ps_dest = padasvara_dest.unwrap_or_else(|| Path::new(def_ps));
+    let pr_dest = prakrti_dest.unwrap_or_else(|| Path::new(def_pr));
     let (ps_entries, ps_tokens, ps_skipped) =
         build_taittiriya_padasvara(corpus, src, ps_dest, Path::new(VISHVASA_ROOT))?;
     let (pr_entries, pr_noms, pr_dhatus) =
@@ -2838,6 +2923,18 @@ mod tests {
         assert_eq!(
             locus_for_tb_file(Path::new("2/4_upahomAdi/2_20-24_A_tvA_hArSham.md")),
             Some((vec![2, 4, 2], "2.4.2".to_string()))
+        );
+        assert_eq!(
+            locus_for_ms_file(Path::new("1/06/12.md")),
+            Some((vec![1, 6, 12], "1.6.12".to_string()))
+        );
+        assert_eq!(
+            locus_for_ks_file(Path::new("3_orimikA/40_hiraNyagarbham/14.md")),
+            Some((vec![3, 40, 14], "40.14".to_string()))
+        );
+        assert_eq!(
+            locus_for_ks_file(Path::new("5_ashvamedhaH/13_shAdAnuvachanam/10.md")),
+            Some((vec![5, 13, 10], "5.13.10".to_string()))
         );
         assert_eq!(join_compound_sandhi("अंहः-मुच्"), "अंहोमुच्");
         assert_eq!(join_compound_sandhi("वृत्र-हा"), "वृत्रहा");

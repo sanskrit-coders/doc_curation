@@ -24,3 +24,4 @@ pub mod stats;
 pub mod tb_dicts;
 pub mod vaikhanasa_621;
 pub mod mula_recovery;
+pub mod split_repair;
