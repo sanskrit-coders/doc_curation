@@ -20,7 +20,7 @@ Gather posts from curated X lists and compile weekly (default) or daily per-list
 - **Target Hugo site:** `hindutva/xnews` (`~/gitland/hindutva/xnews/`, published at `https://hindutva.github.io/xnews/`).
 - **Canonical layout specification:** recorded in `~/gitland/hindutva/xnews/content/_index.md` for future LLM use (do not duplicate it here).
   - Weekly by default: `YYYY-MM-DD.md` is keyed to the week-start Monday, and refreshing merges new posts by `status_id` into all affected weekly per-list and `overall/` pages.
-  - Per-list reports: `content/<LIST_NAME>/YYYY-MM-DD.md` with a top `<details open><summary>Compilation metadata</summary>` block indicating compilation date/timestamp, period (`7d` / weekly by default), source list URL, and post count.
+  - Per-list reports: `content/<LIST_NAME>/YYYY-MM-DD.md` with a top `<details open><summary>Compilation metadata</summary>` block indicating compilation date/timestamp, period (`7d` / weekly by default), source list URL, and post count, followed by tweets grouped by user (`######` `h6` headings) with individual tweets also using `######` (`h6`) headings.
   - Overall digests: `content/overall/YYYY-MM-DD.md` combining all per-list reports for that week via prefilled `<div class="js_include" ...>` blocks.
 
 ### Gathering and compiling reports
@@ -37,6 +37,7 @@ Gather posts from curated X lists and compile weekly (default) or daily per-list
   - `--lists slug1,slug2` (filter by slug, title substring, or numeric list ID).
   - `--owned-only` (skip lists followed from other accounts, e.g. `@OnlyQualityPpl`).
   - `--include-empty` (also emit `YYYY-MM-DD.md` for lists with 0 posts).
+  - `--reformat-only` (re-group/re-render existing on-disk reports and re-prefill `overall/` without scraping X).
   - `--dry-run` and `--json` (preview counts without writing files).
 - **Authentication check:** if `doc-curation x-news` reports that `chrome-agent` landed on `/login`, follow the `browser` skill's `--headed` login pattern to sign into `x.com`, then switch back to `--headless`.
 

@@ -116,6 +116,7 @@ pub struct XNewsOptions {
     pub include_empty: bool,
     pub max_scrolls: usize,
     pub prefill: bool,
+    pub reformat_only: bool,
     pub dry_run: bool,
 }
 
@@ -133,6 +134,7 @@ impl Default for XNewsOptions {
             include_empty: false,
             max_scrolls: 60,
             prefill: true,
+            reformat_only: false,
             dry_run: false,
         }
     }
@@ -779,6 +781,8 @@ pub fn render_list_index(list: &XListMeta) -> String {
 #[derive(Debug, Clone)]
 pub struct RenderedPostEntry {
     pub status_id: String,
+    pub author_name: String,
+    pub author_handle: String,
     pub sort_ts_ms: i64,
     pub section_md: String,
 }
@@ -786,10 +790,7 @@ pub struct RenderedPostEntry {
 pub fn render_post_section(post: &XPost) -> RenderedPostEntry {
     let ts = post.created_utc.format("%Y-%m-%d %H:%M UTC").to_string();
     let author_name = sanitize_md_text(&post.author_name).replace('\n', " ");
-    let mut sec = format!(
-        "## {ts} — {author_name} (`@{}`) · [post]({})\n",
-        post.author_handle, post.permalink
-    );
+    let mut sec = format!("###### {ts} · [post]({})\n", post.permalink);
     if let Some(reposter) = &post.reposted_by {
         let rep = sanitize_md_text(reposter).replace('\n', " ");
         sec.push_str(&format!("\n*Reposted by {rep} (original post {ts})*\n"));
@@ -857,53 +858,101 @@ pub fn render_post_section(post: &XPost) -> RenderedPostEntry {
     }
     RenderedPostEntry {
         status_id: post.status_id.clone(),
+        author_name,
+        author_handle: post.author_handle.clone(),
         sort_ts_ms: post.created_utc.timestamp_millis(),
         section_md: sec.trim_end().to_string(),
     }
 }
 
-/// Parse existing `## ... [post](https://x.com/.../status/<ID>)` sections from an existing list report
-/// so refreshing merges new posts without losing older posts from earlier in the week.
+/// Parse existing post sections (`###### ... [post](...)` or legacy `## ... [post](...)`) from an
+/// existing list report so refreshing merges new posts and upgrades legacy formats seamlessly.
 pub fn parse_existing_post_sections(md_content: &str) -> Vec<RenderedPostEntry> {
     static STATUS_RE: OnceLock<Regex> = OnceLock::new();
-    let status_re =
-        STATUS_RE.get_or_init(|| Regex::new(r"https://x\.com/[^/\s)]+/status/(\d+)").unwrap());
+    static GROUP_RE: OnceLock<Regex> = OnceLock::new();
+    static LEGACY_HDR_RE: OnceLock<Regex> = OnceLock::new();
+    let status_re = STATUS_RE
+        .get_or_init(|| Regex::new(r"https://x\.com/([^/\s)]+)/status/(\d+)").unwrap());
+    let group_re =
+        GROUP_RE.get_or_init(|| Regex::new(r"^######\s+(.+?)\s+\(`@([^`]+)`\)\s*$").unwrap());
+    let legacy_hdr_re = LEGACY_HDR_RE.get_or_init(|| {
+        Regex::new(r"^##\s+(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s+UTC)\s+—\s+(.+?)\s+\(`@([^`]+)`\)\s+·\s+\[post\]\(([^)]+)\)").unwrap()
+    });
+
     let Some(details_end) = md_content.find("</details>") else {
         return Vec::new();
     };
     let after_details = &md_content[details_end + "</details>".len()..];
     let normalized = after_details.replace("\r\n", "\n");
-    let mut chunks: Vec<String> = Vec::new();
+
+    let mut chunks: Vec<(Option<(String, String)>, String)> = Vec::new();
+    let mut cur_group: Option<(String, String)> = None;
+    let mut cur_chunk_group: Option<(String, String)> = None;
     let mut cur = String::new();
+
     for line in normalized.lines() {
-        if line.starts_with("## ") {
+        let is_post_hdr =
+            line.starts_with("## ") || (line.starts_with("###### ") && status_re.is_match(line));
+        if is_post_hdr {
             if !cur.trim().is_empty() {
-                chunks.push(cur.trim().to_string());
+                chunks.push((cur_chunk_group.clone(), cur.trim().to_string()));
             }
+            cur_chunk_group = cur_group.clone();
             cur = format!("{line}\n");
+        } else if line.starts_with("###### ") {
+            if !cur.trim().is_empty() {
+                chunks.push((cur_chunk_group.clone(), cur.trim().to_string()));
+                cur.clear();
+            }
+            if let Some(gcaps) = group_re.captures(line) {
+                cur_group = Some((gcaps[1].trim().to_string(), gcaps[2].trim().to_string()));
+            }
         } else if !cur.is_empty() {
             cur.push_str(line);
             cur.push('\n');
         }
     }
     if !cur.trim().is_empty() {
-        chunks.push(cur.trim().to_string());
+        chunks.push((cur_chunk_group, cur.trim().to_string()));
     }
 
     let mut out = Vec::new();
-    for sec in chunks {
-        let first_line = sec.lines().next().unwrap_or("");
+    for (grp, sec) in chunks {
+        let mut lines_it = sec.lines();
+        let first_line = lines_it.next().unwrap_or("");
         let Some(caps) = status_re.captures(first_line) else {
             continue;
         };
-        let status_id = caps[1].to_string();
+        let url_handle = caps[1].to_string();
+        let status_id = caps[2].to_string();
         let sort_ts_ms = snowflake_to_utc(&status_id)
             .map(|dt| dt.timestamp_millis())
             .unwrap_or(0);
+
+        let (author_name, author_handle, normalized_sec) =
+            if let Some(lcaps) = legacy_hdr_re.captures(first_line) {
+                let ts = &lcaps[1];
+                let name = lcaps[2].trim().to_string();
+                let handle = lcaps[3].trim().to_string();
+                let url = &lcaps[4];
+                let rest: Vec<&str> = lines_it.collect();
+                let mut new_sec = format!("###### {ts} · [post]({url})");
+                if !rest.is_empty() {
+                    new_sec.push('\n');
+                    new_sec.push_str(&rest.join("\n"));
+                }
+                (name, handle, new_sec.trim_end().to_string())
+            } else {
+                let (name, handle) = grp.unwrap_or_else(|| (url_handle.clone(), url_handle.clone()));
+                (name, handle, sec)
+            };
+
         out.push(RenderedPostEntry {
             status_id,
+            author_name,
+            author_handle,
             sort_ts_ms,
-            section_md: sec,
+            section_md: normalized_sec,
         });
     }
     out
@@ -983,10 +1032,45 @@ pub fn render_list_report_from_entries(
         return out;
     }
 
+    let mut groups: HashMap<String, Vec<&RenderedPostEntry>> = HashMap::new();
     for entry in entries {
-        out.push('\n');
-        out.push_str(&entry.section_md);
-        out.push('\n');
+        let key = entry.author_handle.to_lowercase();
+        groups.entry(key).or_default().push(entry);
+    }
+    let mut grouped_list: Vec<(String, String, i64, Vec<&RenderedPostEntry>)> = groups
+        .into_iter()
+        .map(|(_key, mut items)| {
+            items.sort_by(|a, b| {
+                b.sort_ts_ms
+                    .cmp(&a.sort_ts_ms)
+                    .then_with(|| b.status_id.cmp(&a.status_id))
+            });
+            let max_ts = items.first().map(|e| e.sort_ts_ms).unwrap_or(0);
+            let display_handle = items
+                .first()
+                .map(|e| e.author_handle.clone())
+                .unwrap_or_default();
+            let display_name = items
+                .iter()
+                .map(|e| e.author_name.clone())
+                .find(|n| !n.is_empty() && !n.eq_ignore_ascii_case(&display_handle))
+                .unwrap_or_else(|| display_handle.clone());
+            (display_name, display_handle, max_ts, items)
+        })
+        .collect();
+    grouped_list.sort_by(|a, b| {
+        b.2.cmp(&a.2)
+            .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+    });
+
+    for (display_name, display_handle, _max_ts, items) in grouped_list {
+        let clean_name = sanitize_md_text(&display_name).replace('\n', " ");
+        out.push_str(&format!("\n###### {clean_name} (`@{display_handle}`)\n"));
+        for entry in items {
+            out.push('\n');
+            out.push_str(&entry.section_md);
+            out.push('\n');
+        }
     }
 
     out
@@ -1063,9 +1147,16 @@ pub fn render_overall_report(
         ),
     };
     out.push_str(&format!("- **Period**: {period_desc}\n"));
+    let mut account_order: Vec<String> = accounts.to_vec();
+    for r in rows {
+        if !account_order.contains(&r.account) {
+            account_order.push(r.account.clone());
+        }
+    }
+
     out.push_str(&format!(
         "- **Accounts**: {}\n",
-        accounts
+        account_order
             .iter()
             .map(|a| format!("[`@{a}`](https://x.com/{a}/lists)"))
             .collect::<Vec<_>>()
@@ -1092,13 +1183,6 @@ pub fn render_overall_report(
         ));
     }
     out.push_str("\n</details>\n");
-
-    let mut account_order: Vec<String> = accounts.to_vec();
-    for r in rows {
-        if !account_order.contains(&r.account) {
-            account_order.push(r.account.clone());
-        }
-    }
 
     for acct in account_order {
         let items: Vec<&OverallListRow> = rows
@@ -1147,6 +1231,65 @@ fn extract_post_count_from_report(md: &str) -> usize {
     parse_existing_post_sections(md).len()
 }
 
+fn read_disk_list_metas(out_content_dir: &PathBuf) -> Vec<XListMeta> {
+    let mut out = Vec::new();
+    let Ok(rd) = fs::read_dir(out_content_dir) else {
+        return out;
+    };
+    let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    dirs.sort();
+    for p in dirs {
+        let Some(slug) = p.file_name().and_then(|s| s.to_str()).map(str::to_string) else {
+            continue;
+        };
+        if slug == "overall" || slug.starts_with('.') {
+            continue;
+        }
+        let idx_p = p.join("_index.md");
+        let idx_raw = fs::read_to_string(&idx_p).unwrap_or_default();
+        static TITLE_RE: OnceLock<Regex> = OnceLock::new();
+        static URL_RE: OnceLock<Regex> = OnceLock::new();
+        static ID_RE: OnceLock<Regex> = OnceLock::new();
+        static ACCT_RE: OnceLock<Regex> = OnceLock::new();
+        static OWNER_RE: OnceLock<Regex> = OnceLock::new();
+        let title = TITLE_RE
+            .get_or_init(|| Regex::new(r#"(?m)^title\s*=\s*"([^"]+)""#).unwrap())
+            .captures(&idx_raw)
+            .map(|c| c[1].replace("\\\"", "\"").replace("\\\\", "\\"))
+            .unwrap_or_else(|| slug.clone());
+        let url = URL_RE
+            .get_or_init(|| Regex::new(r"(https://x\.com/i/lists/\d+)").unwrap())
+            .captures(&idx_raw)
+            .map(|c| c[1].to_string())
+            .unwrap_or_default();
+        let list_id = ID_RE
+            .get_or_init(|| Regex::new(r"/i/lists/(\d+)").unwrap())
+            .captures(&url)
+            .map(|c| c[1].to_string())
+            .unwrap_or_default();
+        let account = ACCT_RE
+            .get_or_init(|| Regex::new(r"via `@([^`]+)`").unwrap())
+            .captures(&idx_raw)
+            .map(|c| c[1].to_string())
+            .unwrap_or_else(|| "other".to_string());
+        let owner_handle = OWNER_RE
+            .get_or_init(|| Regex::new(r"from `([^`]+)`").unwrap())
+            .captures(&idx_raw)
+            .map(|c| c[1].to_string())
+            .unwrap_or_else(|| format!("@{account}"));
+        out.push(XListMeta {
+            account,
+            list_id,
+            title,
+            slug,
+            url,
+            owner_handle,
+            member_count: None,
+        });
+    }
+    out
+}
+
 pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
     let dur = parse_period_duration(&opts.period)?;
     let now_utc = Utc::now();
@@ -1160,123 +1303,190 @@ pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
         Cadence::Daily => opts.date.clone(),
     };
 
-    ensure_chrome_agent(&opts.cdp_url)?;
-    let mut guard = TargetGuard::new(&opts.cdp_url);
-    let target = open_target(&opts.cdp_url, "about:blank")?;
-    guard.track(target.id.clone());
-
-    let mut cdp = CdpSession::connect(&target.web_socket_debugger_url)?;
-    cdp.call("Page.enable", json!({}))?;
-    cdp.call("Runtime.enable", json!({}))?;
-
     let mut all_lists: Vec<XListMeta> = Vec::new();
-    for acct in &opts.accounts {
-        eprintln!("[x-news] Discovering lists for @{acct}...");
-        let discovered = discover_account_lists(&mut cdp, acct, opts.owned_only)?;
-        eprintln!("[x-news]   Found {} list(s) on @{acct}", discovered.len());
-        all_lists.extend(discovered);
-    }
-    assign_unique_slugs(&mut all_lists);
-
-    if !opts.list_filters.is_empty() {
-        let needles: Vec<String> = opts.list_filters.iter().map(|s| s.to_lowercase()).collect();
-        all_lists.retain(|l| {
-            let slug_l = l.slug.to_lowercase();
-            let title_l = l.title.to_lowercase();
-            needles
-                .iter()
-                .any(|n| slug_l.contains(n) || title_l.contains(n) || l.list_id == *n)
-        });
-    }
-
-    if !opts.dry_run {
-        fs::create_dir_all(&opts.out_content_dir).map_err(|e| e.to_string())?;
-        let overall_dir = opts.out_content_dir.join("overall");
-        fs::create_dir_all(&overall_dir).map_err(|e| e.to_string())?;
-        let overall_idx = overall_dir.join("_index.md");
-        if !overall_idx.is_file() {
-            fs::write(
-                &overall_idx,
-                "+++\ntitle = \"Overall\"\n+++\n\nCombined periodic digests across all curated X lists (prefilled via `js_include`).\n",
-            )
-            .map_err(|e| e.to_string())?;
-        }
-    }
-
     let mut affected_page_dates: BTreeSet<String> = BTreeSet::new();
-    affected_page_dates.insert(default_page_date.clone());
-
     let mut summaries: Vec<XListRunSummary> = Vec::new();
-    for list in &all_lists {
-        eprintln!(
-            "[x-news] Scraping @{}/{} ({})...",
-            list.account, list.slug, list.list_id
-        );
-        let posts = scrape_list_posts(&mut cdp, list, cutoff_utc, now_utc, opts.max_scrolls)?;
-        eprintln!(
-            "[x-news]   Collected {} post(s) in {}",
-            posts.len(),
-            opts.period
-        );
 
-        let mut bucketed: BTreeMap<String, Vec<RenderedPostEntry>> = BTreeMap::new();
-        for p in &posts {
-            let pd = page_date_for_post(p, opts.cadence, &default_page_date);
-            bucketed
-                .entry(pd)
-                .or_default()
-                .push(render_post_section(p));
+    if opts.reformat_only {
+        all_lists = read_disk_list_metas(&opts.out_content_dir);
+        if !opts.list_filters.is_empty() {
+            let needles: Vec<String> = opts.list_filters.iter().map(|s| s.to_lowercase()).collect();
+            all_lists.retain(|l| {
+                let slug_l = l.slug.to_lowercase();
+                let title_l = l.title.to_lowercase();
+                needles
+                    .iter()
+                    .any(|n| slug_l.contains(n) || title_l.contains(n) || l.list_id == *n)
+            });
         }
-        if opts.include_empty && !bucketed.contains_key(&default_page_date) {
-            bucketed.insert(default_page_date.clone(), Vec::new());
-        }
-
-        let mut pages_updated: BTreeMap<String, usize> = BTreeMap::new();
-        let list_dir = opts.out_content_dir.join(&list.slug);
-
-        for (pd, fresh_entries) in bucketed {
-            affected_page_dates.insert(pd.clone());
-            let rp = list_dir.join(format!("{pd}.md"));
-            let existing_entries = if rp.is_file() {
-                fs::read_to_string(&rp)
-                    .map(|raw| parse_existing_post_sections(&raw))
-                    .unwrap_or_default()
-            } else {
-                Vec::new()
-            };
-            let merged = merge_post_entries(existing_entries, fresh_entries);
-            let merged_len = merged.len();
-            pages_updated.insert(pd.clone(), merged_len);
-
-            if !opts.dry_run {
-                fs::create_dir_all(&list_dir).map_err(|e| e.to_string())?;
-                let idx_path = list_dir.join("_index.md");
-                if !idx_path.is_file() {
-                    fs::write(&idx_path, render_list_index(list)).map_err(|e| e.to_string())?;
+        for list in &all_lists {
+            let list_dir = opts.out_content_dir.join(&list.slug);
+            let mut pages_updated: BTreeMap<String, usize> = BTreeMap::new();
+            let mut list_total = 0usize;
+            if let Ok(rd) = fs::read_dir(&list_dir) {
+                let mut files: Vec<PathBuf> = rd
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| {
+                        p.is_file()
+                            && p.extension().and_then(|s| s.to_str()) == Some("md")
+                            && p.file_name().and_then(|s| s.to_str()) != Some("_index.md")
+                    })
+                    .collect();
+                files.sort();
+                for fp in files {
+                    let Some(pd) = fp.file_stem().and_then(|s| s.to_str()).map(str::to_string)
+                    else {
+                        continue;
+                    };
+                    let raw = fs::read_to_string(&fp).map_err(|e| e.to_string())?;
+                    let parsed = parse_existing_post_sections(&raw);
+                    let merged = merge_post_entries(Vec::new(), parsed);
+                    let n = merged.len();
+                    list_total += n;
+                    pages_updated.insert(pd.clone(), n);
+                    affected_page_dates.insert(pd.clone());
+                    if !opts.dry_run {
+                        let md = render_list_report_from_entries(
+                            list,
+                            &merged,
+                            &pd,
+                            opts.cadence,
+                            &opts.period,
+                            &compiled_at_local,
+                            cutoff_utc,
+                            now_utc,
+                        );
+                        fs::write(&fp, md).map_err(|e| e.to_string())?;
+                    }
                 }
-                let md = render_list_report_from_entries(
-                    list,
-                    &merged,
-                    &pd,
-                    opts.cadence,
-                    &opts.period,
-                    &compiled_at_local,
-                    cutoff_utc,
-                    now_utc,
-                );
-                fs::write(&rp, md).map_err(|e| e.to_string())?;
+            }
+            summaries.push(XListRunSummary {
+                account: list.account.clone(),
+                list_id: list.list_id.clone(),
+                title: list.title.clone(),
+                slug: list.slug.clone(),
+                url: list.url.clone(),
+                post_count: list_total,
+                pages_updated,
+            });
+        }
+    } else {
+        ensure_chrome_agent(&opts.cdp_url)?;
+        let mut guard = TargetGuard::new(&opts.cdp_url);
+        let target = open_target(&opts.cdp_url, "about:blank")?;
+        guard.track(target.id.clone());
+
+        let mut cdp = CdpSession::connect(&target.web_socket_debugger_url)?;
+        cdp.call("Page.enable", json!({}))?;
+        cdp.call("Runtime.enable", json!({}))?;
+
+        for acct in &opts.accounts {
+            eprintln!("[x-news] Discovering lists for @{acct}...");
+            let discovered = discover_account_lists(&mut cdp, acct, opts.owned_only)?;
+            eprintln!("[x-news]   Found {} list(s) on @{acct}", discovered.len());
+            all_lists.extend(discovered);
+        }
+        assign_unique_slugs(&mut all_lists);
+
+        if !opts.list_filters.is_empty() {
+            let needles: Vec<String> = opts.list_filters.iter().map(|s| s.to_lowercase()).collect();
+            all_lists.retain(|l| {
+                let slug_l = l.slug.to_lowercase();
+                let title_l = l.title.to_lowercase();
+                needles
+                    .iter()
+                    .any(|n| slug_l.contains(n) || title_l.contains(n) || l.list_id == *n)
+            });
+        }
+
+        if !opts.dry_run {
+            fs::create_dir_all(&opts.out_content_dir).map_err(|e| e.to_string())?;
+            let overall_dir = opts.out_content_dir.join("overall");
+            fs::create_dir_all(&overall_dir).map_err(|e| e.to_string())?;
+            let overall_idx = overall_dir.join("_index.md");
+            if !overall_idx.is_file() {
+                fs::write(
+                    &overall_idx,
+                    "+++\ntitle = \"Overall\"\n+++\n\nCombined periodic digests across all curated X lists (prefilled via `js_include`).\n",
+                )
+                .map_err(|e| e.to_string())?;
             }
         }
 
-        summaries.push(XListRunSummary {
-            account: list.account.clone(),
-            list_id: list.list_id.clone(),
-            title: list.title.clone(),
-            slug: list.slug.clone(),
-            url: list.url.clone(),
-            post_count: posts.len(),
-            pages_updated,
-        });
+        affected_page_dates.insert(default_page_date.clone());
+
+        for list in &all_lists {
+            eprintln!(
+                "[x-news] Scraping @{}/{} ({})...",
+                list.account, list.slug, list.list_id
+            );
+            let posts = scrape_list_posts(&mut cdp, list, cutoff_utc, now_utc, opts.max_scrolls)?;
+            eprintln!(
+                "[x-news]   Collected {} post(s) in {}",
+                posts.len(),
+                opts.period
+            );
+
+            let mut bucketed: BTreeMap<String, Vec<RenderedPostEntry>> = BTreeMap::new();
+            for p in &posts {
+                let pd = page_date_for_post(p, opts.cadence, &default_page_date);
+                bucketed
+                    .entry(pd)
+                    .or_default()
+                    .push(render_post_section(p));
+            }
+            if opts.include_empty && !bucketed.contains_key(&default_page_date) {
+                bucketed.insert(default_page_date.clone(), Vec::new());
+            }
+
+            let mut pages_updated: BTreeMap<String, usize> = BTreeMap::new();
+            let list_dir = opts.out_content_dir.join(&list.slug);
+
+            for (pd, fresh_entries) in bucketed {
+                affected_page_dates.insert(pd.clone());
+                let rp = list_dir.join(format!("{pd}.md"));
+                let existing_entries = if rp.is_file() {
+                    fs::read_to_string(&rp)
+                        .map(|raw| parse_existing_post_sections(&raw))
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+                let merged = merge_post_entries(existing_entries, fresh_entries);
+                let merged_len = merged.len();
+                pages_updated.insert(pd.clone(), merged_len);
+
+                if !opts.dry_run {
+                    fs::create_dir_all(&list_dir).map_err(|e| e.to_string())?;
+                    let idx_path = list_dir.join("_index.md");
+                    if !idx_path.is_file() {
+                        fs::write(&idx_path, render_list_index(list)).map_err(|e| e.to_string())?;
+                    }
+                    let md = render_list_report_from_entries(
+                        list,
+                        &merged,
+                        &pd,
+                        opts.cadence,
+                        &opts.period,
+                        &compiled_at_local,
+                        cutoff_utc,
+                        now_utc,
+                    );
+                    fs::write(&rp, md).map_err(|e| e.to_string())?;
+                }
+            }
+
+            summaries.push(XListRunSummary {
+                account: list.account.clone(),
+                list_id: list.list_id.clone(),
+                title: list.title.clone(),
+                slug: list.slug.clone(),
+                url: list.url.clone(),
+                post_count: posts.len(),
+                pages_updated,
+            });
+        }
     }
 
     let lists_with_posts = summaries.iter().filter(|s| s.post_count > 0).count();
@@ -1297,43 +1507,11 @@ pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
             .to_string_lossy()
             .to_string();
 
-        let mut disk_meta_by_slug: BTreeMap<String, (String, String, String)> = BTreeMap::new();
-        if let Ok(rd) = fs::read_dir(&opts.out_content_dir) {
-            for entry in rd.flatten() {
-                let p = entry.path();
-                if !p.is_dir() {
-                    continue;
-                }
-                let Some(slug) = p.file_name().and_then(|s| s.to_str()).map(str::to_string) else {
-                    continue;
-                };
-                if slug == "overall" || slug.starts_with('.') {
-                    continue;
-                }
-                let idx_p = p.join("_index.md");
-                if let Ok(idx_raw) = fs::read_to_string(&idx_p) {
-                    static TITLE_RE: OnceLock<Regex> = OnceLock::new();
-                    static URL_RE: OnceLock<Regex> = OnceLock::new();
-                    static ACCT_RE: OnceLock<Regex> = OnceLock::new();
-                    let title = TITLE_RE
-                        .get_or_init(|| Regex::new(r#"(?m)^title\s*=\s*"([^"]+)""#).unwrap())
-                        .captures(&idx_raw)
-                        .map(|c| c[1].replace("\\\"", "\"").replace("\\\\", "\\"))
-                        .unwrap_or_else(|| slug.clone());
-                    let url = URL_RE
-                        .get_or_init(|| Regex::new(r"(https://x\.com/i/lists/\d+)").unwrap())
-                        .captures(&idx_raw)
-                        .map(|c| c[1].to_string())
-                        .unwrap_or_default();
-                    let account = ACCT_RE
-                        .get_or_init(|| Regex::new(r"via `@([^`]+)`").unwrap())
-                        .captures(&idx_raw)
-                        .map(|c| c[1].to_string())
-                        .unwrap_or_else(|| "other".to_string());
-                    disk_meta_by_slug.insert(slug, (account, title, url));
-                }
-            }
-        }
+        let disk_metas = read_disk_list_metas(&opts.out_content_dir);
+        let disk_meta_by_slug: BTreeMap<String, XListMeta> = disk_metas
+            .into_iter()
+            .map(|m| (m.slug.clone(), m))
+            .collect();
 
         for pd in &affected_page_dates {
             let mut rows: Vec<OverallListRow> = Vec::new();
@@ -1358,7 +1536,7 @@ pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
                     has_report,
                 });
             }
-            for (slug, (account, title, url)) in &disk_meta_by_slug {
+            for (slug, m) in &disk_meta_by_slug {
                 if seen_slugs.contains(slug) {
                     continue;
                 }
@@ -1368,10 +1546,10 @@ pub fn run_x_news(opts: &XNewsOptions) -> Result<XNewsRunSummary, String> {
                         .map(|raw| extract_post_count_from_report(&raw))
                         .unwrap_or(0);
                     rows.push(OverallListRow {
-                        account: account.clone(),
-                        title: title.clone(),
+                        account: m.account.clone(),
+                        title: m.title.clone(),
                         slug: slug.clone(),
-                        url: url.clone(),
+                        url: m.url.clone(),
                         post_count: count,
                         has_report: true,
                     });
@@ -1597,8 +1775,14 @@ mod tests {
         );
         assert!(list_md.contains("<details open><summary>Compilation metadata</summary>"));
         assert!(list_md.contains("- **Posts**: 2"));
+        assert!(list_md.contains("###### OpIndia.com (`@OpIndia_com`)"));
+        assert!(list_md.contains("###### First Author (`@first_user`)"));
+        assert!(list_md.contains("https://x.com/OpIndia_com/status/2137745434349072579"));
+        assert!(!list_md.contains("\n## "));
         assert!(list_md.contains("&lt;script>"));
         assert_eq!(extract_post_count_from_report(&list_md), 2);
+        let reparsed_new = parse_existing_post_sections(&list_md);
+        assert_eq!(reparsed_new.len(), 2);
         let rp = list_dir.join("2026-12-28.md");
         fs::write(&rp, &list_md).unwrap();
 
