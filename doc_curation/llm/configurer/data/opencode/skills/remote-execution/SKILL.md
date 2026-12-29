@@ -62,7 +62,7 @@ Use the `/quota` command (or run these directly) for the requested provider/mode
 
 A daily pair of OpenCode **shell** automations watches for newly announced OpenCode free models.
 
-- Notifier: `aut_2773e81ba0017c2p6pWcbZJSNp`, cron `0 8 * * *`.
+- Notifier: `aut_2c011af91001hQPGjUQ0gS60vc`, cron `0 8 * * *` (recreated 2026-12-29 after earlier `aut_2773e81ba0017c2p6pWcbZJSNp` disappeared after 2026-12-18).
 - Watchdog: `aut_2773e81bd0017M4OOseKi16gJM`, cron `10 8 * * *`.
 - Both run in `Asia/Kolkata` and execute the deterministic script `~/.local/state/opencode/free_model_notifier.py` (no LLM involved).
 - Why a script: earlier LLM prompt versions failed silently (both 2026-12-14 subagent runs died instantly with `AI.Error.QuotaExceeded: Free usage limit reached`, no edits, no email), so **failures must never be silent** (see Email).
