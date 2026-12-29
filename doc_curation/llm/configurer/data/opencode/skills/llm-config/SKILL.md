@@ -45,7 +45,7 @@ A skill that must not live in the public `doc_curation` repo (personal/family da
   - `--prune` additionally removes dangling canonical private links whose private dir has vanished.
 - To privatize an existing skill: `mv` its canonical dir into the private root, then run `symlinks` — it creates the link. To un-privatize, reverse it.
 - Private skills so far (tests: `tests/configurer_symlinks_test`):
-  - `keys`, `money`, `docs`, `upavishvaasa`, `logging`, `relationship`, `movie-tv`, `travel`, `url-note-saving`, `website`.
+  - `browser`, `keys`, `money`, `docs`, `upavishvaasa`, `logging`, `relationship`, `movie-tv`, `travel`, `url-note-saving`, `website`.
 
 ## Updating derived AI prompts
 

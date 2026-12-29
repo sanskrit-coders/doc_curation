@@ -170,16 +170,16 @@ doc-curation remote-jobs kaggle-run \
 
 ### Multi-account Colab rotation
 
-When the `default` Colab account hits GPU usage limits (`Cannot connect to GPU backend`), rotate to another Google account configured via `chrome-agent --account <alias>` (account table, ports `9222–9225`, and one-time `--headed` sign-in flow live in the `browser` skill):
+When the `default` Colab account hits GPU usage limits (`Cannot connect to GPU backend`), rotate to another Google account configured via `chrome-agent --account <alias>` (account table, ports `9222–9227`, and `--headed` sign-in flow live in the private `browser` skill):
 
-1. Start the secondary agent profile headlessly: `~/.local/bin/chrome-agent --account kashcid` (port `9223`; or `sb` on `9224`, `shruthi` on `9225`).
+1. Start the secondary agent profile headlessly: `~/.local/bin/chrome-agent --account <alias>`.
 2. Share the staged Drive notebook and batch zip with the secondary account (or make the batch zip link-readable so the notebook can fetch it with `gdown <file_id>`).
-   - Secondary accounts mount *their own* `MyDrive/`, not `vishvas.vasuki`'s `MyDrive/` — either fetch the batch zip by Drive file ID (`gdown`) or add a Drive shortcut to the shared folder in the secondary account's `MyDrive/`.
+   - Secondary accounts mount *their own* `MyDrive/`, not the primary account's `MyDrive/` — either fetch the batch zip by Drive file ID (`gdown`) or add a Drive shortcut to the shared folder in the secondary account's `MyDrive/`.
 3. Run `colab-run` targeting that account's CDP port and email hint:
    ```bash
    doc-curation remote-jobs colab-run \
-     --cdp-url http://127.0.0.1:9223 \
-     --account-hint kashcidv@gmail.com \
+     --cdp-url http://127.0.0.1:<port> \
+     --account-hint <email> \
      --notebook <drive-id-or-url> --per-cell-timeout-s 1800
    ```
 4. Retrieve the results zip either from `~/Downloads` via Colab's `files.download` (after enabling `Browser.setDownloadBehavior` on the target CDP port per `browser` skill — lets you skip `drive.mount` with `--cells` to avoid first-time Drive OAuth loops) or from the secondary account's Drive.
