@@ -3,12 +3,15 @@
 //! WhatsApp denomination groups, and profile text.
 
 use crate::hugo_site::janah_xetrasha::parse_jana_file;
-use crate::scraping::geni::{load_genealogy, GeniGenealogy};
+use crate::scraping::geni::{
+    genealogy_kinship_url, genealogy_person_url, load_genealogy, GeniGenealogy,
+};
 use crate::scraping::whatsapp::{
     extract_phone_keys, load_db_lookup, open_ro, phone_key_from_str, resolve_dump_dir,
     resolve_jid_details, run_sync,
 };
 use regex::Regex;
+use sanscript::normalize_indic_token;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::fs;
@@ -43,6 +46,7 @@ const COMMON_STOP_TOKENS: &[&str] = &[
     "rama",
     "raman",
     "srinivas",
+    "srinivasa",
     "srinivasan",
     "venkatesh",
     "venkat",
@@ -140,11 +144,23 @@ struct GeniCandidate {
     birth_year: Option<i32>,
 }
 
+#[derive(Debug, Clone)]
+struct RelCandidate {
+    id: String,
+    name: String,
+    rel_to_root: String,
+    fam_text: String,
+    norms: Vec<String>,
+}
+
 #[derive(Debug, Default)]
 pub struct HebbarClanIndex {
     ids: HashSet<String>,
+    root_id: String,
     candidates: Vec<GeniCandidate>,
     by_token: HashMap<String, Vec<usize>>,
+    rel_candidates: Vec<RelCandidate>,
+    all_people_names: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -154,6 +170,8 @@ pub struct DenominationItem {
     pub previous: Option<String>,
     pub denomination: String,
     pub reason: String,
+    pub geni_id: Option<String>,
+    pub genealogy_url: Option<String>,
     pub updated: bool,
 }
 
@@ -162,6 +180,7 @@ pub struct DenominationReport {
     pub janah_dir: String,
     pub total_files: usize,
     pub classified: usize,
+    pub geni_linked: usize,
     pub updated: usize,
     pub unchanged: usize,
     pub unclassified: usize,
@@ -269,11 +288,47 @@ pub fn build_hebbar_clan_index(gen: &GeniGenealogy) -> HebbarClanIndex {
 
     let mut idx = HebbarClanIndex {
         ids,
+        root_id: gen.root_id.clone(),
         candidates: Vec::new(),
         by_token: HashMap::new(),
+        rel_candidates: Vec::new(),
+        all_people_names: gen
+            .people
+            .iter()
+            .map(|(k, v)| (k.clone(), v.name.clone()))
+            .collect(),
     };
     let stop: HashSet<&str> = COMMON_STOP_TOKENS.iter().copied().collect();
     let distinct: HashSet<&str> = HEBBAR_DISTINCTIVE_TOKENS.iter().copied().collect();
+
+    for (pid, p) in &gen.people {
+        if let Some(ref rtr) = p.rel_to_root {
+            if !p.name.contains("<private>") {
+                let mut norms = Vec::new();
+                for part in p
+                    .name
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|s| s.len() >= 3)
+                {
+                    let n = normalize_indic_token(part);
+                    if n.len() >= 3 {
+                        norms.push(n);
+                    }
+                }
+                idx.rel_candidates.push(RelCandidate {
+                    id: pid.clone(),
+                    name: p.name.clone(),
+                    rel_to_root: rtr.to_lowercase(),
+                    fam_text: p
+                        .immediate_family_text
+                        .as_deref()
+                        .unwrap_or("")
+                        .to_lowercase(),
+                    norms,
+                });
+            }
+        }
+    }
 
     for pid in &idx.ids {
         let Some(p) = gen.people.get(pid) else {
@@ -344,6 +399,7 @@ impl HebbarClanIndex {
         let stop: HashSet<&str> = COMMON_STOP_TOKENS.iter().copied().collect();
         let distinct: HashSet<&str> = HEBBAR_DISTINCTIVE_TOKENS.iter().copied().collect();
 
+        let mut best: Option<(u8, u8, usize, &GeniCandidate)> = None;
         for cname in candidate_names {
             let ctoks: HashSet<String> = ascii_alpha_tokens(cname).into_iter().collect();
             if ctoks.len() < 2 {
@@ -376,21 +432,198 @@ impl HebbarClanIndex {
                     continue;
                 }
                 let has_distinct = inter.iter().any(|t| distinct.contains(t.as_str()));
+                let has_non_village_given = inter
+                    .iter()
+                    .any(|t| !stop.contains(t.as_str()) && !distinct.contains(t.as_str()) && t.as_str() != "hassan");
                 let has_rel = cand.rel_to_root.is_some() && inter.len() >= 2;
                 let full_subset = cand.tokens.len() >= 2
                     && cand.tokens.is_subset(&ctoks)
-                    && cand.has_hebbar_marker;
-                if has_distinct || (has_rel && cand.has_hebbar_marker) || full_subset {
-                    return Some(GeniHebbarMatch {
-                        geni_id: cand.id.clone(),
-                        geni_name: cand.name.clone(),
-                        rel_to_root: cand.rel_to_root.clone(),
-                        matched_by: "geni_name".to_string(),
-                    });
+                    && cand.has_hebbar_marker
+                    && has_non_village_given;
+                if (has_distinct && has_non_village_given)
+                    || (has_rel && cand.has_hebbar_marker)
+                    || full_subset
+                {
+                    let sc = (
+                        u8::from(cand.rel_to_root.is_some()),
+                        u8::from(!cand.name.contains("<private>")),
+                        inter.len(),
+                        cand,
+                    );
+                    if best.as_ref().map(|b| (sc.0, sc.1, sc.2) > (b.0, b.1, b.2)).unwrap_or(true) {
+                        best = Some(sc);
+                    }
                 }
             }
         }
-        None
+        best.map(|(_, _, _, cand)| GeniHebbarMatch {
+            geni_id: cand.id.clone(),
+            geni_name: cand.name.clone(),
+            rel_to_root: cand.rel_to_root.clone(),
+            matched_by: "geni_name".to_string(),
+        })
+    }
+
+    /// Match a file inside a close-family subdir (`rangarAja-parivAraH/`, `deshikAchArya-parivAraH/`,
+    /// `vishvanAtha-parivAraH/`, `mallikArjuna-parivAraH/`) against `rel_to_root` profiles.
+    pub fn match_family_subdir(
+        &self,
+        rel_path: &str,
+        title: &str,
+        other_names: &[String],
+        google_names: &[String],
+    ) -> Option<GeniHebbarMatch> {
+        let in_family = rel_path.starts_with("rangarAja-parivAraH/")
+            || rel_path.starts_with("deshikAchArya-parivAraH/")
+            || rel_path.starts_with("vishvanAtha-parivAraH/")
+            || rel_path.starts_with("mallikArjuna-parivAraH/");
+        if !in_family
+            || rel_path.ends_with("shrIvatsajAmAtA-vijayaH.md")
+            || rel_path.ends_with("chinmayI-mAtA-rAgiNI.md")
+        {
+            return None;
+        }
+
+        // Derive branch & role hints from rel_path
+        let branch_hints: Vec<&str> = if rel_path.contains("harIsha-parivAraH/") {
+            vec!["hareesh", "kadaba"]
+        } else if rel_path.contains("prasAda-parivAraH/") {
+            vec!["prasad", "kadaba"]
+        } else if rel_path.contains("ramesha-parivAraH/") {
+            vec!["ramesh", "kadaba"]
+        } else if rel_path.contains("sheShAdri-parivAraH/") {
+            vec!["seshadri", "setlur"]
+        } else if rel_path.contains("shrIvatsa-parivAraH/") {
+            vec!["srivatsan", "kadaba"]
+        } else if rel_path.contains("vishvAsa-parivAraH/") {
+            vec!["vishvas", "vaishvaasi", "shruthi"]
+        } else if rel_path.contains("vAsuki-parivAraH/") {
+            vec!["vasuki", "kadaba"]
+        } else if rel_path.contains("shyAma-parivAraH/") {
+            vec!["shamsundar"]
+        } else if rel_path.contains("rAghava-parivAraH/") {
+            vec!["vasuki", "champakamala"]
+        } else if rel_path.contains("vAsuki_mAtula-parivAraH/") {
+            vec!["narasimha", "champakamala", "vasuki"]
+        } else if rel_path.contains("narasiMha-parivAraH/") {
+            vec!["deshikachar", "narasimha"]
+        } else if rel_path.starts_with("vishvanAtha-parivAraH/") {
+            vec!["viswanath", "shruthi"]
+        } else if rel_path.starts_with("mallikArjuna-parivAraH/") {
+            vec!["mallikarjuniah", "vidya", "ravi"]
+        } else {
+            return None;
+        };
+
+        let mut stem_norms: Vec<String> = Vec::new();
+        let clean_title = title.split('(').next().unwrap_or(title).trim();
+        let tail = clean_title.rsplit('-').next().unwrap_or(clean_title).trim();
+        for raw in [tail, clean_title]
+            .into_iter()
+            .chain(other_names.iter().map(|s| s.as_str()))
+            .chain(google_names.iter().map(|s| s.as_str()))
+        {
+            for tok in raw
+                .split(|c: char| !c.is_alphanumeric() && !('\u{0900}'..='\u{097F}').contains(&c))
+                .filter(|s| !s.is_empty())
+            {
+                let lc = tok.to_lowercase();
+                if lc.contains("patn")
+                    || lc.contains("पत्नी")
+                    || lc.contains("suta")
+                    || lc.contains("putr")
+                {
+                    continue;
+                }
+                let stripped = tok
+                    .trim_end_matches('ः')
+                    .trim_end_matches("Arya")
+                    .trim_end_matches("ar");
+                let iast = sanscript::transliterate(
+                    stripped,
+                    sanscript::Scheme::Devanagari,
+                    sanscript::Scheme::Iast,
+                );
+                let n = normalize_indic_token(&iast);
+                if n.len() >= 4
+                    && !matches!(
+                        n.as_str(),
+                        "pitr" | "pitrvya" | "matul" | "patn" | "putr" | "bhrat" | "kadab"
+                    )
+                {
+                    stem_norms.push(n);
+                }
+            }
+        }
+        if stem_norms.is_empty() {
+            return None;
+        }
+
+        // Role-specific direct disambiguation for close family
+        let role_hint: Option<&str> = if rel_path.ends_with("vishvAsaH.md") {
+            Some("yourself")
+        } else if rel_path.ends_with("shrutiH.md") {
+            Some("your wife")
+        } else if rel_path.ends_with("pitR-vAsukiH.md") {
+            Some("your father")
+        } else if rel_path.ends_with("nAgaratnA.md") {
+            Some("your mother")
+        } else if rel_path.ends_with("vidyA.md") {
+            Some("your sister")
+        } else if rel_path.ends_with("narasiMhAyyangAryaH.md") {
+            Some("your grandfather")
+        } else if rel_path.ends_with("vishvanAthaH.md") {
+            Some("your father-in-law")
+        } else if rel_path.ends_with("jAnakI.md") {
+            Some("your mother-in-law")
+        } else if rel_path.ends_with("shrIrAmaH.md") || rel_path.ends_with("raviH.md") {
+            Some("your brother-in-law")
+        } else if rel_path.ends_with("supratyayaH.md") || rel_path.ends_with("vajrayudhmaH.md") {
+            Some("your son")
+        } else if rel_path.ends_with("mAtula-vAsukiH.md")
+            || rel_path.contains("pitRvya-")
+            || rel_path.ends_with("shyAmasundaraH.md")
+        {
+            Some("your uncle")
+        } else if rel_path.ends_with("champakamAlA.md") || rel_path.contains("patnI-") {
+            Some("your aunt")
+        } else {
+            None
+        };
+
+        let mut scored: Vec<(u8, usize, &RelCandidate)> = Vec::new();
+        for rc in &self.rel_candidates {
+            if let Some(rh) = role_hint {
+                if rc.rel_to_root != rh {
+                    continue;
+                }
+            }
+            let branch_ok = branch_hints
+                .iter()
+                .any(|b| rc.fam_text.contains(b) || rc.name.to_lowercase().contains(b));
+            if !branch_ok {
+                continue;
+            }
+            let mut matched_stems = 0usize;
+            for sn in &stem_norms {
+                if rc.norms.iter().any(|rn| {
+                    rn == sn || (role_hint.is_some() && (rn.starts_with(sn) || sn.starts_with(rn)))
+                }) {
+                    matched_stems += 1;
+                }
+            }
+            if matched_stems > 0 {
+                let exact_role = u8::from(role_hint.is_some());
+                scored.push((exact_role, matched_stems, rc));
+            }
+        }
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        scored.first().map(|(_, _, rc)| GeniHebbarMatch {
+            geni_id: rc.id.clone(),
+            geni_name: rc.name.clone(),
+            rel_to_root: Some(rc.rel_to_root.clone()),
+            matched_by: "family_subdir".to_string(),
+        })
     }
 }
 
@@ -916,10 +1149,11 @@ pub fn classify_profile_denomination(
     None
 }
 
-/// Insert or update `denomination = "..."` inside a Hugo TOML frontmatter block (`+++ ... +++`).
-pub fn upsert_frontmatter_denomination(
+/// Insert or update `denomination` and optional `geni_id` + `Geni.com` source + genealogy URL links.
+pub fn upsert_frontmatter_and_geni_links(
     content: &str,
-    denomination: &str,
+    denomination: Option<&str>,
+    geni_link: Option<(&str, &str, &str, Option<&str>)>, // (geni_id, geni_name, root_id, rel_to_root)
     lastmod: Option<&str>,
     overwrite: bool,
 ) -> Result<(String, bool), String> {
@@ -930,42 +1164,159 @@ pub fn upsert_frontmatter_denomination(
         return Err("missing closing +++ frontmatter".into());
     };
     let fm_raw = &rest[..end_idx];
-    let after_fm = &rest[end_idx..];
+    let after_fm = &rest[end_idx..]; // starts with "\n+++"
 
     let fm_val: toml::Value =
         toml::from_str(fm_raw).map_err(|e| format!("invalid TOML frontmatter: {e}"))?;
-    let existing = fm_val
-        .get("denomination")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string());
-    if let Some(ref ex) = existing {
-        if !overwrite || ex == denomination {
-            return Ok((content.to_string(), false));
+    let mut lines: Vec<String> = fm_raw.lines().map(|l| l.to_string()).collect();
+    let mut changed = false;
+
+    if let Some(denom) = denomination {
+        let existing = fm_val
+            .get("denomination")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let should_set = match &existing {
+            None => true,
+            Some(ex) => overwrite && ex != denom,
+        };
+        if should_set {
+            let escaped = toml::Value::String(denom.to_string()).to_string();
+            if existing.is_some() {
+                static DENOM_LINE_RE: OnceLock<Regex> = OnceLock::new();
+                let re = DENOM_LINE_RE.get_or_init(|| Regex::new(r"^denomination\s*=").unwrap());
+                for line in &mut lines {
+                    if re.is_match(line) {
+                        *line = format!("denomination = {escaped}");
+                    }
+                }
+            } else {
+                let insert_after = ["location", "family_unit", "status", "cast", "title"]
+                    .iter()
+                    .find_map(|k| {
+                        lines
+                            .iter()
+                            .position(|l| l.starts_with(k) && l[k.len()..].trim_start().starts_with('='))
+                    });
+                let pos = insert_after.map(|i| i + 1).unwrap_or(lines.len());
+                lines.insert(pos, format!("denomination = {escaped}"));
+            }
+            changed = true;
         }
     }
 
-    let escaped = toml::Value::String(denomination.to_string()).to_string();
-    let mut lines: Vec<String> = fm_raw.lines().map(|l| l.to_string()).collect();
+    let mut body_out = after_fm.to_string();
+    if let Some((gid, gname, root_id, rel_to_root)) = geni_link {
+        let existing_gid = fm_val.get("geni_id").and_then(|v| v.as_str());
+        if existing_gid.is_none() {
+            let gid_escaped = toml::Value::String(gid.to_string()).to_string();
+            let insert_after = ["family_unit", "denomination", "location", "status", "cast", "title"]
+                .iter()
+                .find_map(|k| {
+                    lines
+                        .iter()
+                        .position(|l| l.starts_with(k) && l[k.len()..].trim_start().starts_with('='))
+                });
+            let pos = insert_after.map(|i| i + 1).unwrap_or(lines.len());
+            lines.insert(pos, format!("geni_id = {gid_escaped}"));
+            changed = true;
+        }
 
-    if existing.is_some() {
-        static DENOM_LINE_RE: OnceLock<Regex> = OnceLock::new();
-        let re = DENOM_LINE_RE.get_or_init(|| Regex::new(r"^denomination\s*=").unwrap());
-        for line in &mut lines {
-            if re.is_match(line) {
-                *line = format!("denomination = {escaped}");
+        // Ensure "Geni.com" in sources = [...]
+        let has_geni_src = fm_val
+            .get("sources")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str())
+                    .any(|s| s.eq_ignore_ascii_case("Geni.com"))
+            })
+            .unwrap_or(false);
+        if !has_geni_src {
+            if let Some(src_line) = lines
+                .iter_mut()
+                .find(|l| l.starts_with("sources") && l["sources".len()..].trim_start().starts_with('='))
+            {
+                if let Some(rbracket) = src_line.rfind(']') {
+                    let inner = src_line[..rbracket].trim_end();
+                    let sep = if inner.ends_with('[') { "" } else { ", " };
+                    *src_line = format!("{inner}{sep}\"Geni.com\"]");
+                    changed = true;
+                }
+            } else {
+                lines.push("sources = [\"Geni.com\"]".to_string());
+                changed = true;
             }
         }
-    } else {
-        // Insert after `location = ...`, `family_unit = ...`, `status = ...`, or `cast = ...`
-        let insert_after = ["location", "family_unit", "status", "cast", "title"]
-            .iter()
-            .find_map(|k| {
-                lines
-                    .iter()
-                    .position(|l| l.starts_with(k) && l[k.len()..].trim_start().starts_with('='))
-            });
-        let pos = insert_after.map(|i| i + 1).unwrap_or(lines.len());
-        lines.insert(pos, format!("denomination = {escaped}"));
+
+        // Ensure genealogy URL link in body
+        if !body_out.contains("interests/private/genealogy/?id=") {
+            let p_url = genealogy_person_url(gid);
+            let label = if gname.trim().is_empty() {
+                format!("Geni {gid}")
+            } else {
+                format!("{gname} [{gid}]")
+            };
+            let rel_note = rel_to_root
+                .filter(|s| !s.is_empty())
+                .map(|r| format!(" ({r})"))
+                .unwrap_or_default();
+            let link_md = if gid == root_id {
+                format!("[{label}]({p_url}){rel_note}")
+            } else {
+                let k_url = genealogy_kinship_url(root_id, gid);
+                format!("[{label}]({p_url}){rel_note} · [kinship]({k_url})")
+            };
+
+            let body_lines: Vec<String> = body_out.lines().map(|l| l.to_string()).collect();
+            let mut new_body_lines = Vec::with_capacity(body_lines.len() + 2);
+            let mut inserted = false;
+            for line in &body_lines {
+                if !inserted && line.trim_start().starts_with("- **Geni Kinship:**") {
+                    new_body_lines.push(format!("{line} · {link_md}"));
+                    inserted = true;
+                } else {
+                    new_body_lines.push(line.clone());
+                }
+            }
+            if !inserted {
+                new_body_lines.clear();
+                for line in &body_lines {
+                    new_body_lines.push(line.clone());
+                    let t = line.trim();
+                    if !inserted
+                        && (t.starts_with("## Baseline Profile")
+                            || t.starts_with("## Geni & Google Contacts")
+                            || t.starts_with("## Google Contacts")
+                            || t.starts_with("## Profile & Background"))
+                    {
+                        new_body_lines.push(format!("- **Geni:** {link_md}"));
+                        inserted = true;
+                    }
+                }
+            }
+            if !inserted {
+                new_body_lines.clear();
+                for line in &body_lines {
+                    new_body_lines.push(line.clone());
+                    if !inserted && line.trim() == "+++" {
+                        new_body_lines.push(String::new());
+                        new_body_lines.push(format!("- **Geni:** {link_md}"));
+                        inserted = true;
+                    }
+                }
+            }
+            let trailing_nl = body_out.ends_with('\n');
+            body_out = new_body_lines.join("\n");
+            if trailing_nl && !body_out.ends_with('\n') {
+                body_out.push('\n');
+            }
+            changed = true;
+        }
+    }
+
+    if !changed {
+        return Ok((content.to_string(), false));
     }
 
     if let Some(dt) = lastmod {
@@ -979,11 +1330,20 @@ pub fn upsert_frontmatter_denomination(
     }
 
     let new_fm = lines.join("\n");
-    // Validate serialized TOML before returning
     toml::from_str::<toml::Value>(&new_fm)
         .map_err(|e| format!("TOML validation failed after edit: {e}"))?;
 
-    Ok((format!("+++{new_fm}{after_fm}"), true))
+    Ok((format!("+++{new_fm}{body_out}"), true))
+}
+
+/// Insert or update `denomination = "..."` inside a Hugo TOML frontmatter block (`+++ ... +++`).
+pub fn upsert_frontmatter_denomination(
+    content: &str,
+    denomination: &str,
+    lastmod: Option<&str>,
+    overwrite: bool,
+) -> Result<(String, bool), String> {
+    upsert_frontmatter_and_geni_links(content, Some(denomination), None, lastmod, overwrite)
 }
 
 pub fn run_janah_denominations(
@@ -993,6 +1353,7 @@ pub fn run_janah_denominations(
     today: &str,
     apply: bool,
     overwrite: bool,
+    link_geni: bool,
 ) -> Result<DenominationReport, String> {
     if !janah_dir.is_dir() {
         return Err(format!("janaH directory not found: {}", janah_dir.display()));
@@ -1045,6 +1406,7 @@ pub fn run_janah_denominations(
     let mut counts_by_denomination: BTreeMap<String, usize> = BTreeMap::new();
     let mut unclassified_sample = Vec::new();
     let mut classified = 0usize;
+    let mut geni_linked = 0usize;
     let mut updated = 0usize;
     let mut unchanged = 0usize;
     let mut unclassified = 0usize;
@@ -1071,7 +1433,6 @@ pub fn run_janah_denominations(
                 wa_grps.extend(gs.iter().copied());
             }
         }
-        // Also check 10-digit phone directly if formatted tightly
         let pk_fm = phone_key_from_str(&phone_fm);
         if pk_fm.len() == 10 {
             if let Some(gs) = wa_map.get(&pk_fm) {
@@ -1087,8 +1448,30 @@ pub fn run_janah_denominations(
         let geni_match = geni_idx.as_ref().and_then(|idx| {
             idx.match_profile(explicit_gid.as_deref(), &b_gids, &cand_names)
         });
+        let family_geni_match = if link_geni {
+            geni_idx.as_ref().and_then(|idx| {
+                if let Some(ref eg) = explicit_gid {
+                    let nm = idx.all_people_names.get(eg).cloned().unwrap_or_default();
+                    let rel_r = idx
+                        .rel_candidates
+                        .iter()
+                        .find(|r| r.id == *eg)
+                        .map(|r| r.rel_to_root.clone());
+                    return Some(GeniHebbarMatch {
+                        geni_id: eg.clone(),
+                        geni_name: nm,
+                        rel_to_root: rel_r,
+                        matched_by: "existing_geni_id".into(),
+                    });
+                }
+                idx.match_family_subdir(&rel, &entry.title, &other_names, &google_names)
+                    .or_else(|| geni_match.clone())
+            })
+        } else {
+            None
+        };
 
-        let Some((denom, reason)) = classify_profile_denomination(
+        let class_res = classify_profile_denomination(
             &rel,
             &entry.title,
             &other_names,
@@ -1097,19 +1480,66 @@ pub fn run_janah_denominations(
             &entry.raw_body,
             &wa_grps,
             geni_match.as_ref(),
-        ) else {
+        );
+
+        let effective_geni_for_file = if link_geni {
+            if let Some(ref fg) = family_geni_match {
+                // Ensure a standalone non-Hebbar profile didn't get matched to Hebbar Geni accidentally
+                if fg.matched_by == "geni_name"
+                    && !class_res
+                        .as_ref()
+                        .map(|(d, _)| d.starts_with("Hebbar"))
+                        .unwrap_or(false)
+                {
+                    None
+                } else {
+                    Some(fg.clone())
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if class_res.is_none() && effective_geni_for_file.is_none() {
             unclassified += 1;
             if unclassified_sample.len() < 40 {
                 unclassified_sample.push(format!("{rel} ({})", entry.title));
             }
             continue;
+        }
+
+        let (denom_opt, denom_label, reason) = match class_res {
+            Some((d, r)) => {
+                classified += 1;
+                *counts_by_denomination.entry(d.clone()).or_insert(0) += 1;
+                (Some(d.clone()), d, r)
+            }
+            None => (None, String::new(), "geni-only".to_string()),
         };
 
-        classified += 1;
-        *counts_by_denomination.entry(denom.clone()).or_insert(0) += 1;
+        let root_id_str = geni_idx
+            .as_ref()
+            .map(|i| i.root_id.as_str())
+            .unwrap_or("6000000001408151471");
+        let g_tuple = effective_geni_for_file.as_ref().map(|gm| {
+            geni_linked += 1;
+            (
+                gm.geni_id.as_str(),
+                gm.geni_name.as_str(),
+                root_id_str,
+                gm.rel_to_root.as_deref(),
+            )
+        });
 
-        let (new_content, changed) =
-            upsert_frontmatter_denomination(&raw_content, &denom, Some(today), overwrite)?;
+        let (new_content, changed) = upsert_frontmatter_and_geni_links(
+            &raw_content,
+            denom_opt.as_deref(),
+            g_tuple,
+            Some(today),
+            overwrite,
+        )?;
         if changed {
             if apply {
                 fs::write(&path, new_content)
@@ -1124,8 +1554,12 @@ pub fn run_janah_denominations(
             rel_path: rel,
             title: entry.title,
             previous: prev,
-            denomination: denom,
+            denomination: denom_label,
             reason,
+            geni_id: effective_geni_for_file.as_ref().map(|g| g.geni_id.clone()),
+            genealogy_url: effective_geni_for_file
+                .as_ref()
+                .map(|g| genealogy_person_url(&g.geni_id)),
             updated: changed,
         });
     }
@@ -1134,6 +1568,7 @@ pub fn run_janah_denominations(
         janah_dir: janah_dir.display().to_string(),
         total_files,
         classified,
+        geni_linked,
         updated,
         unchanged,
         unclassified,
@@ -1147,8 +1582,8 @@ pub fn format_denomination_report(r: &DenominationReport, apply: bool) -> String
     let mut out = String::new();
     let mode = if apply { "APPLIED" } else { "DRY-RUN" };
     out.push_str(&format!(
-        "[{mode}] janaH={}\nTotal={} | Classified={} | Updated={} | Unchanged={} | Unclassified={}\n\n=== COUNTS BY DENOMINATION ===\n",
-        r.janah_dir, r.total_files, r.classified, r.updated, r.unchanged, r.unclassified
+        "[{mode}] janaH={}\nTotal={} | Classified={} | GeniLinked={} | Updated={} | Unchanged={} | Unclassified={}\n\n=== COUNTS BY DENOMINATION ===\n",
+        r.janah_dir, r.total_files, r.classified, r.geni_linked, r.updated, r.unchanged, r.unclassified
     ));
     for (k, v) in &r.counts_by_denomination {
         out.push_str(&format!("  {:32} : {}\n", k, v));
@@ -1159,10 +1594,31 @@ pub fn format_denomination_report(r: &DenominationReport, apply: bool) -> String
         .iter()
         .filter(|i| i.denomination.starts_with("Hebbar"))
     {
+        let gtag = it
+            .genealogy_url
+            .as_deref()
+            .map(|u| format!(" | {u}"))
+            .unwrap_or_default();
         out.push_str(&format!(
-            "  {:58} | {:26} | {}\n",
-            it.rel_path, it.title, it.reason
+            "  {:58} | {:26} | {}{}\n",
+            it.rel_path, it.title, it.reason, gtag
         ));
+    }
+    let non_hebbar_geni: Vec<&DenominationItem> = r
+        .items
+        .iter()
+        .filter(|i| !i.denomination.starts_with("Hebbar") && i.genealogy_url.is_some())
+        .collect();
+    if !non_hebbar_geni.is_empty() {
+        out.push_str("\n=== OTHER GENI-LINKED PROFILES ===\n");
+        for it in non_hebbar_geni {
+            out.push_str(&format!(
+                "  {:58} | {:26} | {}\n",
+                it.rel_path,
+                it.denomination,
+                it.genealogy_url.as_deref().unwrap_or("")
+            ));
+        }
     }
     out
 }
@@ -1317,5 +1773,19 @@ mod tests {
         let (_out2, ch2) =
             upsert_frontmatter_denomination(&out1, "Mādhva", Some("2026-12-29"), false).unwrap();
         assert!(!ch2);
+
+        let (out3, ch3) = upsert_frontmatter_and_geni_links(
+            &out1,
+            Some("Hebbar Śrīvaiṣṇava"),
+            Some(("6000000001447975477", "Narasimhan Srinath Grama", "6000000001408151471", Some("your aunt's brother"))),
+            Some("2026-12-29"),
+            false,
+        )
+        .unwrap();
+        assert!(ch3);
+        assert!(out3.contains("geni_id = \"6000000001447975477\""));
+        assert!(out3.contains("sources = [\"Geni.com\"]"));
+        assert!(out3.contains("https://vishvasa.github.io/interests/private/genealogy/?id=6000000001447975477"));
+        assert!(out3.contains("https://vishvasa.github.io/interests/private/genealogy/?from=6000000001408151471&to=6000000001447975477"));
     }
 }

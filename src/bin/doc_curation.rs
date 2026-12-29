@@ -40,6 +40,7 @@ use doc_curation::sanskrit::hyphenator::hyphene;
 use doc_curation::sanskrit::proofread_check::check_markdown;
 use doc_curation::scraping::geni;
 use doc_curation::scraping::whatsapp;
+use doc_curation::scraping::x_lists;
 use doc_curation::scraping::misc_sites::{indike, indike_batch, meghamaalaa};
 use doc_curation::scraping::telegram::audit as telegram_audit;
 use doc_curation::scraping::telegram::channel_pdfs::{download_channel_pdfs, DEFAULT_EXTENSIONS};
@@ -256,6 +257,48 @@ enum Commands {
     Telegram {
         #[command(subcommand)]
         cmd: TelegramCommands,
+    },
+    /// Gather posts from curated X (x.com) lists and build Hugo reports under hindutva.github.io/xnews/
+    XNews {
+        /// X accounts whose /lists pages to scan (comma-separated or repeatable)
+        #[arg(long, value_delimiter = ',', default_values_t = x_lists::DEFAULT_ACCOUNTS.iter().map(|s| s.to_string()).collect::<Vec<_>>())]
+        accounts: Vec<String>,
+        /// Lookback period (e.g. 7d, 1d, 12h, 2w)
+        #[arg(long, default_value = x_lists::DEFAULT_PERIOD)]
+        period: String,
+        /// Page grouping cadence: weekly (Monday YYYY-MM-DD, default) or daily
+        #[arg(long, default_value = "weekly")]
+        cadence: String,
+        /// Reference date YYYY-MM-DD (defaults to today local)
+        #[arg(long)]
+        date: Option<String>,
+        /// Target Hugo site content directory
+        #[arg(long, default_value = x_lists::DEFAULT_OUT_CONTENT_DIR)]
+        out_content_dir: String,
+        /// Chrome-agent CDP endpoint URL
+        #[arg(long, default_value = DEFAULT_CDP_URL)]
+        cdp_url: String,
+        /// Filter lists by substring in slug, title, or list ID (comma-separated or repeatable)
+        #[arg(long, value_delimiter = ',')]
+        lists: Vec<String>,
+        /// Only include lists owned by each target account (skip followed lists)
+        #[arg(long)]
+        owned_only: bool,
+        /// Also write <LIST_NAME>/YYYY-MM-DD.md for lists with 0 posts in the window
+        #[arg(long)]
+        include_empty: bool,
+        /// Maximum scroll steps per list timeline
+        #[arg(long, default_value_t = 60)]
+        max_scrolls: usize,
+        /// Skip prefilling js_include blocks in overall/YYYY-MM-DD.md
+        #[arg(long)]
+        no_prefill: bool,
+        /// Scrape without writing output Markdown files
+        #[arg(long)]
+        dry_run: bool,
+        /// Print full JSON run summary
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -2791,13 +2834,15 @@ fn run(cli: Cli) -> Result<(), String> {
                     println!("Matched {} janaH files:", matches.len());
                     for m in matches {
                         println!(
-                            "- {} ({}) [unit: {}] => {} [{}] ({})",
+                            "- {} ({}) [unit: {}] => {} [{}] ({}) | {} | {}",
                             m.file,
                             m.title,
                             m.family_unit,
                             m.geni_name,
                             m.geni_id,
-                            m.rel_to_root.as_deref().unwrap_or("-")
+                            m.rel_to_root.as_deref().unwrap_or("-"),
+                            m.genealogy_url,
+                            m.kinship_url,
                         );
                     }
                 }
@@ -2962,6 +3007,69 @@ fn run(cli: Cli) -> Result<(), String> {
                 Ok(())
             }
         },
+        Commands::XNews {
+            accounts,
+            period,
+            cadence,
+            date,
+            out_content_dir,
+            cdp_url,
+            lists,
+            owned_only,
+            include_empty,
+            max_scrolls,
+            no_prefill,
+            dry_run,
+            json: as_json,
+        } => {
+            let defaults = x_lists::XNewsOptions::default();
+            let opts = x_lists::XNewsOptions {
+                accounts,
+                period,
+                cadence: x_lists::Cadence::parse(&cadence)?,
+                date: date.unwrap_or(defaults.date),
+                out_content_dir: PathBuf::from(doc_curation::hugo_site::expanduser(&out_content_dir)),
+                cdp_url,
+                list_filters: lists,
+                owned_only,
+                include_empty,
+                max_scrolls,
+                prefill: !no_prefill,
+                dry_run,
+            };
+            let summary = x_lists::run_x_news(&opts)?;
+            if as_json {
+                println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+            } else {
+                println!(
+                    "X News ({}, cadence {}, period {}): {} list(s) scanned, {} with posts, {} total post(s)",
+                    summary.date,
+                    summary.cadence.as_str(),
+                    summary.period,
+                    summary.lists_discovered,
+                    summary.lists_with_posts,
+                    summary.total_posts
+                );
+                for op in &summary.overall_paths {
+                    println!("Overall digest: {}", op.display());
+                }
+                for l in &summary.lists {
+                    if !l.pages_updated.is_empty() || include_empty {
+                        let pages_str = l
+                            .pages_updated
+                            .iter()
+                            .map(|(k, v)| format!("{k}:{v}"))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        println!(
+                            "  @{}/{} ({} scraped; pages: [{}])",
+                            l.account, l.slug, l.post_count, pages_str
+                        );
+                    }
+                }
+            }
+            Ok(())
+        }
     }
 }
 

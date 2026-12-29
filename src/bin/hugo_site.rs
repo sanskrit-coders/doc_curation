@@ -87,6 +87,8 @@ enum Commands {
     #[arg(long)]
     overwrite: bool,
     #[arg(long)]
+    link_geni: bool,
+    #[arg(long)]
     json: bool,
   },
 }
@@ -769,6 +771,7 @@ fn run() -> Result<ExitCode, String> {
       date,
       apply,
       overwrite,
+      link_geni,
       json: as_json,
     } => {
       let jdir = PathBuf::from(expanduser(&janah_dir));
@@ -781,6 +784,7 @@ fn run() -> Result<ExitCode, String> {
         &date,
         apply,
         overwrite,
+        link_geni,
       )?;
       if as_json {
         println!("{}", serde_json::to_string_pretty(&rep).unwrap());

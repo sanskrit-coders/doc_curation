@@ -12,6 +12,7 @@ pub struct JanaEntry {
   pub title: String,
   pub location: String,
   pub denomination: String,
+  pub geni_id: String,
   pub status: String,
   pub compat_current: Option<u8>,
   pub compat_2018: Option<u8>,
@@ -166,6 +167,7 @@ pub fn parse_jana_file(janah_dir: &Path, path: &Path) -> Result<JanaEntry, Strin
   });
   let location = extract_str_field(&raw_fm, "location").unwrap_or_default();
   let denomination = extract_str_field(&raw_fm, "denomination").unwrap_or_default();
+  let geni_id = extract_str_field(&raw_fm, "geni_id").unwrap_or_default();
   let status = extract_str_field(&raw_fm, "status").unwrap_or_else(|| "unset".to_string());
   let compat_current = extract_u8_field(&raw_fm, "compatibility_current");
   let compat_2018 = extract_u8_field(&raw_fm, "compatibility_2018");
@@ -179,6 +181,7 @@ pub fn parse_jana_file(janah_dir: &Path, path: &Path) -> Result<JanaEntry, Strin
     title,
     location,
     denomination,
+    geni_id,
     status,
     compat_current,
     compat_2018,
@@ -428,6 +431,19 @@ pub fn generate_xetrasha_indexes(
         if !it.location.is_empty() {
           meta.push(it.location.clone());
         }
+        if !it.geni_id.is_empty() {
+          if it.geni_id == "6000000001408151471" {
+            meta.push(format!(
+              "[Geni](https://vishvasa.github.io/interests/private/genealogy/?id={})",
+              it.geni_id
+            ));
+          } else {
+            meta.push(format!(
+              "[Geni](https://vishvasa.github.io/interests/private/genealogy/?id={}) ([kinship](https://vishvasa.github.io/interests/private/genealogy/?from=6000000001408151471&to={}))",
+              it.geni_id, it.geni_id
+            ));
+          }
+        }
         if !it.groups.is_empty() {
           meta.push(format!("groups: {}", it.groups.join(", ")));
         }
@@ -510,6 +526,7 @@ mod tests {
       title: "सम्पत्-किरणः".into(),
       location: "UK / Mysuru".into(),
       denomination: "Hebbar Śrīvaiṣṇava".into(),
+      geni_id: String::new(),
       status: "active-ally".into(),
       compat_current: Some(5),
       compat_2018: None,
@@ -531,6 +548,7 @@ mod tests {
       title: "नटेशः".into(),
       location: "SFO".into(),
       denomination: String::new(),
+      geni_id: String::new(),
       status: "active-ally".into(),
       compat_current: Some(4),
       compat_2018: Some(4),
@@ -551,6 +569,7 @@ mod tests {
       title: "नीहारः".into(),
       location: "Bay Area, USA".into(),
       denomination: String::new(),
+      geni_id: String::new(),
       status: "usable-with-guardrails".into(),
       compat_current: Some(3),
       compat_2018: None,

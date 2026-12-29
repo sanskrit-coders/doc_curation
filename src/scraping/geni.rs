@@ -35,6 +35,15 @@ use crate::colab_cdp::{
 };
 
 pub const DEFAULT_GENI_ROOT_URL: &str = "https://www.geni.com/family-tree/index/6000000001408151471";
+pub const DEFAULT_GENEALOGY_SITE_URL: &str = "https://vishvasa.github.io/interests/private/genealogy/";
+
+pub fn genealogy_person_url(id: &str) -> String {
+    format!("{DEFAULT_GENEALOGY_SITE_URL}?id={id}")
+}
+
+pub fn genealogy_kinship_url(from_id: &str, to_id: &str) -> String {
+    format!("{DEFAULT_GENEALOGY_SITE_URL}?from={from_id}&to={to_id}")
+}
 
 /// Load a `GeniGenealogy` from `.toml.gz`, `.toml`, or `.json` based on filename extension.
 pub fn load_genealogy(path: &Path) -> Result<GeniGenealogy, String> {
@@ -1632,10 +1641,48 @@ pub struct JanahGeniMatch {
     pub family_unit: String,
     pub geni_id: String,
     pub geni_name: String,
+    pub genealogy_url: String,
+    pub kinship_url: String,
     pub rel_to_root: Option<String>,
     pub parents: Vec<String>,
     pub spouses: Vec<String>,
     pub children: Vec<String>,
+}
+
+fn geni_ascii_alpha_tokens(s: &str) -> HashSet<String> {
+    let folded = sanscript::transliterate(s, sanscript::Scheme::Devanagari, sanscript::Scheme::Iast);
+    let mut out = HashSet::new();
+    let mut cur = String::new();
+    for ch in folded.to_lowercase().chars() {
+        let mapped = match ch {
+            'ā' => Some('a'),
+            'ī' => Some('i'),
+            'ū' => Some('u'),
+            'ṛ' | 'ṝ' => Some('r'),
+            'ḷ' => Some('l'),
+            'ś' | 'ṣ' => Some('s'),
+            'ṇ' | 'ñ' | 'ṅ' => Some('n'),
+            'ṭ' => Some('t'),
+            'ḍ' => Some('d'),
+            'ḥ' | 'ṃ' => None,
+            c if c.is_ascii_alphabetic() => Some(c),
+            _ => {
+                if cur.len() >= 4 {
+                    out.insert(std::mem::take(&mut cur));
+                } else {
+                    cur.clear();
+                }
+                continue;
+            }
+        };
+        if let Some(m) = mapped {
+            cur.push(m);
+        }
+    }
+    if cur.len() >= 4 {
+        out.insert(cur);
+    }
+    out
 }
 
 /// Cross-reference a `janaH/` dossier directory against a `GeniGenealogy` file.
@@ -1643,10 +1690,45 @@ pub fn match_janah_against_geni(
     gen: &GeniGenealogy,
     janah_dir: &Path,
 ) -> Result<Vec<JanahGeniMatch>, String> {
+    const STOP_AND_PLACE: &[&str] = &[
+        "iyengar", "aiyangar", "aaiyangar", "iyer", "sharma", "sarma", "shastri", "sastri",
+        "rao", "murthy", "murthi", "acharya", "achar", "kumar", "kumari", "devi", "bhat",
+        "bhatta", "prasad", "krishna", "rama", "ramanuja", "ramanujan", "srinivas", "srinivasan",
+        "venkatesh", "venkat", "narasimha", "lakshmi", "narayana", "subramanian", "sundaram",
+        "srinivasa", "rajan", "desikan", "rangarajan", "raghavan", "swamy", "swami", "madhava", "raghavendra",
+        "mrs", "miss", "smt", "sri", "late", "private", "ananta", "narayan", "balaji", "shiva",
+        "vijay", "ajay", "anand", "kiran", "suresh", "ramesh", "prakash", "jaya", "ashok",
+        "vinay", "hassan", "ambuga", "kadaba", "setlur", "grama", "bangalore", "bengaluru",
+        "mysore", "mysuru", "chennai", "india", "shanthigram", "shantigrama",
+    ];
+    let stop: HashSet<&str> = STOP_AND_PLACE.iter().copied().collect();
+
     let mut matches = Vec::new();
-    let mut name_index: Vec<(String, String)> = Vec::new();
+    struct IndexedPerson<'a> {
+        id: &'a str,
+        p: &'a GeniPerson,
+        tokens: HashSet<String>,
+        is_private: bool,
+        birth_year: Option<i32>,
+    }
+    let mut ppl_idx: Vec<IndexedPerson<'_>> = Vec::with_capacity(gen.people.len());
     for (id, p) in &gen.people {
-        name_index.push((id.clone(), p.name.to_ascii_lowercase()));
+        let clean = p.name.replace("<private>", "");
+        let tokens = geni_ascii_alpha_tokens(&clean);
+        if tokens.is_empty() {
+            continue;
+        }
+        let birth_year = p
+            .birth_year
+            .as_deref()
+            .and_then(|s| s.trim().parse::<i32>().ok());
+        ppl_idx.push(IndexedPerson {
+            id: id.as_str(),
+            p,
+            tokens,
+            is_private: p.name.contains("<private>"),
+            birth_year,
+        });
     }
 
     for entry in WalkDir::new(janah_dir)
@@ -1657,13 +1739,22 @@ pub fn match_janah_against_geni(
         if entry.file_name().to_str() == Some("_index.md") {
             continue;
         }
+        let rel_path = entry
+            .path()
+            .strip_prefix(janah_dir)
+            .unwrap_or(entry.path())
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel_path.starts_with("xetrashaH/") {
+            continue;
+        }
         let Ok(raw) = fs::read_to_string(entry.path()) else {
             continue;
         };
         let Some(rest) = raw.strip_prefix("+++") else {
             continue;
         };
-        let Some((fm_str, _)) = rest.split_once("+++") else {
+        let Some((fm_str, _)) = rest.split_once("\n+++") else {
             continue;
         };
         let Ok(fm) = toml::from_str::<toml::Value>(fm_str) else {
@@ -1679,84 +1770,63 @@ pub fn match_janah_against_geni(
             .and_then(|v| v.as_str())
             .unwrap_or("standalone")
             .to_string();
-        let mut candidate_terms: Vec<String> = Vec::new();
-        if let Some(arr) = fm.get("other_names").and_then(|v| v.as_array()) {
-            for x in arr {
-                if let Some(s) = x.as_str() {
-                    candidate_terms.push(s.to_ascii_lowercase());
-                }
-            }
-        }
-        if let Some(arr) = fm.get("google_contact_names").and_then(|v| v.as_array()) {
-            for x in arr {
-                if let Some(s) = x.as_str() {
-                    candidate_terms.push(s.to_ascii_lowercase());
-                }
-            }
-        }
-        // Also transliterate Devanagari title to IAST/SLP1 ASCII stem for matching
-        let title_iast = sanscript::transliterate(&title, sanscript::Scheme::Devanagari, sanscript::Scheme::Iast)
-            .to_ascii_lowercase();
-        let first_tok = title_iast
-            .split(|c: char| !c.is_alphabetic())
-            .next()
-            .unwrap_or("")
-            .trim_end_matches('ḥ')
-            .to_string();
 
-        let mut best_id: Option<String> = None;
-        for term in &candidate_terms {
-            let toks: Vec<&str> = term
-                .split_whitespace()
-                .filter(|t| t.len() >= 4 && t.is_ascii())
-                .collect();
-            if toks.len() >= 2 {
-                if let Some((id, _)) = name_index
-                    .iter()
-                    .find(|(_, nm)| toks.iter().all(|t| nm.contains(t)))
-                {
-                    best_id = Some(id.clone());
-                    break;
+        let mut best_id: Option<String> = fm
+            .get("geni_id")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && gen.people.contains_key(*s))
+            .map(|s| s.to_string());
+
+        if best_id.is_none() {
+            let mut candidate_terms: Vec<String> = Vec::new();
+            for key in ["other_names", "google_contact_names"] {
+                if let Some(arr) = fm.get(key).and_then(|v| v.as_array()) {
+                    for x in arr {
+                        if let Some(s) = x.as_str() {
+                            candidate_terms.push(s.to_string());
+                        }
+                    }
                 }
             }
-        }
-        if best_id.is_none() && first_tok.len() >= 5 {
-            let ascii_stem: String = first_tok
-                .chars()
-                .map(|c| match c {
-                    'ā' => 'a',
-                    'ī' => 'i',
-                    'ū' => 'u',
-                    'ṛ' => 'r',
-                    'ś' | 'ṣ' => 's',
-                    'ṇ' | 'ñ' | 'ṅ' => 'n',
-                    'ṭ' => 't',
-                    'ḍ' => 'd',
-                    'ḥ' | 'ṃ' => ' ',
-                    other => other,
-                })
-                .collect();
-            let stem = ascii_stem.trim();
-            if stem.len() >= 5 {
-                let hits: Vec<&String> = name_index
-                    .iter()
-                    .filter(|(_, nm)| nm.split_whitespace().any(|w| w == stem))
-                    .map(|(id, _)| id)
-                    .collect();
-                if hits.len() == 1 {
-                    best_id = Some(hits[0].clone());
+            candidate_terms.push(title.clone());
+
+            // Prefer (has_rel_to_root, not_private, overlap_len) across strict 2+-token matches
+            let mut best_score: Option<(u8, u8, usize, &str)> = None;
+            for term in &candidate_terms {
+                let ctoks = geni_ascii_alpha_tokens(term);
+                if ctoks.len() < 2 {
+                    continue;
                 }
+                for ip in &ppl_idx {
+                    if ip.p.deceased || ip.birth_year.is_some_and(|y| y < 1925) {
+                        continue;
+                    }
+                    let inter: Vec<&String> = ctoks.intersection(&ip.tokens).collect();
+                    if inter.len() < 2 {
+                        continue;
+                    }
+                    if !inter.iter().any(|t| !stop.contains(t.as_str())) {
+                        continue;
+                    }
+                    let sc = (
+                        u8::from(ip.p.rel_to_root.is_some()),
+                        u8::from(!ip.is_private),
+                        inter.len(),
+                        ip.id,
+                    );
+                    if best_score.map(|b| sc > b).unwrap_or(true) {
+                        best_score = Some(sc);
+                    }
+                }
+            }
+            if let Some((_, _, _, gid)) = best_score {
+                best_id = Some(gid.to_string());
             }
         }
 
         if let Some(gid) = best_id {
             if let Some(gp) = gen.people.get(&gid) {
-                let rel_path = entry
-                    .path()
-                    .strip_prefix(janah_dir)
-                    .unwrap_or(entry.path())
-                    .display()
-                    .to_string();
                 let resolve_list = |ids: &[String]| -> Vec<String> {
                     ids.iter()
                         .filter_map(|id| gen.people.get(id).map(|x| format!("{} [{}]", x.name, id)))
@@ -1766,6 +1836,8 @@ pub fn match_janah_against_geni(
                     file: rel_path,
                     title,
                     family_unit,
+                    genealogy_url: genealogy_person_url(&gid),
+                    kinship_url: genealogy_kinship_url(&gen.root_id, &gid),
                     geni_id: gid,
                     geni_name: gp.name.clone(),
                     rel_to_root: gp.rel_to_root.clone(),
@@ -2007,5 +2079,79 @@ mod tests {
         assert_eq!(gen.people["101"].siblings, vec!["102"]);
         assert_eq!(gen.people["201"].siblings, vec!["202"]);
         assert_eq!(gen.unions.len(), 2);
+    }
+
+    #[test]
+    fn test_match_janah_against_geni_tightened_and_urls() {
+        let mut people = BTreeMap::new();
+        people.insert(
+            "1".into(),
+            GeniPerson {
+                id: "1".into(),
+                name: "Vishvas Iyengar Vasuki".into(),
+                ..Default::default()
+            },
+        );
+        people.insert(
+            "2".into(),
+            GeniPerson {
+                id: "2".into(),
+                name: "Emilia Gallo".into(),
+                ..Default::default()
+            },
+        );
+        people.insert(
+            "3".into(),
+            GeniPerson {
+                id: "3".into(),
+                name: "Narasimhan Srinath Grama".into(),
+                birth_year: Some("1940".into()),
+                rel_to_root: Some("your aunt's brother".into()),
+                ..Default::default()
+            },
+        );
+        people.insert(
+            "4".into(),
+            GeniPerson {
+                id: "4".into(),
+                name: "<private> Srinath (Grama)".into(),
+                ..Default::default()
+            },
+        );
+        let gen = GeniGenealogy {
+            root_id: "1".into(),
+            spouse_root_id: None,
+            scraped_at: String::new(),
+            total_people: people.len(),
+            people,
+            unions: vec![],
+        };
+
+        let td = tempfile::tempdir().unwrap();
+        let jd = td.path();
+        // Single first-name token should NOT match Emilia Gallo
+        fs::write(
+            jd.join("emilia.md"),
+            "+++\ntitle = \"Emilia Vanni\"\nother_names = [\"Emilia Anna\"]\n+++\n",
+        )
+        .unwrap();
+        // Multi-token should prefer rel_to_root + non-private (3 over 4)
+        fs::write(
+            jd.join("srinath.md"),
+            "+++\ntitle = \"Grama Srinath Narasimhan\"\nother_names = [\"Narasimhan Srinath Grama\"]\n+++\n",
+        )
+        .unwrap();
+
+        let matches = match_janah_against_geni(&gen, jd).unwrap();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].geni_id, "3");
+        assert_eq!(
+            matches[0].genealogy_url,
+            "https://vishvasa.github.io/interests/private/genealogy/?id=3"
+        );
+        assert_eq!(
+            matches[0].kinship_url,
+            "https://vishvasa.github.io/interests/private/genealogy/?from=1&to=3"
+        );
     }
 }
