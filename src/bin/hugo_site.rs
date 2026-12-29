@@ -10,6 +10,9 @@ use doc_curation::hugo_site::catalog_tsv::{get_catalog_source_path, TsvRow};
 use doc_curation::hugo_site::indike_library::{
   discover_indike_mappings, sync_indike_to_sheet, DEFAULT_MAP_SOURCE,
 };
+use doc_curation::hugo_site::janah_denomination::{
+  format_denomination_report, run_janah_denominations,
+};
 use doc_curation::hugo_site::janah_xetrasha::generate_xetrasha_indexes;
 use doc_curation::hugo_site::repo_ops::{
   enable_hugo_minify, rewrite_url_prefixes, scaffold_sister_repo, update_sibling_sidebars,
@@ -68,6 +71,23 @@ enum Commands {
     date: String,
     #[arg(long, default_value = "google/antigravity-gemini-4-hydrogen-xhigh")]
     scribe: String,
+  },
+  /// Classify and mark `denomination` metadata in `janaH/` profiles (Hebbar Śrīvaiṣṇava clansfolk via Geni, lineage, WhatsApp, and text)
+  JanahDenominations {
+    #[arg(long, default_value = "~/gitland/vishvAsa/rahaShTippanyaH/content/janaH")]
+    janah_dir: String,
+    #[arg(long)]
+    geni_file: Option<String>,
+    #[arg(long)]
+    dump_dir: Option<String>,
+    #[arg(long, default_value = "2026-12-29")]
+    date: String,
+    #[arg(long)]
+    apply: bool,
+    #[arg(long)]
+    overwrite: bool,
+    #[arg(long)]
+    json: bool,
   },
 }
 
@@ -741,6 +761,32 @@ fn run() -> Result<ExitCode, String> {
       let jdir = PathBuf::from(expanduser(&janah_dir));
       let files = generate_xetrasha_indexes(&jdir, &date, &scribe)?;
       println!("Generated {} xetrashaH index file(s).", files.len());
+    }
+    Commands::JanahDenominations {
+      janah_dir,
+      geni_file,
+      dump_dir,
+      date,
+      apply,
+      overwrite,
+      json: as_json,
+    } => {
+      let jdir = PathBuf::from(expanduser(&janah_dir));
+      let gpath = geni_file.map(|s| PathBuf::from(expanduser(&s)));
+      let dpath = dump_dir.map(|s| PathBuf::from(expanduser(&s)));
+      let rep = run_janah_denominations(
+        &jdir,
+        gpath.as_deref(),
+        dpath.as_deref(),
+        &date,
+        apply,
+        overwrite,
+      )?;
+      if as_json {
+        println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+      } else {
+        print!("{}", format_denomination_report(&rep, apply));
+      }
     }
   }
   Ok(ExitCode::SUCCESS)

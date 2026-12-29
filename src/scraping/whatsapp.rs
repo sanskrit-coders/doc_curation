@@ -318,14 +318,14 @@ fn load_index_tsv(dump_dir: &Path) -> HashMap<i64, (String, String, i64, String,
     out
 }
 
-struct DbLookup {
-    jid_by_id: HashMap<i64, String>,
-    lid_to_pn: HashMap<String, String>,
-    wa_contacts: HashMap<String, WaContactInfo>,
-    blocked: HashSet<String>,
+pub(crate) struct DbLookup {
+    pub(crate) jid_by_id: HashMap<i64, String>,
+    pub(crate) lid_to_pn: HashMap<String, String>,
+    pub(crate) wa_contacts: HashMap<String, WaContactInfo>,
+    pub(crate) blocked: HashSet<String>,
 }
 
-fn run_sync<F, T>(fut: F) -> Result<T, String>
+pub(crate) fn run_sync<F, T>(fut: F) -> Result<T, String>
 where
     F: std::future::Future<Output = Result<T, String>>,
 {
@@ -336,7 +336,7 @@ where
     rt.block_on(fut)
 }
 
-async fn open_ro(path: &Path) -> Result<Connection, String> {
+pub(crate) async fn open_ro(path: &Path) -> Result<Connection, String> {
     let db = Builder::new_local(path)
         .flags(OpenFlags::SQLITE_OPEN_READ_ONLY)
         .build()
@@ -346,7 +346,7 @@ async fn open_ro(path: &Path) -> Result<Connection, String> {
         .map_err(|e| format!("connect sqlite {}: {e}", path.display()))
 }
 
-async fn load_db_lookup(mcon: &Connection, wa_db: Option<&Connection>) -> Result<DbLookup, String> {
+pub(crate) async fn load_db_lookup(mcon: &Connection, wa_db: Option<&Connection>) -> Result<DbLookup, String> {
     let mut jid_by_id = HashMap::new();
     {
         let mut rows = mcon
@@ -430,7 +430,7 @@ async fn load_db_lookup(mcon: &Connection, wa_db: Option<&Connection>) -> Result
     })
 }
 
-fn resolve_jid_details(lookup: &DbLookup, raw: &str) -> (String, String, String, bool) {
+pub(crate) fn resolve_jid_details(lookup: &DbLookup, raw: &str) -> (String, String, String, bool) {
     let pn = lookup
         .lid_to_pn
         .get(raw)

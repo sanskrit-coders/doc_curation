@@ -11,6 +11,7 @@ pub struct JanaEntry {
   pub rel_no_md: String,
   pub title: String,
   pub location: String,
+  pub denomination: String,
   pub status: String,
   pub compat_current: Option<u8>,
   pub compat_2018: Option<u8>,
@@ -95,6 +96,26 @@ pub const XETRAS: &[XetraSpec] = &[
     title: "ई-पत्रम् / गूगल्-समूहाः / यूट्यूब् / X",
     description: "Contacts with logged email, Google Groups, YouTube, or X (Twitter) interactions.",
   },
+  XetraSpec {
+    slug: "hebbAr-shrIvaiShNavAH",
+    title: "हॆब्बार्-श्रीवैष्णवाः (स्वजन-कुलम्)",
+    description: "Hebbar Śrīvaiṣṇava (Iyengar) clansfolk matched via family lineage, Geni genealogy tree, or profile metadata.",
+  },
+  XetraSpec {
+    slug: "shrIvaiShNavAH",
+    title: "श्रीवैष्णवाः (सर्व-शाखाः)",
+    description: "All Śrīvaiṣṇava contacts (Hebbar, Vaikhānasa, Parakāla Maṭha, Ahobila Maṭha, Āṇḍavan, Vaḍakalai, Teṅkalai, Mandyam).",
+  },
+  XetraSpec {
+    slug: "mAdhvAH",
+    title: "माध्वाः",
+    description: "Mādhva sampradāya contacts.",
+  },
+  XetraSpec {
+    slug: "smArtAH",
+    title: "स्मार्ताः",
+    description: "Smārta contacts (Sanketi, Havyaka, Iyer, Mahārāṣṭra, Karṇāṭaka, Kāśmīra, Nambūdiri).",
+  },
 ];
 
 fn extract_str_field(fm: &str, key: &str) -> Option<String> {
@@ -144,6 +165,7 @@ pub fn parse_jana_file(janah_dir: &Path, path: &Path) -> Result<JanaEntry, Strin
       .unwrap_or_default()
   });
   let location = extract_str_field(&raw_fm, "location").unwrap_or_default();
+  let denomination = extract_str_field(&raw_fm, "denomination").unwrap_or_default();
   let status = extract_str_field(&raw_fm, "status").unwrap_or_else(|| "unset".to_string());
   let compat_current = extract_u8_field(&raw_fm, "compatibility_current");
   let compat_2018 = extract_u8_field(&raw_fm, "compatibility_2018");
@@ -156,6 +178,7 @@ pub fn parse_jana_file(janah_dir: &Path, path: &Path) -> Result<JanaEntry, Strin
     rel_no_md,
     title,
     location,
+    denomination,
     status,
     compat_current,
     compat_2018,
@@ -287,6 +310,20 @@ pub fn classify_xetras(entry: &JanaEntry) -> BTreeSet<&'static str> {
     out.insert("gmail-samUhAH");
   }
 
+  let denom = entry.denomination.trim();
+  if !denom.is_empty() {
+    if denom.starts_with("Hebbar") {
+      out.insert("hebbAr-shrIvaiShNavAH");
+    }
+    if denom.contains("Śrīvaiṣṇava") {
+      out.insert("shrIvaiShNavAH");
+    } else if denom.starts_with("Mādhva") {
+      out.insert("mAdhvAH");
+    } else if denom.starts_with("Smārta") {
+      out.insert("smArtAH");
+    }
+  }
+
   out
 }
 
@@ -385,6 +422,9 @@ pub fn generate_xetrasha_indexes(
       md.push_str(&format!("{} ({})\n\n", tier_heading(tier), items.len()));
       for it in items {
         let mut meta = vec![format!("`{}`", it.status)];
+        if !it.denomination.is_empty() {
+          meta.push(it.denomination.clone());
+        }
         if !it.location.is_empty() {
           meta.push(it.location.clone());
         }
@@ -469,6 +509,7 @@ mod tests {
       rel_no_md: "sampat-kiraNaH".into(),
       title: "सम्पत्-किरणः".into(),
       location: "UK / Mysuru".into(),
+      denomination: "Hebbar Śrīvaiṣṇava".into(),
       status: "active-ally".into(),
       compat_current: Some(5),
       compat_2018: None,
@@ -489,6 +530,7 @@ mod tests {
       rel_no_md: "bRndApati-naTeshaH".into(),
       title: "नटेशः".into(),
       location: "SFO".into(),
+      denomination: String::new(),
       status: "active-ally".into(),
       compat_current: Some(4),
       compat_2018: Some(4),
@@ -508,6 +550,7 @@ mod tests {
       rel_no_md: "nIhAra".into(),
       title: "नीहारः".into(),
       location: "Bay Area, USA".into(),
+      denomination: String::new(),
       status: "usable-with-guardrails".into(),
       compat_current: Some(3),
       compat_2018: None,
