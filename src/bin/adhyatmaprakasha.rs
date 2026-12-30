@@ -30,6 +30,8 @@ enum Commands {
         #[arg(long)]
         volumes: Option<String>,
         #[arg(long)]
+        issues: Option<String>,
+        #[arg(long)]
         staging_dir: PathBuf,
         #[arg(long)]
         batch_name: Option<String>,
@@ -59,10 +61,11 @@ fn main() -> ExitCode {
                 println!("Crawled {} volumes, {} issues, {} pages -> {}", mf.volumes.len(), total_issues, total_pages, out.display());
             })
         }
-        Commands::StageColab { manifest, volumes, staging_dir, batch_name, drive_upload, google_key } => {
+        Commands::StageColab { manifest, volumes, issues, staging_dir, batch_name, drive_upload, google_key } => {
             adhyatmaprakasha::stage_colab_batch(
                 &manifest,
                 volumes.as_deref(),
+                issues.as_deref(),
                 &staging_dir,
                 batch_name.as_deref(),
                 drive_upload,

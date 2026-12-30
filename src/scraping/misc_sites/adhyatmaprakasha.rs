@@ -383,6 +383,7 @@ pub fn crawl_manifest(
 pub fn stage_colab_batch(
     manifest_path: &Path,
     volumes_spec: Option<&str>,
+    issues_spec: Option<&str>,
     staging_dir: &Path,
     batch_name: Option<&str>,
     drive_upload: bool,
@@ -392,6 +393,8 @@ pub fn stage_colab_batch(
     let manifest: MagazineManifest = serde_json::from_str(&raw).map_err(|e| e.to_string())?;
     let wanted_vols: std::collections::HashSet<u32> =
         parse_volume_filter(volumes_spec).into_iter().collect();
+    let wanted_issues: std::collections::HashSet<u32> =
+        parse_volume_filter(issues_spec).into_iter().collect();
 
     let mut items = Vec::new();
     for vol in &manifest.volumes {
@@ -400,6 +403,10 @@ pub fn stage_colab_batch(
             continue;
         }
         for iss in &vol.issues {
+            let inum = iss.issue.trim_start_matches('0').parse::<u32>().unwrap_or(0);
+            if !wanted_issues.is_empty() && !wanted_issues.contains(&inum) {
+                continue;
+            }
             for (idx, (fname, url)) in iss.imglist.iter().zip(iss.page_urls.iter()).enumerate() {
                 let stem = fname.trim_end_matches(".jpg").trim_end_matches(".JPG");
                 let page_no: u32 = stem
