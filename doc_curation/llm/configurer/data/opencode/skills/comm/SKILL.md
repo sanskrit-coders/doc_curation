@@ -25,21 +25,22 @@ Never print, log, or commit API keys, tokens, or session contents (`keys` skill)
 
 ## Gmail (`curation_utils.google.gmail`)
 
-1. Authorize: `python -m curation_utils.google.gmail auth`
+1. Authorize: `python -m curation_utils.google.gmail auth` (consents `gmail.readonly`, `gmail.send`, `gmail.modify`)
 2. Inspect latest thread: `python -m curation_utils.google.gmail latest --q "to:sanskrit-programmers@googlegroups.com OR list:sanskrit-programmers.googlegroups.com" --limit 5`
-3. Preview draft: `python -m curation_utils.google.gmail send --to ... --reply-query ... --body-file /path/to/msg.md --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
-4. Send (only after user approval): drop `--dry-run`.
-5. **HTML formatting (default for Gmail):**
+3. Mark messages as read: `python -m curation_utils.google.gmail mark-read --q 'is:unread "Run failed"' --dry-run` (drop `--dry-run` to remove `UNREAD` via `messages.batchModify`; also accepts `--id <MSG_ID>`)
+4. Preview draft: `python -m curation_utils.google.gmail send --to ... --reply-query ... --body-file /path/to/msg.md --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
+5. Send (only after user approval): drop `--dry-run`.
+6. **HTML formatting (default for Gmail):**
    - Gmail does **not** render raw Markdown in plain-text emails.
    - `gmail.send_email`, `gmail.send_manifest`, and the `send` / `send-manifest` CLIs therefore render Markdown (`**bold**`, `*italic*`, lists, blockquotes, tables) to Gmail-compatible **HTML with `font-size: large`** by default.
    - The message is `multipart/alternative` with a plain-text fallback (`gmail.markdown_to_gmail_html`).
    - Override with `--font-size` or `--plain-only` only when explicitly requested.
-6. Batch reply manifests (reconciled from archived mail streams via `doc_curation::mail_stream::reconciler`):
+7. Batch reply manifests (reconciled from archived mail streams via `doc_curation::mail_stream::reconciler`):
    - Dry-run validate: `python -m curation_utils.google.gmail send-manifest send_manifest.json --recipient-mode list-only|preserve-groups|self-only`
    - Live send (only after user approval): add `--execute --delay 6.0` (add `--only D01,D02` / `--skip ...` as needed).
    - Live sends are resumable via `sent_log.json` and rate-limited with 403/429 backoff.
    - `bvparishat` is excluded by default.
-7. **Gmail web UI drafts (`chrome-agent`, when API lacks `gmail.compose` or attachments are needed):**
+8. **Gmail web UI drafts (`chrome-agent`, when API lacks `gmail.compose` or attachments are needed):**
    - Gmail's Reply-All control is an icon-only `<button aria-label="Reply to all">` (empty `innerText`), so text-matching selectors fall through to single-recipient Reply.
    - Discard any existing single-recipient draft first, click `button[aria-label="Reply to all"]`, and verify all `To`/`Cc` chips (`[data-hovercard-id]`/`span[email]`) inside the compose form.
    - Gmail enforces `TrustedHTML` CSP (`innerHTML` throws); set text via `textContent`/`innerText` and dispatch an `input` event.
