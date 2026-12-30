@@ -2,6 +2,7 @@
 
 pub mod bilingual_interleaver;
 pub mod classifier;
+pub mod plain_interleaver;
 
 use fancy_regex::Regex as FRegex;
 use md_curation::content_processor::details::{common as details_common, model::Detail, transformer as details_tx};
