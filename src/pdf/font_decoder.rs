@@ -356,6 +356,337 @@ pub fn unwrap_two_up_lines_data(lines: &[LineData], split_x: f64) -> (Vec<LineDa
   (left_lines, right_lines)
 }
 
+fn is_drop_cap_candidate_text(trimmed: &str) -> bool {
+  let chars: Vec<char> = trimmed.chars().collect();
+  if chars.is_empty() || chars.len() > 2 {
+    return false;
+  }
+  if chars.iter().any(|c| c.is_ascii_digit()) {
+    return false;
+  }
+  let alpha_count = chars.iter().filter(|c| c.is_alphabetic()).count();
+  if alpha_count != 1 {
+    return false;
+  }
+  if chars.len() == 2 {
+    let first = chars[0];
+    let second = chars[1];
+    return matches!(first, '“' | '‘' | '"' | '\'') && second.is_alphabetic();
+  }
+  true
+}
+
+fn line_max_size(spans: &[SpanData], bbox: (f64, f64, f64, f64)) -> f64 {
+  let sp_max = spans.iter().map(|s| s.size).fold(0.0f64, f64::max);
+  if sp_max > 0.0 {
+    sp_max
+  } else {
+    (bbox.3 - bbox.1).abs()
+  }
+}
+
+/// Stitch split decorative drop-caps (e.g. `"T"` + `"he king"` -> `"The king"`)
+/// in top-down `(x0, y0, x1, y1)` bbox-ordered `LineData`.
+/// Handles both same-line and multi-line drop-cap baselines by picking the topmost
+/// horizontally adjacent paragraph line overlapping the drop-cap vertically.
+pub fn stitch_drop_caps_data(
+  lines: &[LineData],
+  min_size_ratio: f64,
+  max_x_gap: f64,
+) -> Vec<LineData> {
+  if lines.len() < 2 {
+    return lines.to_vec();
+  }
+  let mut out = lines.to_vec();
+  let mut drop_flags = vec![false; out.len()];
+
+  for i in 0..out.len() {
+    let trimmed = out[i].text.trim().to_string();
+    if !is_drop_cap_candidate_text(&trimmed) {
+      continue;
+    }
+    let drop_bbox = out[i].bbox;
+    let drop_size = line_max_size(&out[i].spans, drop_bbox);
+    if drop_size <= 0.0 {
+      continue;
+    }
+    let y_lo = drop_bbox.1 - 4.0;
+    let y_hi = drop_bbox.3.max(drop_bbox.1 + drop_size * 1.4) + 4.0;
+
+    let win_start = i.saturating_sub(4);
+    let win_end = (i + 5).min(out.len());
+    let mut best_j: Option<(usize, f64)> = None;
+    for j in win_start..win_end {
+      if j == i || drop_flags[j] {
+        continue;
+      }
+      let cand_trim = out[j].text.trim_start();
+      if !cand_trim.chars().next().is_some_and(|c| c.is_alphabetic()) {
+        continue;
+      }
+      let cb = out[j].bbox;
+      let c_size = line_max_size(&out[j].spans, cb);
+      if c_size > 0.0 && drop_size < c_size * min_size_ratio {
+        continue;
+      }
+      let x_gap = cb.0 - drop_bbox.2;
+      if x_gap < -4.0 || x_gap > max_x_gap {
+        continue;
+      }
+      let overlaps_y = cb.3 >= y_lo && cb.1 <= y_hi;
+      if !overlaps_y {
+        continue;
+      }
+      if best_j.map_or(true, |(_, by)| cb.1 < by) {
+        best_j = Some((j, cb.1));
+      }
+    }
+
+    if let Some((j, _)) = best_j {
+      let lead = out[j].text.trim_start().to_string();
+      out[j].text = format!("{trimmed}{lead}");
+      let mut merged_spans = out[i].spans.clone();
+      merged_spans.extend(out[j].spans.clone());
+      out[j].spans = merged_spans;
+      out[j].bbox = (
+        out[i].bbox.0.min(out[j].bbox.0),
+        out[i].bbox.1.min(out[j].bbox.1),
+        out[i].bbox.2.max(out[j].bbox.2),
+        out[i].bbox.3.max(out[j].bbox.3),
+      );
+      drop_flags[i] = true;
+    }
+  }
+
+  out.into_iter()
+    .enumerate()
+    .filter_map(|(idx, ln)| if drop_flags[idx] { None } else { Some(ln) })
+    .collect()
+}
+
+/// Apply drop-cap stitching to `ExtractedLine` slices from `PdfFontExtractor`.
+pub fn stitch_drop_caps_extracted_lines(
+  lines: &[ExtractedLine],
+  min_size_ratio: f64,
+  max_x_gap: f64,
+) -> Vec<ExtractedLine> {
+  let ld: Vec<LineData> = lines
+    .iter()
+    .map(|l| LineData {
+      text: l.text.clone(),
+      bbox: (l.bbox[0], l.bbox[1], l.bbox[2], l.bbox[3]),
+      spans: l
+        .spans
+        .iter()
+        .map(|s| SpanData {
+          font: s.font.clone(),
+          size: s.size,
+          flags: s.flags as i64,
+          text: s.text.clone(),
+          bbox: (s.bbox[0], s.bbox[1], s.bbox[2], s.bbox[3]),
+        })
+        .collect(),
+    })
+    .collect();
+  stitch_drop_caps_data(&ld, min_size_ratio, max_x_gap)
+    .into_iter()
+    .map(|l| ExtractedLine {
+      text: l.text,
+      bbox: [l.bbox.0, l.bbox.1, l.bbox.2, l.bbox.3],
+      spans: l
+        .spans
+        .into_iter()
+        .map(|s| ExtractedSpan {
+          font: s.font,
+          size: s.size,
+          flags: s.flags as i32,
+          text: s.text,
+          bbox: [s.bbox.0, s.bbox.1, s.bbox.2, s.bbox.3],
+        })
+        .collect(),
+    })
+    .collect()
+}
+
+/// Parse `pdftotext -bbox-layout` XHTML output into per-page `LineData`.
+pub fn parse_pdftotext_bbox_layout(xml: &str) -> Vec<Vec<LineData>> {
+  use quick_xml::events::Event;
+  use quick_xml::Reader;
+
+  let mut reader = Reader::from_str(xml);
+  reader.config_mut().trim_text(false);
+  let mut pages: Vec<Vec<LineData>> = Vec::new();
+  let mut cur_page: Vec<LineData> = Vec::new();
+  let mut in_page = false;
+  let mut cur_line_bbox: Option<(f64, f64, f64, f64)> = None;
+  let mut cur_spans: Vec<SpanData> = Vec::new();
+  let mut cur_word_bbox: Option<(f64, f64, f64, f64)> = None;
+  let mut cur_word_text = String::new();
+  let mut buf = Vec::new();
+
+  let parse_bbox = |e: &quick_xml::events::BytesStart| -> (f64, f64, f64, f64) {
+    let mut x0 = 0.0;
+    let mut y0 = 0.0;
+    let mut x1 = 0.0;
+    let mut y1 = 0.0;
+    for a in e.attributes().flatten() {
+      let k = a.key.as_ref();
+      let f = a.value.as_ref().parse::<f64>().unwrap_or(0.0);
+      match k {
+        "xMin" => x0 = f,
+        "yMin" => y0 = f,
+        "xMax" => x1 = f,
+        "yMax" => y1 = f,
+        _ => {}
+      }
+    }
+    (x0, y0, x1, y1)
+  };
+
+  loop {
+    match reader.read_event_into(&mut buf) {
+      Ok(Event::Start(e)) => match e.name().as_ref() {
+        "page" => {
+          in_page = true;
+          cur_page.clear();
+        }
+        "line" if in_page => {
+          cur_line_bbox = Some(parse_bbox(&e));
+          cur_spans.clear();
+        }
+        "word" if cur_line_bbox.is_some() => {
+          cur_word_bbox = Some(parse_bbox(&e));
+          cur_word_text.clear();
+        }
+        _ => {}
+      },
+      Ok(Event::Text(e)) if cur_word_bbox.is_some() => {
+        let decoded = html_escape::decode_html_entities(e.as_ref());
+        cur_word_text.push_str(&decoded);
+      }
+      Ok(Event::End(e)) => match e.name().as_ref() {
+        "word" => {
+          if let Some(wb) = cur_word_bbox.take() {
+            let txt = cur_word_text.trim().to_string();
+            if !txt.is_empty() {
+              cur_spans.push(SpanData {
+                font: String::new(),
+                size: (wb.3 - wb.1).abs(),
+                flags: 0,
+                text: txt,
+                bbox: wb,
+              });
+            }
+          }
+          cur_word_text.clear();
+        }
+        "line" => {
+          if let Some(lb) = cur_line_bbox.take() {
+            if !cur_spans.is_empty() {
+              cur_spans.sort_by(|a, b| a.bbox.0.partial_cmp(&b.bbox.0).unwrap_or(std::cmp::Ordering::Equal));
+              let txt = cur_spans
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
+              cur_page.push(LineData {
+                text: txt,
+                bbox: lb,
+                spans: std::mem::take(&mut cur_spans),
+              });
+            }
+          }
+        }
+        "page" => {
+          if in_page {
+            pages.push(std::mem::take(&mut cur_page));
+            in_page = false;
+          }
+        }
+        _ => {}
+      },
+      Ok(Event::Eof) => break,
+      Err(_) => break,
+      _ => {}
+    }
+    buf.clear();
+  }
+  pages
+}
+
+/// Extract born-digital PDF text in bbox reading order (with optional drop-cap stitching).
+/// Prefers pure-Rust `PdfFontExtractor`, falling back to `pdftotext -bbox-layout` if empty.
+pub fn extract_pdf_text_bbox(
+  pdf_path: &std::path::Path,
+  start_page: usize,
+  end_page: Option<usize>,
+  drop_caps: bool,
+  y_tolerance: f64,
+) -> std::result::Result<String, String> {
+  let extractor = PdfFontExtractor::new(pdf_path, &[], Some(y_tolerance));
+  if let Ok(pages) = extractor.extract_pages(start_page, end_page) {
+    let mut parts: Vec<String> = Vec::with_capacity(pages.len());
+    for (_, lines) in pages {
+      let stitched = if drop_caps {
+        stitch_drop_caps_extracted_lines(&lines, 1.35, 22.0)
+      } else {
+        lines
+      };
+      let txt = stitched
+        .into_iter()
+        .map(|l| l.text.trim_end().to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+      if !txt.trim().is_empty() {
+        parts.push(txt);
+      }
+    }
+    if !parts.is_empty() {
+      return Ok(parts.join("\n\n"));
+    }
+  }
+
+  let total = crate::pdf::get_pdf_page_count(pdf_path)?;
+  let first = start_page.max(1);
+  let last = end_page.unwrap_or(total).min(total);
+  if first > last {
+    return Ok(String::new());
+  }
+  let out = std::process::Command::new("pdftotext")
+    .args(["-bbox-layout", "-f", &first.to_string(), "-l", &last.to_string()])
+    .arg(pdf_path)
+    .arg("-")
+    .output()
+    .map_err(|e| format!("pdftotext -bbox-layout failed: {e}"))?;
+  if !out.status.success() {
+    return Err(format!(
+      "pdftotext -bbox-layout exit {:?}: {}",
+      out.status.code(),
+      String::from_utf8_lossy(&out.stderr)
+    ));
+  }
+  let xml = String::from_utf8_lossy(&out.stdout);
+  let pages = parse_pdftotext_bbox_layout(&xml);
+  let mut parts: Vec<String> = Vec::new();
+  for page_lines in pages {
+    let merged = merge_same_y_lines_data(&page_lines, y_tolerance);
+    let stitched = if drop_caps {
+      stitch_drop_caps_data(&merged, 1.35, 22.0)
+    } else {
+      merged
+    };
+    let txt = stitched
+      .into_iter()
+      .map(|l| l.text.trim_end().to_string())
+      .collect::<Vec<_>>()
+      .join("\n");
+    if !txt.trim().is_empty() {
+      parts.push(txt);
+    }
+  }
+  Ok(parts.join("\n\n"))
+}
+
 /// Dispatch a span's text directly through `font_converter` (or
 /// `decode_south_asia_roman`) for known legacy font families.
 pub fn decode_known_font_span(font_name: &str, text: &str, flags: i32) -> Option<String> {
@@ -2313,5 +2644,47 @@ mod tests {
     );
     let decoded = font_converter::decode_rtf(&rtf, &font_converter::RtfDecodeOptions::default());
     assert_eq!(decoded.trim(), "श्रीमती");
+  }
+
+  #[test]
+  fn stitch_drop_caps_same_and_second_line_baselines() {
+    let mk_line = |text: &str, x0: f64, y0: f64, x1: f64, y1: f64, size: f64| LineData {
+      text: text.to_string(),
+      bbox: (x0, y0, x1, y1),
+      spans: vec![SpanData {
+        font: "Times".to_string(),
+        size,
+        flags: 0,
+        text: text.to_string(),
+        bbox: (x0, y0, x1, y1),
+      }],
+    };
+    // Case 1: drop-cap placed on 2nd-line baseline (below line 1 in y-order)
+    let lines = vec![
+      mk_line("he king spoke thus to Bhishma", 72.0, 100.0, 260.0, 112.0, 11.0),
+      mk_line("T", 50.0, 100.0, 68.0, 126.0, 24.0),
+      mk_line("and the elders listened silently.", 72.0, 115.0, 260.0, 127.0, 11.0),
+      mk_line("I", 50.0, 200.0, 56.0, 212.0, 11.0), // normal-sized Roman numeral, should NOT stitch
+      mk_line("Chapter One", 50.0, 220.0, 120.0, 232.0, 12.0),
+    ];
+    let stitched = stitch_drop_caps_data(&lines, 1.35, 22.0);
+    assert_eq!(stitched.len(), 4);
+    assert_eq!(stitched[0].text, "The king spoke thus to Bhishma");
+    assert_eq!(stitched[1].text, "and the elders listened silently.");
+    assert_eq!(stitched[2].text, "I");
+    assert_eq!(stitched[3].text, "Chapter One");
+  }
+
+  #[test]
+  fn parse_pdftotext_bbox_layout_and_stitch() {
+    let xml = r#"<pdf><page width="595" height="842"><flow><block>
+      <line xMin="50" yMin="100" xMax="66" yMax="124"><word xMin="50" yMin="100" xMax="66" yMax="124">I</word></line>
+      <line xMin="70" yMin="100" xMax="200" yMax="111"><word xMin="70" yMin="100" xMax="78" yMax="111">n</word><word xMin="82" yMin="100" xMax="120" yMax="111">ancient</word><word xMin="124" yMin="100" xMax="160" yMax="111">times</word></line>
+    </block></flow></page></pdf>"#;
+    let pages = parse_pdftotext_bbox_layout(xml);
+    assert_eq!(pages.len(), 1);
+    let stitched = stitch_drop_caps_data(&pages[0], 1.35, 22.0);
+    assert_eq!(stitched.len(), 1);
+    assert_eq!(stitched[0].text, "In ancient times");
   }
 }

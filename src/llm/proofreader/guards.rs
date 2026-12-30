@@ -683,6 +683,7 @@ pub struct NonSanskritCleanConfig {
     pub renumber_footnotes: bool,
     pub balance_asterisks: bool,
     pub skip_pages: bool,
+    pub strip_drive_ocr_artifacts: bool,
     pub initial_last_page: usize,
     pub max_page: usize,
     pub extra_drop_regex: Option<String>,
@@ -697,6 +698,7 @@ impl Default for NonSanskritCleanConfig {
             renumber_footnotes: true,
             balance_asterisks: true,
             skip_pages: false,
+            strip_drive_ocr_artifacts: false,
             initial_last_page: 0,
             max_page: 0,
             extra_drop_regex: None,
@@ -788,6 +790,39 @@ fn rejoin_english_hyphen_breaks(text: &str) -> String {
     .into_owned()
 }
 
+fn collapse_raw_brackets_preserving_markers(s: &str) -> String {
+    let valid_marker_re = re_r(r"^\[\[(?:P\d+[a-zA-Z]?|\?\?)\]\]");
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0usize;
+    while i < s.len() {
+        let rest = &s[i..];
+        if let Some(m) = valid_marker_re.find(rest) {
+            out.push_str(m.as_str());
+            i += m.end();
+        } else if rest.starts_with("[[") {
+            let mut k = 2usize;
+            while k < rest.len() && rest.as_bytes()[k] == b'[' {
+                k += 1;
+            }
+            out.push('[');
+            i += k;
+        } else if rest.starts_with("]]") {
+            let mut k = 2usize;
+            while k < rest.len() && rest.as_bytes()[k] == b']' {
+                k += 1;
+            }
+            out.push(']');
+            i += k;
+        } else if let Some(ch) = rest.chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    out
+}
+
 pub fn clean_non_sanskrit_markdown(
     text: &str,
     source_text: Option<&str>,
@@ -809,6 +844,21 @@ pub fn clean_non_sanskrit_markdown(
     let mut txt = body_raw;
     if cfg.strip_todo_comments {
         txt = re_r(r"<!--\s*TODO:[^>]*-->\s*").replace_all(&txt, "").into_owned();
+    }
+    if cfg.strip_drive_ocr_artifacts {
+        // Unescape Google Docs / Drive OCR markdown escapes & strip ** bold fragments
+        txt = re_r(r"\\([-\[\].:*()#_+!>])")
+            .replace_all(&txt, "$1")
+            .into_owned();
+        txt = txt.replace("**", "");
+        txt = collapse_raw_brackets_preserving_markers(&txt);
+        // Strip lines consisting solely of junk punctuation (e.g. "", '', ---, *)
+        let junk_line_re = re_r(r#"^[\s"'`.,:;*\-_=~|\\]+$"#);
+        txt = txt
+            .lines()
+            .map(|ln| if junk_line_re.is_match(ln) { "" } else { ln })
+            .collect::<Vec<_>>()
+            .join("\n");
     }
     txt = strip_llm_wrappers(&txt);
     txt = re_r(r"(?m)^```(?:markdown|md)?\s*$")
@@ -1244,5 +1294,24 @@ mod tests {
         assert!(rep.text.contains("| Col1 | Col2 |"));
         assert!(rep.text.contains("\n\n## शीर्षकम्\n\n"));
         assert!(rep.text.contains("\n\n[^1]: ऋग्वेदः"));
+    }
+
+    #[test]
+    fn test_clean_non_sanskrit_drive_ocr_artifacts() {
+        let raw = "ஸ்ரீ\\: **1979\\.**\n\n\"\"\n\n[[noise]] and [[P12]]\n\n---\n\nText\\-line";
+        let cfg = NonSanskritCleanConfig {
+            skip_pages: true,
+            strip_drive_ocr_artifacts: true,
+            ..Default::default()
+        };
+        let rep = clean_non_sanskrit_markdown(raw, None, &cfg).unwrap();
+        assert!(!rep.text.contains("**"));
+        assert!(!rep.text.contains(r"\:"));
+        assert!(!rep.text.contains(r"\-"));
+        assert!(!rep.text.contains("\"\""));
+        assert!(!rep.text.contains("[["));
+        assert!(rep.text.contains("ஸ்ரீ: 1979."));
+        assert!(rep.text.contains("[noise] and"));
+        assert!(rep.text.contains("Text-line"));
     }
 }

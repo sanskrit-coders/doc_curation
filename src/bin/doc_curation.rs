@@ -2,6 +2,10 @@
 
 use clap::{Parser, Subcommand};
 use doc_curation::ebook::docx_to_md::{convert_docx_to_md, DocxToMdOptions};
+use doc_curation::hugo_site::ocr_ingest::{
+    ingest_ocr_books, IngestBookSpec, IngestOptions, DEFAULT_VV_ROOT,
+};
+use doc_curation::hugo_site::VISHVASA_DIR;
 use doc_curation::colab_cdp::{run_colab_notebook_via_cdp, ColabRunOptions, DEFAULT_CDP_URL};
 use doc_curation::legal;
 use doc_curation::legal_redact;
@@ -24,7 +28,9 @@ use doc_curation::pdf::drive_ocr::{
 use doc_curation::pdf::drive_viewonly::{
     download_drive_folder, download_drive_pdf, extract_file_id, DEFAULT_DRIVE_TOKEN_FILE,
 };
-use doc_curation::pdf::font_decoder::{extract_pdf_rtf, inspect_pdf_fonts, scan_decodable_pdfs, PdfRtfOptions};
+use doc_curation::pdf::font_decoder::{
+    extract_pdf_rtf, extract_pdf_text_bbox, inspect_pdf_fonts, scan_decodable_pdfs, PdfRtfOptions,
+};
 use doc_curation::pdf::ocr::{
     chitrapathak_ocr, datalab_ocr, kaggle_common::PdfPageTarget, qwen_vl, sansar_ocr,
 };
@@ -146,8 +152,70 @@ enum Commands {
         initial_last_page: usize,
         #[arg(long)]
         skip_pages: bool,
+        /// Strip Google Docs/Drive OCR markdown escapes, stray **, raw brackets, and punctuation-only junk lines
+        #[arg(long)]
+        drive_ocr_cleanup: bool,
         #[arg(long)]
         extra_drop_regex: Option<String>,
+    },
+    /// Deterministic OCR-to-Hugo-site batch ingest (clean, optional Tamil/Kannada Devanagarification, proofread-check, archive, git commit/push, map.tsv update)
+    IngestOcr {
+        /// JSON manifest file containing array of IngestBookSpec objects
+        #[arg(long)]
+        manifest: PathBuf,
+        /// Target Hugo site repository directory (e.g. ~/gitland/vishvAsa/rAmAnujIyam)
+        #[arg(long)]
+        repo_dir: PathBuf,
+        /// Local PDF archive root
+        #[arg(long, default_value = DEFAULT_VV_ROOT)]
+        vv_root: PathBuf,
+        /// Skip copying source PDFs and .txt sidecars to --vv-root
+        #[arg(long)]
+        no_archive: bool,
+        /// Label used in git commit messages
+        #[arg(long, default_value = "OCR ingest")]
+        commit_label: String,
+        /// Pending task description inside <details><summary>TODO: Pending</summary>
+        #[arg(long, default_value = "OCR proofreading pending.")]
+        pending_note: String,
+        /// Omit the <details><summary>TODO: Pending</summary> block
+        #[arg(long)]
+        no_pending: bool,
+        /// Default author frontmatter when an item omits `author`
+        #[arg(long, default_value = "")]
+        author_default: String,
+        /// Optional _index.md path relative to <repo_dir>/content/ to create if missing
+        #[arg(long)]
+        index_rel: Option<String>,
+        #[arg(long)]
+        index_title: Option<String>,
+        #[arg(long)]
+        index_author: Option<String>,
+        /// Transliterate Tamil runs (incl. Maṇipravāḷam) to Devanāgarī and verify 0 Tamil chars remain
+        #[arg(long)]
+        devanagarify_tamil: bool,
+        /// Transliterate Kannada runs to Devanāgarī
+        #[arg(long)]
+        devanagarify_kannada: bool,
+        /// Value for `map_source` column in map.tsv
+        #[arg(long, default_value = "drive-ocr")]
+        map_source: String,
+        /// Value for `text_extraction_tools` frontmatter array
+        #[arg(long, default_value = "drive-ocr")]
+        extraction_tool: String,
+        #[arg(long)]
+        extra_drop_regex: Option<String>,
+        /// Optional override path to map.tsv
+        #[arg(long)]
+        tsv: Option<PathBuf>,
+        #[arg(long, default_value = VISHVASA_DIR)]
+        vishvasa_dir: String,
+        /// Commit and push content, parent repo, and map.tsv
+        #[arg(long)]
+        push: bool,
+        /// Render and validate without archiving or writing files
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Transliterate Tamil-script runs (incl. Maṇipravāḷam) inside Markdown files to Devanāgarī
     DevanagarifyTamil {
@@ -1140,6 +1208,21 @@ enum PdfCommands {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// Extract born-digital PDF text in bbox reading order (with optional drop-cap stitching)
+    ExtractText {
+        pdf_path: PathBuf,
+        #[arg(long, default_value_t = 1)]
+        start_page: usize,
+        #[arg(long)]
+        end_page: Option<usize>,
+        /// Stitch split decorative drop-caps onto the topmost overlapping paragraph line
+        #[arg(long)]
+        drop_caps: bool,
+        #[arg(long, default_value_t = 4.0)]
+        y_tolerance: f64,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1700,6 +1783,7 @@ fn run(cli: Cli) -> Result<(), String> {
             max_page,
             initial_last_page,
             skip_pages,
+            drive_ocr_cleanup,
             extra_drop_regex,
         } => {
             let cfg = NonSanskritCleanConfig {
@@ -1707,6 +1791,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 max_page,
                 initial_last_page,
                 skip_pages,
+                strip_drive_ocr_artifacts: drive_ocr_cleanup,
                 extra_drop_regex,
                 ..Default::default()
             };
@@ -1721,6 +1806,57 @@ fn run(cli: Cli) -> Result<(), String> {
                 }))
                 .unwrap()
             );
+            Ok(())
+        }
+        Commands::IngestOcr {
+            manifest,
+            repo_dir,
+            vv_root,
+            no_archive,
+            commit_label,
+            pending_note,
+            no_pending,
+            author_default,
+            index_rel,
+            index_title,
+            index_author,
+            devanagarify_tamil,
+            devanagarify_kannada,
+            map_source,
+            extraction_tool,
+            extra_drop_regex,
+            tsv,
+            vishvasa_dir,
+            push,
+            dry_run,
+        } => {
+            let raw = fs::read_to_string(&manifest)
+                .map_err(|e| format!("Failed reading manifest {}: {e}", manifest.display()))?;
+            let specs: Vec<IngestBookSpec> = serde_json::from_str(&raw)
+                .map_err(|e| format!("Invalid manifest JSON {}: {e}", manifest.display()))?;
+            let opts = IngestOptions {
+                repo_dir,
+                vv_root,
+                no_archive,
+                commit_label,
+                pending_note,
+                no_pending,
+                author_default,
+                index_rel,
+                index_title,
+                index_author,
+                devanagarify_tamil,
+                devanagarify_kannada,
+                map_source,
+                extraction_tool,
+                extra_drop_regex,
+                tsv_path: tsv,
+                vishvasa_dir,
+                push,
+                dry_run,
+            };
+            let summary = ingest_ocr_books(&specs, &opts)?;
+            println!("{}", serde_json::to_string_pretty(&summary).unwrap());
             Ok(())
         }
         Commands::DevanagarifyTamil {
@@ -2170,6 +2306,34 @@ fn run(cli: Cli) -> Result<(), String> {
                     std::fs::write(&out_path, decoded).map_err(|e| e.to_string())?;
                 } else {
                     print!("{decoded}");
+                }
+                Ok(())
+            }
+            PdfCommands::ExtractText {
+                pdf_path,
+                start_page,
+                end_page,
+                drop_caps,
+                y_tolerance,
+                out,
+            } => {
+                let txt = extract_pdf_text_bbox(
+                    &pdf_path,
+                    start_page,
+                    end_page,
+                    drop_caps,
+                    y_tolerance,
+                )?;
+                if let Some(out_path) = out {
+                    if let Some(parent) = out_path.parent() {
+                        if !parent.as_os_str().is_empty() {
+                            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                        }
+                    }
+                    std::fs::write(&out_path, &txt).map_err(|e| e.to_string())?;
+                    println!("Wrote {} ({} chars)", out_path.display(), txt.chars().count());
+                } else {
+                    print!("{txt}");
                 }
                 Ok(())
             }
