@@ -847,10 +847,17 @@ pub fn repair_splits_paths(paths: &[PathBuf], write: bool) -> Result<Value, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     #[test]
     fn test_split_repair_rejoins_and_sandhi_normalizes() {
         let mut lex = UnifiedVedicLexicon::default();
+        // Seed lexical attestation for चमस᳓म् so the test does not depend on local vidyut-kosha data in CI.
+        let mut mw_src = HashMap::new();
+        mw_src.insert("MW".to_string(), 1);
+        let mut camasa_acc = HashMap::new();
+        camasa_acc.insert(vec![String::new(), String::new(), "U".to_string()], mw_src);
+        lex.form_accents.insert("चमसम्".to_string(), camasa_acc);
         let tables = load_grammar_tables(None);
         let counter = VedicCorpusCounter::new();
         let md = concat!(

@@ -262,7 +262,24 @@ fn derive_paninian_fallback_for_single_pada(
             return Some("तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८".to_string());
         }
         let slp = deva_to_slp(&bare);
-        let looks_verb = [
+        let looks_verb = matches!(
+            bare.as_str(),
+            "सन्तु"
+                | "सन्ति"
+                | "अस्तु"
+                | "अस्ति"
+                | "स्यात्"
+                | "स्युः"
+                | "तिष्ठ"
+                | "पुनाहि"
+                | "कृधि"
+                | "गन्म"
+                | "ब्रवन्"
+                | "धक्"
+                | "पस्फरीः"
+                | "अशीमहि"
+                | "रुहेम"
+        ) || [
             "mahi", "vahi", "masi", "Dvam", "tAm", "ntu", "antu", "eTa", "ema", "eya", "eyuH",
             "yAt", "yAm", "yAs", "sva", "tAt", "ati", "anti", "asi", "aTa", "Ami", "AmaH", "Avah",
             "ate", "ante", "ase", "aDve", "It", "uH", "eran",
