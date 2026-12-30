@@ -1,6 +1,6 @@
 ---
 name: comm
-description: Handles external communication — Gmail, Google Groups (own/manage; subscription toggles), Telegram MTProto (chats/channels/PDFs), LinkedIn, X, Instagram, YouTube (uploads, subtitles, playlists, end screens, comments, saved conversations), and WhatsApp/Telegram Status drafts. Use for mailing-list threads, Google Groups management, Telegram reads/PDFs, YouTube publishing/moderation/archives, OAuth/MTProto auth, or announcements.
+description: Handles external communication — Gmail, Google Groups (own/manage; subscription toggles), Telegram MTProto (chats/channels/PDFs), LinkedIn, X, Instagram, and WhatsApp/Telegram Status drafts, plus shared safety/attribution rules (referring to yt-pub and video-making for YouTube publishing and video production). Use for mailing-list threads, Google Groups management, Telegram reads/PDFs, OAuth/MTProto auth, or announcements.
 ---
 
 Inspect and publish external communications cleanly in `~/gitland/python_venv`.
@@ -17,7 +17,7 @@ Credential, OAuth client, token cache, and session file paths live in the `keys`
 | **X (`x.com`)** | Draft-only by default (`curation_utils.social.x_post`) | Posting needs paid API credits — see the X section |
 | **Instagram** | `curation_utils.social.instagram` | Instagram API credentials & token cache (`keys` skill); Business/Creator account + public `https://` media URL required |
 | **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (`grammers` MTProto) + `doc-curation telegram audit` | Telegram API credentials & MTProto session (`keys` skill); see the Telegram section |
-| **YouTube** (uploads, subtitles, playlists, comments, mentions) | Rust `video_curation` CLI; `chrome-agent` + Playwright for End screens, Viewer posts & Mentions | Channel `@vishvasv`; see the YouTube section |
+| **YouTube** (video creation, publishing, comments, archives) | `video-making` skill (creation & audits) + `yt-pub` skill (upload, Studio, archiving) | Channel `@vishvasv`; both skills use `video_curation` + `chrome-agent` |
 | **WhatsApp** (offline archive & audit; Status drafts) | `doc-curation whatsapp` (`audit`, `salient`, `person`); Status is draft-only | Reads `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/`; no supported personal-account sending API here |
 | **GitHub** (issues, PRs, comments) | `gh` CLI | Prepend the attribution line (see Safety & Attribution Rules) |
 
@@ -139,97 +139,10 @@ Never print, log, or commit API keys, tokens, or session contents (`keys` skill)
 2. Authorize: `python -m curation_utils.social.instagram auth` (or `exchange --code <CODE>` if Meta uses an HTTPS callback).
 3. Preview & post (requires public `https://` image URL): `python -m curation_utils.social.instagram post --image-url https://... --body-file caption.txt --dry-run`
 
-## YouTube (Rust `video_curation` CLI + `chrome-agent` for Viewer posts/Mentions)
+## YouTube
 
-- **Primary channel:** `Vishvas Vasuki (विश्वासः)` (`@vishvasv`, channel ID `UCaW_zLS-hoBprSNfSnbkJ1w`).
-  - Secondary channels on the same Google account: `@sampige-shrinivasa7104`, `@samskritabharatisf`.
-  - Avoid switching channels permanently, or switch back to `UCaW_zLS-hoBprSNfSnbkJ1w`.
-- **Approval policy:** read-only checks freely; get approval before moderating/replying.
-- **Moderation & replies:** Follow the **Safety & Attribution Rules** below before moderating (`Approve` / `Remove` / `Report` / `Hide user`) or posting any reply.
-
-### YouTube: saved conversations archive
-
-- **Location:** `/home/vvasuki/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/_index.md` and its topic subdirectories (`ls` that dir).
-- Files follow the site convention: `<div class="videoEmbed" caption="Video" src="https://youtu.be/<id>"></div>` / `Source: [TW](https://youtu.be/<id>)`.
-- Optional timestamped `<details><summary>विस्तारः (द्रष्टुं नोद्यम्)</summary>` outline.
-- Q&A sections quote viewer comments (`> ... - @handle`) followed by Vishvas's response.
-- Check for an existing topic/video file (e.g. `rg <VIDEO_ID> ~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT`) before creating a new file or replying.
-- **Push before replying:** Commit and push any updated `vishvAsa.github.io` conversation page (and verify the site build) before publishing a YouTube reply that links to it.
-- **Do not link to our archives:** Never link to our compiled research/judgment archives (`vishvasa.github.io/...` research pages or our `archive.org/details/...` document collections) in public YouTube descriptions, replies, or conversation files unless explicitly requested.
-  - Cite primary authors, sources, dates, or case numbers directly so third parties are not handed our curated research.
-
-### YouTube: Data API v3 via `video_curation`
-
-- **Binary:** pure Rust `video_curation` at `~/gitland/sanskrit-coders/video_curation/target/release/video_curation`.
-- **Credentials:** Google OAuth client and YouTube token cache (`youtube.force-ssl` scope) live in the `keys` skill.
-- **Steps:**
-  1. Authorize (one-time browser consent): `video_curation auth` (verify with `video_curation whoami`).
-  2. List held comments awaiting approval: `video_curation comments list --moderation-status heldForReview --limit 50` (also supports `published` / `likelySpam`, `--video-id ...`, `--json`, `--markdown`).
-  3. Preview moderation / reply with `--dry-run` first, and wait for user approval (commands below).
-- **Moderate:** `video_curation comments moderate --id <COMMENT_ID> --status published|rejected|heldForReview [--ban-author] --dry-run`
-- **Reply:** `video_curation comments reply --parent-id <COMMENT_ID> --body-file reply.md --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
-- **Upload, schedule, playlist & captions:** `video_curation videos upload` (run `--dry-run` first; `--help` for all flags), `video_curation playlists add-video`, and `video_curation captions upload`.
-
-### YouTube: publishing audio/slide videos, subtitles & end screens
-
-1. **Slide & image rendering (`video_curation slide-clip`):**
-   - Render slides with Pillow (`ImageFont.Layout.RAQM`) using `NotoSerifDevanagari-Bold.ttf` / `TiroDevanagariSanskrit_Regular.ttf` for Devanagari/Indic lines and `DejaVuSerif-Bold.ttf` / `DejaVuSans.ttf` for Latin headings/bodies (never pass pure Latin headings to `NotoSerifDevanagari`, which lacks Latin glyphs), leaving bottom margin (~56px) clear for captions.
-   - **Avoid crowded slides:** Show one photo per slide (noting what is depicted), and split dense tables/lists to **~3 items per slide** with generous padding and large readable fonts instead of cramming 6+ rows onto one slide.
-   - Use `1280x720` (`30 fps`) when mixing slides with phone/social clips, or `640x360` (`--fps 10`) for static audio-only slide videos.
-   - **Retain slide clips and normalized sub-clips separately until YT publish:** cache each slide `.mp4` by `.png`/`.wav` mtime (only modified slides re-render) and normalize video clips once to `1280x720`, `30 fps`, `yuv420p`, `48 kHz` stereo, `-16.0 LUFS`.
-   - Use `ffmpeg -f concat -c copy` for `< 1 s` preview assembly during edits; run a single final `video_curation concat` (or `-c copy` if streams already match) before publish, and clean `/tmp/opencode/...` intermediates only after upload/archival.
-2. **Grave Indian-accented slide voiceovers (`video_curation tts-gen` / `audio-audit` / `deck-build`):**
-   - Load and follow the `tts` skill for TTS engine defaults (`kn-IN` + `Sadaltager`, natural Kannada script to prevent Hindi schwa deletion, `verify_accent`, `tts-clean`, `chime-wav`).
-   - Run `video_curation deck-build --manifest deck.json --work-dir ... --output out.mp4 --srt out.en.srt` for mtime-cached TTS + `slide-clip` + `concat` + `srt` validation, and run `video_curation audio-audit` before upload.
-   - **Pause between enumerated items:** When narrating multi-item tables or lists, pause noticeably (~0.6–0.7 s silence or separate item clips spliced with silence) between items so narration never sounds rushed.
-   - Size `--duration` in `slide-clip` to match the trimmed WAV at `1.0x` pace.
-3. **Orientation-fixing, loudness normalization & multi-clip concatenation:**
-   - Inspect baked-in orientation on WhatsApp/X clips (`ffprobe` + single-frame check) and pass `:ccw90`/`:cw90`/`:180` to `video_curation concat` to normalize mixed portrait/landscape clips (`1280x720`, `30 fps`, `48 kHz` stereo).
-   - `video_curation slide-clip` and `concat` automatically apply two-pass EBU R128 `loudnorm` (`--target-lufs -16.0` by default) across non-silent clips so grave TTS narration and embedded video clips play at uniform volume.
-   - For homogeneous chronological `.ogg` voice-note discussions, `ffmpeg -f concat -c copy` remains lossless and fast.
-4. **SRT transcription, separation & validation (`video_curation srt`):**
-   - Split non-slide clips into **`<= 45 s` audio chunks** before transcribing/translating with Gemini (`gemini-3-flash-preview` / `gemini-3.8-flash`, cross-checking clean speech with `gemini-3.5-transcribe`); never transcribe `60–140 s` clips in a single pass, which drifts 10–18 s mid-clip and drops clauses.
-   - Anchor clip start/end cuts and cue boundaries against `ffmpeg silencedetect`, keep cue text `<= 84` chars, and verify `last_end` covers clip duration.
-   - When foreground speech is masked by loud chanting/chorus, separate tracks remotely via `speechbrain/sepformer-whamr` on Kaggle CPU (`enable_gpu: false`) and feed video + foreground WAV to `gemini-3.8-flash` to transcribe only the foreground speaker.
-   - Merge, wrap, and validate cues via `video_curation srt merge-chunks` and `srt validate` (confirming `short<1.2s=0` and `long>90ch=0`, plus `ffmpeg -v error -i <file>.en.srt -f srt -`).
-5. **Pre-publish legal & privacy check (required before upload):** Load and run the `legal` skill's **Pre-Publish Legal & Privacy Review** checklist across slides, TTS, `.srt`, and descriptions (defamation/BNS § 356 framing, quashed-FIR/appellate parity on screen, PII blurring for DOB/addresses/IDs, disambiguation, and fair-dealing/profanity hygiene).
-6. **API upload & publishing (`video_curation videos upload`):** Publish immediately by default (`--privacy public`), passing `--category-id 27` (Education), `--default-audio-language`, `--default-language`, `--made-for-kids false`, `--playlist-id`, and `--caption-file` / `--caption-lang`.
-   - Use `--publish-in-hours` or `--publish-at` (which forces `privacy=private` per Data API v3) only when scheduling is explicitly requested.
-   - Common channel defaults (`mAdhva-bodhanam माध्व-बोधनम्`): playlist `PL63uIhJxWbgi9mhhziDbVu5ggd0fUeW1_`, tags `saMskRRitam,sanskrit,संस्कृतम्`.
-   - **Description hygiene:** YT descriptions are plain text — no HTML/markup tags (`<details>`/`<summary>`), no YT keyword/hashtag `tags` list in the body, no Hugo TOML frontmatter (`+++…+++`), and no links to our archives (`vishvasa.github.io` research pages or our `archive.org` collections; credit sources/authors by name instead).
-   - When reusing a site `.md`, strip frontmatter, tags, and archive links, unwrap `<details>` blocks, and keep only body text (`tags` belong in `--tags`).
-   - **Sanskritisms over Dravidisms:** In all public outputs (slides, TTS scripts, captions, descriptions, posts, and replies), normalize Dravidianized Sanskrit loans to standard Sanskrit (*sandanam* → *chandanam*, *thirtham* → *tīrtham*, *neivedhyam* → *naivedyam*, *sannadhi* → *sannidhi*, *archakar* → *arcaka*, *arthi*/*harathi* → *ārati*).
-   - **No spurious `-m` endings:** Scrub Dravidian `-m` endings on Sanskrit masculine/feminine stems that never end in `-m` in *prathamā vibhakti* (*utsava* not *utsavam*, *abhiṣeka* not *abhiṣekam*, *prasāda* not *prasādam*, *alaṅkāra* not *alaṅkāram*, *pāṭha* not *pāṭham*, *dīpa* not *dīpam*, *homa* not *homam*, *kalaśa* not *kalaśam*, *kumbha* not *kumbham*, *māsa* not *māsam*).
-   - Preserve genuine Tamil terms as Tamil (*Tiruvārādhanam*, *Tirumañjana Kuḍam*, *Āḻvār*).
-7. **End screen & comment moderation (`video_curation videos studio-setup` via pure-Rust headless `chrome-agent` CDP):**
-   - Run `video_curation videos studio-setup --video-id <ID> --import-from <TEMPLATE_TITLE> --playlist-name "<PLAYLIST>"` (automates `#endscreen-editor-link` wait, `Import from video`, aspect-ratio mismatch fallback, and `Moderation -> Hold all`, using `chrome-agent` headlessly).
-   - **Match playlist end-screen convention:** Match earlier videos in the same playlist (typically **Playlist** for that playlist + **Subscribe**, not generic `Video` cards).
-   - **Aspect-ratio mismatch fallback:** On `"End screen cannot be imported because of mismatching video aspect ratio"` (e.g. 9:16 portrait vs. 16:9 template), `studio-setup` closes the picker (`#close-button` / `Escape`) and adds `+ Element` → **Playlist** (via `--playlist-name`, e.g. `tenkalai vaDakalai`) + **Subscribe**, then saves.
-   - **Comment moderation:** `studio-setup` clicks **Show more** → scrolls `Comments and ratings` into view → opens `ytcp-dropdown-trigger:has-text('Moderation')` → selects **Hold all** → clicks `#save`.
-8. **Mirror & archive:**
-   - Mirror the **entire** YouTube description (intro/summary, chapters, and links/sources — not just the chapter list) into the `vishvAsa.github.io` conversation page (inside `<details><summary>विस्तारः (द्रष्टुं नोद्यम्)</summary>...</details>`).
-   - Move the uploaded video and `.srt` files into the matching topic subfolder under `/media/vvasuki/vData/video/yt-uploads/` (e.g., `mAdhva/`, `rAmAnujIyam/`, `shAnkaras/`, `sv-kalai/`, `tantrAMsha-parichayaH/`).
-   - Archive **all** public `@vishvasv` YT uploads to `vishvasa-videos` (compact 720p-class mp4, grouped by main playlist, `<YYYY-MM-DD>_<yt-id>.mp4`) — see `archival-cataloging` ("Own-channel video archive (`vishvasa-videos` item + `yt-map.tsv`)").
-   - Append each archived row to `~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/private/yt-map.tsv` (rendered by `archive_index.md`), and upload `yt-map.tsv` to `vishvasa-videos`.
-9. **Announce:** Prepare a concise `Title + URL` draft for X (`x.com`, `<= 280` chars) and WhatsApp Status.
-
-### YouTube: daily held-comments notifier
-
-- **Automation id:** `aut_275184da9001TRQjjPyXlZl2Gp`.
-- Cron `15 8 * * *` (`Asia/Kolkata`).
-- Runs `video_curation comments list --moderation-status heldForReview --limit 50 --markdown`.
-- Emails self (`curation_utils.google.gmail send --to self --mark-unread`) only when non-empty.
-
-### YouTube: Studio via `chrome-agent` + Playwright
-
-Use for Viewer posts & Mentions not in Data API v3, or as a fallback if OAuth isn't authorized yet.
-
-1. **Held comments:** `https://studio.youtube.com/channel/UCaW_zLS-hoBprSNfSnbkJ1w/comments/moderate`
-   - Expand visible `#more` inside `ytcp-comment-thread`, read `#content-text`.
-   - Extract `<VIDEO_ID>` from `i.ytimg.com/vi*/<VIDEO_ID>/default.webp`.
-2. **Unresponded published comments:** `https://studio.youtube.com/channel/UCaW_zLS-hoBprSNfSnbkJ1w/comments/inbox`
-3. **Viewer posts (published & held):** `https://studio.youtube.com/channel/UCaW_zLS-hoBprSNfSnbkJ1w/activity/viewer-posts/published` -> click `ytcp-chip#chip-0` -> `Held` -> `Apply` (`.../activity/viewer-posts/moderate?...`).
-4. **Mentions:** `https://studio.youtube.com/channel/UCaW_zLS-hoBprSNfSnbkJ1w/activity/mentions`
+- Video creation, TTS/SRT alignment, correctness auditing, and pre-publish legal review live in the `video-making` skill.
+- YouTube uploads, captions, playlists, Studio end screens/moderation, Hugo conversation mirrors, and `vishvasa-videos` archiving live in the `yt-pub` skill (while moderation approvals and reply attribution follow the Safety & Attribution Rules below).
 
 ### Logged-in browser automation — chrome-agent + Playwright (not the in-app browser)
 
