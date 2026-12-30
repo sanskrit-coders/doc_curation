@@ -415,11 +415,19 @@ const JS_FIND_COLAB_DIALOG_BUTTON: &str = r#"(() => {
 })()"#;
 
 const JS_CHECK_COLAB_GPU_LIMIT_DIALOG: &str = r#"(() => {
+    function deepText(node) {
+        let out = '';
+        if (!node) return out;
+        if (node.shadowRoot) out += ' ' + deepText(node.shadowRoot);
+        if (node.nodeType === 3) return node.textContent || '';
+        for (const c of (node.childNodes || [])) out += ' ' + deepText(c);
+        return out;
+    }
     function walkText(root) {
-        const dialogs = root.querySelectorAll('md-dialog, mwc-dialog, [role="dialog"], .colab-dialog');
+        const dialogs = root.querySelectorAll('md-dialog, mwc-dialog, colab-dialog, [role="dialog"], .colab-dialog');
         for (const d of dialogs) {
             const r = d.getBoundingClientRect();
-            const txt = (d.innerText || d.textContent || '').replace(/\s+/g, ' ').trim();
+            const txt = deepText(d).replace(/\s+/g, ' ').trim();
             const visible = (r.width > 0 && r.height > 0) || d.hasAttribute('open');
             if (visible && (
                 txt.includes('Cannot connect to GPU backend') ||
