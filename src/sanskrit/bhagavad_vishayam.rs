@@ -1,0 +1,1671 @@
+//! Extractor and interleaver for Tiruvāymoḻi *Bhagavad Viṣayam* commentaries
+//! (`9k` Oṉbadināyirappaḍi, `24k` Irubattunālāyirappaḍi, `36k` Īḍu, and `Sīyar Arumpadavurai`).
+//!
+//! Sources:
+//! - PBA 1975 (`aNNangarAchAryaH_1975/{01..10}_bhAgam_{01..10}.md`): single-column OCR holding
+//!   9k (`ऒ।-`), 24k (`इ।-`), and 36k (`ईडु।-`) per Praveśam and Pāśuram.
+//! - CK 1925 (`che-kRShNamAchAryaH_1925/{01..10}_paththu_{01..10}.md`): multi-box OCR holding
+//!   6k, 9k, 12k, 24k, 36k, and page-bottom *Sīyar Arumpadavurai* (`अरुम्बदवुरै`).
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use regex::Regex;
+
+use crate::{DocError, Result};
+
+/// Normalized Tamil-in-Devanāgarī character stream with exact UTF-8 byte offset map into source.
+pub struct NormMap {
+  pub norm: String,
+  pub byte_offsets: Vec<usize>,
+}
+
+fn map_tamil_dev_char(ch: char) -> Option<char> {
+  if matches!(
+    ch,
+    ' ' | '\t' | '\n' | '\r' | '*' | '.' | ',' | '।' | '॥' | '(' | ')' | '[' | ']' | '-' | ':'
+      | ';' | '!' | '?' | '\'' | '"' | '`' | '~' | '_' | '+' | '{' | '}' | '\\' | '्' | 'ा'
+  ) || ch.is_ascii_digit()
+    || ('०'..='९').contains(&ch)
+  {
+    return None;
+  }
+  let mapped = match ch {
+    'ऩ' | 'ण' | 'ञ' | 'ङ' => 'न',
+    'ं' => 'म',
+    'ऱ' => 'र',
+    'ऴ' | 'ळ' => 'ल',
+    'ॆ' => 'े',
+    'ऑ' | 'ऒ' => 'ो',
+    'आ' => 'अ',
+    'ई' | 'ि' | 'ी' | 'य' => 'इ',
+    'ऊ' | 'ु' | 'ू' => 'उ',
+    'ऐ' | 'ै' => 'े',
+    'औ' | 'ौ' => 'ो',
+    'ख' | 'ग' | 'घ' | 'ह' => 'क',
+    'छ' | 'ज' | 'झ' | 'श' | 'ष' | 'च' => 'स',
+    'ठ' | 'ड' | 'ढ' => 'ट',
+    'थ' | 'द' | 'ध' => 'त',
+    'फ' | 'ब' | 'भ' | 'व' => 'प',
+    other => other,
+  };
+  Some(mapped)
+}
+
+pub fn norm_char_map(text: &str) -> NormMap {
+  let mut norm = String::with_capacity(text.len() / 2);
+  let mut byte_offsets = Vec::with_capacity(text.len() / 2);
+  let mut prev: Option<char> = None;
+  for (byte_idx, ch) in text.char_indices() {
+    if let Some(c) = map_tamil_dev_char(ch) {
+      if Some(c) == prev {
+        continue;
+      }
+      norm.push(c);
+      byte_offsets.push(byte_idx);
+      prev = Some(c);
+    }
+  }
+  NormMap { norm, byte_offsets }
+}
+
+pub fn norm_simple(text: &str) -> String {
+  let stripped = strip_vp_glosses_and_num(text);
+  norm_char_map(&stripped).norm
+}
+
+fn char_3grams(s: &str) -> HashSet<(char, char, char)> {
+  let chars: Vec<char> = s.chars().collect();
+  let mut set = HashSet::new();
+  if chars.len() >= 3 {
+    for w in chars.windows(3) {
+      set.insert((w[0], w[1], w[2]));
+    }
+  }
+  set
+}
+
+fn dice_3gram(a: &str, b: &str) -> f64 {
+  let sa = char_3grams(a);
+  let sb = char_3grams(b);
+  if sa.is_empty() || sb.is_empty() {
+    return 0.0;
+  }
+  let inter = sa.intersection(&sb).count() as f64;
+  (2.0 * inter) / ((sa.len() + sb.len()) as f64)
+}
+
+fn strip_vp_glosses_and_num(text: &str) -> String {
+  static GLOSS_RE: OnceLock<Regex> = OnceLock::new();
+  static VNUM_RE: OnceLock<Regex> = OnceLock::new();
+  let gloss_re = GLOSS_RE.get_or_init(|| Regex::new(r"\+\+\+\([^)]*\)\+\+\+").unwrap());
+  let vnum_re = VNUM_RE.get_or_init(|| Regex::new(r"।?\s*[\d०-९]+।[\d०-९]+।[\d०-९]+\s*$").unwrap());
+  let s = gloss_re.replace_all(text, "");
+  vnum_re.replace_all(s.trim(), "").to_string()
+}
+
+pub fn extract_mula_text(md_content: &str) -> String {
+  static MULA_RE: OnceLock<Regex> = OnceLock::new();
+  static VP_RE: OnceLock<Regex> = OnceLock::new();
+  let mula_re = MULA_RE
+    .get_or_init(|| Regex::new(r"(?s)<details><summary>मूलम्.*?</summary>(.*?)</details>").unwrap());
+  let vp_re = VP_RE.get_or_init(|| {
+    Regex::new(r"(?s)<details open><summary>विश्वास-प्रस्तुतिः.*?</summary>(.*?)</details>").unwrap()
+  });
+  let body = mula_re
+    .captures(md_content)
+    .or_else(|| vp_re.captures(md_content))
+    .and_then(|c| c.get(1))
+    .map(|m| m.as_str())
+    .unwrap_or("");
+  strip_vp_glosses_and_num(body)
+}
+
+#[derive(Clone, Debug)]
+pub struct VerseTarget {
+  pub decad: usize,
+  pub pasuram: usize,
+  pub file_path: PathBuf,
+  pub norm_mula: String,
+}
+
+/// Locate `verses` monotonically inside `raw` starting at `start_off` via Viterbi DP.
+/// Returns `Option<usize>` raw byte offset for each verse.
+pub fn locate_verses_dp(
+  raw: &str,
+  start_off: usize,
+  verses: &[VerseTarget],
+  prefer_6k_cue: bool,
+) -> Vec<Option<usize>> {
+  if verses.is_empty() {
+    return vec![];
+  }
+  let nm = norm_char_map(raw);
+  let norm_chars: Vec<char> = nm.norm.chars().collect();
+  let nc_len = norm_chars.len();
+
+  // Build 6-char gram index over norm_chars
+  let mut gram_pos: HashMap<[char; 6], Vec<usize>> = HashMap::new();
+  if nc_len >= 6 {
+    for k in 0..=nc_len - 6 {
+      let key = [
+        norm_chars[k],
+        norm_chars[k + 1],
+        norm_chars[k + 2],
+        norm_chars[k + 3],
+        norm_chars[k + 4],
+        norm_chars[k + 5],
+      ];
+      gram_pos.entry(key).or_default().push(k);
+    }
+  }
+
+  let min_norm = nm
+    .byte_offsets
+    .iter()
+    .position(|&b| b >= start_off)
+    .unwrap_or(nc_len);
+
+  static COMM_LINE_PREFIX_RE: OnceLock<Regex> = OnceLock::new();
+  static SIX_K_CUE_RE: OnceLock<Regex> = OnceLock::new();
+  let comm_pref_re = COMM_LINE_PREFIX_RE
+    .get_or_init(|| Regex::new(r"^\s*(?:आ|ऒ|ओ|प|इ|ईडु|टु)[।.\-]").unwrap());
+  let six_k_re = SIX_K_CUE_RE.get_or_init(|| Regex::new(r"(?:^|\n)\s*आ[।.\-\s]").unwrap());
+
+  let mut all_cands: Vec<Vec<(f64, usize, usize)>> = Vec::with_capacity(verses.len());
+
+  for v in verses {
+    let vchars: Vec<char> = v.norm_mula.chars().collect();
+    let tlen = vchars.len().min(45);
+    let target: String = vchars[..tlen].iter().collect();
+    let mut cand_norm_starts: HashSet<usize> = HashSet::new();
+    if tlen >= 6 {
+      let max_off = tlen.saturating_sub(6).min(30);
+      for off in (0..=max_off).step_by(3) {
+        let key = [
+          vchars[off],
+          vchars[off + 1],
+          vchars[off + 2],
+          vchars[off + 3],
+          vchars[off + 4],
+          vchars[off + 5],
+        ];
+        if let Some(positions) = gram_pos.get(&key) {
+          for &p in positions {
+            let est = p.saturating_sub(off);
+            if est >= min_norm {
+              cand_norm_starts.insert(est);
+            }
+          }
+        }
+      }
+    }
+
+    let vnum_re = Regex::new(&format!(r"\(\s*\*?{}\s*\*?\)", v.pasuram)).unwrap();
+    let mut scored: Vec<(f64, usize, usize)> = Vec::new();
+    for p in cand_norm_starts {
+      if p >= nc_len {
+        continue;
+      }
+      let raw_p = nm.byte_offsets[p];
+      let line_start = raw[..raw_p].rfind('\n').map(|x| x + 1).unwrap_or(0);
+      let pref = &raw[line_start..raw_p];
+      if pref.contains('[') && !pref.contains(']') {
+        continue;
+      }
+      if comm_pref_re.is_match(pref) && !pref.contains("पत्तु") {
+        continue;
+      }
+      let cand_end = (p + tlen).min(nc_len);
+      let cand: String = norm_chars[p..cand_end].iter().collect();
+      let mut sc = dice_3gram(&target, &cand);
+      if sc < 0.42 {
+        continue;
+      }
+      let after_end = (raw_p + 650).min(raw.len());
+      let after = safe_slice(raw, raw_p, after_end);
+      if vnum_re.is_match(after) {
+        sc += 0.20;
+      }
+      if prefer_6k_cue && six_k_re.is_match(after) {
+        sc += 0.15;
+      }
+      // Snap raw_p to line_start if prefix on line is whitespace
+      let snapped_raw = if pref.trim().is_empty() {
+        line_start
+      } else {
+        raw_p
+      };
+      scored.push((sc, p, snapped_raw));
+    }
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut kept: Vec<(f64, usize, usize)> = Vec::new();
+    for (sc, p, rp) in scored {
+      if kept.iter().all(|(_, kp, _)| p.abs_diff(*kp) > 30) {
+        kept.push((sc, p, rp));
+      }
+      if kept.len() >= 10 {
+        break;
+      }
+    }
+    all_cands.push(kept);
+  }
+
+  // Viterbi DP allowing skip (with penalty) so an empty/missing stanza never panics
+  let n = verses.len();
+  const SKIP_PENALTY: f64 = -0.35;
+  // States per step i: either candidate j in 0..all_cands[i].len(), or SKIP = None
+  let mut dp_cand: Vec<Vec<f64>> = vec![vec![]; n];
+  let mut back_cand: Vec<Vec<Option<usize>>> = vec![vec![]; n]; // Some(prev_cand_idx) or None (from skip/start)
+  let mut dp_skip: Vec<f64> = vec![f64::NEG_INFINITY; n];
+  let back_skip: Vec<Option<usize>> = vec![None; n];
+
+  // Track best monotonic position for skip state using a simple DP over (last_used_i, last_used_j)
+  // Since skips are rare (<1%), also track the position of the best path ending at step i
+  dp_skip[0] = SKIP_PENALTY;
+  dp_cand[0] = all_cands[0].iter().map(|c| c.0).collect();
+  back_cand[0] = vec![None; all_cands[0].len()];
+
+  // Track running best state up to i-1 regardless of skip (storing (score, last_norm_pos, prev_cand_if_not_skipped))
+  // Better: full DP where each state at step i has a valid monotonic last_norm_pos!
+  // Let's keep for each step i a list of states: (score, last_norm_pos, matched_raw: Option<usize>, prev_state_idx: Option<usize>)
+  let mut states: Vec<Vec<(f64, usize, Option<usize>, Option<usize>)>> = Vec::with_capacity(n);
+  {
+    let mut s0 = Vec::new();
+    for (sc, p, rp) in &all_cands[0] {
+      s0.push((*sc, *p, Some(*rp), None));
+    }
+    s0.push((SKIP_PENALTY, min_norm, None, None));
+    states.push(s0);
+  }
+  for i in 1..n {
+    let prev = &states[i - 1];
+    let mut cur: Vec<(f64, usize, Option<usize>, Option<usize>)> = Vec::new();
+    for (sc, pj, rpj) in &all_cands[i] {
+      let mut best_val = f64::NEG_INFINITY;
+      let mut best_k = None;
+      for (k, (psc, pk, _, _)) in prev.iter().enumerate() {
+        if *pk + 20 < *pj && *psc > best_val - *sc {
+          let val = *psc + *sc;
+          if val > best_val {
+            best_val = val;
+            best_k = Some(k);
+          }
+        }
+      }
+      if best_k.is_some() {
+        cur.push((best_val, *pj, Some(*rpj), best_k));
+      }
+    }
+    // Skip state at step i: take best predecessor from i-1
+    let mut best_skip_val = f64::NEG_INFINITY;
+    let mut best_skip_pos = min_norm;
+    let mut best_skip_k = None;
+    for (k, (psc, pk, _, _)) in prev.iter().enumerate() {
+      let val = *psc + SKIP_PENALTY;
+      if val > best_skip_val {
+        best_skip_val = val;
+        best_skip_pos = *pk;
+        best_skip_k = Some(k);
+      }
+    }
+    cur.push((best_skip_val, best_skip_pos, None, best_skip_k));
+    states.push(cur);
+  }
+  let _ = (dp_cand, back_cand, dp_skip, back_skip);
+
+  let mut out = vec![None; n];
+  let mut cur_idx = states[n - 1]
+    .iter()
+    .enumerate()
+    .max_by(|a, b| a.1 .0.partial_cmp(&b.1 .0).unwrap_or(std::cmp::Ordering::Equal))
+    .map(|(idx, _)| idx)
+    .unwrap_or(0);
+  for i in (0..n).rev() {
+    let (_, _, raw_opt, prev_opt) = states[i][cur_idx];
+    out[i] = raw_opt;
+    if let Some(pk) = prev_opt {
+      cur_idx = pk;
+    }
+  }
+  out
+}
+
+fn safe_slice(s: &str, start: usize, end: usize) -> &str {
+  let mut st = start.min(s.len());
+  let mut en = end.min(s.len());
+  while st < s.len() && !s.is_char_boundary(st) {
+    st += 1;
+  }
+  while en > st && !s.is_char_boundary(en) {
+    en -= 1;
+  }
+  &s[st..en]
+}
+
+const ORD_STEM: &str = r"(?:मुदऱ्|मुदल्|इ\s*रण्डाम्|इरण्डाम्|इरण्डाय्|रण्डाम्|मूऩ्ऱाम्|मुऩ्ऱाम्|मुऩ्ऱम्|नालाम्|नाऩ्गाम्|नालाय|कालाम्|अञ्जाम्|ञ्जाम्|आऱाम्|आऱार्|आऱाप्|आरुम्|एऴाम्|एऴाय्|ऎऴाम्|सऴाम्|ऎट्टाम्|ऎट्टाप्|ऒऩ्बदाम्|पत्ताम्|पत्त:म्|नूलाम्|पदिऩोम्|पदिऩोराम्|निगम|नीगम|विगम)";
+
+fn clean_pba75_text(txt: &str) -> String {
+  static ACHARYA_RE: OnceLock<Regex> = OnceLock::new();
+  static BV_HDR_RE: OnceLock<Regex> = OnceLock::new();
+  static RUNNING_PAT_RE: OnceLock<Regex> = OnceLock::new();
+  static RUNNING_PAT_TAIL_RE: OnceLock<Regex> = OnceLock::new();
+  static HEADLESS_PAT_RE: OnceLock<Regex> = OnceLock::new();
+  static DIGITS_RE: OnceLock<Regex> = OnceLock::new();
+  static STRAY_MARKER_RE: OnceLock<Regex> = OnceLock::new();
+  static ALVAR_JIYAR_RE: OnceLock<Regex> = OnceLock::new();
+  static ACHARYA_END_RE: OnceLock<Regex> = OnceLock::new();
+  static BLANK_RE: OnceLock<Regex> = OnceLock::new();
+
+  let acharya_re = ACHARYA_RE.get_or_init(|| Regex::new(r"(?i)ach?arya\.org").unwrap());
+  let bv_hdr_re = BV_HDR_RE
+    .get_or_init(|| Regex::new(r"(?:भगव|पगव|पुगव)\S{0,3}\s*(?:विषय|मीषय|विष)").unwrap());
+  let running_pat_re = RUNNING_PAT_RE.get_or_init(|| {
+    Regex::new(r#"['"]?(?:मुदल्|इरण्डाम्|मूऩ्ऱाम्|नालाम्|नाऩ्गाम्|ऐन्दाम्|आऱाम्|आऱम्|आऱाम्बत्तु|एऴाम्|एऴाम्बत्तु|ऎट्टाम्|ऒऩ्बदाम्|नऩ्बदाम्|मुऩ्बदाम्|पत्ताम्)\s*\*?(?:पत्तु|बत्तु|पूत्तु)\*?\s*[-—]+[^\n]{4,80}?(?:प्रवेशम्|\d{1,2}|वैगल्|मल्लिगै|उण्णिलाव|कङ्गुलुम्|पामरुमूवुलगु|ऎऩ्ऱैक्कु|अङ्गुमिङ्गुम्|इरुत्तुम्|ऎङ्गाऩल्|पत्ताम्\s*तिरुवाय्मॊऴि|ऐन्दाम्\s*तिरुवाय्मॊऴि)(?:\s|$)"#).unwrap()
+  });
+  let running_pat_tail_re = RUNNING_PAT_TAIL_RE.get_or_init(|| {
+    Regex::new(r"(?:पूत्तु|पत्तु|बत्तु)\s*[-—]\s*\S+\s+(?:तिरुवाय्मॊऴि|दिरुवाय्मॊऴि)[^\n]{5,55}?(?:प्रवेशम्|\d{1,2}|ऎङ्गाऩल्|मल्लिगै)\s*$").unwrap()
+  });
+  let headless_pat_re = HEADLESS_PAT_RE.get_or_init(|| {
+    Regex::new(r"^(?:मुदल्|इरण्डाम्|मूऩ्ऱाम्|नालाम्|ऐन्दाम्|आऱाम्|एऴाम्|ऎट्टाम्|ऒऩ्बदाम्|नऩ्बदाम्|पत्ताम्)\s*(?:पत्तु|बत्तु).*तिरुवाय्मॊऴि").unwrap()
+  });
+  let digits_re = DIGITS_RE.get_or_init(|| Regex::new(r"^[\d०-९]{1,3}[.,]*$").unwrap());
+  let stray_marker_re =
+    STRAY_MARKER_RE.get_or_init(|| Regex::new(r"^(?:ऒ|ओ|इ)[।.\-]*$").unwrap());
+  let alvar_jiyar_re = ALVAR_JIYAR_RE
+    .get_or_init(|| Regex::new(r"^आऴ्वार्\s*(?:ऎम्बॆरुमाऩार्|पॆरुमाऩार्)?\s*जीयर्").unwrap());
+  let acharya_end_re = ACHARYA_END_RE.get_or_init(|| {
+    Regex::new(r"^(?:वडक्कुत्\s*तिरुवीदिप्पिळ्ळै|नञ्जीयर्|पॆरियवाच्चाऩ्बिळ्ळै)\s*तिरुवडिगळे").unwrap()
+  });
+  let blank_re = BLANK_RE.get_or_init(|| Regex::new(r"\n{3,}").unwrap());
+
+  let mut cleaned = Vec::new();
+  for line in txt.lines() {
+    let ls = line.trim();
+    if acharya_re.is_match(ls) {
+      continue;
+    }
+    if ls.chars().count() < 55 && bv_hdr_re.is_match(ls) {
+      continue;
+    }
+    if ls == "*-* प्रवेशम्" {
+      continue;
+    }
+    let s1 = running_pat_re.replace_all(ls, " ");
+    let s2 = running_pat_tail_re.replace_all(s1.trim(), "");
+    let ls_sub = s2.trim();
+    if ls_sub.is_empty() {
+      continue;
+    }
+    if headless_pat_re.is_match(ls_sub) && ls_sub.chars().count() < 75 {
+      continue;
+    }
+    if digits_re.is_match(ls_sub) || stray_marker_re.is_match(ls_sub) {
+      continue;
+    }
+    if alvar_jiyar_re.is_match(ls_sub) || acharya_end_re.is_match(ls_sub) {
+      continue;
+    }
+    cleaned.push(ls_sub.to_string());
+  }
+  let joined = cleaned.join("\n").trim().to_string();
+  blank_re.replace_all(&joined, "\n\n").to_string()
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct UnitCommentaries {
+  pub c9k: String,
+  pub c24k: String,
+  pub c36k: String,
+  pub arumpadam: String,
+  pub chunk_span: (usize, usize),
+  pub span_9k: Option<(usize, usize)>,
+  pub span_24k: Option<(usize, usize)>,
+  pub span_36k: Option<(usize, usize)>,
+}
+
+struct LayerSplit {
+  c9k: String,
+  c24k: String,
+  c36k: String,
+  span_9k: Option<(usize, usize)>,
+  span_24k: Option<(usize, usize)>,
+  span_36k: Option<(usize, usize)>,
+}
+
+fn split_pba75_three_layers(chunk: &str, is_pravesam: bool) -> LayerSplit {
+  static NINE_K_RE: OnceLock<Regex> = OnceLock::new();
+  static TF_K_VERSE_RE: OnceLock<Regex> = OnceLock::new();
+  static TF_K_PRAV_RE: OnceLock<Regex> = OnceLock::new();
+  static IDU_EXPLICIT_RE: OnceLock<Regex> = OnceLock::new();
+  static IDU_ORD_RE: OnceLock<Regex> = OnceLock::new();
+  static IDU_MID_RE: OnceLock<Regex> = OnceLock::new();
+  static PVP_END_RE: OnceLock<Regex> = OnceLock::new();
+
+  let nine_k_re = NINE_K_RE.get_or_init(|| {
+    Regex::new(r"(?m)(?:^\s*|\(\d+\)\s*|\s+)(?:ऒ|ओ)\s*[।.\-—:]+|^\s*(?:०|4\.U|59\.|7\.|१\.)\s*[।.\-—:]+|^\s*(?:नञ्जीयर्\s*अरुळिच्चॆय्द\s*)?(?:ऒऩ्बदि(?:ऩा|ऩु|ना|ऩू)[^\n]{0,20}?(?:यिरप्पडि|प्पडि|सीरप्पर्)[^\n]{0,30}?(?:अवतारिगै|व्याख्यानम्|व्याक्याऩम्)|नञ्जीयर्\s*अरुळिच्चॆय्द\s*ऒऩ्बदि)").unwrap()
+  });
+  let tf_k_verse_re = TF_K_VERSE_RE.get_or_init(|| {
+    Regex::new(&format!(
+      r"(?m)^\s*(?:(?:इ|ई)\s*[।.\-—:]+|[\-\.\s]*{ORD_STEM}[^\n]{{0,18}}?(?:बाट्टिल्|पाट्टिल्|त्तिल्|बाट्टु|पाट्टु)[।.\-,\s])|^\s*पॆरियवाच्चाऩ्\s*(?:बि|पि)ळ्ळै\s*अरुळिच्\s*चॆय्द\s*इरुबत्तु"
+    ))
+    .unwrap()
+  });
+  let tf_k_prav_re = TF_K_PRAV_RE.get_or_init(|| {
+    Regex::new(r"(?m)^\s*(?:इ|ई)?\s*[।.\-—:]+\s*(?:[अआइईउऊएऐऒऎओऔऑक-ह]|\S+दिरुवाय्मॊऴि|\S+म्\s*पत्तु|कीऴ्)|^\s*(?:पॆरियवाच्चाऩ्\s*(?:बि|पि)ळ्ळै\s*अरुळिच्\s*चॆय्द\s*)?इरुबत्तु\s*नालायिरप्पडि(?:यिऩ्\s*अवतारिगै)?").unwrap()
+  });
+  let idu_exp_re = IDU_EXPLICIT_RE.get_or_init(|| {
+    Regex::new(&format!(
+      r"(?m)^\s*[\*\.\-]*\s*(?:नम्बिळ्ळै[^\n]*?)?(?:ईडु|टु|सडु|एडु|ऎडु|नडु|रु|ईदु|ईड़ु|ईङु|ईतु|इदु|विडु)\s*(?:[।.\-—,:;\*\d०-९\s]+|\n\s*[।.\-—,:;\*]+|\s+{ORD_STEM})"
+    ))
+    .unwrap()
+  });
+  let idu_ord_re = IDU_ORD_RE.get_or_init(|| {
+    Regex::new(&format!(
+      r"(?m)^\s*[\*\.\-—]+\s*{ORD_STEM}[^\n]{{0,18}}?(?:बाट्टु|पाट्टु|त्तिल्)|^\s*{ORD_STEM}[^\n]{{0,18}}?(?:बाट्टु|पाट्टु)[।.\-,\s]"
+    ))
+    .unwrap()
+  });
+  let idu_mid_re = IDU_MID_RE
+    .get_or_init(|| Regex::new(&format!(r"(?:ईडु[।.\-,:\s]+{ORD_STEM})")).unwrap());
+  let pvp_end_re = PVP_END_RE
+    .get_or_init(|| Regex::new(r"पॆरियवाच्चाऩ्बिळ्ळै\s*तिरुवडिगळे\s*सरणम्[^\n]*\n").unwrap());
+
+  let m9 = nine_k_re.find(chunk);
+  let raw_s9_start = m9.map(|m| m.start()).unwrap_or(0);
+  let s9_end = m9.map(|m| m.end()).unwrap_or(0);
+  // If nine_k_re matched `(5) ऒ।--` or `... ऒ।-` mid-line, snap s9_start to `ऒ`/`ओ`
+  let s9_start = if let Some(m) = m9 {
+    let ms = m.as_str();
+    if let Some(paren_end) = ms.find(')') {
+      let after_paren = ms[paren_end + 1..].trim_start();
+      raw_s9_start + (ms.len() - after_paren.len())
+    } else if ms.starts_with(char::is_whitespace) {
+      raw_s9_start + (ms.len() - ms.trim_start().len())
+    } else {
+      raw_s9_start
+    }
+  } else {
+    0
+  };
+  let search_24_from = if m9.is_some() {
+    chunk[s9_end..]
+      .find('\n')
+      .map(|nl| s9_end + nl + 1)
+      .unwrap_or(s9_end)
+  } else {
+    0
+  };
+
+  // Bound 24k search by explicit 36k boundary if present (prevents 24k regex from matching inside 36k)
+  let explicit_36_bound = pvp_end_re
+    .find(chunk)
+    .map(|m| m.end())
+    .or_else(|| {
+      if is_pravesam {
+        static PRAV_IDU_HDR_RE: OnceLock<Regex> = OnceLock::new();
+        let r = PRAV_IDU_HDR_RE.get_or_init(|| {
+          Regex::new(r"(?m)^\s*(?:नम्बिळ्ळै[^\n]*?)?(?:ईडु|ईदु|ईड़ु|टु)\s*[।.\-—,:]*|^\s*(?:नम्बिळ्ळै\s*तिरुवाय्मलर्न्दरुळि[नऩ]?|वडक्कुत्तिरुवीदिप्पिळ्ळै\s*पट्टोलै\s*कॊण्डरुळि[नऩ]?)\s*(?:ईडु|वडक्कुत्तिरुवीदि)").unwrap()
+        });
+        r.find(&chunk[search_24_from..]).map(|m| search_24_from + m.start())
+      } else {
+        idu_exp_re.find(&chunk[search_24_from..]).map(|m| search_24_from + m.start())
+      }
+    })
+    .unwrap_or(chunk.len());
+
+  let m24 = if search_24_from < explicit_36_bound {
+    if is_pravesam {
+      tf_k_prav_re
+        .find(&chunk[search_24_from..explicit_36_bound])
+        .map(|m| (search_24_from + m.start(), search_24_from + m.end()))
+    } else {
+      tf_k_verse_re
+        .find(&chunk[search_24_from..explicit_36_bound])
+        .map(|m| (search_24_from + m.start(), search_24_from + m.end()))
+    }
+  } else {
+    None
+  };
+  let s24_start = m24.map(|x| x.0);
+  let after_24 = m24.map(|x| x.1).unwrap_or(s9_end);
+  let sub_start = chunk[after_24..]
+    .find('\n')
+    .map(|nl| after_24 + nl)
+    .unwrap_or(after_24);
+
+  let s36_start = if let Some(m_pvp) = pvp_end_re.find(chunk) {
+    Some(m_pvp.end())
+  } else if is_pravesam {
+    static PRAV_IDU_RE: OnceLock<Regex> = OnceLock::new();
+    static PRAV_IDU2_RE: OnceLock<Regex> = OnceLock::new();
+    let r1 = PRAV_IDU_RE.get_or_init(|| {
+      Regex::new(r"(?m)^\s*(?:नम्बिळ्ळै[^\n]*?)?(?:ईडु|ईदु|ईड़ु|टु)\s*[।.\-—,:]*|^\s*(?:नम्बिळ्ळै\s*तिरुवाय्मलर्न्दरुळि[नऩ]?|वडक्कुत्तिरुवीदिप्पिळ्ळै\s*पट्टोलै\s*कॊण्डरुळि[नऩ]?)\s*(?:ईडु|वडक्कुत्तिरुवीदि)").unwrap()
+    });
+    let r2 = PRAV_IDU2_RE
+      .get_or_init(|| Regex::new(r"(?m)^.*?(?:ईडु|ईदु)[।.\-—,:]+").unwrap());
+    r1.find(&chunk[sub_start..])
+      .or_else(|| r2.find(&chunk[sub_start..]))
+      .map(|m| sub_start + m.start())
+  } else {
+    idu_exp_re
+      .find(&chunk[sub_start..])
+      .or_else(|| idu_ord_re.find(&chunk[sub_start..]))
+      .or_else(|| idu_mid_re.find(&chunk[sub_start..]))
+      .map(|m| sub_start + m.start())
+      .or_else(|| idu_exp_re.find(&chunk[s9_end..]).map(|m| s9_end + m.start()))
+  };
+
+  let span_9k = match (m9, s24_start, s36_start) {
+    (Some(_), Some(e), _) if e > s9_start => Some((s9_start, e)),
+    (Some(_), None, Some(e)) if e > s9_start => Some((s9_start, e)),
+    (Some(_), None, None) if chunk.len() > s9_start => Some((s9_start, chunk.len())),
+    _ => None,
+  };
+  let c9k = span_9k
+    .map(|(s, e)| clean_pba75_text(chunk[s..e].trim()))
+    .unwrap_or_default();
+
+  let span_24k = match (s24_start, s36_start) {
+    (Some(s), Some(e)) if e > s => Some((s, e)),
+    (Some(s), None) if chunk.len() > s => Some((s, chunk.len())),
+    _ => None,
+  };
+  let c24k = span_24k
+    .map(|(s, e)| clean_pba75_text(chunk[s..e].trim()))
+    .unwrap_or_default();
+
+  let span_36k = s36_start.filter(|&s| chunk.len() > s).map(|s| (s, chunk.len()));
+  let c36k = span_36k
+    .map(|(s, e)| clean_pba75_text(chunk[s..e].trim()))
+    .unwrap_or_default();
+
+  LayerSplit {
+    c9k,
+    c24k,
+    c36k,
+    span_9k,
+    span_24k,
+    span_36k,
+  }
+}
+
+fn split_v11_and_next_pravesam(chunk: &str) -> (&str, &str, usize) {
+  static ALVAR_JIYAR_RE: OnceLock<Regex> = OnceLock::new();
+  static PRAV_TITLE_RE: OnceLock<Regex> = OnceLock::new();
+  static RUNNING_CENTUM_RE: OnceLock<Regex> = OnceLock::new();
+  let aj_re = ALVAR_JIYAR_RE.get_or_init(|| {
+    Regex::new(r"आऴ्वार्\s+(?:ऎम्बॆरुमाऩार्|पॆरुमाऩार्)?\s*जीयर्|आऴ्वार्\s+तिरुवडिगळे\s+सरणम्").unwrap()
+  });
+  let pt_re = PRAV_TITLE_RE.get_or_init(|| Regex::new(r"(?:प्रवेशम्|पिरवेसम्|प्रवेसम्)").unwrap());
+  let rc_re = RUNNING_CENTUM_RE.get_or_init(|| {
+    Regex::new(r"(?:मुदल्|इरण्डाम्|मूऩ्ऱाम्|नाऩ्गाम्|नालाम्|ऐन्दाम्|आऱाम्|एऴाम्|ऎट्टाम्|ऒऩ्बदाम्|सऩ्बदाम्|पत्ताम्)\s*\*?(?:पत्तु|बत्तु|पदु)\*?\s*[-—]").unwrap()
+  });
+
+  let mut line_starts = Vec::new();
+  let mut pos = 0usize;
+  for l in chunk.split_inclusive('\n') {
+    line_starts.push((pos, l));
+    pos += l.len();
+  }
+  for i in 1..line_starts.len() {
+    let (off, l) = line_starts[i];
+    if aj_re.is_match(l)
+      || (l.contains("आऴ्वार्")
+        && i + 1 < line_starts.len()
+        && line_starts[i + 1].1.contains("जीयर्"))
+    {
+      return (&chunk[..off], &chunk[off..], off);
+    }
+  }
+  for &(off, l) in line_starts.iter().skip(1) {
+    if pt_re.is_match(l) && !rc_re.is_match(l) && !l.contains("http") && !l.contains("महाप्रवेश") {
+      return (&chunk[..off], &chunk[off..], off);
+    }
+  }
+  (chunk, "", chunk.len())
+}
+
+/// Extract 9k, 24k, 36k per `(decad, pasuram)` (where `pasuram == 0` is Praveśam) from a PBA 1975 volume.
+pub fn extract_pba75_volume(
+  centum: usize,
+  pba_path: &Path,
+  verses: &[VerseTarget],
+) -> Result<BTreeMap<(usize, usize), UnitCommentaries>> {
+  let raw = fs::read_to_string(pba_path)?;
+  static TODO_END_RE: OnceLock<Regex> = OnceLock::new();
+  let todo_end = TODO_END_RE.get_or_init(|| Regex::new(r"</details>\s*\n").unwrap());
+  let mut start_off = todo_end.find(&raw).map(|m| m.end()).unwrap_or(0);
+  if centum == 1 {
+    if let Some(m) = Regex::new(r"नञ्जीयर्\s*अरुळिच्चॆय्द\s*ऒऩ्बदिऩायिरप्पडियिऩ्\s*अवतारिगै")
+      .unwrap()
+      .find(&raw[start_off..])
+    {
+      start_off += m.start();
+    }
+  }
+  let locs = locate_verses_dp(&raw, start_off, verses, false);
+  let mut pravesam_chunks: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+  let mut verse_chunks: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
+
+  let first_v_pos = locs.iter().flatten().next().copied().unwrap_or(raw.len());
+  let p1_start = if centum == 1 {
+    start_off
+  } else {
+    Regex::new(r"प्रवेशम्")
+      .unwrap()
+      .find(&raw[start_off..first_v_pos])
+      .map(|m| start_off + m.start())
+      .unwrap_or(start_off)
+  };
+  pravesam_chunks.insert(1, (p1_start, first_v_pos));
+
+  static END_CENTUM_RE: OnceLock<Regex> = OnceLock::new();
+  let end_c_re = END_CENTUM_RE.get_or_init(|| {
+    Regex::new(r"(?m)(?:^|\n)\s*(?:वडक्कुत्\s*तिरुवीदिप्पिळ्ळै\s*तिरुवडिगळे|तिरुवाय्मॊऴि\s*नूऱ्ऱन्दादि|मणवाळ\s*मामुऩिगळ्[^\n]*नूऱ्ऱन्दादि|आऴ्वार्\s*ऎम्बॆरुमाऩार्\s*जीयर्)").unwrap()
+  });
+
+  // Group verses with their start positions
+  let mut valid_locs: Vec<(usize, usize, usize)> = Vec::new();
+  for (i, v) in verses.iter().enumerate() {
+    if let Some(pos) = locs[i] {
+      valid_locs.push((v.decad, v.pasuram, pos));
+    }
+  }
+
+  for idx in 0..valid_locs.len() {
+    let (d, p, pos) = valid_locs[idx];
+    let end_pos = if idx + 1 < valid_locs.len() {
+      valid_locs[idx + 1].2
+    } else {
+      raw.len()
+    };
+    let chunk = &raw[pos..end_pos];
+    let is_last_of_decad = idx + 1 == valid_locs.len() || valid_locs[idx + 1].0 != d;
+    if is_last_of_decad {
+      if d < 10 {
+        let (_v_part, _next_p, split_rel) = split_v11_and_next_pravesam(chunk);
+        verse_chunks.insert((d, p), (pos, pos + split_rel));
+        pravesam_chunks.insert(d + 1, (pos + split_rel, end_pos));
+      } else {
+        let trimmed_end = if let Some(m_end) = end_c_re.find(chunk) {
+          pos + m_end.start()
+        } else {
+          end_pos
+        };
+        verse_chunks.insert((d, p), (pos, trimmed_end));
+      }
+    } else {
+      verse_chunks.insert((d, p), (pos, end_pos));
+    }
+  }
+
+  let shift_span = |base: usize, sp: Option<(usize, usize)>| -> Option<(usize, usize)> {
+    sp.map(|(s, e)| (base + s, base + e))
+  };
+
+  let mut out: BTreeMap<(usize, usize), UnitCommentaries> = BTreeMap::new();
+  for (&d, &(cs, ce)) in &pravesam_chunks {
+    let sp = split_pba75_three_layers(&raw[cs..ce], true);
+    out.insert(
+      (d, 0),
+      UnitCommentaries {
+        c9k: sp.c9k,
+        c24k: sp.c24k,
+        c36k: sp.c36k,
+        arumpadam: String::new(),
+        chunk_span: (cs, ce),
+        span_9k: shift_span(cs, sp.span_9k),
+        span_24k: shift_span(cs, sp.span_24k),
+        span_36k: shift_span(cs, sp.span_36k),
+      },
+    );
+  }
+  for (&(d, p), &(cs, ce)) in &verse_chunks {
+    let sp = split_pba75_three_layers(&raw[cs..ce], false);
+    out.insert(
+      (d, p),
+      UnitCommentaries {
+        c9k: sp.c9k,
+        c24k: sp.c24k,
+        c36k: sp.c36k,
+        arumpadam: String::new(),
+        chunk_span: (cs, ce),
+        span_9k: shift_span(cs, sp.span_9k),
+        span_24k: shift_span(cs, sp.span_24k),
+        span_36k: shift_span(cs, sp.span_36k),
+      },
+    );
+  }
+  Ok(out)
+}
+
+fn clean_ck25_arumpadam_lines(lines: &[&str]) -> String {
+  static HDR_RE: OnceLock<Regex> = OnceLock::new();
+  static FTR_RE: OnceLock<Regex> = OnceLock::new();
+  static DIGITS_RE: OnceLock<Regex> = OnceLock::new();
+  static NOISE_RE: OnceLock<Regex> = OnceLock::new();
+  static BLANK_RE: OnceLock<Regex> = OnceLock::new();
+
+  let hdr_re = HDR_RE.get_or_init(|| Regex::new(r"तिरुवाय्?मॊऴि\s*[-—–_]+").unwrap());
+  let ftr_re = FTR_RE.get_or_init(|| Regex::new(r"^\s*[^\n]{0,15}[-—]\s*पा[।.\s]").unwrap());
+  let digits_re = DIGITS_RE.get_or_init(|| Regex::new(r"^[\d०-९]{1,3}[.,]*$").unwrap());
+  let noise_re = NOISE_RE.get_or_init(|| Regex::new(r"^[\W\dA-Za-zक-ह]{1,3}$").unwrap());
+  let blank_re = BLANK_RE.get_or_init(|| Regex::new(r"\n{3,}").unwrap());
+
+  let mut kept = Vec::new();
+  for &l in lines {
+    let ls = l.trim();
+    if ls.is_empty() || hdr_re.is_match(ls) || ftr_re.is_match(ls) || digits_re.is_match(ls) {
+      continue;
+    }
+    if noise_re.is_match(ls) && ls.chars().count() <= 2 {
+      continue;
+    }
+    kept.push(ls);
+  }
+  let joined = kept.join("\n").trim().to_string();
+  blank_re.replace_all(&joined, "\n\n").to_string()
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ArumpadamUnit {
+  pub text: String,
+  pub line_indices: Vec<usize>,
+}
+
+/// Extract *Sīyar Arumpadavurai* per `(decad, pasuram)` from a CK 1925 volume,
+/// using PBA 1975 clean texts to avoid swallowing page-wrapped `9k`/`24k`/`36k` lines.
+pub fn extract_ck25_arumpadam_volume(
+  centum: usize,
+  ck_path: &Path,
+  verses: &[VerseTarget],
+  pba_units: &BTreeMap<(usize, usize), UnitCommentaries>,
+) -> Result<BTreeMap<(usize, usize), ArumpadamUnit>> {
+  let raw_full = fs::read_to_string(ck_path)?;
+  let end_bound = match centum {
+    3 => Regex::new(r"(?m)^\s*नाऩ्गाम्\s*पत्तु\s*$")
+      .unwrap()
+      .find(&raw_full)
+      .map(|m| m.start()),
+    5 => Regex::new(r"(?m)^\s*आऱाम्\s*पत्तु\s*$")
+      .unwrap()
+      .find(&raw_full)
+      .map(|m| m.start()),
+    7 => Regex::new(r"(?m)^\s*ऎट्टाम्\s*पत्तु\s*$")
+      .unwrap()
+      .find(&raw_full)
+      .map(|m| m.start()),
+    _ => None,
+  }
+  .unwrap_or(raw_full.len());
+  let raw = &raw_full[..end_bound];
+  static TODO_END_RE: OnceLock<Regex> = OnceLock::new();
+  let todo_end = TODO_END_RE.get_or_init(|| Regex::new(r"</details>\s*\n").unwrap());
+  let mut start_off = todo_end.find(raw).map(|m| m.end()).unwrap_or(0);
+  if centum == 1 {
+    if let Some(m) = Regex::new(r"नञ्जीय[रर्].*अवतारिगै")
+      .unwrap()
+      .find(&raw[start_off..])
+    {
+      start_off += m.start();
+    }
+  }
+  let locs = locate_verses_dp(raw, start_off, verses, true);
+
+  // Build sorted list of (byte_pos, decad, pasuram)
+  let mut anchors: Vec<(usize, usize, usize)> = Vec::new();
+  for (i, v) in verses.iter().enumerate() {
+    if let Some(pos) = locs[i] {
+      anchors.push((pos, v.decad, v.pasuram));
+    }
+  }
+
+  // Also locate decad transitions for Praveśam (`0`)
+  let mut pravesam_starts: BTreeMap<usize, usize> = BTreeMap::new();
+  pravesam_starts.insert(1, start_off);
+  for w in anchors.windows(2) {
+    if w[1].1 != w[0].1 {
+      // Between last verse of decad d and first verse of decad d+1
+      let slice = &raw[w[0].0..w[1].0];
+      if let Some(m) = Regex::new(r"(?:प्रवेशम्|प्रवेम्|प्रवोम्|आऴ्वार्\s*तिरुवडिगळे)").unwrap().find(slice) {
+        pravesam_starts.insert(w[1].1, w[0].0 + m.start());
+      }
+    }
+  }
+
+  // Precompute normalized 4-gram sets of PBA 1975 9k+24k+36k per unit for overlap filtering
+  let unit_pba_grams: BTreeMap<(usize, usize), HashSet<String>> = pba_units
+    .iter()
+    .map(|(&k, u)| {
+      let combined = format!("{}\n{}\n{}", u.c9k, u.c24k, u.c36k);
+      let n = norm_simple(&combined);
+      let chars: Vec<char> = n.chars().collect();
+      let mut g = HashSet::new();
+      if chars.len() >= 5 {
+        for w in chars.windows(5) {
+          g.insert(w.iter().collect());
+        }
+      }
+      (k, g)
+    })
+    .collect();
+
+  // Regexes for line classification
+  static AR_HDR_RE: OnceLock<Regex> = OnceLock::new();
+  static AR_PRAV_RE: OnceLock<Regex> = OnceLock::new();
+  static PAGE_HDR_RE: OnceLock<Regex> = OnceLock::new();
+  static PAGE_FTR_RE: OnceLock<Regex> = OnceLock::new();
+  static MAIN_COMM_RE: OnceLock<Regex> = OnceLock::new();
+  static AR_CUE_RE: OnceLock<Regex> = OnceLock::new();
+  static RATNA_END_RE: OnceLock<Regex> = OnceLock::new();
+
+  let ar_hdr_re = AR_HDR_RE.get_or_init(|| {
+    Regex::new(&format!(
+      r#"^\s*[\*\.\-"'\d\s†प्र।?]*{ORD_STEM}[^\n]{{0,18}}?(?:बाट्टु|पाट्टु)\s*[।.\-—:,]*\s*(?:[-—।:]\s*)?[^\n]{{0,70}}?(?:इत्यादि|इति|इदयादि|इत्या\s*ति|इत्यागि|इत्पादि|इच्चादि|ऎऩ्ऱ|अवतारि|विवरण|सप्तार्त्त|पदङ्गळै|भावम्|हावम्)"#
+    ))
+    .unwrap()
+  });
+  let ar_prav_re = AR_PRAV_RE.get_or_init(|| {
+    Regex::new(r"^\s*[^\n]{2,45}?[-—।:\s]+(?:प्रवेशम्|प्रवे[सू]|पिरवेसम्|पिरव|प्रवेशे|परवेसम|परवोम|प्रवे[।.])[,।\-\s:;]").unwrap()
+  });
+  let page_hdr_re = PAGE_HDR_RE.get_or_init(|| Regex::new(r"तिरुवाय्?मॊऴि\s*[-—–_]+").unwrap());
+  let page_ftr_re = PAGE_FTR_RE.get_or_init(|| Regex::new(r"^\s*[^\n]{0,15}[-—]\s*पा[।.\s]").unwrap());
+  let main_comm_re = MAIN_COMM_RE.get_or_init(|| {
+    Regex::new(r"^\s*(?:आ|ऒ|ओ|प|इ|ईडु|ईैडु|टु|सडु|नडु)[।.\-—]+").unwrap()
+  });
+  let ar_cue_re = AR_CUE_RE.get_or_init(|| {
+    Regex::new(r"(?:ऎऩ्ऱदुक्कु|भावम्|हावम्|विवरणम्|अवतारिगै|तात्पर्यम्|अनुसन्देयम्|क्रमेण\s*अन्वय|इति\s+\S+|इदि\s+\S+|वाक्यत्वयम्|सादु\s*;)").unwrap()
+  });
+  let ratna_end_re = RATNA_END_RE.get_or_init(|| {
+    Regex::new(r"^\s*(?:त्रविडोबनिषत्|तिरुवाय्मॊऴि.*नूऱ्ऱन्दादि|मणवाळ\s*मामुऩिगळ्)").unwrap()
+  });
+
+  // Map byte offsets to line indices
+  let mut lines: Vec<(usize, &str)> = Vec::new();
+  let mut off = 0usize;
+  for l in raw.split_inclusive('\n') {
+    lines.push((off, l.trim_end_matches(&['\r', '\n'][..])));
+    off += l.len();
+  }
+
+  let mut anchor_idx = 0usize;
+  let mut cur_unit: (usize, usize) = (1, 0);
+  let mut active_ar_unit: Option<(usize, usize)> = None;
+  let mut in_arumpadam = false;
+  let mut page_ended_in_arumpadam = false;
+  let mut ar_buckets: BTreeMap<(usize, usize), Vec<(usize, &str)>> = BTreeMap::new();
+
+  // Helper to check overlap against PBA 9k/24k/36k of cur_unit & active_ar_unit
+  let line_pba_overlap = |line: &str, u1: (usize, usize), u2: Option<(usize, usize)>| -> f64 {
+    let n = norm_simple(line);
+    let chars: Vec<char> = n.chars().collect();
+    if chars.len() < 8 {
+      return 0.0;
+    }
+    let mut hits = 0usize;
+    let total = chars.len() - 4;
+    let g1 = unit_pba_grams.get(&u1);
+    let g2 = u2.and_then(|k| unit_pba_grams.get(&k));
+    for w in chars.windows(5) {
+      let gram: String = w.iter().collect();
+      if g1.map(|s| s.contains(&gram)).unwrap_or(false)
+        || g2.map(|s| s.contains(&gram)).unwrap_or(false)
+      {
+        hits += 1;
+      }
+    }
+    hits as f64 / (total as f64)
+  };
+
+  for (line_idx, &(byte_pos, line)) in lines.iter().enumerate() {
+    if byte_pos < start_off {
+      continue;
+    }
+    while anchor_idx < anchors.len() && byte_pos >= anchors[anchor_idx].0 {
+      cur_unit = (anchors[anchor_idx].1, anchors[anchor_idx].2);
+      in_arumpadam = false;
+      anchor_idx += 1;
+    }
+    // Check pravesam transition
+    if let Some((&d, _)) = pravesam_starts
+      .iter()
+      .find(|(&d, &ppos)| byte_pos >= ppos && cur_unit.0 < d)
+    {
+      cur_unit = (d, 0);
+      in_arumpadam = false;
+    }
+
+    let ls = line.trim();
+    if ls.is_empty() {
+      continue;
+    }
+    if ratna_end_re.is_match(ls) {
+      in_arumpadam = false;
+      page_ended_in_arumpadam = false;
+      continue;
+    }
+
+    // Page boundary resets in_arumpadam (remembering if page ended inside Arumpadam)
+    if page_hdr_re.is_match(ls) || page_ftr_re.is_match(ls) {
+      if in_arumpadam {
+        page_ended_in_arumpadam = true;
+      }
+      in_arumpadam = false;
+      continue;
+    }
+
+    // Explicit main commentary marker (6k, 9k, 12k, 24k, 36k) exits Arumpadam
+    if main_comm_re.is_match(ls) {
+      in_arumpadam = false;
+      continue;
+    }
+
+    // Explicit Arumpadam header?
+    if ar_hdr_re.is_match(ls) || (cur_unit.1 == 0 && !ls.contains("पत्तु") && ar_prav_re.is_match(ls)) {
+      in_arumpadam = true;
+      page_ended_in_arumpadam = false;
+      active_ar_unit = Some(cur_unit);
+      ar_buckets.entry(cur_unit).or_default().push((line_idx, line));
+      continue;
+    }
+
+    if in_arumpadam {
+      // Check if line actually jumped back to PBA Īḍu continuation after an uncaptured page break
+      let ov = line_pba_overlap(ls, cur_unit, active_ar_unit);
+      if ov > 0.55 && !ar_cue_re.is_match(ls) {
+        in_arumpadam = false;
+        continue;
+      }
+      if let Some(owner) = active_ar_unit {
+        ar_buckets.entry(owner).or_default().push((line_idx, line));
+      }
+      continue;
+    }
+
+    // Not currently in_arumpadam: check if a page-bottom continuation of previous page's Arumpadam begins
+    if page_ended_in_arumpadam {
+      if let Some(owner) = active_ar_unit {
+        let ov = line_pba_overlap(ls, cur_unit, Some(owner));
+        if ov < 0.25 && ar_cue_re.is_match(ls) {
+          in_arumpadam = true;
+          page_ended_in_arumpadam = false;
+          ar_buckets.entry(owner).or_default().push((line_idx, line));
+        }
+      }
+    }
+  }
+
+  let mut out = BTreeMap::new();
+  for (k, items) in ar_buckets {
+    let just_lines: Vec<&str> = items.iter().map(|(_, s)| *s).collect();
+    let cleaned = clean_ck25_arumpadam_lines(&just_lines);
+    if !cleaned.is_empty() {
+      let line_indices = items.into_iter().map(|(idx, _)| idx).collect();
+      out.insert(
+        k,
+        ArumpadamUnit {
+          text: cleaned,
+          line_indices,
+        },
+      );
+    }
+  }
+  Ok(out)
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct CentumStats {
+  pub centum: usize,
+  pub total_targets: usize,
+  pub inserted_9k: usize,
+  pub inserted_24k: usize,
+  pub inserted_36k: usize,
+  pub inserted_arumpadam: usize,
+  pub ar_extracted: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct InterleaveStats {
+  pub files_modified: usize,
+  pub inserted_9k: usize,
+  pub inserted_24k: usize,
+  pub inserted_36k: usize,
+  pub inserted_arumpadam: usize,
+  pub pruned_pba_files: usize,
+  pub pruned_pba_bytes: usize,
+  pub pruned_ck_files: usize,
+  pub pruned_ck_lines: usize,
+  pub missing_units: Vec<String>,
+  pub per_centum: Vec<CentumStats>,
+}
+
+fn check_details_balance(text: &str) -> bool {
+  static OPEN_RE: OnceLock<Regex> = OnceLock::new();
+  static CLOSE_RE: OnceLock<Regex> = OnceLock::new();
+  let open_re = OPEN_RE.get_or_init(|| Regex::new(r"<details(?:\s+open)?>").unwrap());
+  let close_re = CLOSE_RE.get_or_init(|| Regex::new(r"</details>").unwrap());
+  open_re.find_iter(text).count() == close_re.find_iter(text).count()
+}
+
+fn find_matching_details_end(text: &str, open_tag_start: usize) -> Option<usize> {
+  static TAG_RE: OnceLock<Regex> = OnceLock::new();
+  let tag_re = TAG_RE.get_or_init(|| Regex::new(r"<details(?:\s+open)?>|</details>").unwrap());
+  let mut depth = 0usize;
+  for m in tag_re.find_iter(&text[open_tag_start..]) {
+    if m.as_str().starts_with("<details") {
+      depth += 1;
+    } else {
+      depth = depth.saturating_sub(1);
+      if depth == 0 {
+        return Some(open_tag_start + m.end());
+      }
+    }
+  }
+  None
+}
+
+pub fn prune_byte_spans(text: &str, spans: &[(usize, usize)]) -> String {
+  if spans.is_empty() {
+    return text.to_string();
+  }
+  let mut sorted: Vec<(usize, usize)> = spans
+    .iter()
+    .copied()
+    .filter(|&(s, e)| s < e && e <= text.len())
+    .collect();
+  if sorted.is_empty() {
+    return text.to_string();
+  }
+  sorted.sort_by_key(|&(s, e)| (s, e));
+  let mut merged: Vec<(usize, usize)> = Vec::with_capacity(sorted.len());
+  for (s, e) in sorted {
+    if let Some(last) = merged.last_mut() {
+      if s <= last.1 {
+        last.1 = last.1.max(e);
+        continue;
+      }
+    }
+    merged.push((s, e));
+  }
+  let mut out = String::with_capacity(text.len());
+  let mut cur = 0usize;
+  for (s, e) in merged {
+    let mut sb = s.max(cur).min(text.len());
+    while sb > cur && !text.is_char_boundary(sb) {
+      sb -= 1;
+    }
+    let mut eb = e.min(text.len());
+    while eb < text.len() && !text.is_char_boundary(eb) {
+      eb += 1;
+    }
+    if sb > cur {
+      out.push_str(&text[cur..sb]);
+    }
+    cur = eb;
+  }
+  if cur < text.len() {
+    out.push_str(&text[cur..]);
+  }
+  static BLANK_RE: OnceLock<Regex> = OnceLock::new();
+  let blank_re = BLANK_RE.get_or_init(|| Regex::new(r"\n{3,}").unwrap());
+  blank_re.replace_all(&out, "\n\n").to_string()
+}
+
+pub fn prune_line_indices(text: &str, remove_indices: &HashSet<usize>) -> String {
+  if remove_indices.is_empty() {
+    return text.to_string();
+  }
+  let mut out = String::with_capacity(text.len());
+  for (idx, line) in text.split_inclusive('\n').enumerate() {
+    if !remove_indices.contains(&idx) {
+      out.push_str(line);
+    }
+  }
+  static BLANK_RE: OnceLock<Regex> = OnceLock::new();
+  let blank_re = BLANK_RE.get_or_init(|| Regex::new(r"\n{3,}").unwrap());
+  blank_re.replace_all(&out, "\n\n").to_string()
+}
+
+pub fn interleave_centums(
+  sarva_dir: &Path,
+  pba75_dir: &Path,
+  ck25_dir: &Path,
+  centums: &[usize],
+  want_9k: bool,
+  want_24k: bool,
+  want_36k: bool,
+  want_arumpadam: bool,
+  prune_sources: bool,
+  dry_run: bool,
+) -> Result<InterleaveStats> {
+  let mut stats = InterleaveStats::default();
+
+  for &c in centums {
+    let c_dir = sarva_dir.join(format!("{c:02}"));
+    if !c_dir.is_dir() {
+      continue;
+    }
+    let mut verses: Vec<VerseTarget> = Vec::new();
+    let mut decad_index_files: BTreeMap<usize, PathBuf> = BTreeMap::new();
+
+    for d in 1..=10 {
+      let d_dir = c_dir.join(format!("{d:02}"));
+      if !d_dir.is_dir() {
+        continue;
+      }
+      let idx_file = d_dir.join("_index.md");
+      if idx_file.exists() {
+        decad_index_files.insert(d, idx_file);
+      }
+      let mut vfiles: Vec<PathBuf> = fs::read_dir(&d_dir)?
+        .filter_map(|e| e.ok().map(|x| x.path()))
+        .filter(|p| {
+          p.extension().and_then(|s| s.to_str()) == Some("md")
+            && p.file_name().and_then(|s| s.to_str()) != Some("_index.md")
+        })
+        .collect();
+      vfiles.sort();
+      for vf in vfiles {
+        let fname = vf.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        let pnum: usize = fname
+          .get(0..2)
+          .and_then(|s| s.parse().ok())
+          .ok_or_else(|| DocError::Message(format!("Bad verse filename: {}", vf.display())))?;
+        let content = fs::read_to_string(&vf)?;
+        let mula = extract_mula_text(&content);
+        verses.push(VerseTarget {
+          decad: d,
+          pasuram: pnum,
+          file_path: vf,
+          norm_mula: norm_simple(&mula),
+        });
+      }
+    }
+
+    let pba_path = pba75_dir.join(format!("{c:02}_bhAgam_{c:02}.md"));
+    let pba_units = extract_pba75_volume(c, &pba_path, &verses)?;
+
+    let ar_units = if want_arumpadam {
+      let ck_path = ck25_dir.join(format!("{c:02}_paththu_{c:02}.md"));
+      extract_ck25_arumpadam_volume(c, &ck_path, &verses, &pba_units)?
+    } else {
+      BTreeMap::new()
+    };
+
+    // Process all 10 decad _index.md + 110/112 pāśuram .md files
+    let mut targets: Vec<(usize, usize, PathBuf, bool)> = Vec::new();
+    for (&d, idx_path) in &decad_index_files {
+      targets.push((d, 0, idx_path.clone(), true));
+    }
+    for v in &verses {
+      targets.push((v.decad, v.pasuram, v.file_path.clone(), false));
+    }
+
+    let mut cstats = CentumStats {
+      centum: c,
+      total_targets: targets.len(),
+      ar_extracted: ar_units.len(),
+      ..Default::default()
+    };
+    let mut pba_prune_spans: Vec<(usize, usize)> = Vec::new();
+    let mut ck_prune_lines: HashSet<usize> = HashSet::new();
+
+    for (d, p, fpath, is_idx) in targets {
+      let orig = fs::read_to_string(&fpath)?;
+      let mut cur = orig.clone();
+      let unit = pba_units.get(&(d, p));
+
+      // 1. Insert 9k if missing
+      let mut now_has_9k = cur.contains("९०००")
+        || cur.contains("ऒम्बदिनायिरप्पडि")
+        || cur.contains("ऒऩ्बदिनायिरप्पडि");
+      if want_9k && !now_has_9k {
+        if let Some(u) = unit {
+          if !u.c9k.is_empty() {
+            let title = if is_idx {
+              "नञ्जीयर् - ऒम्बदिनायिरप्पडि (९०००, प्रवेशम्) (यान्त्रिक-पाठः)"
+            } else {
+              "नञ्जीयर् - ऒम्बदिनायिरप्पडि (९०००) (यान्त्रिक-पाठः)"
+            };
+            let block = format!("<details><summary>{title}</summary>\n\n{}\n</details>\n\n", u.c9k);
+            if let Some(new_s) = insert_after_6k_or_sangati(&cur, &block, is_idx) {
+              cur = new_s;
+              now_has_9k = true;
+              stats.inserted_9k += 1;
+              cstats.inserted_9k += 1;
+            }
+          } else {
+            stats.missing_units.push(format!("{c:02}.{d:02}.{p:02} 9k"));
+          }
+        } else {
+          stats.missing_units.push(format!("{c:02}.{d:02}.{p:02} 9k(no_unit)"));
+        }
+      }
+
+      // 2. Insert 24k if missing
+      let mut now_has_24k = cur.contains("२४०००") || cur.contains("इरुबत्तुनालायिरप्पडि");
+      if want_24k && !now_has_24k {
+        if let Some(u) = unit {
+          if !u.c24k.is_empty() {
+            let title = if is_idx {
+              "पॆरियवाच्चाऩ्पिळ्ळै - इरुबत्तुनालायिरप्पडि (२४०००, प्रवेशम्) (यान्त्रिक-पाठः)"
+            } else {
+              "पॆरियवाच्चाऩ्पिळ्ळै - इरुबत्तुनालायिरप्पडि (२४०००) (यान्त्रिक-पाठः)"
+            };
+            let block = format!("<details><summary>{title}</summary>\n\n{}\n</details>\n\n", u.c24k);
+            if let Some(new_s) = insert_before_36k_or_after_12k(&cur, &block) {
+              cur = new_s;
+              now_has_24k = true;
+              stats.inserted_24k += 1;
+              cstats.inserted_24k += 1;
+            }
+          } else {
+            stats.missing_units.push(format!("{c:02}.{d:02}.{p:02} 24k"));
+          }
+        } else {
+          stats.missing_units.push(format!("{c:02}.{d:02}.{p:02} 24k(no_unit)"));
+        }
+      }
+
+      // 3. Insert 36k Manipravāḷam if missing
+      let mut now_has_36k = cur.contains("नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै-मूलम्");
+      if want_36k && !now_has_36k {
+        if let Some(u) = unit {
+          if !u.c36k.is_empty() {
+            let title = if is_idx {
+              "नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै-मूलम् (प्रवेशम्) (यान्त्रिक-पाठः)"
+            } else {
+              "नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै-मूलम् (यान्त्रिक-पाठः)"
+            };
+            let block = format!("<details><summary>{title}</summary>\n\n{}\n</details>\n", u.c36k);
+            if let Some(new_s) = insert_inside_idu_wrapper(&cur, &block, is_idx, true) {
+              cur = new_s;
+              now_has_36k = true;
+              stats.inserted_36k += 1;
+              cstats.inserted_36k += 1;
+            }
+          } else {
+            stats.missing_units.push(format!("{c:02}.{d:02}.{p:02} 36k"));
+          }
+        }
+      }
+
+      // 4. Insert Sīyar Arumpadavurai inside Īḍu wrapper (after मूलम् if present)
+      let mut now_has_ar = cur.contains("सीयर् - अरुम्बदवुरै");
+      if want_arumpadam && !now_has_ar {
+        if let Some(ar_unit) = ar_units.get(&(d, p)) {
+          if !ar_unit.text.is_empty() {
+            let title = if is_idx {
+              "सीयर् - अरुम्बदवुरै (प्रवेशम्) (यान्त्रिक-पाठः)"
+            } else {
+              "सीयर् - अरुम्बदवुरै (यान्त्रिक-पाठः)"
+            };
+            let block = format!("<details><summary>{title}</summary>\n\n{}\n</details>\n", ar_unit.text);
+            if let Some(new_s) = insert_arumpadam_inside_idu(&cur, &block, is_idx) {
+              cur = new_s;
+              now_has_ar = true;
+              stats.inserted_arumpadam += 1;
+              cstats.inserted_arumpadam += 1;
+            }
+          }
+        }
+      }
+
+      // Record interleaved spans/lines to prune from source dumps
+      if prune_sources {
+        if let Some(u) = unit {
+          let all_present = (!u.c9k.is_empty() || !u.c24k.is_empty() || !u.c36k.is_empty())
+            && (u.c9k.is_empty() || now_has_9k)
+            && (u.c24k.is_empty() || now_has_24k)
+            && (u.c36k.is_empty() || now_has_36k);
+          if all_present && u.chunk_span.1 > u.chunk_span.0 {
+            pba_prune_spans.push(u.chunk_span);
+          } else {
+            if now_has_9k {
+              if let Some(sp) = u.span_9k {
+                pba_prune_spans.push(sp);
+              }
+            }
+            if now_has_24k {
+              if let Some(sp) = u.span_24k {
+                pba_prune_spans.push(sp);
+              }
+            }
+            if now_has_36k {
+              if let Some(sp) = u.span_36k {
+                pba_prune_spans.push(sp);
+              }
+            }
+          }
+        }
+        if now_has_ar {
+          if let Some(ar_unit) = ar_units.get(&(d, p)) {
+            for &li in &ar_unit.line_indices {
+              ck_prune_lines.insert(li);
+            }
+          }
+        }
+      }
+
+      if cur != orig {
+        if !check_details_balance(&cur) {
+          return Err(DocError::Message(format!(
+            "Unbalanced <details> after edit in {}",
+            fpath.display()
+          )));
+        }
+        if !dry_run {
+          fs::write(&fpath, &cur)?;
+        }
+        stats.files_modified += 1;
+      }
+    }
+
+    if prune_sources {
+      if !pba_prune_spans.is_empty() && pba_path.exists() {
+        let pba_orig = fs::read_to_string(&pba_path)?;
+        let pba_pruned = prune_byte_spans(&pba_orig, &pba_prune_spans);
+        if pba_pruned != pba_orig {
+          if !check_details_balance(&pba_pruned) {
+            return Err(DocError::Message(format!(
+              "Unbalanced <details> after pruning {}",
+              pba_path.display()
+            )));
+          }
+          stats.pruned_pba_bytes += pba_orig.len().saturating_sub(pba_pruned.len());
+          stats.pruned_pba_files += 1;
+          if !dry_run {
+            fs::write(&pba_path, &pba_pruned)?;
+          }
+        }
+      }
+      if !ck_prune_lines.is_empty() {
+        let ck_path = ck25_dir.join(format!("{c:02}_paththu_{c:02}.md"));
+        if ck_path.exists() {
+          let ck_orig = fs::read_to_string(&ck_path)?;
+          let ck_pruned = prune_line_indices(&ck_orig, &ck_prune_lines);
+          if ck_pruned != ck_orig {
+            if !check_details_balance(&ck_pruned) {
+              return Err(DocError::Message(format!(
+                "Unbalanced <details> after pruning {}",
+                ck_path.display()
+              )));
+            }
+            stats.pruned_ck_lines += ck_prune_lines.len();
+            stats.pruned_ck_files += 1;
+            if !dry_run {
+              fs::write(&ck_path, &ck_pruned)?;
+            }
+          }
+        }
+      }
+    }
+
+    stats.per_centum.push(cstats);
+
+    // Update centum _index.md TODO: Pending block
+    let c_idx = c_dir.join("_index.md");
+    if c_idx.exists() && !dry_run {
+      update_centum_todo_block(&c_idx, c, want_9k, want_24k, want_arumpadam)?;
+    }
+  }
+
+  Ok(stats)
+}
+
+fn insert_after_6k_or_sangati(doc: &str, block: &str, is_idx: bool) -> Option<String> {
+  // Prefer right after 6k block if present
+  let six_k_pat = if is_idx {
+    "<details><summary>तिरुक्कुरुगैप्पिराऩ् पिळ्ळाऩ् - आऱायिरप्पडि (प्रवेशम्)</summary>"
+  } else {
+    "<details><summary>तिरुक्कुरुगैप्पिराऩ् पिळ्ळाऩ् - आऱायिरप्पडि (६०००)</summary>"
+  };
+  if let Some(pos) = doc.find(six_k_pat) {
+    if let Some(end) = find_matching_details_end(doc, pos) {
+      let mut out = String::with_capacity(doc.len() + block.len() + 2);
+      out.push_str(&doc[..end]);
+      out.push_str("\n\n");
+      out.push_str(block.trim_end());
+      out.push('\n');
+      out.push_str(&doc[end..]);
+      return Some(out);
+    }
+  }
+  // Fallback in _index.md: right after वादिकेसरि-जीयर् - द्रमिडोपनिषत्-सङ्गतिः, or before ईडु
+  if let Some(pos) = doc.find("<details><summary>वादिकेसरि-जीयर् - द्रमिडोपनिषत्-सङ्गतिः</summary>") {
+    if let Some(end) = find_matching_details_end(doc, pos) {
+      let mut out = String::with_capacity(doc.len() + block.len() + 2);
+      out.push_str(&doc[..end]);
+      out.push_str("\n\n");
+      out.push_str(block.trim_end());
+      out.push('\n');
+      out.push_str(&doc[end..]);
+      return Some(out);
+    }
+  }
+  insert_before_36k_or_after_12k(doc, block)
+}
+
+fn insert_before_36k_or_after_12k(doc: &str, block: &str) -> Option<String> {
+  if let Some(pos) = doc.find("<details><summary>नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु") {
+    let mut out = String::with_capacity(doc.len() + block.len() + 2);
+    out.push_str(&doc[..pos]);
+    out.push_str(block);
+    out.push_str(&doc[pos..]);
+    return Some(out);
+  }
+  if let Some(pos) = doc.find("<details><summary>वादिकेसरि-जीयर् - पऩ्ऩीरायिरप्पडि") {
+    if let Some(end) = find_matching_details_end(doc, pos) {
+      let mut out = String::with_capacity(doc.len() + block.len() + 2);
+      out.push_str(&doc[..end]);
+      out.push_str("\n\n");
+      out.push_str(block.trim_end());
+      out.push('\n');
+      out.push_str(&doc[end..]);
+      return Some(out);
+    }
+  }
+  None
+}
+
+fn insert_inside_idu_wrapper(
+  doc: &str,
+  inner_block: &str,
+  is_idx: bool,
+  create_wrapper_if_missing: bool,
+) -> Option<String> {
+  let hdr_re = Regex::new(r"<details><summary>नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु \([^)]*\)</summary>\s*\n").unwrap();
+  if let Some(m) = hdr_re.find(doc) {
+    let mut out = String::with_capacity(doc.len() + inner_block.len() + 4);
+    out.push_str(&doc[..m.end()]);
+    out.push('\n');
+    out.push_str(inner_block);
+    out.push_str(&doc[m.end()..]);
+    return Some(out);
+  }
+  if !create_wrapper_if_missing {
+    return None;
+  }
+  let wrapper_title = if is_idx {
+    "नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (३६०००, प्रवेशम्)"
+  } else {
+    "नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (३६०००)"
+  };
+  let wrapped = format!("<details><summary>{wrapper_title}</summary>\n\n{inner_block}</details>\n\n");
+  let anchor = if is_idx {
+    "<details><summary>Satyamurthi Ayyangar - Intro (en)</summary>"
+  } else {
+    "<details><summary>कुम्भकोणाण्डवऩ्</summary>"
+  };
+  if let Some(pos) = doc.find(anchor) {
+    let mut out = String::with_capacity(doc.len() + wrapped.len());
+    out.push_str(&doc[..pos]);
+    out.push_str(&wrapped);
+    out.push_str(&doc[pos..]);
+    return Some(out);
+  }
+  None
+}
+
+fn insert_arumpadam_inside_idu(doc: &str, ar_block: &str, is_idx: bool) -> Option<String> {
+  // Prefer placing right after नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै-मूलम् block inside Īḍu wrapper
+  if let Some(mp_pos) = doc.find("<details><summary>नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै-मूलम्") {
+    if let Some(end) = find_matching_details_end(doc, mp_pos) {
+      let mut out = String::with_capacity(doc.len() + ar_block.len() + 4);
+      out.push_str(&doc[..end]);
+      out.push_str("\n\n");
+      out.push_str(ar_block.trim_end());
+      out.push('\n');
+      out.push_str(&doc[end..]);
+      return Some(out);
+    }
+  }
+  // Otherwise insert as first child inside Īḍu wrapper (e.g. 01/01/_index.md, 02/01/_index.md)
+  insert_inside_idu_wrapper(doc, ar_block, is_idx, false)
+}
+
+fn update_centum_todo_block(
+  idx_path: &Path,
+  centum: usize,
+  want_9k: bool,
+  want_24k: bool,
+  want_arumpadam: bool,
+) -> Result<()> {
+  let orig = fs::read_to_string(idx_path)?;
+  let mut added = Vec::new();
+  if want_9k {
+    added.push("`नञ्जीयर् - ऒम्बदिनायिरप्पडि (९०००)` (from `aNNangarAchAryaH_1975`)");
+  }
+  if want_24k {
+    added.push("`पॆरियवाच्चाऩ्पिळ्ळै - इरुबत्तुनालायिरप्पडि (२४०००)` (from `aNNangarAchAryaH_1975`)");
+  }
+  if want_arumpadam {
+    added.push("`सीयर् - अरुम्बदवुरै` (from `che-kRShNamAchAryaH_1925`)");
+  }
+  if added.is_empty() {
+    return Ok(());
+  }
+  let todo_block = format!(
+    "<details><summary>TODO: Pending</summary>\n\n\
+     Paid-LLM proofreading pending (do not treat `(यान्त्रिक-पाठः)` commentary blocks as fully proofread).\n\n\
+     - Sources: `bhagavad-viShayam/aNNangarAchAryaH_1975/{centum:02}_bhAgam_{centum:02}.md` (`drive 20261229`) and `bhagavad-viShayam/che-kRShNamAchAryaH_1925/{centum:02}_paththu_{centum:02}.md` (`drive 20261228`).\n\
+     - Done: Deterministic extraction and insertion of {}.\n\
+     - Pending (paid/human): Paid proofreading of OCR Maṇipravāḷam commentary blocks (`(यान्त्रिक-पाठः)`).\n\n\
+     Remove this block only when the pending pass is completed.\n\
+     </details>\n",
+    added.join(", ")
+  );
+  static EXISTING_TODO_RE: OnceLock<Regex> = OnceLock::new();
+  static FM_RE: OnceLock<Regex> = OnceLock::new();
+  let todo_re = EXISTING_TODO_RE
+    .get_or_init(|| Regex::new(r"(?s)<details><summary>TODO: Pending</summary>.*?</details>\n?").unwrap());
+  let fm_re = FM_RE.get_or_init(|| Regex::new(r"(?s)^\+\+\+\n.*?\n\+\+\+\n").unwrap());
+
+  let updated = if todo_re.is_match(&orig) {
+    todo_re.replace(&orig, todo_block.as_str()).to_string()
+  } else if let Some(m) = fm_re.find(&orig) {
+    format!("{}{}{}", &orig[..m.end()], todo_block, &orig[m.end()..])
+  } else {
+    orig.clone()
+  };
+  if updated != orig && check_details_balance(&updated) {
+    fs::write(idx_path, updated)?;
+  }
+  Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn test_norm_char_map_tamil_variants() {
+    let s1 = "अगल किल्लेऩ्+++(=अशक्तः)+++ इऱैयुम् । ६।१०।१०";
+    let s2 = "अहलहिल्लेन् इरेयुम्";
+    assert_eq!(norm_simple(s1), norm_simple(s2));
+  }
+
+  #[test]
+  fn test_split_pba75_three_layers_verse() {
+    let chunk = "\
+अडिगळ् कैदॊऴुदु अलर्मेलसैयुमऩ्ऩङ्गाळ्*
+(9)
+ऒ।-ऒऩ्बदाम् पाट्टिल्, नीङ्गळ् तिरुवण्वण्डूरिले...
+इ।-ऒऩ्बदाम्बाट्टिल्, सिल अऩ्ऩङ्गळैक्कुऱित्तु...
+http://acharya.org
+210
+भगवत् विषय व्याक्याऩङ्गळ्
+ईडु -- ऒऩ्बदाम्बाट्टु। सिलवऩ्ऩङ्गळैक् कुऱित्तु...
+[अडिगळ् कैदॊऴुदु]- तिरुवडिगळैक् कैयालेदॊऴुदु।";
+    let sp = split_pba75_three_layers(chunk, false);
+    assert!(sp.c9k.starts_with("ऒ।-ऒऩ्बदाम्"));
+    assert!(!sp.c9k.contains("इ।-"));
+    assert!(sp.c24k.starts_with("इ।-ऒऩ्बदाम्बाट्टिल्"));
+    assert!(!sp.c24k.contains("acharya.org"));
+    assert!(!sp.c24k.contains("ईडु"));
+    assert!(sp.c36k.starts_with("ईडु -- ऒऩ्बदाम्बाट्टु"));
+  }
+
+  #[test]
+  fn test_prune_byte_spans_and_lines() {
+    let raw = "header\n\nchunk1 line\nchunk1 end\n\nmiddle keep\n\nchunk2\n\ntail\n";
+    let c1 = raw.find("chunk1").unwrap();
+    let c1_end = raw.find("middle").unwrap();
+    let c2 = raw.find("chunk2").unwrap();
+    let c2_end = raw.find("tail").unwrap();
+    let pruned = prune_byte_spans(raw, &[(c1, c1_end), (c2, c2_end)]);
+    assert_eq!(pruned, "header\n\nmiddle keep\n\ntail\n");
+
+    let lines_raw = "L0\nL1_ar\nL2_ar\nL3_keep\nL4_ar\n";
+    let rm: HashSet<usize> = [1, 2, 4].into_iter().collect();
+    assert_eq!(prune_line_indices(lines_raw, &rm), "L0\nL3_keep\n");
+  }
+
+  #[test]
+  fn test_insert_order_and_balance() {
+    let orig = "\
++++
+title = \"01\"
++++
+<details open><summary>विश्वास-प्रस्तुतिः</summary>
+
+verse
+</details>
+
+<details><summary>सर्वाष् टीकाः</summary>
+
+<details><summary>तिरुक्कुरुगैप्पिराऩ् पिळ्ळाऩ् - आऱायिरप्पडि (६०००)</summary>
+
+6k text
+</details>
+
+<details><summary>नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै - ईडु (३६०००)</summary>
+
+<details><summary>नम्पिळ्ळै-वडक्कुत्तिरुवीदिप्पिळ्ळै-मूलम् (यान्त्रिक-पाठः)</summary>
+
+36k text
+</details>
+
+</details>
+</details>
+";
+    let b9 = "<details><summary>नञ्जीयर् - ऒम्बदिनायिरप्पडि (९०००) (यान्त्रिक-पाठः)</summary>\n\n9k text\n</details>\n\n";
+    let s1 = insert_after_6k_or_sangati(orig, b9, false).unwrap();
+    let b24 = "<details><summary>पॆरियवाच्चाऩ्पिळ्ळै - इरुबत्तुनालायिरप्पडि (२४०००) (यान्त्रिक-पाठः)</summary>\n\n24k text\n</details>\n\n";
+    let s2 = insert_before_36k_or_after_12k(&s1, b24).unwrap();
+    let bar = "<details><summary>सीयर् - अरुम्बदवुरै (यान्त्रिक-पाठः)</summary>\n\nar text\n</details>\n";
+    let s3 = insert_arumpadam_inside_idu(&s2, bar, false).unwrap();
+
+    assert!(check_details_balance(&s3));
+    let p6 = s3.find("६०००").unwrap();
+    let p9 = s3.find("९०००").unwrap();
+    let p24 = s3.find("२४०००").unwrap();
+    let p36 = s3.find("३६०००").unwrap();
+    let p36m = s3.find("मूलम्").unwrap();
+    let par = s3.find("अरुम्बदवुरै").unwrap();
+    assert!(p6 < p9 && p9 < p24 && p24 < p36 && p36 < p36m && p36m < par);
+  }
+}

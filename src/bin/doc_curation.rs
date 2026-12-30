@@ -43,6 +43,7 @@ use doc_curation::sanskrit::accent::backfill::backfill_corpora_in_directories;
 use doc_curation::sanskrit::accent::stats::{
     collect_svara_parishkara_stats, render_svara_parishkara_markdown,
 };
+use doc_curation::sanskrit::bhagavad_vishayam;
 use doc_curation::sanskrit::grammar_lookup;
 use doc_curation::sanskrit::hyphenator::{hyphene, mahabharata_pm};
 use doc_curation::sanskrit::proofread_check::check_markdown;
@@ -491,6 +492,23 @@ enum Commands {
         out_dir: PathBuf,
         #[arg(long)]
         update_existing: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Extract and interleave Tiruvāymoḻi Bhagavad Viṣayam commentaries (9k, 24k, 36k, Sīyar Arumpadavurai)
+    BhagavadVishayam {
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/sarva-prastutiH")]
+        sarva_dir: PathBuf,
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/bhagavad-viShayam/aNNangarAchAryaH_1975")]
+        pba75_dir: PathBuf,
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/bhagavad-viShayam/che-kRShNamAchAryaH_1925")]
+        ck25_dir: PathBuf,
+        #[arg(long, value_delimiter = ',', default_values_t = [1usize, 2, 3, 4, 5, 6, 7, 8, 9, 10])]
+        centums: Vec<usize>,
+        #[arg(long, value_delimiter = ',', default_values_t = vec!["9k".to_string(), "24k".to_string(), "36k".to_string(), "arumpadam".to_string()])]
+        layers: Vec<String>,
+        #[arg(long)]
+        no_prune_sources: bool,
         #[arg(long)]
         dry_run: bool,
     },
@@ -4198,6 +4216,61 @@ fn run(cli: Cli) -> Result<(), String> {
                 }
             }
         },
+        Commands::BhagavadVishayam {
+            sarva_dir,
+            pba75_dir,
+            ck25_dir,
+            centums,
+            layers,
+            no_prune_sources,
+            dry_run,
+        } => {
+            let want_9k = layers.iter().any(|s| s == "9k");
+            let want_24k = layers.iter().any(|s| s == "24k");
+            let want_36k = layers.iter().any(|s| s == "36k");
+            let want_arumpadam = layers.iter().any(|s| s == "arumpadam");
+            let stats = bhagavad_vishayam::interleave_centums(
+                &sarva_dir,
+                &pba75_dir,
+                &ck25_dir,
+                &centums,
+                want_9k,
+                want_24k,
+                want_36k,
+                want_arumpadam,
+                !no_prune_sources,
+                dry_run,
+            ).map_err(|e| e.to_string())?;
+            println!(
+                "files_modified={}, inserted_9k={}, inserted_24k={}, inserted_36k={}, inserted_arumpadam={}, pruned_pba={}/{}B, pruned_ck={}/{}L, missing_units={}",
+                stats.files_modified,
+                stats.inserted_9k,
+                stats.inserted_24k,
+                stats.inserted_36k,
+                stats.inserted_arumpadam,
+                stats.pruned_pba_files,
+                stats.pruned_pba_bytes,
+                stats.pruned_ck_files,
+                stats.pruned_ck_lines,
+                stats.missing_units.len()
+            );
+            for cs in &stats.per_centum {
+                println!(
+                    "  C{:02}: targets={}, 9k={}, 24k={}, 36k={}, ar_ins={}/{}",
+                    cs.centum,
+                    cs.total_targets,
+                    cs.inserted_9k,
+                    cs.inserted_24k,
+                    cs.inserted_36k,
+                    cs.inserted_arumpadam,
+                    cs.ar_extracted
+                );
+            }
+            for m in &stats.missing_units {
+                println!("  MISSING: {m}");
+            }
+            Ok(())
+        }
     }
 }
 
