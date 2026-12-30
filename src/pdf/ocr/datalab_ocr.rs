@@ -6,11 +6,13 @@ use super::kaggle_common::{
 };
 use image::imageops::FilterType;
 use image::{ImageFormat, RgbImage};
+use regex::Regex;
 use scraper::{Html, Selector};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub const DEFAULT_DATALAB_MODEL: &str = "datalab-to/surya-ocr-2";
 pub const DEFAULT_DATALAB_DATASET_ID: &str = "vishvasvasuki/datalab-ocr-batch";
@@ -25,6 +27,7 @@ pub const COLAB_DRIVE_DIR: &str = "datalab_ocr";
 pub fn resolve_model_id(model: &str) -> String {
     match model.trim().to_lowercase().as_str() {
         "" | "surya" | "surya-ocr-2" => "datalab-to/surya-ocr-2".to_string(),
+        "surya-2.5" | "surya-ocr-2.5" => "datalab-to/surya-ocr-2.5".to_string(),
         "chandra" | "chandra-ocr-2" => "datalab-to/chandra-ocr-2".to_string(),
         _ => model.to_string(),
     }
@@ -78,7 +81,118 @@ pub fn default_prompt_for_model(model_id: &str) -> String {
     }
 }
 
+fn parse_surya_special_tokens(raw_html: &str) -> Option<(Vec<Value>, bool)> {
+    static TOK_RE: OnceLock<Regex> = OnceLock::new();
+    static WS_RE: OnceLock<Regex> = OnceLock::new();
+    let tok_re = TOK_RE.get_or_init(|| {
+        Regex::new(r"<\|([^|>]+)\|><\|(\d+)\|><\|(\d+)\|><\|(\d+)\|><\|(\d+)\|>").unwrap()
+    });
+    let ws_re = WS_RE.get_or_init(|| Regex::new(r"\s+").unwrap());
+
+    let matches: Vec<_> = tok_re.find_iter(raw_html).collect();
+    if matches.is_empty() {
+        return None;
+    }
+
+    let mut parsed_spans: Vec<(String, i64, i64, i64, i64, String)> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut max_y0: i64 = -1;
+    let mut repeats: usize = 0;
+    let mut wrapped = false;
+
+    for (idx, m) in matches.iter().enumerate() {
+        let caps = tok_re.captures(m.as_str()).unwrap();
+        let label = caps.get(1).unwrap().as_str().trim().to_string();
+        let x0: i64 = caps.get(2).unwrap().as_str().parse().unwrap_or(0);
+        let y0: i64 = caps.get(3).unwrap().as_str().parse().unwrap_or(0);
+        let x1: i64 = caps.get(4).unwrap().as_str().parse().unwrap_or(0);
+        let y1: i64 = caps.get(5).unwrap().as_str().parse().unwrap_or(0);
+        let body_start = m.end();
+        let body_end = matches.get(idx + 1).map_or(raw_html.len(), |nm| nm.start());
+        let body_html = &raw_html[body_start..body_end];
+        let frag = Html::parse_fragment(body_html);
+        let raw_txt: String = frag.root_element().text().collect::<Vec<_>>().join(" ");
+        let text = ws_re.replace_all(&raw_txt, " ").trim().to_string();
+        if text.is_empty() {
+            continue;
+        }
+
+        if max_y0 > 650 && y0 < 250 && parsed_spans.len() >= 3 {
+            wrapped = true;
+            break;
+        }
+        if y0 > max_y0 {
+            max_y0 = y0;
+        }
+        if text.chars().count() >= 15 && !seen.insert(text.clone()) {
+            repeats += 1;
+            if repeats >= 3 {
+                wrapped = true;
+                break;
+            }
+            continue;
+        }
+        parsed_spans.push((label, x0, y0, x1, y1, text));
+    }
+
+    // Sort by (y0, x0) and merge horizontally-aligned tokens on the same line (|dy| <= 20)
+    parsed_spans.sort_by_key(|s| (s.2, s.1));
+    let mut rows: Vec<Vec<(String, i64, i64, i64, i64, String)>> = Vec::new();
+    for sp in parsed_spans {
+        if let Some(last_row) = rows.last_mut() {
+            let row_y0 = last_row[0].2;
+            if (sp.2 - row_y0).abs() <= 20 {
+                last_row.push(sp);
+                continue;
+            }
+        }
+        rows.push(vec![sp]);
+    }
+
+    let mut blocks = Vec::new();
+    let mut last_line = String::new();
+    for mut row in rows {
+        row.sort_by_key(|s| s.1);
+        let joined = row
+            .iter()
+            .map(|s| s.5.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        if joined.is_empty() || joined == last_line {
+            continue;
+        }
+        last_line = joined.clone();
+        let all_hf = row.iter().all(|s| {
+            let l = s.0.to_lowercase();
+            l.contains("header") || l.contains("footer")
+        });
+        let label = if all_hf {
+            row[0].0.clone()
+        } else {
+            row.iter()
+                .find(|s| {
+                    let l = s.0.to_lowercase();
+                    !l.contains("header") && !l.contains("footer")
+                })
+                .map_or_else(|| "Text".to_string(), |s| s.0.clone())
+        };
+        let min_x0 = row.iter().map(|s| s.1).min().unwrap_or(0);
+        let min_y0 = row.iter().map(|s| s.2).min().unwrap_or(0);
+        let max_x1 = row.iter().map(|s| s.3).max().unwrap_or(0);
+        let max_y1 = row.iter().map(|s| s.4).max().unwrap_or(0);
+        blocks.push(json!({
+            "label": label,
+            "bbox": [min_x0, min_y0, max_x1, max_y1],
+            "text": joined,
+        }));
+    }
+    Some((blocks, wrapped))
+}
+
 pub fn parse_datalab_html(raw_html: &str) -> (Vec<Value>, bool) {
+    if let Some(res) = parse_surya_special_tokens(raw_html) {
+        return res;
+    }
     let doc = Html::parse_fragment(raw_html);
     let div_sel = Selector::parse("div[data-label], div[data-bbox]").unwrap();
     let divs: Vec<_> = doc.select(&div_sel).collect();
@@ -226,7 +340,12 @@ pub fn load_datalab_ocr_results(
     for line in raw.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let mut rec: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
         if rec["status"].as_str() == Some("ok") {
-            if rec.get("blocks").and_then(|v| v.as_array()).is_none_or(|a| a.is_empty()) {
+            let needs_reparse = rec.get("blocks").and_then(|v| v.as_array()).is_none_or(|a| {
+                a.is_empty()
+                    || (a.len() == 1
+                        && rec["raw_html"].as_str().is_some_and(|h| h.contains("<|")))
+            });
+            if needs_reparse {
                 if let Some(html) = rec["raw_html"].as_str() {
                     let (blocks, wrapped) = parse_datalab_html(html);
                     rec["blocks"] = Value::Array(blocks);
@@ -426,6 +545,50 @@ mod tests {
         let clean = blocks_to_text(&blocks, true);
         assert!(!clean.contains("PASPASĀHNIKA"));
         assert!(clean.contains("Cf. Kaiyaṭa Pradīpa"));
+    }
+
+    #[test]
+    fn test_parse_surya_25_special_tokens_row_merge_and_dedup() {
+        assert_eq!(resolve_model_id("surya-2.5"), "datalab-to/surya-ocr-2.5");
+        let raw = r#"
+<|Page-Header|><|100|><|71|><|683|><|100|><p>ಸೂತ್ರಂ - ಇರುವರೈಯುಂ ತಿರುತ್ತುವದುಮುಪದೇಶತ್ತಾಲೇ</p>
+<|Page-Header|><|850|><|71|><|933|><|97|><p>|| ೧೧ ||</p>
+<|Text|><|100|><|160|><|933|><|245|><p>ತಾತ್ಪರ್ಯ - ಜಗನ್ಮಾತೆಯಾದ ಲಕ್ಷ್ಮಿಯು ಸ್ವತಂತ್ರನಾದ ತನ್ನ ಪತಿಯನ್ನೂ ಉಪದೇಶದಿಂದ ಸ್ವಾಧೀನಪಡಿಸಿಕೊಳ್ಳುವಳು.</p>
+<|Text|><|100|><|162|><|933|><|245|><p>ತಾತ್ಪರ್ಯ - ಜಗನ್ಮಾತೆಯಾದ ಲಕ್ಷ್ಮಿಯು ಸ್ವತಂತ್ರನಾದ ತನ್ನ ಪತಿಯನ್ನೂ ಉಪದೇಶದಿಂದ ಸ್ವಾಧೀನಪಡಿಸಿಕೊಳ್ಳುವಳು.</p>
+<|Text|><|100|><|700|><|900|><|750|><p>ಶ್ಲೋಕಃ - * ಉಪದೇಶೇನ ಸಾ ಲಕ್ಷ್ಮೀಃ</p>
+<|Text|><|100|><|100|><|500|><|130|><p>wrapped header repeated</p>
+"#;
+        let (blocks, wrapped) = parse_datalab_html(raw);
+        assert!(wrapped);
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[0]["label"], "Page-Header");
+        assert_eq!(
+            blocks[0]["text"],
+            "ಸೂತ್ರಂ - ಇರುವರೈಯುಂ ತಿರುತ್ತುವದುಮುಪದೇಶತ್ತಾಲೇ || ೧೧ ||"
+        );
+        assert_eq!(blocks[0]["bbox"], json!([100, 71, 933, 100]));
+        assert_eq!(blocks[2]["text"], "ಶ್ಲೋಕಃ - * ಉಪದೇಶೇನ ಸಾ ಲಕ್ಷ್ಮೀಃ");
+
+        let tmp = tempfile::tempdir().unwrap();
+        let jp = tmp.path().join("res.jsonl");
+        fs::write(
+            &jp,
+            serde_json::to_string(&json!({
+                "page_id": "p1",
+                "status": "ok",
+                "blocks": [{"label": "Text", "text": raw}],
+                "raw_html": raw,
+            }))
+            .unwrap()
+                + "\n",
+        )
+        .unwrap();
+        let loaded = load_datalab_ocr_results(&jp, false).unwrap();
+        assert_eq!(loaded[0]["blocks"].as_array().unwrap().len(), 3);
+        assert!(loaded[0]["clean_text"]
+            .as_str()
+            .unwrap()
+            .contains("|| ೧೧ ||"));
     }
 
     #[test]

@@ -131,8 +131,81 @@ def load_done_page_ids(jsonl_path: Path) -> set[str]:
   return done
 
 
+def _parse_surya_special_tokens(raw_html: str) -> tuple[list[dict[str, Any]], bool] | None:
+  """Parse surya-ocr-2.5 ``<|Label|><|x0|><|y0|><|x1|><|y1|><p>...</p>`` tokens."""
+  from bs4 import BeautifulSoup
+
+  tok_re = re.compile(r"<\|([^|>]+)\|><\|(\d+)\|><\|(\d+)\|><\|(\d+)\|><\|(\d+)\|>")
+  matches = list(tok_re.finditer(raw_html or ""))
+  if not matches:
+    return None
+
+  spans: list[tuple[str, int, int, int, int, str]] = []
+  seen: set[str] = set()
+  max_y0 = -1
+  repeats = 0
+  wrapped = False
+
+  for idx, m in enumerate(matches):
+    label = m.group(1).strip()
+    x0, y0, x1, y1 = int(m.group(2)), int(m.group(3)), int(m.group(4)), int(m.group(5))
+    start = m.end()
+    end = matches[idx + 1].start() if idx + 1 < len(matches) else len(raw_html)
+    body = raw_html[start:end]
+    text = BeautifulSoup(body, "html.parser").get_text(" ", strip=True)
+    text = re.sub(r"\s+", " ", text).strip()
+    if not text:
+      continue
+    if max_y0 > 650 and y0 < 250 and len(spans) >= 3:
+      wrapped = True
+      break
+    if y0 > max_y0:
+      max_y0 = y0
+    if len(text) >= 15 and text in seen:
+      repeats += 1
+      if repeats >= 3:
+        wrapped = True
+        break
+      continue
+    if len(text) >= 15:
+      seen.add(text)
+    spans.append((label, x0, y0, x1, y1, text))
+
+  spans.sort(key=lambda s: (s[2], s[1]))
+  rows: list[list[tuple[str, int, int, int, int, str]]] = []
+  for sp in spans:
+    if rows and abs(sp[2] - rows[-1][0][2]) <= 20:
+      rows[-1].append(sp)
+    else:
+      rows.append([sp])
+
+  blocks: list[dict[str, Any]] = []
+  last_line = ""
+  for row in rows:
+    row.sort(key=lambda s: s[1])
+    joined = " ".join(s[5] for s in row).strip()
+    if not joined or joined == last_line:
+      continue
+    last_line = joined
+    all_hf = all(("header" in s[0].lower() or "footer" in s[0].lower()) for s in row)
+    if all_hf:
+      lbl = row[0][0]
+    else:
+      lbl = next((s[0] for s in row if "header" not in s[0].lower() and "footer" not in s[0].lower()), "Text")
+    blocks.append({
+      "label": lbl,
+      "bbox": [min(s[1] for s in row), min(s[2] for s in row), max(s[3] for s in row), max(s[4] for s in row)],
+      "text": joined,
+    })
+  return blocks, wrapped
+
+
 def parse_datalab_html(raw_html: str) -> tuple[list[dict[str, Any]], bool]:
-  """Parse Datalab ``<div data-bbox=... data-label=...>`` HTML into blocks, stopping on page wrap-around."""
+  """Parse Datalab ``<div data-bbox=...>`` HTML or ``surya-ocr-2.5`` special tokens into blocks."""
+  sp = _parse_surya_special_tokens(raw_html)
+  if sp is not None:
+    return sp
+
   from bs4 import BeautifulSoup
 
   soup = BeautifulSoup(raw_html or "", "html.parser")
