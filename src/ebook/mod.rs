@@ -6,6 +6,7 @@ pub mod epub;
 pub mod md_book;
 pub mod pandoc_helper;
 pub mod pdf_book;
+pub mod projects;
 
 use regex::Regex;
 use std::collections::HashMap;

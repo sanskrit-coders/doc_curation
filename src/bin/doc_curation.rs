@@ -30,21 +30,29 @@ use doc_curation::pdf::ocr::{
 };
 use doc_curation::pdf::splitter::{inventory_double_page_pdfs, split_all_double_page_pdfs};
 use doc_curation::remote_jobs::{cancel_kaggle_session, run_on_kaggle_interactive};
+use doc_curation::ebook::projects as ebook_projects;
+use doc_curation::mail_stream::{projects as mail_projects, ramanuja_org};
 use doc_curation::sanskrit::accent::auditor::audit_directory_trees_with_options;
 use doc_curation::sanskrit::accent::backfill::backfill_corpora_in_directories;
 use doc_curation::sanskrit::accent::stats::{
     collect_svara_parishkara_stats, render_svara_parishkara_markdown,
 };
 use doc_curation::sanskrit::grammar_lookup;
-use doc_curation::sanskrit::hyphenator::hyphene;
+use doc_curation::sanskrit::hyphenator::{hyphene, mahabharata_pm};
 use doc_curation::sanskrit::proofread_check::check_markdown;
+use doc_curation::sanskrit::veda::{
+    dedup as veda_dedup, ks_ms, paippalada, rk as veda_rk, suutra_includer, taittiriya,
+    vaajasaneyi_dedup,
+};
 use doc_curation::scraping::geni;
 use doc_curation::scraping::whatsapp;
 use doc_curation::scraping::x_lists;
-use doc_curation::scraping::misc_sites::{indike, indike_batch, meghamaalaa, nyasabhakti};
+use doc_curation::scraping::misc_sites::{
+    indike, indike_batch, meghamaalaa, muktabodha, nyasabhakti, pramana_sync, sanskrit_documents,
+};
 use doc_curation::scraping::telegram::audit as telegram_audit;
 use doc_curation::scraping::telegram::channel_pdfs::{download_channel_pdfs, DEFAULT_EXTENSIONS};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -151,6 +159,14 @@ enum Commands {
         /// Only modify files whose frontmatter contains `text_extraction_tools =`
         #[arg(long)]
         require_extraction_tools: bool,
+        /// Report counts without writing changes
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Transliterate Kannada-script Markdown files (and stray Indic OCR runs) to Devanāgarī
+    DevanagarifyKannada {
+        /// Markdown files or directories to scan recursively
+        paths: Vec<PathBuf>,
         /// Report counts without writing changes
         #[arg(long)]
         dry_run: bool,
@@ -307,6 +323,234 @@ enum Commands {
         /// Print full JSON run summary
         #[arg(long)]
         json: bool,
+    },
+    /// Build curated EPUB/PDF ebooks (vedAH_Rk, vedAH_yajuH, Apastamba, rAmAnujIyam)
+    Ebook {
+        #[command(subcommand)]
+        cmd: EbookCommands,
+    },
+    /// Archive Hindu mail streams (Mailman, Google Groups, ramanuja.org Bhakti List)
+    MailStream {
+        #[command(subcommand)]
+        cmd: MailStreamCommands,
+    },
+    /// Vedic dedup cascades, static inlining, mechanical padapāṭha pruning, Taittirīya & KS/MS tools
+    Veda {
+        #[command(subcommand)]
+        cmd: VedaCommands,
+    },
+    /// Collect/apply Mahābhārata PM-extra long-token hyphenation maps
+    MahabharataPm {
+        #[command(subcommand)]
+        cmd: MahabharataPmCommands,
+    },
+    /// Convert sanskritdocuments.org dump into Markdown etext tree
+    SanskritDocs {
+        #[arg(long, default_value = "/home/vvasuki/gitland/sanskrit/sanskrit-documents-dump/sanskritdocuments.org")]
+        src_dir: PathBuf,
+        #[arg(long, default_value = "/home/vvasuki/gitland/sanskrit/raw_etexts_private/mixed/sandocs-dump-markdown")]
+        dest_dir: PathBuf,
+        #[arg(long)]
+        overwrite: bool,
+    },
+    /// Update Muktabodha etext mirror from a downloaded zip archive
+    MuktabodhaUpdate {
+        #[arg(long)]
+        zip_path: PathBuf,
+        #[arg(long, default_value = "/home/vvasuki/gitland/sanskrit/raw_etexts/mixed/mukta")]
+        out_dir: PathBuf,
+        #[arg(long)]
+        update_existing: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum EbookCommands {
+    VedahRk {
+        #[arg(long, default_value = "never")]
+        overwrite: String,
+    },
+    ApastambaDharma {
+        #[arg(long, default_value = "never")]
+        overwrite: String,
+    },
+    ApastambaGrhya {
+        #[arg(long, default_value = "never")]
+        overwrite: String,
+    },
+    EkAgnikanda {
+        #[arg(long, default_value = "never")]
+        overwrite: String,
+        #[arg(long)]
+        use_sa_sutra: bool,
+    },
+    VedahYajuhShukla {
+        #[arg(long, default_value = "never")]
+        overwrite: String,
+    },
+    Ramanujiiyam {
+        #[arg(long, default_value = "never")]
+        overwrite: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum MailStreamCommands {
+    Mailman {
+        #[arg(long)]
+        start_month: Option<String>,
+        #[arg(long)]
+        jobs: Option<usize>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    GoogleGroups {
+        #[arg(long)]
+        headless: bool,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long, default_value_t = 3)]
+        max_attempts: usize,
+        #[arg(long, default_value_t = 5)]
+        recovery_delay_secs: u64,
+    },
+    RamanujaOrg {
+        #[arg(long)]
+        dest_base: Option<PathBuf>,
+        #[arg(long, value_delimiter = ',')]
+        streams: Option<Vec<String>>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum MahabharataPmCommands {
+    Collect {
+        #[arg(long)]
+        dir: PathBuf,
+        #[arg(long, default_value_t = 40)]
+        min_chars: usize,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    Apply {
+        #[arg(long)]
+        dir: PathBuf,
+        #[arg(long)]
+        token_map: PathBuf,
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum VedaCommands {
+    CascadeStage {
+        #[arg(long)]
+        src: String,
+        #[arg(long, value_delimiter = ',', required = true)]
+        targets: Vec<String>,
+        #[arg(long, default_value = veda_dedup::cascade::DEFAULT_HUGO_BASE)]
+        hugo_base_dir: String,
+        #[arg(long)]
+        no_inline_targets: bool,
+        #[arg(long)]
+        allow_self_static: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    SbDedup {
+        #[arg(long, default_value = veda_dedup::cascade::DEFAULT_HUGO_BASE)]
+        hugo_base_dir: String,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        no_self_static: bool,
+    },
+    VskVsmDedup {
+        #[arg(long)]
+        dry_run: bool,
+    },
+    VskVsmValidate {
+        #[arg(long, default_value = veda_dedup::cascade::DEFAULT_HUGO_BASE)]
+        hugo_base_dir: String,
+    },
+    PaippaladaDedup {
+        #[arg(long)]
+        hugo_base_dir: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        cleanup_single_caller: bool,
+    },
+    InlineSingleCaller {
+        #[arg(long, value_delimiter = ',', required = true)]
+        static_roots: Vec<PathBuf>,
+        #[arg(long)]
+        all_vishvasa_root: Option<PathBuf>,
+        #[arg(long)]
+        include_sutra: bool,
+        #[arg(long)]
+        no_prune_zero_caller: bool,
+        #[arg(long, default_value = veda_dedup::cascade::DEFAULT_HUGO_BASE)]
+        hugo_base_dir: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    PruneMechanicalPadapatha {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        #[arg(long, default_value = "")]
+        host_shakha: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    UpgradeDetailsPatterns {
+        #[arg(required = true)]
+        roots: Vec<PathBuf>,
+        #[arg(long, default_value = veda_dedup::cascade::DEFAULT_HUGO_BASE)]
+        hugo_base_dir: String,
+        #[arg(long)]
+        no_prefill: bool,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    DumpRkSarva {
+        #[arg(long, default_value = veda_rk::SAMHITA_DIR_STATIC)]
+        static_dir: PathBuf,
+        #[arg(long, default_value = veda_rk::SAMHITA_DIR_CONTENT)]
+        content_dir: PathBuf,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    EkagnikandaMerge {
+        #[arg(long, default_value = taittiriya::ekagnikanda::DEFAULT_HUGO_BASE_DIR)]
+        hugo_base_dir: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    TaittiriyaRkInclude {
+        #[arg(long)]
+        target: PathBuf,
+        #[arg(long)]
+        src_dir: Option<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    TaittiriyaViniyoga {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        #[arg(long, default_value = veda_dedup::cascade::DEFAULT_HUGO_BASE)]
+        hugo_base_dir: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    KsMsValidate {
+        #[arg(long, default_value = ks_ms::DEFAULT_KS_SARVA_ROOT)]
+        root: PathBuf,
     },
 }
 
@@ -1119,6 +1363,67 @@ enum IndikeCommands {
     FetchJson {
         node: String,
     },
+    /// Mirror/sync Pramāṇa markdown/release dumps locally
+    Sync {
+        #[command(subcommand)]
+        cmd: IndikeSyncCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum IndikeSyncCommands {
+    Init {
+        #[arg(long)]
+        dir: PathBuf,
+        #[arg(long, default_value = pramana_sync::DEFAULT_PRAMANA_BASE)]
+        base: String,
+        #[arg(long, value_delimiter = ',')]
+        parts: Vec<String>,
+        #[arg(long)]
+        release: Option<String>,
+        #[arg(long, default_value = "md")]
+        form: String,
+        #[arg(long, default_value = "dumps")]
+        dumps: String,
+        #[arg(long)]
+        keep: bool,
+        #[arg(long)]
+        open_only: bool,
+    },
+    Update {
+        #[arg(long)]
+        dir: PathBuf,
+        #[arg(long)]
+        base: Option<String>,
+    },
+    Mirror {
+        #[arg(long)]
+        dir: PathBuf,
+        #[arg(long, default_value = pramana_sync::DEFAULT_PRAMANA_BASE)]
+        base: String,
+        #[arg(long)]
+        path: String,
+        #[arg(long)]
+        passages: bool,
+        #[arg(long)]
+        open_only: bool,
+    },
+    Plan {
+        #[arg(long, default_value = pramana_sync::DEFAULT_PRAMANA_BASE)]
+        base: String,
+        #[arg(long, default_value = "")]
+        path: String,
+        #[arg(long, default_value_t = 2)]
+        depth: usize,
+        #[arg(long, default_value_t = 12)]
+        top: usize,
+    },
+    Status {
+        #[arg(long)]
+        dir: PathBuf,
+        #[arg(long)]
+        base: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1373,6 +1678,21 @@ fn run(cli: Cli) -> Result<(), String> {
                 serde_json::to_string_pretty(&serde_json::json!({
                     "scanned_md": scanned,
                     "changed_md": changed,
+                    "dry_run": dry_run,
+                }))
+                .unwrap()
+            );
+            Ok(())
+        }
+        Commands::DevanagarifyKannada { paths, dry_run } => {
+            let (scanned, changed, skipped_legacy_font) =
+                doc_curation::sanskrit::fixer::devanagarify_kannada_paths(&paths, dry_run)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "scanned_md": scanned,
+                    "changed_md": changed,
+                    "skipped_legacy_font": skipped_legacy_font,
                     "dry_run": dry_run,
                 }))
                 .unwrap()
@@ -2310,6 +2630,60 @@ fn run(cli: Cli) -> Result<(), String> {
                 println!("{}", serde_json::to_string_pretty(&v).unwrap());
                 Ok(())
             }
+            IndikeCommands::Sync { cmd } => match cmd {
+                IndikeSyncCommands::Init {
+                    dir,
+                    base,
+                    parts,
+                    release,
+                    form,
+                    dumps,
+                    keep,
+                    open_only,
+                } => pramana_sync::sync_init(
+                    &dir,
+                    &base,
+                    &parts,
+                    release.as_deref(),
+                    &form,
+                    &dumps,
+                    keep,
+                    open_only,
+                ),
+                IndikeSyncCommands::Update { dir, base } => {
+                    let (old_r, new_r, u_cnt, d_cnt) =
+                        pramana_sync::sync_update(&dir, base.as_deref())?;
+                    println!("Updated {old_r} -> {new_r}: {u_cnt} updated, {d_cnt} deleted");
+                    Ok(())
+                }
+                IndikeSyncCommands::Mirror {
+                    dir,
+                    base,
+                    path,
+                    passages,
+                    open_only,
+                } => {
+                    let (n, rel) =
+                        pramana_sync::sync_mirror(&dir, &base, &path, passages, open_only)?;
+                    println!("Mirrored {n} node(s) at release {rel}");
+                    Ok(())
+                }
+                IndikeSyncCommands::Plan {
+                    base,
+                    path,
+                    depth,
+                    top,
+                } => {
+                    let out = pramana_sync::sync_plan(&base, &path, depth, top)?;
+                    print!("{out}");
+                    Ok(())
+                }
+                IndikeSyncCommands::Status { dir, base } => {
+                    let out = pramana_sync::sync_status(&dir, base.as_deref())?;
+                    print!("{out}");
+                    Ok(())
+                }
+            },
         },
         Commands::Meghamaalaa { cmd } => match cmd {
             MeghamaalaaCommands::MatchVishvasa {
@@ -3186,6 +3560,363 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Commands::Ebook { cmd } => match cmd {
+            EbookCommands::VedahRk { overwrite } => ebook_projects::make_vedah_rk(&overwrite),
+            EbookCommands::ApastambaDharma { overwrite } => {
+                ebook_projects::make_apastamba_dharma_sutram(&overwrite)
+            }
+            EbookCommands::ApastambaGrhya { overwrite } => {
+                ebook_projects::make_apastamba_grhyam(&overwrite)
+            }
+            EbookCommands::EkAgnikanda {
+                overwrite,
+                use_sa_sutra,
+            } => ebook_projects::make_ek_agnikandam(&overwrite, use_sa_sutra),
+            EbookCommands::VedahYajuhShukla { overwrite } => {
+                ebook_projects::make_vedah_yajuh_shukla(&overwrite)
+            }
+            EbookCommands::Ramanujiiyam { overwrite } => {
+                ebook_projects::make_ramanujiiyam(&overwrite)
+            }
+        },
+        Commands::MailStream { cmd } => match cmd {
+            MailStreamCommands::Mailman {
+                start_month,
+                jobs,
+                dry_run,
+            } => mail_projects::scrape_mailman_groups(start_month.as_deref(), jobs, dry_run),
+            MailStreamCommands::GoogleGroups {
+                headless,
+                dry_run,
+                max_attempts,
+                recovery_delay_secs,
+            } => mail_projects::dump_google_groups(
+                headless,
+                dry_run,
+                max_attempts,
+                recovery_delay_secs,
+            ),
+            MailStreamCommands::RamanujaOrg {
+                dest_base,
+                streams,
+                dry_run,
+            } => {
+                let st_refs: Option<Vec<&str>> = streams
+                    .as_ref()
+                    .map(|v| v.iter().map(String::as_str).collect());
+                let n = ramanuja_org::archive_bhakti_list(
+                    dest_base.as_deref(),
+                    st_refs.as_deref(),
+                    dry_run,
+                )?;
+                println!("Processed {n} ramanuja.org messages");
+                Ok(())
+            }
+        },
+        Commands::MahabharataPm { cmd } => match cmd {
+            MahabharataPmCommands::Collect {
+                dir,
+                min_chars,
+                out,
+            } => {
+                let toks = mahabharata_pm::collect_long_tokens_in_extra_pm_blocks(&dir, min_chars)?;
+                fs::write(&out, serde_json::to_string_pretty(&toks).unwrap())
+                    .map_err(|e| e.to_string())?;
+                println!("Collected {} token(s) to {}", toks.len(), out.display());
+                Ok(())
+            }
+            MahabharataPmCommands::Apply {
+                dir,
+                token_map,
+                dry_run,
+            } => {
+                let raw = fs::read_to_string(&token_map).map_err(|e| e.to_string())?;
+                let map: HashMap<String, String> =
+                    serde_json::from_str(&raw).map_err(|e| e.to_string())?;
+                let rep = mahabharata_pm::apply_token_map_to_extra_pm_blocks(
+                    &dir,
+                    &map,
+                    true,
+                    !dry_run,
+                )?;
+                println!(
+                    "Updated {} file(s), blocks={} (dry_run={dry_run})",
+                    rep.files_modified, rep.blocks_modified
+                );
+                Ok(())
+            }
+        },
+        Commands::SanskritDocs {
+            src_dir,
+            dest_dir,
+            overwrite,
+        } => sanskrit_documents::markdownify_all(&src_dir, &dest_dir, overwrite),
+        Commands::MuktabodhaUpdate {
+            zip_path,
+            out_dir,
+            update_existing,
+            dry_run,
+        } => {
+            let v = muktabodha::update_from_download(&zip_path, &out_dir, update_existing, dry_run)?;
+            println!("{}", serde_json::to_string_pretty(&v).unwrap());
+            Ok(())
+        }
+        Commands::Veda { cmd } => match cmd {
+            VedaCommands::CascadeStage {
+                src,
+                targets,
+                hugo_base_dir,
+                no_inline_targets,
+                allow_self_static,
+                dry_run,
+            } => {
+                let roots = veda_dedup::cascade::default_caller_roots(None);
+                let tgts: Vec<&str> = targets.iter().map(String::as_str).collect();
+                let st = veda_dedup::cascade::run_stage_cascade(
+                    &src,
+                    &tgts,
+                    &roots,
+                    &hugo_base_dir,
+                    !no_inline_targets,
+                    allow_self_static,
+                    dry_run,
+                )?;
+                println!(
+                    "Stage {}: us_fixed={}, swept={}, static_exact={}, static_var={}, deleted={}, content_exact={}, content_var={}, promoted={}",
+                    st.stage, st.us_fixed, st.partial_swept, st.static_exact, st.static_variant, st.static_deleted, st.content_exact, st.content_variant, st.promoted_targets
+                );
+                Ok(())
+            }
+            VedaCommands::SbDedup {
+                hugo_base_dir,
+                dry_run,
+                no_self_static,
+            } => {
+                let upstreams = ["RV", "AV", "VS-M", "TS", "TB", "TK", "MS", "KS"];
+                let stages = veda_dedup::cascade::run_sb_dedup_cascade(
+                    None,
+                    &upstreams,
+                    &hugo_base_dir,
+                    dry_run,
+                    !no_self_static,
+                )?;
+                for st in stages {
+                    println!(
+                        "Stage {}: static_exact={}, static_var={}, content_exact={}, content_var={}, promoted={}",
+                        st.stage, st.static_exact, st.static_variant, st.content_exact, st.content_variant, st.promoted_targets
+                    );
+                }
+                Ok(())
+            }
+            VedaCommands::VskVsmDedup { dry_run } => {
+                let rep =
+                    vaajasaneyi_dedup::pipeline::run_full_vsk_vsm_dedup(None, None, None, None, None, dry_run)?;
+                println!(
+                    "rk_exact={}, rk_var={}, hemistichs={}, rk_sarva={}, yajuh_shared={}, vsk_yajuh={}, prefilled_files={}",
+                    rep.rk_exact_blocks, rep.rk_variant_blocks, rep.hemistich_pairs_merged, rep.rk_sarva_files_updated, rep.yajuh_shared_files, rep.vsk_yajuh_blocks_linked, rep.prefilled_files
+                );
+                Ok(())
+            }
+            VedaCommands::VskVsmValidate { hugo_base_dir } => {
+                let rep = vaajasaneyi_dedup::pipeline::validate_dedup_integrity(
+                    None,
+                    None,
+                    None,
+                    None,
+                    &hugo_base_dir,
+                );
+                println!(
+                    "Checked {} files, {} includes, {} issue(s)",
+                    rep.checked_files,
+                    rep.checked_includes,
+                    rep.issues.len()
+                );
+                for iss in rep.issues.iter().take(50) {
+                    println!("  {iss}");
+                }
+                if rep.issues.is_empty() {
+                    Ok(())
+                } else {
+                    Err(format!("{} validation issue(s)", rep.issues.len()))
+                }
+            }
+            VedaCommands::PaippaladaDedup {
+                hugo_base_dir,
+                dry_run,
+                cleanup_single_caller,
+            } => {
+                let rep = paippalada::run_paippalada_dedup(
+                    hugo_base_dir.as_deref(),
+                    dry_run,
+                    cleanup_single_caller,
+                )?;
+                println!(
+                    "AV-P cross: static_exact={}, content_exact={}, promoted={}; self_repeat clusters={}, new_static={}",
+                    rep.cross_veda.static_exact,
+                    rep.cross_veda.content_exact,
+                    rep.cross_veda.promoted_targets,
+                    rep.self_repeat.self_repeat_clusters,
+                    rep.self_repeat.promoted_new_static
+                );
+                Ok(())
+            }
+            VedaCommands::InlineSingleCaller {
+                static_roots,
+                all_vishvasa_root,
+                include_sutra,
+                no_prune_zero_caller,
+                hugo_base_dir,
+                dry_run,
+            } => {
+                let rep = veda_dedup::static_fixer::inline_single_caller_veda_static(
+                    &static_roots,
+                    all_vishvasa_root.as_deref(),
+                    include_sutra,
+                    !no_prune_zero_caller,
+                    &hugo_base_dir,
+                    dry_run,
+                )?;
+                println!(
+                    "Scanned={}, forwarded={}, inlined={}, pruned_zero_caller={}",
+                    rep.scanned_targets, rep.forwarded, rep.inlined, rep.pruned_zero_caller
+                );
+                Ok(())
+            }
+            VedaCommands::PruneMechanicalPadapatha {
+                paths,
+                host_shakha,
+                dry_run,
+            } => {
+                let mut touched = 0usize;
+                let mut pruned = 0usize;
+                for p in paths {
+                    let md_files: Vec<PathBuf> = if p.is_dir() {
+                        walkdir::WalkDir::new(&p)
+                            .into_iter()
+                            .filter_map(|e| e.ok())
+                            .filter(|e| e.file_type().is_file() && e.path().extension().and_then(|s| s.to_str()) == Some("md"))
+                            .map(|e| e.into_path())
+                            .collect()
+                    } else {
+                        vec![p]
+                    };
+                    for fp in md_files {
+                        let raw = fs::read_to_string(&fp).map_err(|e| e.to_string())?;
+                        let (new_txt, rem) =
+                            veda_dedup::commentary_merger::prune_redundant_mechanical_padapathas(
+                                &raw,
+                                &host_shakha,
+                                true,
+                            );
+                        if !rem.is_empty() && new_txt != raw {
+                            touched += 1;
+                            pruned += rem.len();
+                            if !dry_run {
+                                fs::write(&fp, new_txt).map_err(|e| e.to_string())?;
+                            }
+                        }
+                    }
+                }
+                println!("Touched {touched} file(s), pruned {pruned} block(s) (dry_run={dry_run})");
+                Ok(())
+            }
+            VedaCommands::UpgradeDetailsPatterns {
+                roots,
+                hugo_base_dir,
+                no_prefill,
+                dry_run,
+            } => {
+                let (files, cnt) = suutra_includer::upgrade_fragile_details_patterns(
+                    &roots,
+                    &hugo_base_dir,
+                    !no_prefill,
+                    dry_run,
+                )?;
+                println!("Upgraded {cnt} pattern(s) across {} file(s)", files.len());
+                Ok(())
+            }
+            VedaCommands::DumpRkSarva {
+                static_dir,
+                content_dir,
+                dry_run,
+            } => {
+                let n = veda_rk::dump_rk_sarva_prastuti_from_static(
+                    &static_dir,
+                    &content_dir,
+                    "/vedAH_Rk/shAkalam/saMhitA",
+                    None,
+                    dry_run,
+                )?;
+                println!("Wrote {n} RV sarva-prastutiH file(s) (dry_run={dry_run})");
+                Ok(())
+            }
+            VedaCommands::EkagnikandaMerge {
+                hugo_base_dir,
+                dry_run,
+            } => {
+                let rep = taittiriya::ekagnikanda::merge_ek_agnikandam_includes(&hugo_base_dir, dry_run)?;
+                println!(
+                    "modified_vp={}, modified_targets={}, modified_ek_st={}, errors={}",
+                    rep.modified_ek_vp_files.len(),
+                    rep.modified_target_files.len(),
+                    rep.modified_ek_st_files.len(),
+                    rep.errors.len()
+                );
+                Ok(())
+            }
+            VedaCommands::TaittiriyaRkInclude {
+                target,
+                src_dir,
+                dry_run,
+            } => {
+                let ch = taittiriya::rk_includer::include_rk_in_taittiriya(
+                    &target,
+                    src_dir.as_deref(),
+                    dry_run,
+                )?;
+                println!("Updated {} Taittirīya file(s)", ch.len());
+                Ok(())
+            }
+            VedaCommands::TaittiriyaViniyoga {
+                paths,
+                hugo_base_dir,
+                dry_run,
+            } => {
+                let mut cnt = 0usize;
+                for p in paths {
+                    if p.is_dir() {
+                        for ent in walkdir::WalkDir::new(&p).into_iter().filter_map(|e| e.ok()) {
+                            if ent.file_type().is_file()
+                                && ent.path().extension().and_then(|s| s.to_str()) == Some("md")
+                                && taittiriya::viniyoga::separate_viniyogas_file(
+                                    ent.path(),
+                                    &hugo_base_dir,
+                                    dry_run,
+                                )?
+                            {
+                                cnt += 1;
+                            }
+                        }
+                    } else if taittiriya::viniyoga::separate_viniyogas_file(&p, &hugo_base_dir, dry_run)? {
+                        cnt += 1;
+                    }
+                }
+                println!("Updated viniyoga in {cnt} file(s)");
+                Ok(())
+            }
+            VedaCommands::KsMsValidate { root } => {
+                let (checked, total_issues, bad) = ks_ms::audit_ks_ms_tree(&root);
+                println!("Checked {checked} KS/MS file(s), total_issues={total_issues}");
+                for (fp, iss) in bad.iter().take(30) {
+                    println!("  {fp}: {} issue(s) ({})", iss.len(), iss[0]);
+                }
+                if total_issues == 0 {
+                    Ok(())
+                } else {
+                    Err(format!("{total_issues} KS/MS validation issue(s)"))
+                }
+            }
+        },
     }
 }
 

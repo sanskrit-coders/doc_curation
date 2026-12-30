@@ -269,8 +269,8 @@ Pure-stdlib Python CLI in `~/gitland/sanskrit-coders/audio_curation/audio_curati
   - List/counts: `doc-curation blog dump-targets --config doc_curation_projects/blog/targets.toml --list`.
   - Section run: `--section substack|wordpress|wordpress-monthly|blogspot|rss|substack-fix|mags [--dry-run]`.
   - Ad-hoc single Substack: `doc-curation blog substack-dump|substack-fix --url … --dir-path …`.
-- Word-cloud entries in `targets.toml` still use `md_curation` Python `library.dump_word_cloud` with `word_cloud_stop_words`/`word_cloud_dest_path` (as in `mail_stream_dumper.py`).
-- Archiving mail streams (googlegroups, mailman) — see `doc_curation_projects/mail_stream_dumper.py`.
+- Word-cloud entries in `targets.toml` still use `md_curation` Python `library.dump_word_cloud` with `word_cloud_stop_words`/`word_cloud_dest_path`.
+- Archiving mail streams (googlegroups, mailman, ramanuja.org) — run `doc-curation mail-stream mailman|google-groups|ramanuja-org` (`doc_curation::mail_stream::{projects,ramanuja_org}`).
 - Mailman lists need no browser: `doc_curation::mail_stream::mailman` scrapes Pipermail month/message pages over plain HTTP.
 
 ### Google Groups: API vs. Selenium archiving
@@ -292,5 +292,5 @@ Pure-stdlib Python CLI in `~/gitland/sanskrit-coders/audio_curation/audio_curati
 ## Etext collection updates
 1. Check the UT dharmashAstra library etexts https://sites.utexas.edu/sanskrit/resources/dharmasastra/ for new items.
    - New items are generally dumped to `/home/vvasuki/gitland/vishvAsa/kalpAntaram/content/dharmaH/nibandhaH`.
-2. Call `doc_curation_projects/misc/sanskrit_docs.py`.
-3. Call `/home/vvasuki/gitland/sanskrit-coders/doc_curation/doc_curation_projects/misc/muktabodha.py`.  
+2. Run `doc-curation sanskrit-docs` (`doc_curation::scraping::misc_sites::sanskrit_documents::markdownify_all`).
+3. Run `doc-curation muktabodha-update --zip-path ~/Downloads/muktalib_IAST_download_*.zip` (`doc_curation::scraping::misc_sites::muktabodha::update_from_download`).

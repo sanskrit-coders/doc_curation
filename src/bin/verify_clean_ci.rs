@@ -33,17 +33,23 @@ fn check_assets(repo_root: &Path) -> Result<(), String> {
     }
 
     let pkg_dir = repo_root.join("doc_curation");
+    let projects_dir = repo_root.join("doc_curation_projects");
     let mut leftover_py = Vec::new();
-    for entry in WalkDir::new(&pkg_dir).into_iter().filter_map(|e| e.ok()) {
-        if entry.file_type().is_file()
-            && entry.path().extension().and_then(|s| s.to_str()) == Some("py")
-        {
-            leftover_py.push(entry.path().display().to_string());
+    for scan_root in [&pkg_dir, &projects_dir] {
+        if !scan_root.exists() {
+            continue;
+        }
+        for entry in WalkDir::new(scan_root).into_iter().filter_map(|e| e.ok()) {
+            if entry.file_type().is_file()
+                && entry.path().extension().and_then(|s| s.to_str()) == Some("py")
+            {
+                leftover_py.push(entry.path().display().to_string());
+            }
         }
     }
     if !leftover_py.is_empty() {
         return Err(format!(
-            "Leftover Python files under doc_curation/: {}",
+            "Leftover Python files under doc_curation/ or doc_curation_projects/: {}",
             leftover_py.join(", ")
         ));
     }

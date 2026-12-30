@@ -6,3 +6,4 @@ pub mod hyphenator;
 pub mod mahabhashya;
 pub mod proofread_check;
 pub mod seeker;
+pub mod veda;

@@ -56,7 +56,7 @@ Never print, log, or commit API keys, tokens, or session contents (`keys` skill)
   - List a user's groups: `GET https://admin.googleapis.com/admin/directory/v1/groups?userKey=<user>`.
   - Read/change delivery: `GET`/`PUT .../groups/{group}/members/{member}` — `delivery_settings` (`ALL_MAIL`/`DIGEST`/`DAILY`/`NONE`) appears on get/insert/update only, not list. Write scopes differ from the readonly token above; re-consent before any write.
   - Group settings (posting/moderation/access): Groups Settings API `GET`/`PATCH https://www.googleapis.com/groups/v1/groups/{group}`.
-- Local message archives for these lists: `~/gitland/hindu-comm/mail_stream/<group>/` — provenance/tooling and the API-vs-scrape archiving rule in the `archival-cataloging` skill, "Blog and mail-stream archives" (`doc_curation_projects/mail_stream_dumper.py`); refer there, do not duplicate it here.
+- Local message archives for these lists: `~/gitland/hindu-comm/mail_stream/<group>/` — provenance/tooling and the API-vs-scrape archiving rule in the `archival-cataloging` skill, "Blog and mail-stream archives" (`doc-curation mail-stream` / `doc_curation::mail_stream::{projects,ramanuja_org}`); refer there, do not duplicate it here.
 - The UI procedures below are the fallback for personal `@googlegroups.com` groups (logged-in `chrome-agent`, see "Logged-in browser automation"); verify the signed-in account button first.
 - Listing is read-only and free; any subscription toggle (own or a member's) needs the exact group/member and current → new values shown, plus explicit approval, then a reload-and-verify.
 

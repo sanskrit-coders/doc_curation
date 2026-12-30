@@ -328,7 +328,7 @@ doc-curation hyphenate path/to/file.md --clause-newlines
 - After a bulk `hyphene` pass (and `rejoin_merger_violations` / punctuation normalization), residual long unsplit Devanāgarī tokens (`>= 20` SLP1 chars, plus any spot-checked 1-char bad hyphen splits) can be curated as a compact `{raw_token: segmented_token}` map via a free/lightweight coding agent.
 - Apply the map back safely using `doc_curation::sanskrit::hyphenator::token_map` (`collect_long_tokens_in_details_dir`, `partition_tokens_with_hyphene`, `curate_residual_tokens_with_llm`, `build_validated_hyphenation_map`, `apply_hyphenation_map_to_details_dir`, `curate_details_dir`).
 
-(For Mahābhārata `dAxinAtya-pAThaH` PM-extra blocks, `doc_curation_projects.puraaNa.mahaabhaarata.daxinatya_merger` wraps steps 1 and 4 directly in `collect_long_tokens_in_extra_pm_blocks` and `apply_token_map_to_extra_pm_blocks`.)
+(For Mahābhārata `dAxinAtya-pAThaH` PM-extra blocks, `doc_curation::sanskrit::hyphenator::mahabharata_pm` wraps steps 1 and 4 directly in `collect_long_tokens_in_extra_pm_blocks` and `apply_token_map_to_extra_pm_blocks`; CLI: `doc-curation mahabharata-pm collect|apply`.)
 
 ## Final Markdown formatting
 

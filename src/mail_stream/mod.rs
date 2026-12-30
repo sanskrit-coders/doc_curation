@@ -2,6 +2,8 @@
 
 pub mod google_groups;
 pub mod mailman;
+pub mod projects;
+pub mod ramanuja_org;
 pub mod reconciler;
 
 use curation_utils::file_helper::glob_paths;

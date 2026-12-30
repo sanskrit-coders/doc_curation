@@ -18,7 +18,7 @@ Generate translations for Sanskrit and other texts, then hand off Markdown integ
 - **Ornate *kāvya*, dense *śāstra* commentary, or Indic vernaculars (Tamil, Kannada, Hindi, etc.):**
   - Use `doc_curation::llm::gemini::{process_text_chunks_with_keys,process_details_with_keys}` (`src/llm/gemini.rs`, `gemini-4-hydrogen` or better) or a frontier LLM.
 - **General non-Sanskrit bulk translation (e.g. Spanish, Hindi):**
-  - Use `doc_curation::translation::{translate,translate_partwise,sentences_to_translated_details}` (`src/translation/mod.rs`; driver `doc_curation_projects/general_tasks/content/translation.py`).
+  - Use `doc_curation::translation::{translate,translate_partwise,sentences_to_translated_details}` (`src/translation/mod.rs`).
 
 ## Using `kkranga/mitra-vedic-translate-gguf`
 

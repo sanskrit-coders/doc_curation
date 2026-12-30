@@ -11,10 +11,11 @@ For the general two-part static layout (`vishvAsa-prastutiH/` + `sarvASh_TIkAH/`
 
 ### Pipelines & corpus registry
 
-- Consolidate parallel mantras across Vedic śākhās (`Śākala`/`AV`/`VS-M`/`VS-K`/`TS`/`TB`/`TK`, and `KS`/`MS`) via:
-  - `doc_curation_projects.veda.dedup` (`doc_curation_projects/veda/dedup/cross_veda_targets.toml`);
-  - `doc_curation_projects.veda.yajuH.vaajasaneyi.dedup`;
-  - `doc_curation_projects.veda.yajuH.ks_ms`.
+- Consolidate parallel mantras across Vedic śākhās (`Śākala`/`AV`/`VS-M`/`VS-K`/`TS`/`TB`/`TK`, and `KS`/`MS`) via Rust modules & `doc-curation veda` subcommands:
+  - `doc_curation::sanskrit::veda::dedup` (`doc_curation/data/cross_veda_targets.toml`; `doc-curation veda cascade-stage` / `sb-dedup`);
+  - `doc_curation::sanskrit::veda::vaajasaneyi_dedup` (`doc-curation veda vsk-vsm-dedup` / `vsk-vsm-validate`);
+  - `doc_curation::sanskrit::veda::paippalada` (`doc-curation veda paippalada-dedup`);
+  - `doc_curation::sanskrit::veda::ks_ms` (`doc-curation veda ks-ms-validate`).
 
 ### Comparison significance & accents
 
@@ -32,7 +33,7 @@ For the general two-part static layout (`vishvAsa-prastutiH/` + `sarvASh_TIkAH/`
 
 - Do not keep `<= 1`-caller files under non-sūtra Vedic `static/` trees (`vishvAsa-prastutiH/`, `sarvASh_TIkAH/`, `{yajuH,brAhmaNam}/sarva-prastutiH/`).
 - Keep variant or single-caller `विश्वास-प्रस्तुतिः` blocks inline in the host until a 2nd exact caller requires sharing.
-- `doc_curation_projects.veda.dedup.static_fixer.inline_single_caller_veda_static` inlines `1`-caller and prunes `0`-caller files across `vishvAsa/*/{content,static}`.
+- `doc_curation::sanskrit::veda::dedup::static_fixer::inline_single_caller_veda_static` (CLI: `doc-curation veda inline-single-caller`) inlines `1`-caller and prunes `0`-caller files across `vishvAsa/*/{content,static}`.
 - Any inlined or variant-retained `विश्वास-प्रस्तुतिः` `<summary>` carries a `- ऋक्`, `- यजुः`, or `- ब्राह्मणम्` suffix.
   - Place it immediately before any trailing `(यन्त्र-स्वरः)` or `(N/P व्यत्यस्त-स्वराः)` tag (`block_parser.format_vp_summary_with_kind`).
   - Example: `विश्वास-प्रस्तुतिः - ब्राह्मणम् (1/13 व्यत्यस्त-स्वराः)`.

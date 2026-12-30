@@ -161,7 +161,7 @@ Shape of the result (illustrative — fill provenance from the actual source):
 ##### Prune redundant mechanical padapāṭhas
 
 - When a shared `sarvASh_TIkAH/` cluster already has an authoritative canonical padapāṭha (`पदपाठः` / `पद-पाठः` from Śākala, Śaunaka, VS-M, VS-K, or TS — **never** `*EK*` or `*TA*`), delete any qualified `पद-पाठः (यान्त्रिकः - <Śākhā>)` (bulleted or `।`-separated) whose reading/pada sequence is identical (see the bullets below).
-  - `doc_curation_projects.veda.dedup.commentary_merger.prune_redundant_mechanical_padapathas`; preserves ŚB `माध्यन्दिन-ब्राह्मणम्`/`काण्व-ब्राह्मणम्` blocks and blocks carrying `व्यत्यस्त-स्वराः` arrows
+  - `doc_curation::sanskrit::veda::dedup::commentary_merger::prune_redundant_mechanical_padapathas` (CLI: `doc-curation veda prune-mechanical-padapatha`); preserves ŚB `माध्यन्दिन-ब्राह्मणम्`/`काण्व-ब्राह्मणम्` blocks and blocks carrying `व्यत्यस्त-स्वराः` arrows
 
 ##### Compact near-identical variant padapāṭhas — INCLUDING `व्यत्यस्त-स्वराः` blocks — with a finer canonical location
 

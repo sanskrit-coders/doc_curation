@@ -118,7 +118,6 @@ For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarv
 
 - `footnote_helper.define_footnotes_near_use` is the usual entry point.
 - Other fixers: `fix_plain_footnotes`, `fix_sup_footnotes`, `add_page_id_to_ref_ids`, `comments_to_footnotes`.
-- Usage examples: `doc_curation_projects/general_tasks/content/footnote_fix.py` (in the `doc_curation` repo).
 
 ### Sections and headings
 `md_curation.content_processor.section_helper` reuse is mandatory to the maximum extent.
@@ -132,7 +131,7 @@ For cross-recension reuse, two-part static layout (`vishvAsa-prastutiH/` + `sarv
 - **Structured sections, numbering & outlines:**
   - `section_helper.Section`, `section_helper.get_sections`, `section_helper.split_to_sections`, `section_helper.autonumber`,
   - `section_helper.denumerify_section_titles`, `section_helper.drop_sections`, `section_helper.deromanize_section_numbers`, `section_helper.audit_headings`,
-  - `section_helper.apply_heading_outline`. Examples: `doc_curation_projects/general_tasks/content/section_fix.py`.
+  - `section_helper.apply_heading_outline`.
 - If a section/heading capability is missing (such as a new protected-span filter or raw-preserving operation):
   - Extend the Rust `section_helper` (`md_curation/src/content_processor/section_helper.rs`).
   - Add unit tests in `tests/section_test.py` (in `md_curation`).
@@ -145,8 +144,6 @@ Files should have proper TOML metadata (preferred over YAML). Useful functions i
 - `set_title_from_filename` — title from the file name.
 - `set_filename_from_title` — file name from the title.
 - Others: `transliterate_title`, `set_index_from_filename`, `ensure_ordinal_in_title`, `prepend_file_index_to_title`.
-
-See `doc_curation_projects/general_tasks/metadata_fix.py` for usage.
 
 ## Bulk transforms
 
@@ -183,8 +180,7 @@ library.apply_function(fn=MdFile.split_to_bits, dir_path=path_to_md,
 
 `MdFile.split_to_bits` writes one file per section into a sibling directory named after the source file (in place for `_index.md`).
 
-- Parameters (`source_script`, `mixed_languages_in_titles`, `bits_dir_url`, `maybe_use_dravidian_variant`, `target_frontmantter_type`, `add_short_title`, `deromanize`, `start_index`, `dry_run`, `max_length`, `max_depth`, `split_sections_filter`): see its signature/docstring.
-- Worked invocations for Devanagari, Kannada and IAST sources: `doc_curation_projects/general_tasks/splitter.py` (in the `doc_curation` repo).
+- Parameters (`source_script`, `mixed_languages_in_titles`, `bits_dir_url`, `maybe_use_dravidian_variant`, `target_frontmantter_type`, `add_short_title`, `deromanize`, `start_index`, `dry_run`, `max_length`, `max_depth`, `split_sections_filter`): see `MdFile.split_to_bits` signature/docstring.
 
 Whenever you create markdown files in a directory within a `vishvAsa/*/content` path, fix the index files there:
 
@@ -205,4 +201,4 @@ doc_curation::ebook::make_all(
 )
 ```
 
-`doc_curation_projects/ebooks/` holds the CSS path and worked examples (split by corpus, e.g. `vedAH_yajuH/ApastambaH/ekAgnikANDa`, `rAmAnujIyam`), including booklet page sizes and `split_locus`.
+`doc_curation::ebook::projects` (`doc-curation ebook ...`) holds the CSS path (`doc_curation/ebook/epub_style.css`) and corpus ebook recipes (`vedah-rk`, `apastamba-dharma`, `apastamba-grhya`, `ek-agnikanda`, `vedah-yajuh-shukla`, `ramanujiiyam`), including booklet page sizes and `split_locus`.

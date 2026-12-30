@@ -19,6 +19,7 @@ pub mod meghamaalaa;
 pub mod muktabodha;
 pub mod nyasabhakti;
 pub mod parankusha;
+pub mod pramana_sync;
 pub mod prexaa;
 pub mod sambhashana_sandesha;
 pub mod sanskrit_documents;

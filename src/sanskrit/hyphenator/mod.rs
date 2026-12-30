@@ -2,6 +2,7 @@
 
 pub mod iast;
 pub mod lexicon;
+pub mod mahabharata_pm;
 pub mod mixed;
 pub mod neural_slp1;
 pub mod slp1_codec;

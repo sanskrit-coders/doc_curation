@@ -54,7 +54,7 @@ use doc_curation::scraping::misc_sites::indike;
 
 #### Scholarly and human translations from Pramāṇa
 
-- For Sacred-Texts / SBE scholarly translations with embedded footnotes (`~en-jolly` etc.), also see `indike.extract_jolly_passages` and `doc_curation_projects/smRti/jolly_indike`.
+- For Sacred-Texts / SBE scholarly translations with embedded footnotes (`~en-jolly` etc.), also see `doc_curation::scraping::misc_sites::indike` and `md_curation.content_processor.commentary.sutra_aligner`.
 - For **human translations and Sanskrit commentaries** from Pramāṇa (`~en-<author>` and `!...`, without `~en-mt`), reuse the dedicated helpers in `doc_curation::scraping::misc_sites::indike`:
 
 ##### Verse-numbered human translations
@@ -100,7 +100,7 @@ use doc_curation::scraping::misc_sites::indike;
 
 ##### Cross-recension pāṭha comparison
 
-- Before comparing parallel passages across recensions or śākhās (`doc_curation_projects.veda.yajuH.vaajasaneyi.dedup.norm.normalize_phonetic` / `is_no_patha_bheda`), ignore all of the following:
+- Before comparing parallel passages across recensions or śākhās (`doc_curation::sanskrit::veda::norm::{normalize_phonetic,is_no_patha_bheda}`), ignore all of the following:
   - verse/stanza/kaṇḍikā numbers (`॥२४॥`), punctuation, whitespace/line wraps, `-` hyphens, `**...**`, `+++(...)+++` glosses;
   - inter-word halant+vowel joins (`म् अ` ↔ `म`);
   - `ऽ`/`ऽअ` hiatus orthography;
@@ -212,7 +212,7 @@ report = sarva_merger.verify_merged_markdown(
 assert report.ok
 ```
 
-See `doc_curation_projects/puraaNa/viShNu_puraaNam/sarva_prastuti` (unwrapped host) and `doc_curation_projects/puraaNa/bhaagavatam/sarva_prastuti` (already-wrapped host + verse-delimited multi-commentator source) for full drivers.
+See `md_curation.content_processor.commentary.sarva_merger` (supporting both unwrapped hosts and already-wrapped multi-commentator verse-delimited sources).
 
 ##### Plain translation streams - alignment engine
 
@@ -387,7 +387,7 @@ Applies to `js_include` targets (`vishvAsa-prastutiH` / `sarvASh_TIkAH` / shared
 - Patterns are compiled by browser JS via `new RegExp(pattern, "us")` (`handleIncludes.js`).
   - **Never** use Python `re.escape()` identity escapes like `\-` or `\ ` (which throw `SyntaxError: Invalid escape` in JS `/u` mode).
   - **Never** use ASCII-only `\b` next to Devanagari characters (use `(?:\s|$)` instead).
-- Prefer `doc_curation_projects.veda.suutra_includer.make_details_pattern`.
+- Prefer `doc_curation::sanskrit::veda::suutra_includer::make_details_pattern` (CLI: `doc-curation veda upgrade-details-patterns`).
 
 #### Content of the included `sarvASh_TIkAH` / shared `sarva-prastutiH` file
 
