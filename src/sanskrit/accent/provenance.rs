@@ -2297,6 +2297,8 @@ impl VedicCorpusCounter {
             ("AV","stardict-sanskrit-kAvya/av-padasvara/av-padasvara.babylon"),
             ("VS-M","stardict-sanskrit-kAvya/syv-vs-m-padasvara/syv-vs-m-padasvara.babylon"),
             ("VS-K","stardict-sanskrit-kAvya/syv-vs-k-padasvara/syv-vs-k-padasvara.babylon"),
+            ("SB-M","stardict-sanskrit-kAvya/syv-sb-m-pada-svara/syv-sb-m-pada-svara.babylon"),
+            ("SB-K","stardict-sanskrit-kAvya/syv-sb-k-pada-svara/syv-sb-k-pada-svara.babylon"),
             ("MS","stardict-sanskrit-kAvya/kyv-ms-pada-svara/kyv-ms-pada-svara.babylon"),
             ("KS","stardict-sanskrit-kAvya/kyv-ks-pada-svara/kyv-ks-pada-svara.babylon"),
         ];
@@ -2307,13 +2309,14 @@ impl VedicCorpusCounter {
         // Minimal corpus-dir ingestion: scan markdown files for US-accented विश्वास-प्रस्तुतिः tokens.
         // This is a pragmatic subset of Python's ingestion (enough for "count directly from corpus dirs").
         for (tag, dir) in dirs.iter() {
-            if tag == "ŚB" || tag == "SB-M" || tag == "SB-K" || tag == "VS" { continue; } // handled lightly below / aliases
+            if tag == "ŚB" || tag == "SB-M" || tag == "SB-K" || tag == "VS" { continue; } // handled via babylon / aliases
             if !counter.exact_counts.get(tag).map(|m| m.is_empty()).unwrap_or(true) { continue; } // babylon already loaded
             let p = Path::new(dir);
             if p.is_dir() { counter.ingest_us_markdown_dir(p, tag); }
         }
         // alias copies
         if let Some(vsm) = counter.exact_counts.get("VS-M").cloned() { counter.exact_counts.insert("VS".to_string(), vsm); }
+        if let Some(sbm) = counter.exact_counts.get("SB-M").cloned() { counter.exact_counts.insert("ŚB".to_string(), sbm); }
         counter.finalize_secondary_tables();
         counter
     }

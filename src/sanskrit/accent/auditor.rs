@@ -1013,6 +1013,39 @@ pub fn audit_padapatha_markdown(
                     findings.push(AuditFinding { category: "known_false_svara_antipattern".into(), path: path.to_string(), line: ln.clone(), detail: "prohibitive मा ... हिंसीः takes पा॰ ८.१.२८ अनुदात्तम् (not *SB-M*-15/*SB-K*-32 or पा॰ ८.१.६६)".into() });
                 }
             }
+            // 8a. Pronoun -त् vs -म्/-न् sandhi case mismatch (e.g. phantom इमा᳓त् for इमा᳓न्, or एतत् when mūlam has एतं + consonant)
+            if matches!(new_bare.as_str(), "इमात्" | "एतात्" | "अमूत्" | "एनात्") {
+                findings.push(AuditFinding {
+                    category: "pronoun_sandhi_case_mismatch".into(),
+                    path: path.to_string(),
+                    line: ln.clone(),
+                    detail: format!("phantom pronoun '{}' (restore masc. acc. pl. -न्, e.g. इमा᳓न्)", new_tok),
+                });
+            }
+            if new_bare == "एतत्" && !next_bare.is_empty() && !mula_compact.is_empty() {
+                let nxt_c0 = next_bare.chars().next().unwrap_or(' ');
+                if !"अआइईउऊऋॠएऐओऔ".contains(nxt_c0) {
+                    let mut trimmed = next_bare.as_str();
+                    for suf in ["म्", "त्", "न्", "स्", "ः", "्"] {
+                        trimmed = trimmed.trim_end_matches(suf);
+                    }
+                    let nl: String = trimmed.chars().take(2).collect();
+                    if nl.chars().count() >= 2 {
+                        let bad_pat = format!(r"(?:ए|ै)त(?:ं|म्|व्ँ|य्ँ|ल्ँ){}", regex::escape(&nl));
+                        let good_pat = format!(r"(?:ए|ै)त(?:त्|द्|च्|ज्|ट्|ड्|ल्|न्|द){}", regex::escape(&nl));
+                        if Regex::new(&bad_pat).map(|r| r.is_match(&mula_compact)).unwrap_or(false)
+                            && !Regex::new(&good_pat).map(|r| r.is_match(&mula_compact)).unwrap_or(false)
+                        {
+                            findings.push(AuditFinding {
+                                category: "pronoun_sandhi_case_mismatch".into(),
+                                path: path.to_string(),
+                                line: ln.clone(),
+                                detail: format!("padapāṭha has एतत् before '{}', but mūlam reads एतम्/एतं (fix to एत᳓म्)", next_bare),
+                            });
+                        }
+                    }
+                }
+            }
             if new_bare.starts_with("दीप्यमान") && (Regex::new(&format!(r"दीप्य{}मान", US_UDATTA)).unwrap().is_match(&new_tok) || prov.contains("३.१.६७") || prov.contains("यक्")) {
                 findings.push(AuditFinding { category: "known_false_svara_antipattern".into(), path: path.to_string(), line: ln.clone(), detail: "दीप् takes दिवादि श्यन् पा॰ ३.१.६९ (दी᳓प्यमान), not passive यक् पा॰ ३.१.६७".into() });
             }
@@ -1849,5 +1882,26 @@ mod tests {
         let (findings, _) = audit_padapatha_markdown(md, "mula.md", None, None, None, None);
         let hits: Vec<_> = findings.iter().filter(|f| f.category == "bare_mula_provenance").collect();
         assert_eq!(hits.len(), 2, "expected both bare (मूल-पाठः) and no-parens bullets to be flagged: {findings:?}");
+    }
+
+    #[test]
+    fn test_audit_flags_pronoun_sandhi_case_mismatch() {
+        let md = r#"
+<details><summary>मूलम्</summary>
+
+अपै॑तं मृ॒त्युञ्ज॑यति । ज᳓यतीमाँ᳓ल्लोकाञ् ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः - 1/5 व्यत्यस्त-स्वराः)</summary>
+
+- अ᳓प (*TS*-136)
+- एतत् → **एत᳓त्** (*TS*-319/1674)
+- मृत्यु᳓म् (*TS*-6/40)
+- इमा᳓त् (*TS*-0/269)
+- लोका᳓न् (*TS*-51/676)
+</details>
+"#;
+        let (findings, _) = audit_padapatha_markdown(md, "pronoun.md", None, None, None, None);
+        let hits: Vec<_> = findings.iter().filter(|f| f.category == "pronoun_sandhi_case_mismatch").collect();
+        assert_eq!(hits.len(), 2, "expected both एतत्(for एतं मृत्युम्) and phantom इमा᳓त् to be flagged: {findings:?}");
     }
 }
