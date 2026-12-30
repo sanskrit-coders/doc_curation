@@ -113,19 +113,19 @@ pub fn clean_drive_ocr_markdown(
 
 fn prepare_pdf(detext: bool, pdf_path: &Path) -> Result<PathBuf, String> {
     let s = pdf_path.to_string_lossy();
+    if detext {
+        let detexted = PathBuf::from(s.replace(".pdf", "_detexted.pdf"));
+        if !detexted.exists() {
+            crate::pdf::detext_via_jpg(pdf_path, Some(&detexted))?;
+        }
+        return Ok(detexted);
+    }
     let mut altered = PathBuf::from(s.replace(".pdf", "_tiny.pdf"));
     let (dpi, _) = crate::pdf::get_max_dpi(pdf_path, 10)?;
     if dpi > 300.0 && !altered.exists() {
         crate::pdf::compress_with_gs(pdf_path, Some(&altered), "ebook")?;
     } else if !altered.exists() {
         altered = pdf_path.to_path_buf();
-    }
-    if detext {
-        let detexted = PathBuf::from(s.replace(".pdf", "_detexted.pdf"));
-        if !detexted.exists() {
-            crate::pdf::detext_via_jpg(&altered, Some(&detexted))?;
-        }
-        altered = detexted;
     }
     Ok(altered)
 }

@@ -264,6 +264,68 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Convert Sanskrit Markdown into sense-unit विश्वास-प्रस्तुतिः + मूलम् blocks (Tests 1-5 + hyphene)
+    TextToBlocks {
+        /// Input Sanskrit Markdown file
+        input: PathBuf,
+        /// Optional output path (defaults to overwriting input)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Optional marker line where Sanskrit body starts (everything up to this line stays intact)
+        #[arg(long)]
+        start_marker: Option<String>,
+        /// Skip hyphene on विश्वास-प्रस्तुतिः
+        #[arg(long)]
+        no_hyphenate: bool,
+        /// Keep [[OLD|NEW]] and [[P...]] verbatim in विश्वास-प्रस्तुतिः instead of resolving to NEW
+        #[arg(long)]
+        keep_vp_flags: bool,
+        /// Wrap post-VP blocks inside <details><summary>सर्वाष् टीकाः</summary>
+        #[arg(long)]
+        wrap_sarvash_tikah: bool,
+    },
+    /// Clean OCR translation, convert Sanskrit to blocks (optional), align via local bilingual DP, bind footnotes, and wrap in सर्वाष् टीकाः
+    InterleaveTranslation {
+        /// Target Sanskrit Markdown file
+        #[arg(long)]
+        target: PathBuf,
+        /// Plain translation Markdown/text file
+        #[arg(long)]
+        translation: PathBuf,
+        /// Optional output path (defaults to overwriting --target)
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Translation block <summary> title
+        #[arg(long, default_value = "Translation")]
+        translation_title: String,
+        /// Optional marker line in --target where Sanskrit body starts
+        #[arg(long)]
+        start_marker: Option<String>,
+        /// Run text-to-blocks before interleaving
+        #[arg(long)]
+        text_to_blocks: bool,
+        /// Skip hyphene on विश्वास-प्रस्तुतिः when running text-to-blocks
+        #[arg(long)]
+        no_hyphenate: bool,
+        /// Keep [[OLD|NEW]] and [[P...]] verbatim in विश्वास-प्रस्तुतिः
+        #[arg(long)]
+        keep_vp_flags: bool,
+        /// Split both files at chapter/section boundaries (matching --chapter-regex in translation to `## ` headings in target)
+        #[arg(long)]
+        split_chapters: bool,
+        /// Regex to split chapters in --translation when --split-chapters is set
+        #[arg(
+            long,
+            default_value = r"(?i)\b(?:SECTION|SCECTION|CHAPTER)[\s.\-_]+(?:[IVXLCDM]+|\d+)\b_*"
+        )]
+        chapter_regex: String,
+        /// Wrap non-विश्वास-प्रस्तुतिः cluster blocks inside <details><summary>सर्वाष् टीकाः</summary>
+        #[arg(long)]
+        wrap_sarvash_tikah: bool,
+        /// Preview report without writing output
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Scrape, query, and match Geni.com family genealogy trees
     Geni {
         #[command(subcommand)]
@@ -3067,6 +3129,61 @@ fn run(cli: Cli) -> Result<(), String> {
             let rep = doc_curation::translation::bilingual_interleaver::interleave_bilingual_json_into_dir(
                 &json_path,
                 &target_dir,
+                &cfg,
+                dry_run,
+            )?;
+            println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+            Ok(())
+        }
+        Commands::TextToBlocks {
+            input,
+            out,
+            start_marker,
+            no_hyphenate,
+            keep_vp_flags,
+            wrap_sarvash_tikah,
+        } => {
+            let raw = fs::read_to_string(&input).map_err(|e| e.to_string())?;
+            let cfg = doc_curation::translation::plain_interleaver::TextToBlocksConfig {
+                start_marker,
+                hyphenate_vp: !no_hyphenate,
+                resolve_vp_flags: !keep_vp_flags,
+                wrap_sarvash_tikah,
+            };
+            let rendered = doc_curation::translation::plain_interleaver::text_to_vipra_mula_blocks_md(&raw, &cfg)?;
+            let dest = out.as_deref().unwrap_or(&input);
+            fs::write(dest, &rendered).map_err(|e| e.to_string())?;
+            println!("Wrote {} ({} lines)", dest.display(), rendered.lines().count());
+            Ok(())
+        }
+        Commands::InterleaveTranslation {
+            target,
+            translation,
+            out,
+            translation_title,
+            start_marker,
+            text_to_blocks,
+            no_hyphenate,
+            keep_vp_flags,
+            split_chapters,
+            chapter_regex,
+            wrap_sarvash_tikah,
+            dry_run,
+        } => {
+            let cfg = doc_curation::translation::plain_interleaver::PlainInterleaveConfig {
+                translation_title,
+                start_marker,
+                text_to_blocks,
+                hyphenate_vp: !no_hyphenate,
+                resolve_vp_flags: !keep_vp_flags,
+                split_chapters,
+                chapter_regex,
+                wrap_sarvash_tikah,
+            };
+            let rep = doc_curation::translation::plain_interleaver::interleave_plain_translation_paths(
+                &target,
+                &translation,
+                out.as_deref(),
                 &cfg,
                 dry_run,
             )?;
