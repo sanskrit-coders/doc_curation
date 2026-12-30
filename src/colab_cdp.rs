@@ -420,7 +420,8 @@ const JS_CHECK_COLAB_GPU_LIMIT_DIALOG: &str = r#"(() => {
         for (const d of dialogs) {
             const r = d.getBoundingClientRect();
             const txt = (d.innerText || d.textContent || '').replace(/\s+/g, ' ').trim();
-            if (r.width > 0 && r.height > 0 && (
+            const visible = (r.width > 0 && r.height > 0) || d.hasAttribute('open');
+            if (visible && (
                 txt.includes('Cannot connect to GPU backend') ||
                 txt.includes('due to usage limits in Colab') ||
                 txt.includes('Connect without GPU')
