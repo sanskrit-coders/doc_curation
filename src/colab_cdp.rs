@@ -645,6 +645,7 @@ pub fn run_colab_notebook_via_cdp(opts: &ColabRunOptions) -> Result<ColabRunResu
 
         let started = Instant::now();
         let mut last_out = String::new();
+        let mut consec_cdp_errs = 0u32;
         loop {
             if started.elapsed().as_secs() >= opts.per_cell_timeout_s {
                 if let Some(ref sc) = opts.screenshot_on_error {
@@ -668,12 +669,42 @@ pub fn run_colab_notebook_via_cdp(opts: &ColabRunOptions) -> Result<ColabRunResu
                     return Err(format!("Colab GPU quota exhausted: {msg}"));
                 }
             }
-            if handle_oauth_popups(&opts.cdp_url, opts.account_hint.as_deref())? {
+            if let Ok(true) = handle_oauth_popups(&opts.cdp_url, opts.account_hint.as_deref()) {
                 let _ = activate_target(&opts.cdp_url, &target.id);
                 let _ = sess.bring_to_front();
             }
 
-            let cur_v = sess.eval_js(JS_LIST_CODE_CELLS, false)?;
+            let cur_v = match sess.eval_js(JS_LIST_CODE_CELLS, false) {
+                Ok(v) => {
+                    consec_cdp_errs = 0;
+                    v
+                }
+                Err(e) => {
+                    consec_cdp_errs += 1;
+                    eprintln!(
+                        "[colab-cdp] WARN Cell {idx} poll failed ({consec_cdp_errs}/6): {e}"
+                    );
+                    if consec_cdp_errs >= 6 {
+                        return Err(e);
+                    }
+                    if consec_cdp_errs >= 2 {
+                        if let Ok(targets) = list_targets(&opts.cdp_url) {
+                            if let Some(t) = targets.into_iter().find(|t| t.id == target.id) {
+                                if !t.web_socket_debugger_url.is_empty() {
+                                    if let Ok(new_sess) =
+                                        CdpSession::connect(&t.web_socket_debugger_url)
+                                    {
+                                        sess = new_sess;
+                                        let _ = activate_target(&opts.cdp_url, &target.id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(opts.poll_interval_ms.max(4000)));
+                    continue;
+                }
+            };
             let cur_cells: Vec<ColabCellState> = serde_json::from_value(cur_v).unwrap_or_default();
             if let Some(st) = cur_cells.get(idx - 1) {
                 if !st.out.is_empty() && st.out != last_out {

@@ -1,6 +1,7 @@
 //! Ports of `doc_curation.scraping.misc_sites`.
 
 pub mod aandhrab;
+pub mod adhyatmaprakasha;
 pub mod advaita_shaaradaa;
 pub mod archive;
 pub mod brill;

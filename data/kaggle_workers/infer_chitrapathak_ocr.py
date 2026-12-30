@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import fcntl
 import gc
+import io
 import json
 import os
 import re
@@ -20,6 +21,7 @@ import subprocess
 import sys
 import time
 import traceback
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -162,11 +164,32 @@ def run_batch(
     page_id = str(item["page_id"])
     if page_id in done_ids:
       continue
-    img_path = base_dir / item["image_rel"]
+    img_rel = item.get("image_rel") or ""
+    img_url = item.get("image_url") or ""
+    img_path = (base_dir / img_rel) if img_rel else None
     t0 = time.monotonic()
     try:
-      with Image.open(img_path) as im_raw:
-        im = _resize_max_pixels(im_raw.convert("RGB"), max_pixels=max_pixels, mult=28)
+      if img_path is not None and img_path.is_file():
+        with Image.open(img_path) as im_raw:
+          im = _resize_max_pixels(im_raw.convert("RGB"), max_pixels=max_pixels, mult=28)
+      elif img_url:
+        last_err = None
+        raw_bytes = None
+        for attempt in range(3):
+          try:
+            req = urllib.request.Request(img_url, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=45) as resp:
+              raw_bytes = resp.read()
+            break
+          except Exception as e:
+            last_err = e
+            time.sleep(1.5 * (attempt + 1))
+        if raw_bytes is None:
+          raise RuntimeError(f"Failed fetching {img_url}: {last_err}")
+        with Image.open(io.BytesIO(raw_bytes)) as im_raw:
+          im = _resize_max_pixels(im_raw.convert("RGB"), max_pixels=max_pixels, mult=28)
+      else:
+        raise FileNotFoundError(f"Missing both image_rel={img_rel!r} and image_url={img_url!r}")
       msgs = [
         {"role": "system", "content": "You are a helpful assistant."},
         {"role": "user", "content": [{"type": "image", "image": im}, {"type": "text", "text": prompt}]},

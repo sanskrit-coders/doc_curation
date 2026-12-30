@@ -82,5 +82,9 @@ path = "src/bin/verify_clean_ci.rs"
 name = "doc-curation"
 path = "src/bin/doc_curation.rs"
 
+[[bin]]
+name = "adhyatmaprakasha"
+path = "src/bin/adhyatmaprakasha.rs"
+
 [profile.release]
 lto = true
