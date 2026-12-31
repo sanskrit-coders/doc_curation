@@ -5,7 +5,7 @@ use regex::Regex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
-use super::lexicon::{is_vowel_slp, ClosedSets, HyphenLexicon, MarisaLexicon};
+use super::lexicon::{is_vowel_slp, merger_exps, ClosedSets, HyphenLexicon, MarisaLexicon};
 use crate::llm::proofreader::guards::{
     canonical_sandhi_skeleton, mask_protected_blocks, rejoin_merger_violations,
     restore_protected_blocks,
@@ -51,8 +51,17 @@ fn bound_suffixes() -> &'static HashSet<&'static str> {
         [
             "tva", "tvam", "tvaM", "tvAya", "tvena", "tvAt", "tvAd", "tve", "tvasya", "tvayoH",
             "tvAni", "tvAByAm", "tveByaH", "tvAnAm", "tvezu", "tA", "tAm", "tAyE", "tAyAH",
-            "tAsu", "maya", "mayaH", "mayI", "mayam", "mayAm", "tama", "tamaH", "tamam", "tara",
-            "taraH", "taram", "Dvam", "Dve", "DvaH", "sva", "zva", "masi", "taH", "tas", "Imahi",
+            "tAsu", "maya", "mayaH", "mayI", "mayam", "mayAm",
+            "tama", "tamaH", "tamam", "tamaM", "tamA", "tamAH", "tamAm", "tamAn", "tamARi",
+            "tamAyE", "tamAyAH", "tamayA", "tame", "tameRa", "tamasya", "tamEH", "tameByaH",
+            "tamezu", "tamAnAm", "tamARAm",
+            "tara", "taraH", "taram", "taraM", "tarA", "tarAH", "tarAm", "tarAn", "tarARi",
+            "tarAyE", "tarAyAH", "tarayA", "tare", "tareRa", "tarasya", "tarEH", "tareByaH",
+            "tarezu", "tarAnAm", "tarARAm",
+            "kIya", "kIyaH", "kIyam", "kIyaM", "kIyA", "kIyAH", "kIyAm", "kIyAM", "kIye",
+            "kIyena", "kIyeRa", "kIyasya", "kIyAnAm", "kIyARAm", "kIyezu", "kIyEH", "kIyAni",
+            "kIyARi",
+            "Dvam", "Dve", "DvaH", "sva", "zva", "masi", "taH", "tas", "Imahi",
             "Asam", "ate", "ati", "anti", "ante", "AnAH", "AnA", "AnAm", "Anas", "svantam",
             "svanto", "svantaH", "vantam", "vanto", "vantaH", "vatI", "vatIm", "vatIH", "matI",
             "matIm", "matIH", "tIH",
@@ -472,7 +481,7 @@ fn is_valid_left_piece(l_seg: &str, lex: &dyn HyphenLexicon) -> bool {
                 if lex
                     .restore_left_member_slp1(lt)
                     .iter()
-                    .any(|c| lex.is_valid_member_slp1(c, true))
+                    .any(|c| lex.is_valid_member_slp1(c, k >= 6) || lex.word_count_slp1(c) >= 2)
                 {
                     return true;
                 }
@@ -527,12 +536,25 @@ fn is_valid_right_piece(r_seg: &str, lex: &dyn HyphenLexicon) -> bool {
             return true;
         }
     }
-    if !lex.split_vowel_merger_slp1(r_norm).is_empty() {
+    let closed_all = lex.closed_sets().all;
+    if lex
+        .split_vowel_merger_slp1(r_norm)
+        .iter()
+        .any(|(lu, _)| (lu.len() >= 3 && lex.word_count_slp1(lu) >= 4) || closed_all.contains(lu))
+    {
         return true;
     }
     if r_norm.len() >= 8 {
         if r_norm.chars().any(is_merged_vowel)
-            && (3..10.min(r_norm.len())).any(|k| lex.word_count_slp1(&r_norm[..k]) >= 4)
+            && (3..r_norm.len().saturating_sub(2)).any(|k| {
+                lex.word_count_slp1(&r_norm[..k]) >= 4
+                    && ((r_norm.len() - k >= 8 && r_norm[k..].chars().any(is_merged_vowel))
+                        || lex.is_valid_member_slp1(&r_norm[k..], true)
+                        || lex
+                            .split_vowel_merger_slp1(&r_norm[k..])
+                            .iter()
+                            .any(|(lu, _)| lu.len() >= 3))
+            })
         {
             return true;
         }
@@ -783,6 +805,18 @@ fn recover_subthreshold_cuts(
                 recover_clitic_and_yv_cut(slp_tok, i, l_piece, r_seg_next, tok_valid, closed, lex);
         }
     }
+    // Undo subthreshold stem-sharding when l_seg + prefix of r_seg is a high-frequency noun (e.g. rajas + valA -> rajasvalA)
+    for i in 1..n.saturating_sub(1) {
+        if cuts[i] != 0 && p_non_zero[i] < 0.50 {
+            let next_c = (i + 1..n - 1).find(|&k| cuts[k] != 0).unwrap_or(n - 1);
+            let combined_seg = &slp_tok[..=next_c];
+            let l_sc = lex.word_count_slp1(&slp_tok[..=i]);
+            let comb_sc = stem_or_word_count(combined_seg, lex);
+            if comb_sc >= 50 && comb_sc >= l_sc * 3 && lex.word_count_slp1(&slp_tok[i + 1..=next_c]) < 10 {
+                cuts[i] = 0;
+            }
+        }
+    }
 }
 
 fn prune_pre_cuts(slp_tok: &str, cuts: &mut [i64], lex: &dyn HyphenLexicon) {
@@ -803,6 +837,35 @@ fn prune_pre_cuts(slp_tok: &str, cuts: &mut [i64], lex: &dyn HyphenLexicon) {
         let l_seg = &slp_tok[prev_cut..=pos];
         let r_seg = &slp_tok[pos + 1..next_cut];
         let ch = b[pos] as char;
+        if cls == 3
+            && ch == 'n'
+            && pos >= prev_cut + 3
+            && (b[pos - 2] as char) == 'm'
+            && is_all_vowel(b[pos - 1] as char)
+            && stem_or_word_count(&slp_tok[prev_cut..=pos - 2], lex) >= 20
+            && stem_or_word_count(&slp_tok[pos - 1..next_cut], lex)
+                >= 10.max(stem_or_word_count(r_seg, lex) * 5)
+        {
+            cuts[pos] = 0;
+            cuts[pos - 2] = 3;
+            last_kept = pos - 1;
+            continue;
+        }
+        if matches!(cls, 1 | 2)
+            && is_all_vowel(ch)
+            && pos + 3 < next_cut
+            && !is_all_vowel(b[pos + 1] as char)
+            && is_all_vowel(b[pos + 2] as char)
+            && stem_or_word_count(r_seg, lex) == 0
+            && !lex.is_valid_member_slp1(r_seg, true)
+            && lex.word_count_slp1(&slp_tok[prev_cut..=pos + 2]) >= 20
+            && stem_or_word_count(&slp_tok[pos + 3..next_cut], lex) >= 10
+        {
+            cuts[pos] = 0;
+            cuts[pos + 2] = cls;
+            last_kept = pos + 3;
+            continue;
+        }
         if !l_seg.chars().any(is_all_vowel) || !r_seg.chars().any(is_all_vowel) {
             cuts[pos] = 0;
         } else if cls == 3 && !is_valid_space_coda(ch, b[pos + 1] as char) {
@@ -895,17 +958,20 @@ fn fix_shifted_hyphen_cut(
         cuts[pos - 2] = 3;
         return;
     }
-    if pos >= prev_cut + 4 && is_all_vowel(b[pos - 2] as char) && is_stop(b[pos - 1] as char) {
+    if pos >= prev_cut + 4
+        && is_all_vowel(b[pos - 2] as char)
+        && (is_stop(b[pos - 1] as char) || matches!(b[pos - 1] as char, 'S' | 'z' | 's'))
+    {
         let l_back2 = &l_seg[..l_seg.len() - 2];
         let r_back2 = format!("{}{r_seg}", &l_seg[l_seg.len() - 2..]);
         let l_cur_sc = stem_or_word_count(l_seg, lex);
         let r_cur_sc = stem_or_word_count(r_seg, lex);
         let l_sh_sc = stem_or_word_count(l_back2, lex);
         let r_sh_sc = stem_or_word_count(&r_back2, lex);
+        let r_back2_merged_ok = r_cur_sc == 0 && !lex.split_vowel_merger_slp1(&r_back2).is_empty();
         if l_back2.len() >= 3
             && l_sh_sc >= 20.max(l_cur_sc * 10)
-            && r_sh_sc >= 20
-            && r_sh_sc > r_cur_sc * 2
+            && ((r_sh_sc >= 20 && r_sh_sc > r_cur_sc * 2) || (l_cur_sc == 0 && r_back2_merged_ok))
         {
             cuts[pos] = 0;
             cuts[pos - 2] = 1;
@@ -1045,6 +1111,76 @@ fn handle_hyphen_cut(
     {
         cuts[pos] = 0;
         return;
+    }
+    if (l_seg == "saro" || l_seg.ends_with("saro"))
+        && stem_or_word_count(&format!("saro{r_seg}"), lex) >= 20
+    {
+        cuts[pos] = 0;
+        return;
+    }
+    if ch == 'A' && l_seg.len() >= 4 && !matches!(l_seg, "mahA" | "viSvA") {
+        let l_short_a = format!("{}a", &l_seg[..l_seg.len() - 1]);
+        if lex.word_count_slp1(&l_short_a) >= 50.max(lex.word_count_slp1(l_seg) * 20) {
+            cuts[pos] = 0;
+            return;
+        }
+    }
+    if r_seg.starts_with("nA")
+        && r_seg.len() >= 5
+        && stem_or_word_count(&format!("{l_seg}na"), lex) >= 20
+        && stem_or_word_count(&format!("a{}", &r_seg[2..]), lex) >= 5
+    {
+        cuts[pos] = 0;
+        return;
+    }
+    if r_seg.starts_with("mAn")
+        && l_seg.contains('r')
+        && (stem_or_word_count(&format!("{l_seg}{r_seg}"), lex) >= 20
+            || {
+                let mut dedup = String::with_capacity(l_seg.len() + r_seg.len());
+                let lb = l_seg.as_bytes();
+                for idx in 0..lb.len() {
+                    if idx >= 1
+                        && idx + 1 < lb.len()
+                        && lb[idx - 1] == b'r'
+                        && matches!(lb[idx], b'd' | b't' | b'D' | b'T')
+                        && matches!(lb[idx + 1], b'd' | b't' | b'D' | b'T')
+                        && lb[idx].eq_ignore_ascii_case(&lb[idx + 1])
+                    {
+                        continue;
+                    }
+                    dedup.push(lb[idx] as char);
+                }
+                dedup.push_str(r_seg);
+                stem_or_word_count(&dedup, lex) >= 20
+            })
+    {
+        cuts[pos] = 0;
+        return;
+    }
+    {
+        let l_sc = stem_or_word_count(l_seg, lex);
+        for p in 2..=6.min(r_seg.len()) {
+            let pref = &r_seg[..p];
+            let pref_wc = lex.word_count_slp1(pref);
+            if pref_wc < 10 {
+                let cand = format!("{l_seg}{pref}");
+                let comb_sc = stem_or_word_count(&cand, lex);
+                if comb_sc >= 50 && (comb_sc >= l_sc * 3 || pref_wc < 5) {
+                    if p == r_seg.len() {
+                        cuts[pos] = 0;
+                        return;
+                    } else if pos + p < next_cut - 1 && is_valid_right_piece(&r_seg[p..], lex) {
+                        cuts[pos] = 0;
+                        cuts[pos + p] = 1;
+                        return;
+                    } else if pref_wc < 5 {
+                        cuts[pos] = 0;
+                        return;
+                    }
+                }
+            }
+        }
     }
     if bound_suffixes().contains(r_seg)
         || clitic_hyphen_veto(r_seg)
@@ -1192,8 +1328,12 @@ fn handle_space_cut(
         cuts[pos] = 0;
         return;
     }
-    if ch == 'm' && lex.word_count_slp1(r_seg) == 0 && lex.word_count_slp1(l_seg) == 0 {
-        let has_prefix_stem = (l_seg.len().saturating_sub(8)..l_seg.len().saturating_sub(2))
+    if ch == 'm'
+        && lex.word_count_slp1(r_seg) == 0
+        && lex.stem_base_slp1(r_seg).is_none()
+        && lex.word_count_slp1(l_seg) == 0
+    {
+        let has_prefix_stem = (1.max(l_seg.len().saturating_sub(8))..l_seg.len().saturating_sub(2))
             .any(|k| lex.word_count_slp1(&l_seg[k..l_seg.len() - 1]) > 20);
         if lex.stem_base_slp1(l_seg).is_none() || has_prefix_stem {
             cuts[pos] = 0;
@@ -1201,16 +1341,30 @@ fn handle_space_cut(
         }
     }
     if ch == 'm'
-        && lex.word_count_slp1(r_seg) == 0
         && l_seg.len() >= 4
+        && !closed.particles.contains(r_seg)
+        && !closed.pronouns.contains(r_seg)
         && lex.word_count_slp1(&l_seg[..l_seg.len() - 1]) > 20.max(lex.word_count_slp1(l_seg) * 5)
-        && lex
-            .restore_left_member_slp1(&format!("m{r_seg}"))
-            .iter()
-            .any(|c| lex.is_valid_member_slp1(c, true))
     {
-        cuts[pos] = 0;
-        return;
+        let m_right = format!("m{r_seg}");
+        if lex.word_count_slp1(r_seg) == 0
+            && lex
+                .restore_left_member_slp1(&m_right)
+                .iter()
+                .any(|c| lex.is_valid_member_slp1(c, true))
+        {
+            cuts[pos] = 0;
+            return;
+        }
+        if lex.word_count_slp1(&m_right) > lex.word_count_slp1(r_seg).max(1) * 5
+            || (lex.word_count_slp1(r_seg) == 0
+                && lex.stem_base_slp1(r_seg).is_none()
+                && stem_or_word_count(&m_right, lex) >= 20)
+        {
+            cuts[pos] = 0;
+            cuts[pos - 1] = 1;
+            return;
+        }
     }
     if r_seg == "Aya" && l_seg.ends_with('m') && lex.stem_base_slp1(&lr).is_some() {
         cuts[pos] = 0;
@@ -1278,6 +1432,34 @@ fn handle_space_cut(
             || (4..10.min(next_cut - pos + 2))
                 .any(|k| lex.word_count_slp1(&slp_tok[pos - 1..pos - 1 + k]) >= 10);
         if !l_ok && lex.word_count_slp1(r_seg) == 0 && r_back_ok {
+            cuts[pos] = 0;
+            cuts[pos - 2] = 3;
+            return;
+        }
+    }
+    if ch == 'r'
+        && !lex.is_valid_member_slp1(r_seg, true)
+        && lex.split_vowel_merger_slp1(r_seg).is_empty()
+        && !lex
+            .restore_left_member_slp1(l_seg)
+            .iter()
+            .any(|c| lex.is_valid_member_slp1(c, true))
+    {
+        cuts[pos] = 0;
+        return;
+    }
+    if ch == 'n'
+        && pos >= prev_cut + 3
+        && (b[pos - 2] as char) == 'm'
+        && is_all_vowel(b[pos - 1] as char)
+        && !closed.particles.contains(r_seg)
+        && !closed.pronouns.contains(r_seg)
+    {
+        let l_m = &slp_tok[prev_cut..=pos - 2];
+        let r_m = &slp_tok[pos - 1..next_cut];
+        if stem_or_word_count(l_m, lex) >= 20
+            && stem_or_word_count(r_m, lex) >= 10.max(stem_or_word_count(r_seg, lex) * 5)
+        {
             cuts[pos] = 0;
             cuts[pos - 2] = 3;
             return;
@@ -1441,6 +1623,47 @@ fn handle_space_cut(
     }
 }
 
+fn is_prefix_merger_veto(l_seg: &str, r_seg: &str, lex: &dyn HyphenLexicon) -> bool {
+    let ch = match l_seg.as_bytes().last() {
+        Some(&b) => b as char,
+        None => return false,
+    };
+    let Some(exps) = merger_exps(ch) else {
+        return false;
+    };
+    let l_pre = &l_seg[..l_seg.len() - 1];
+    if l_pre.is_empty() || r_seg.is_empty() {
+        return false;
+    }
+    for &(lv, rv) in exps {
+        let lu = format!("{l_pre}{lv}");
+        let lu_ok = lex.word_count_slp1(&lu) >= 4
+            || (lu.len() >= 6
+                && [8usize, 6, 5, 4]
+                    .into_iter()
+                    .any(|k| lu.len() > k && lex.word_count_slp1(&lu[lu.len() - k..]) >= 4));
+        if !lu_ok {
+            continue;
+        }
+        let ru = format!("{rv}{r_seg}");
+        let ru_ok = lex.is_valid_member_slp1(&ru, true)
+            || (ru.len() >= 8
+                && (4..ru.len().saturating_sub(2)).any(|k| {
+                    stem_or_word_count(&ru[..k], lex) >= 5 && is_valid_right_piece(&ru[k..], lex)
+                }));
+        if ru_ok {
+            if lex.word_count_slp1(l_seg) >= 6
+                && lex.is_valid_member_slp1(r_seg, true)
+                && lex.word_count_slp1(&lu) < 10
+            {
+                continue;
+            }
+            return true;
+        }
+    }
+    false
+}
+
 pub fn refine_token_cuts_with_lexicon(
     slp_tok: &str,
     raw_sep_preds: &[i64],
@@ -1540,7 +1763,12 @@ pub fn refine_token_cuts_with_lexicon(
                 cuts[pos] = 0;
                 continue;
             }
-            if is_merged_vowel(ch) && matches!(cls, 1 | 2 | 3) && lex.is_merger_veto_slp1(slp_tok, pos) {
+            if is_merged_vowel(ch)
+                && matches!(cls, 1 | 2 | 3)
+                && (lex.is_merger_veto_slp1(slp_tok, pos)
+                    || lex.is_merger_veto_slp1(&slp_tok[prev_cut..next_cut], pos - prev_cut)
+                    || is_prefix_merger_veto(l_seg, r_seg, lex))
+            {
                 cuts[pos] = 0;
                 continue;
             }
@@ -1835,8 +2063,94 @@ pub fn reconstruct_token_from_slp1(
                 .join("\n");
         }
     }
+    if scheme.eq_ignore_ascii_case("IAST") {
+        cand = restore_iast_casing(orig_tok, &cand);
+    }
     let _ = slp_slice;
     cand
+}
+
+fn restore_iast_casing(orig_tok: &str, cand: &str) -> String {
+    let alpha_chars: Vec<char> = orig_tok.chars().filter(|c| c.is_alphabetic()).collect();
+    if alpha_chars.is_empty() || !alpha_chars.iter().any(|c| c.is_uppercase()) {
+        return cand.to_string();
+    }
+    if alpha_chars.iter().all(|c| c.is_uppercase()) {
+        return cand.to_uppercase();
+    }
+    let orig_chars: Vec<char> = orig_tok.chars().collect();
+    let cand_chars: Vec<char> = cand.chars().collect();
+    let mut out = String::with_capacity(cand.len());
+    let mut oi = 0usize;
+    let mut ci = 0usize;
+    while ci < cand_chars.len() {
+        let cc = cand_chars[ci];
+        if matches!(cc, '-' | '–' | ' ' | '\'') && orig_chars.get(oi).copied() != Some(cc) {
+            out.push(cc);
+            ci += 1;
+            continue;
+        }
+        while oi < orig_chars.len()
+            && matches!(orig_chars[oi], '-' | '–' | ' ' | '\'')
+            && !matches!(cc, '-' | '–' | ' ' | '\'')
+        {
+            oi += 1;
+        }
+        if let Some(&oc) = orig_chars.get(oi) {
+            if oc.is_uppercase() && oc.to_lowercase().eq(cc.to_lowercase()) {
+                for uc in cc.to_uppercase() {
+                    out.push(uc);
+                }
+                oi += 1;
+                ci += 1;
+                continue;
+            }
+            if oc.to_lowercase().eq(cc.to_lowercase()) {
+                out.push(cc);
+                oi += 1;
+                ci += 1;
+                continue;
+            }
+        }
+        if ci == 0 && orig_chars.first().is_some_and(|c| c.is_uppercase()) {
+            for uc in cc.to_uppercase() {
+                out.push(uc);
+            }
+        } else {
+            out.push(cc);
+        }
+        ci += 1;
+        if oi < orig_chars.len() {
+            oi += 1;
+        }
+    }
+    out
+}
+
+fn blockquote_line_prefix(para: &str) -> Option<String> {
+    let first = para.lines().find(|l| !l.trim().is_empty())?;
+    if !first.trim_start().starts_with('>') {
+        return None;
+    }
+    if !para
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .all(|l| l.trim_start().starts_with('>'))
+    {
+        return None;
+    }
+    let bytes = first.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+        i += 1;
+    }
+    while i < bytes.len() && bytes[i] == b'>' {
+        i += 1;
+        while i < bytes.len() && matches!(bytes[i], b' ' | b'\t') {
+            i += 1;
+        }
+    }
+    Some(first[..i].to_string())
 }
 
 fn anno_re() -> &'static Regex {
@@ -1964,6 +2278,18 @@ where
         return para.to_string();
     };
 
+    let effective_clause_newlines =
+        clause_newlines && spans.iter().any(|s| s.scheme == "DEVANAGARI");
+    let bq_prefix = if effective_clause_newlines {
+        blockquote_line_prefix(para)
+    } else {
+        None
+    };
+    let nl_break = match &bq_prefix {
+        Some(p) => format!("  \n{p}"),
+        None => "  \n".to_string(),
+    };
+
     let mut out_buf: Vec<String> = Vec::new();
     let mut last_end = 0usize;
     let danda_space_re = Regex::new(r"([।॥]+)[ \t]+").unwrap();
@@ -1978,10 +2304,12 @@ where
         };
         let cur_joined = out_buf.concat();
         let cur_line = cur_joined.rsplit('\n').next().unwrap_or("");
-        if i_sp > 0 && clause_newlines && !gap.contains('\n') {
+        if i_sp > 0 && effective_clause_newlines && !gap.contains('\n') {
             let prev_end = tok_meta[i_sp - 1].e_idx.saturating_sub(1);
             if gap.contains('।') || gap.contains('॥') {
-                gap = danda_space_re.replace_all(&gap, "$1  \n").into_owned();
+                gap = danda_space_re
+                    .replace_all(&gap, format!("$1{nl_break}").as_str())
+                    .into_owned();
             } else if prev_end < clause_all.len()
                 && clause_all[prev_end] == 1
                 && gap.contains([' ', '\t'])
@@ -1997,7 +2325,7 @@ where
                     && tok_meta[i_sp - 1].slp_clean.len() >= 4
                     && dev_letter_count(last_word) >= 2
                 {
-                    gap = format!("{}  \n", gap.trim_end_matches([' ', '\t']));
+                    gap = format!("{}{nl_break}", gap.trim_end_matches([' ', '\t']));
                 }
             }
         }
@@ -2015,7 +2343,7 @@ where
             out_buf.push(sp.tok.to_string());
         } else {
             let t_probs = &sep_out[meta.s_idx..meta.e_idx];
-            let mut t_cl_vec: Vec<i64> = if clause_newlines {
+            let mut t_cl_vec: Vec<i64> = if effective_clause_newlines {
                 clause_all[meta.s_idx..meta.e_idx].to_vec()
             } else {
                 Vec::new()
@@ -2023,12 +2351,12 @@ where
             if let Some(last) = t_cl_vec.last_mut() {
                 *last = 0;
             }
-            let t_cl_opt = if clause_newlines {
+            let t_cl_opt = if effective_clause_newlines {
                 Some(t_cl_vec.as_slice())
             } else {
                 None
             };
-            out_buf.push(reconstruct_token_from_slp1(
+            let mut tok_out = reconstruct_token_from_slp1(
                 sp.tok,
                 &meta.slp_clean,
                 &meta.acc_map,
@@ -2040,7 +2368,11 @@ where
                 line_pref,
                 line_suff,
                 lex,
-            ));
+            );
+            if bq_prefix.is_some() && tok_out.contains("  \n") {
+                tok_out = tok_out.replace("  \n", &nl_break);
+            }
+            out_buf.push(tok_out);
         }
         last_end = sp.end;
     }
@@ -2126,5 +2458,57 @@ mod tests {
             lex,
         );
         assert_eq!(out, "शौरॆस्सम्मन्त्रितजगद्धिताम्");
+    }
+    #[test]
+    fn test_restore_iast_casing() {
+        assert_eq!(restore_iast_casing("Mahābhāṣya", "mahābhāṣya"), "Mahābhāṣya");
+        assert_eq!(
+            restore_iast_casing("Vācaspatimiśra", "vācaspati-miśra"),
+            "Vācaspati-miśra"
+        );
+        assert_eq!(
+            restore_iast_casing("VācaspatiMiśra", "vācaspati-miśra"),
+            "Vācaspati-Miśra"
+        );
+        assert_eq!(restore_iast_casing("ŚIVA", "śiva"), "ŚIVA");
+        assert_eq!(restore_iast_casing("rāma", "rāma"), "rāma");
+    }
+
+    #[test]
+    fn test_blockquote_line_prefix() {
+        assert_eq!(blockquote_line_prefix("> धर्मक्षेत्रे"), Some("> ".to_string()));
+        assert_eq!(blockquote_line_prefix(">> धर्मक्षेत्रे"), Some(">> ".to_string()));
+        assert_eq!(blockquote_line_prefix("धर्मक्षेत्रे"), None);
+        assert_eq!(blockquote_line_prefix("> धर्मक्षेत्रे\nकुरुक्षेत्रे"), None);
+    }
+
+    #[test]
+    fn test_iast_footnote_preserves_case_and_no_clause_newlines() {
+        use super::super::neural_slp1::is_neural_hyphenator_available;
+        if !is_neural_hyphenator_available(None) {
+            return;
+        }
+        let inp = "[^9_1]: Mahābhāṣya of Patañjali, c. 150 B.C. Kāśikāvṛtti and Yoga-Sūtra-bhāṣya-ṭīkā by Vācaspatimiśra.";
+        let out = crate::sanskrit::hyphenator::hyphene(inp, true);
+        assert!(!out.contains('\n'), "unexpected newline in English/IAST footnote: {out}");
+        assert!(out.contains("Mahābhāṣya"), "case lost: {out}");
+        assert!(out.contains("Patañjali"), "case lost: {out}");
+        assert!(out.contains("Kāśikāvṛtti"), "case lost: {out}");
+        assert!(out.contains("Yoga-Sūtra-bhāṣya-ṭīkā"), "altered already-hyphenated token: {out}");
+        assert!(out.contains("Vācaspati-miśra"), "expected Vācaspati-miśra: {out}");
+    }
+
+    #[test]
+    fn test_blockquote_clause_newlines_preserves_prefix() {
+        use super::super::neural_slp1::is_neural_hyphenator_available;
+        if !is_neural_hyphenator_available(None) {
+            return;
+        }
+        let inp = "> धर्मक्षेत्रे कुरुक्षेत्रे समवेता युयुत्सवः । मामकाः पाण्डवाश्चैव किमकुर्वत सञ्जय ॥";
+        let out = crate::sanskrit::hyphenator::hyphene(inp, true);
+        assert!(out.contains('\n'), "expected clause newline in long blockquote: {out}");
+        for ln in out.lines() {
+            assert!(ln.starts_with("> "), "wrapped blockquote line missing '> ': {ln:?} in {out:?}");
+        }
     }
 }
