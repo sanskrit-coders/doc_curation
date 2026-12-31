@@ -14,7 +14,7 @@ Credential, OAuth client, token cache, and session file paths live in the `keys`
 | **Gmail** | `curation_utils.google.gmail` | Google OAuth client & Gmail token (`keys` skill) |
 | **Google Groups** (own/manage list, subscriptions) | API first (Directory/Groups Settings — Workspace groups only); `chrome-agent` UI fallback for personal `@googlegroups.com` | Read-only Groups token (`keys` skill); see the Google Groups section |
 | **LinkedIn** | `curation_utils.social.linkedin` | LinkedIn API credentials & token cache (`keys` skill) |
-| **X (`x.com`)** | Draft-only by default (`curation_utils.social.x_post`) | Posting needs paid API credits — see the X section |
+| **X (`x.com`)** | Draft-only API (`curation_utils.social.x_post`); live `chrome-agent` Web UI (`@dyugangaa` on `9222`, `@agnimaan` on `9223`) | API posting needs paid credits; Web sessions live on `chrome-agent` (`browser` skill) |
 | **Instagram** | `curation_utils.social.instagram` | Instagram API credentials & token cache (`keys` skill); Business/Creator account + public `https://` media URL required |
 | **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (`grammers` MTProto) + `doc-curation telegram audit` | Telegram API credentials & MTProto session (`keys` skill); see the Telegram section |
 | **YouTube** (video creation, publishing, comments, archives) | `video-making` skill (creation & audits) + `yt-pub` skill (upload, Studio, archiving) | Channel `@vishvasv`; both skills use `video_curation` + `chrome-agent` |
@@ -124,10 +124,14 @@ Never print, log, or commit API keys, tokens, or session contents (`keys` skill)
 3. Preview: `python -m curation_utils.social.linkedin post --body-file msg.txt --llm-name ... --prompt ... --dry-run`
 4. Post (after user approval): drop `--dry-run`.
 
-## X (`x.com`, draft-only unless paid API credits exist)
+## X (`x.com`, draft-only API; `chrome-agent` Web sessions)
 
 > **X API posting requires payment.** By default, do **not** run live `x_post post`.
 
+- **Live Web inspection via `chrome-agent` (`browser` skill):**
+  - `@dyugangaa` runs on CDP `9222` (`default`) and `@agnimaan` runs on CDP `9223` (see the `browser` skill's multi-account profiles).
+  - Read recent interactions headlessly from `https://x.com/notifications` and `https://x.com/<handle>/with_replies` (plus `/media/vvasuki/vData/text/x/` exported archives when available).
+  - Encrypted X Chat (`/i/chat`) redirects to `/i/chat/pin/recovery` until the 4-digit X Chat PIN is entered once in `--headed` mode for that profile.
 - Prepare a draft fitting `x.com`'s **280-character** limit; it doubles as a WhatsApp Status (and as a Telegram Story, which also has no posting API here).
 - Skip the `Sent by ...` attribution header on such short messages, or preview via `--dry-run` without `--llm-name`/`--prompt`.
 - Run steps 1–3 below only if the user explicitly confirms paid X API credits:
