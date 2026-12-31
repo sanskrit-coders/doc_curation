@@ -15,7 +15,7 @@ Credential, OAuth client, token cache, and session file paths live in the `keys`
 | **Google Groups** (own/manage list, subscriptions) | API first (Directory/Groups Settings — Workspace groups only); `chrome-agent` UI fallback for personal `@googlegroups.com` | Read-only Groups token (`keys` skill); see the Google Groups section |
 | **LinkedIn** | `curation_utils.social.linkedin` | LinkedIn API credentials & token cache (`keys` skill) |
 | **X (`x.com`)** | Draft-only API (`curation_utils.social.x_post`); live `chrome-agent` Web UI (`@dyugangaa` on `9222`, `@agnimaan` on `9223`) | API posting needs paid credits; Web sessions live on `chrome-agent` (`browser` skill) |
-| **Instagram** | `curation_utils.social.instagram` + live `chrome-agent` Web UI (`@vishvaasah` on `9222`) | API needs Business/Creator + `https://` media URL (`keys` skill); Web DMs (`/direct/inbox/`) live on `9222` |
+| **Instagram** | `curation_utils.social.instagram` + `doc-curation social post --instagram` (`@vishvaasah` on `9222`) | API needs Business/Creator + `https://` media URL (`keys` skill); Web UI posting & DMs (`/direct/inbox/`) live on `9222` |
 | **Facebook** | Live `chrome-agent` Web UI (`9222`) | Personal + `Dyugangā` page, `/notifications/`, and `/messages/` Messenger live on `9222` |
 | **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (`grammers` MTProto) + `doc-curation telegram audit` | Telegram API credentials & MTProto session (`keys` skill); see the Telegram section |
 | **YouTube** (video creation, publishing, comments, archives) | `video-making` skill (creation & audits) + `yt-pub` skill (upload, Studio, archiving) | Channel `@vishvasv`; both skills use `video_curation` + `chrome-agent` |
@@ -135,10 +135,10 @@ Never print, log, or commit API keys, tokens, or session contents (`keys` skill)
   - Encrypted X Chat (`/i/chat`) redirects to `/i/chat/pin/recovery` until the 4-digit X Chat PIN is entered once in `--headed` mode for that profile.
 - Prepare a draft fitting `x.com`'s **280-character** limit; it doubles as a WhatsApp Status (and as a Telegram Story, which also has no posting API here).
 - Skip the `Sent by ...` attribution header on such short messages, or preview via `--dry-run` without `--llm-name`/`--prompt`.
-- **Post a short text to X + WhatsApp Status together (`doc-curation social post`):**
-  - Preview first: `doc-curation social post --body-file msg.txt --dry-run` (verifies the logged-in X handle, composer, and WhatsApp Status editor; types/sends nothing), show the draft for approval per the Safety rules, then drop `--dry-run`.
-  - A live run posts to X (default `@dyugangaa`; `--x-account agnimaan` supported) and a WhatsApp text Status; `--skip-x` / `--skip-whatsapp` for one platform, `--json` for machine-readable results incl. the tweet URL.
-  - Gotchas: enforces X's 280-char limit; refuses when the logged-in handle ≠ requested account, inserted text doesn't round-trip, or WhatsApp's Send button isn't unique; revives hung WhatsApp tabs by reload. Details: `doc-curation social post --help`.
+- **Post a short text to X + WhatsApp Status (+ optional Instagram) (`doc-curation social post`):**
+  - Preview first: `doc-curation social post --body-file msg.txt [--instagram] --dry-run` (verifies logins/composers without posting; `--instagram` also renders a quote-card PNG when `--instagram-image` is omitted), show the draft + card for approval per the Safety rules, then drop `--dry-run`.
+  - A live run posts to X (default `@dyugangaa`; `--x-account agnimaan` supported), WhatsApp text Status, and (with `--instagram` or `--instagram-image`) Instagram Web UI (`@vishvaasah`); use `--skip-x` / `--skip-whatsapp` to narrow targets and `--json` for permalinks.
+  - Gotchas: enforces X's 280-char limit; refuses on handle mismatch, text-insert mismatch, or non-unique Send/Share buttons; revives hung WhatsApp tabs by reload. Details: `doc-curation social post --help`.
 - Run steps 1–3 below only if the user explicitly confirms paid X API credits:
 
 1. In X Developer Portal (**User authentication settings**), enable **Read and write**, register callback `http://localhost:18766/callback`, and configure client/token storage per the `keys` skill.
@@ -150,8 +150,9 @@ Never print, log, or commit API keys, tokens, or session contents (`keys` skill)
 1. Use a Business/Creator Instagram account with a Meta app (**Instagram API with Instagram Login**, scopes `instagram_business_basic,instagram_business_content_publish`), and store app credentials per the `keys` skill.
 2. Authorize: `python -m curation_utils.social.instagram auth` (or `exchange --code <CODE>` if Meta uses an HTTPS callback).
 3. Preview & post (requires public `https://` image URL): `python -m curation_utils.social.instagram post --image-url https://... --body-file caption.txt --dry-run`
-4. **Live Web inspection via `chrome-agent` `default` (CDP `9222`, `browser` skill):**
-   - **Instagram (`@vishvaasah`):** `https://www.instagram.com/direct/inbox/` and `/direct/requests/` work headlessly without extra login prompts.
+4. **Live Web posting & inspection via `chrome-agent` `default` (CDP `9222`, `browser` skill):**
+   - **Instagram (`@vishvaasah`) posting:** when API credentials or a public image URL aren't set, use `doc-curation social post --body-file caption.txt --skip-x --skip-whatsapp --instagram [--instagram-image img.png]` (dry-run + approval first; auto-renders a Devanāgarī quote card via Chrome HarfBuzz when `--instagram-image` is omitted).
+   - **Instagram (`@vishvaasah`) DMs:** `https://www.instagram.com/direct/inbox/` and `/direct/requests/` work headlessly without extra login prompts.
    - **Facebook (`Vishvas Recreated Rareuse Vasuki` + `Dyugangā द्युगङ्गा`):** `https://www.facebook.com/notifications/` and `https://www.facebook.com/messages/` (Messenger) work headlessly on `9222`.
 
 ## YouTube

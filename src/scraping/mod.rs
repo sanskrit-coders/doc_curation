@@ -2,6 +2,7 @@
 
 pub mod geni;
 pub mod html_scraper;
+pub mod instagram_web;
 pub mod misc_sites;
 pub mod sacred_texts;
 pub mod telegram;

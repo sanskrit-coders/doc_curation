@@ -58,6 +58,7 @@ use doc_curation::sanskrit::veda::{
     vaajasaneyi_dedup,
 };
 use doc_curation::scraping::geni;
+use doc_curation::scraping::instagram_web;
 use doc_curation::scraping::whatsapp;
 use doc_curation::scraping::{x_lists, x_web};
 use doc_curation::scraping::misc_sites::{
@@ -856,7 +857,7 @@ enum XCommands {
 
 #[derive(Subcommand)]
 enum SocialCommands {
-    /// Post --body-file text to X (default @dyugangaa) and as a WhatsApp text Status
+    /// Post --body-file text to X (default @dyugangaa), WhatsApp text Status, and optionally Instagram
     Post {
         #[arg(long)]
         body_file: PathBuf,
@@ -870,6 +871,16 @@ enum SocialCommands {
         skip_x: bool,
         #[arg(long)]
         skip_whatsapp: bool,
+        /// Also post to Instagram Web UI (auto-renders a quote-card PNG when --instagram-image is omitted)
+        #[arg(long)]
+        instagram: bool,
+        /// Explicit image file for Instagram (implies --instagram)
+        #[arg(long)]
+        instagram_image: Option<PathBuf>,
+        #[arg(long, default_value = instagram_web::DEFAULT_INSTAGRAM_ACCOUNT)]
+        instagram_account: String,
+        #[arg(long)]
+        instagram_cdp_url: Option<String>,
         #[arg(long)]
         dry_run: bool,
         #[arg(long)]
@@ -4173,18 +4184,25 @@ fn run(cli: Cli) -> Result<(), String> {
                 whatsapp_cdp_url,
                 skip_x,
                 skip_whatsapp,
+                instagram,
+                instagram_image,
+                instagram_account,
+                instagram_cdp_url,
                 dry_run,
                 json: as_json,
             } => {
-                if skip_x && skip_whatsapp {
+                let want_instagram = instagram || instagram_image.is_some();
+                if skip_x && skip_whatsapp && !want_instagram {
                     return Err(
-                        "nothing to do: both --skip-x and --skip-whatsapp set".to_string(),
+                        "nothing to do: --skip-x and --skip-whatsapp set without --instagram"
+                            .to_string(),
                     );
                 }
                 let text = fs::read_to_string(&body_file)
                     .map_err(|e| format!("read {}: {e}", body_file.display()))?;
                 let mut x_rep = None;
                 let mut wa_rep = None;
+                let mut ig_rep = None;
                 let mut errs: Vec<String> = Vec::new();
                 if !skip_x {
                     match x_web::post_x_web(&x_account, x_cdp_url.as_deref(), &text, dry_run) {
@@ -4198,10 +4216,23 @@ fn run(cli: Cli) -> Result<(), String> {
                         Err(e) => errs.push(format!("WhatsApp Status: {e}")),
                     }
                 }
+                if want_instagram {
+                    match instagram_web::post_instagram_web(
+                        &instagram_account,
+                        instagram_cdp_url.as_deref(),
+                        &text,
+                        instagram_image.as_deref(),
+                        dry_run,
+                    ) {
+                        Ok(r) => ig_rep = Some(r),
+                        Err(e) => errs.push(format!("Instagram: {e}")),
+                    }
+                }
                 if as_json {
                     let payload = serde_json::json!({
                         "x": x_rep,
                         "whatsapp_status": wa_rep,
+                        "instagram": ig_rep,
                         "errors": errs.clone(),
                     });
                     println!("{}", serde_json::to_string_pretty(&payload).unwrap());
@@ -4211,6 +4242,9 @@ fn run(cli: Cli) -> Result<(), String> {
                     }
                     if let Some(ref r) = wa_rep {
                         print!("{}", whatsapp::format_wa_status_post_report(r));
+                    }
+                    if let Some(ref r) = ig_rep {
+                        print!("{}", instagram_web::format_instagram_post_report(r));
                     }
                 }
                 if errs.is_empty() {
