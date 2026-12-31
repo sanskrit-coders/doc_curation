@@ -241,7 +241,7 @@ Use `doc-curation proofread-check` (`doc_curation::sanskrit::proofread_check`) o
 #### 8. Draft the findings
 
 1. Order by severity, each with `file:line`.
-2. Group a recurring fault once (representative line + list of all other locations) instead of commenting per instance.
+2. **One line per inline comment (never bundle multiple lines)**: anchor a separate inline comment directly on each distinct in-diff line/location instead of grouping multiple lines (`:293`, `:297`, `:144`) or files into one numbered comment.
 3. Apply the maintainer's standing demand where relevant: fix **everywhere** (सर्वत्र), not only at flagged spots.
 4. Do **not** append `मद्-अनुज्ञाम् प्रतीक्षताम्` by default — only where vvasuki explicitly demanded permission-gating for that contributor/PR.
 5. **Quote clearly (3+ words) & state concrete fixes**: when locating a passage, always quote **at least 3 words** (never a clipped fragment like `...हागॆ`); explain formatting fixes concretely (with an example or doc link rather than bare jargon like `0-space`).
