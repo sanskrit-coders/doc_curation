@@ -592,15 +592,41 @@ pub fn ingest_ocr_books(
 
     tsv_store::append_rows(&rows, Some(&tsv_resolved), "add", false)?;
     let tsv_str = tsv_resolved.to_string_lossy().to_string();
+    let new_sps: std::collections::HashSet<String> = rows
+        .iter()
+        .filter_map(|r| r.get("source_path").cloned())
+        .collect();
+    let new_urls: std::collections::HashSet<String> = rows
+        .iter()
+        .filter_map(|r| r.get("site_path").cloned())
+        .collect();
     let (multi_url, dead_urls, collisions) =
         audit_catalog_site_paths(&opts.vishvasa_dir, Some(&tsv_str), None, 4);
-    if !dead_urls.is_empty() || !collisions.is_empty() || !multi_url.is_empty() {
+    let own_dead: Vec<_> = dead_urls
+        .iter()
+        .filter(|(sp, _)| new_sps.contains(sp))
+        .collect();
+    let own_multi: Vec<_> = multi_url
+        .iter()
+        .filter(|(sp, _)| new_sps.contains(sp))
+        .collect();
+    let own_coll: Vec<_> = collisions
+        .iter()
+        .filter(|(u, _)| new_urls.contains(*u))
+        .collect();
+    if !own_dead.is_empty() || !own_coll.is_empty() || !own_multi.is_empty() {
         return Err(format!(
-            "Catalog audit failed after append: dead_urls={}, collisions={}, multi_url={}",
+            "Catalog audit failed on newly added rows: dead_urls={:?}, collisions={:?}, multi_url={:?}",
+            own_dead, own_coll, own_multi
+        ));
+    }
+    if !dead_urls.is_empty() || !collisions.is_empty() || !multi_url.is_empty() {
+        eprintln!(
+            "Note: pre-existing repo-wide map.tsv audit warnings: dead_urls={}, collisions={}, multi_url={}",
             dead_urls.len(),
             collisions.len(),
             multi_url.len()
-        ));
+        );
     }
 
     let tsv_rel = tsv_resolved
