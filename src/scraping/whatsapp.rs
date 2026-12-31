@@ -1675,6 +1675,26 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                 })
                 .unwrap_or_else(|| q_raw.to_string());
 
+            // Ensure the Chats navigation tab is active (e.g. if Status/Calls/Channels drawer is covering #pane-side).
+            if let Ok(cval) = cdp.eval_js(
+                r#"(() => {
+                  const btn = document.querySelector('header button[aria-label="Chats"], nav button[aria-label="Chats"], button[aria-label="Chats"]');
+                  if (!btn) return "";
+                  if (btn.getAttribute('aria-pressed') === 'true') return "";
+                  const rc = btn.getBoundingClientRect();
+                  if (rc.width === 0 || rc.height === 0) return "";
+                  return JSON.stringify({x: rc.left + rc.width/2, y: rc.top + rc.height/2});
+                })()"#,
+                false,
+            ) {
+                if let Ok(pt) = serde_json::from_str::<Value>(cval.as_str().unwrap_or("{}")) {
+                    if let (Some(cx), Some(cy)) = (pt.get("x").and_then(|v| v.as_f64()), pt.get("y").and_then(|v| v.as_f64())) {
+                        cdp.click_xy(cx, cy)?;
+                        std::thread::sleep(Duration::from_millis(500));
+                    }
+                }
+            }
+
             let clear_wa_search = |cdp: &mut CdpSession| -> Result<(), String> {
                 if let Ok(bval) = cdp.eval_js(
                     r#"(() => {
@@ -1841,12 +1861,7 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                           const scrollers = Array.from(main.querySelectorAll('div'))
                             .filter(d => d.scrollHeight > d.clientHeight + 50 && ['auto', 'scroll'].includes(getComputedStyle(d).overflowY))
                             .sort((a, b) => b.scrollHeight - a.scrollHeight);
-                          let st = -1;
-                          if (scrollers[0]) {
-                            st = scrollers[0].scrollTop;
-                            const delta = Math.max(500, Math.floor(scrollers[0].clientHeight * 0.85));
-                            scrollers[0].scrollTop = Math.max(0, scrollers[0].scrollTop - delta);
-                          }
+                          const st = scrollers[0] ? scrollers[0].scrollTop : -1;
                           return JSON.stringify({header: hdr, msgs, st});
                         })()"#,
                         false,
@@ -1915,9 +1930,8 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                                     if let Ok(cval) = cdp.eval_js(&coord_js, false) {
                                         if let Ok(cobj) = serde_json::from_str::<Value>(cval.as_str().unwrap_or("{}")) {
                                             if let (Some(dx), Some(dy)) = (cobj.get("x").and_then(|v| v.as_f64()), cobj.get("y").and_then(|v| v.as_f64())) {
-                                                for ev in ["mousePressed", "mouseReleased"] {
-                                                    cdp.call("Input.dispatchMouseEvent", json!({"type": ev, "x": dx, "y": dy, "button": "left", "clickCount": 1}))?;
-                                                }
+                                                std::thread::sleep(Duration::from_millis(120));
+                                                cdp.click_xy(dx, dy)?;
                                                 clicked_downloads.insert(dl_key);
                                                 if let Some(ref mut guard) = dl_guard {
                                                     guard.drain_events(Duration::from_secs(4))?;
@@ -1938,6 +1952,22 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                     if step == scrolls || zero_top_streak >= 3 {
                         break;
                     }
+                    // Scroll up AFTER clicking any matched attachments in the current viewport
+                    // so WhatsApp Web's virtualized list does not unmount them first.
+                    let _ = cdp.eval_js(
+                        r#"(() => {
+                          const main = document.querySelector('#main');
+                          if (!main) return -1;
+                          const s = Array.from(main.querySelectorAll('div'))
+                            .filter(d => d.scrollHeight > d.clientHeight + 50 && ['auto', 'scroll'].includes(getComputedStyle(d).overflowY))
+                            .sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+                          if (!s) return -1;
+                          const delta = Math.max(500, Math.floor(s.clientHeight * 0.85));
+                          s.scrollTop = Math.max(0, s.scrollTop - delta);
+                          return s.scrollTop;
+                        })()"#,
+                        false,
+                    );
                     if st <= 0.0 {
                         std::thread::sleep(Duration::from_millis(1500));
                     } else {
@@ -1945,11 +1975,22 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                     }
                 }
                 if let Some(ref mut guard) = dl_guard {
+                    let wait_begin = std::time::Instant::now();
+                    while guard.active_count() == 0
+                        && guard.completed().len() < clicked_downloads.len()
+                        && wait_begin.elapsed() < Duration::from_secs(8)
+                    {
+                        guard.drain_events(Duration::from_millis(500))?;
+                    }
                     if guard.active_count() > 0 {
                         guard.wait_for_active(Duration::from_secs(60))?;
                     } else {
                         guard.drain_events(Duration::from_millis(800))?;
                     }
+                }
+                if opened_chat_header.is_none() && opened_messages.is_empty() {
+                    let _ = clear_wa_search(&mut cdp);
+                    return Err(format!("Clicked WhatsApp chat '{q_raw}' but #main panel did not open"));
                 }
             } else {
                 let _ = clear_wa_search(&mut cdp);
