@@ -548,7 +548,7 @@ pub struct KaggleInteractiveSession {
     pub kernel_id: String,
 }
 
-fn find_kaggle_python() -> String {
+pub(crate) fn find_kaggle_python() -> String {
     let cand = crate::hugo_site::expanduser("~/.local/bin/kaggle");
     if Path::new(&cand).is_file() {
         if let Ok(txt) = fs::read_to_string(&cand) {
@@ -568,8 +568,10 @@ fn find_kaggle_python() -> String {
 
 fn run_kaggle_sdk_json(code: &str, timeout_s: u64) -> Result<Value, String> {
     let py = find_kaggle_python();
-    let out = Command::new(&py)
-        .args(["-c", code])
+    let mut cmd = Command::new(&py);
+    cmd.args(["-c", code]);
+    crate::kaggle_accounts::apply_kaggle_auth(&mut cmd);
+    let out = cmd
         .output()
         .map_err(|e| format!("Failed to invoke {py}: {e}"))?;
     let _ = timeout_s;

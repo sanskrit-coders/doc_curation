@@ -656,12 +656,30 @@ fn credential_path_re() -> &'static Regex {
   })
 }
 
+fn non_primary_gmail_re() -> &'static Regex {
+  static R: OnceLock<Regex> = OnceLock::new();
+  R.get_or_init(|| {
+    Regex::new(r"(?i)(?:[a-z0-9._%+-]+@gmail\.com|chrome-agent\s+--account\b|google-chrome-agent-[a-z0-9_-]+)").unwrap()
+  })
+}
+
 pub fn check_skill_file(
   skill_dir_name: &str,
   skill_md: &Path,
   max_line_len: usize,
   max_desc_len: usize,
   stale_ids: &[&str],
+) -> Vec<SkillIssue> {
+  check_skill_file_with_privacy(skill_dir_name, skill_md, max_line_len, max_desc_len, stale_ids, false)
+}
+
+pub fn check_skill_file_with_privacy(
+  skill_dir_name: &str,
+  skill_md: &Path,
+  max_line_len: usize,
+  max_desc_len: usize,
+  stale_ids: &[&str],
+  is_private: bool,
 ) -> Vec<SkillIssue> {
   let mut issues = Vec::new();
   if !skill_id_re().is_match(skill_dir_name) || skill_dir_name.chars().count() > 64 {
@@ -811,6 +829,25 @@ pub fn check_skill_file(
         });
       }
     }
+
+    if !is_private {
+      for m in non_primary_gmail_re().find_iter(line) {
+        let matched = m.as_str();
+        if matched.eq_ignore_ascii_case("vishvas.vasuki@gmail.com")
+          || matched.eq_ignore_ascii_case("example@gmail.com")
+        {
+          continue;
+        }
+        issues.push(SkillIssue {
+          file: skill_md.to_path_buf(),
+          line: Some(ln),
+          kind: "non_primary_google_account",
+          message: format!(
+            "reference to non-vishvas.vasuki Google account ({matched:?}) requires making this skill private"
+          ),
+        });
+      }
+    }
   }
 
   issues
@@ -851,7 +888,8 @@ pub fn check_skills_and_refs(
       continue;
     }
     // Skip dangling symlinks (e.g. private skills absent on clean CI).
-    if is_symlink(&entry) && !entry.exists() {
+    let entry_is_private = is_symlink(&entry);
+    if entry_is_private && !entry.exists() {
       continue;
     }
     if !entry.is_dir() {
@@ -868,12 +906,13 @@ pub fn check_skills_and_refs(
       });
       continue;
     }
-    issues.extend(check_skill_file(
+    issues.extend(check_skill_file_with_privacy(
       &fname,
       &skill_md,
       max_line_len,
       max_desc_len,
       stale_ids,
+      entry_is_private,
     ));
   }
 
@@ -1110,6 +1149,29 @@ mod tests {
     let (checked3, issues3) = check_skills_and_refs(&ddir, &["keys".into()], 400, 700, STALE_SKILL_IDS).unwrap();
     assert_eq!(checked3, 1);
     assert!(issues3.is_empty(), "unexpected issues for keys skill: {issues3:?}");
+
+    // 4. Non-primary Google account fails in a public skill, passes in a private symlinked skill
+    let leak_dir = skills.join("leak-skill");
+    fs::create_dir_all(&leak_dir).unwrap();
+    fs::write(
+      leak_dir.join("SKILL.md"),
+      "---\nname: leak-skill\ndescription: Short valid description.\n---\n\n- Use secondary@gmail.com or `chrome-agent --account alt`.\n",
+    )
+    .unwrap();
+    let (_, issues4) = check_skills_and_refs(&ddir, &["leak-skill".into()], 400, 700, STALE_SKILL_IDS).unwrap();
+    assert!(issues4.iter().any(|i| i.kind == "non_primary_google_account"), "{issues4:?}");
+
+    let priv_root = tmp.path().join("private");
+    let priv_skill = make_private(&priv_root, "priv-skill");
+    fs::write(
+      priv_skill.join("SKILL.md"),
+      "---\nname: priv-skill\ndescription: Short valid description.\n---\n\n- Use secondary@gmail.com.\n",
+    )
+    .unwrap();
+    let priv_link = skills.join("priv-skill");
+    update_private_symlink(&priv_link, &priv_skill, false).unwrap();
+    let (_, issues5) = check_skills_and_refs(&ddir, &["priv-skill".into()], 400, 700, STALE_SKILL_IDS).unwrap();
+    assert!(issues5.is_empty(), "unexpected issues for private skill: {issues5:?}");
   }
 
   #[test]

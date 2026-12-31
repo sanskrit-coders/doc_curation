@@ -614,11 +614,11 @@ pub fn stage_and_push_vlm_kernel(kernel_stage_dir: &Path, push: bool) -> Result<
             .ok()
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| crate::hugo_site::expanduser("~/.local/bin/kaggle"));
-        let st = Command::new(kbin)
-            .args(["kernels", "push", "-p"])
-            .arg(kernel_stage_dir)
-            .status()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = Command::new(kbin);
+        cmd.args(["kernels", "push", "-p"])
+            .arg(kernel_stage_dir);
+        crate::kaggle_accounts::apply_kaggle_auth(&mut cmd);
+        let st = cmd.status().map_err(|e| e.to_string())?;
         if !st.success() {
             return Err(format!("kaggle kernels push failed: {st}"));
         }

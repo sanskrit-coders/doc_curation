@@ -11,6 +11,7 @@ pub mod ebook;
 pub mod error;
 pub mod hugo_site;
 pub mod image;
+pub mod kaggle_accounts;
 pub mod legal;
 pub mod legal_redact;
 pub mod legal_rti;

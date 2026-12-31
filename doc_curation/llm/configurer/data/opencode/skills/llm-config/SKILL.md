@@ -31,8 +31,9 @@ cargo run --manifest-path ~/gitland/sanskrit-coders/doc_curation/Cargo.toml --bi
 
 ### Private skills
 
-A skill that must not live in the public `doc_curation` repo (personal/family data, tokens-adjacent tooling) lives in a private vault instead.
+A skill that must not live in the public `doc_curation` repo (personal/family data, tokens-adjacent tooling, or any reference to non-`vishvas.vasuki` Google accounts) lives in a private vault instead.
 
+- **Non-`vishvas.vasuki` Google accounts rule:** any skill referencing secondary, family, or org Google accounts/aliases (or multi-account rotation across them) must be private.
 - Current vault: `~/gitland/vishvAsa/rahaShTippanyaH/static/opencode/skills/<name>/` (`PRIVATE_SKILLS_ROOT` in the configurer `common` module; override with env `DOC_CURATION_PRIVATE_SKILLS_ROOT`).
 - Management is identical to canonical skills, via one relative symlink:
 
@@ -43,9 +44,9 @@ A skill that must not live in the public `doc_curation` repo (personal/family da
   - It warns when a private `SKILL.md` frontmatter `name` ≠ directory name.
   - A real (non-symlink) dir at the canonical place is a reported conflict, never deleted.
   - `--prune` additionally removes dangling canonical private links whose private dir has vanished.
-- To privatize an existing skill: `mv` its canonical dir into the private root, then run `symlinks` — it creates the link. To un-privatize, reverse it.
+- To privatize an existing skill: `mv` its canonical dir into the private root, then run `symlinks` — it creates the link (and `git rm -r` the old tracked dir so `.git/index` stays clean). To un-privatize, reverse it.
 - Private skills so far (tests: `tests/configurer_symlinks_test`):
-  - `browser`, `keys`, `money`, `docs`, `upavishvaasa`, `logging`, `relationship`, `movie-tv`, `travel`, `url-note-saving`, `website`.
+  - `browser`, `docs`, `keys`, `logging`, `money`, `movie-tv`, `relationship`, `remote-execution`, `travel`, `upavishvaasa`, `url-note-saving`, `website`.
 
 ## Updating derived AI prompts
 
@@ -178,9 +179,10 @@ The **`opencode-san`** plugin (`~/gitland/sanskrit-coders/opencode-san`, GitHub 
 
 - Anything already in `AGENTS.md` (niceness, Rust-first, git safety, subagent/model selection) is referenced, not repeated.
 
-### 8. No secrets
+### 8. No secrets or secondary accounts
 
 - No tokens, passwords or private file contents; only their locations.
+- No non-`vishvas.vasuki` Google accounts in public skills; privatize any skill referencing them (see "Private skills").
 
 ### 9. Refer, don't re-document code
 

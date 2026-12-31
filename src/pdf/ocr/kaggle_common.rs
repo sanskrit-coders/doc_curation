@@ -38,10 +38,10 @@ pub fn wait_for_dataset_ready(dataset_id: &str, timeout_s: u64, poll_s: f64) -> 
     let kb = kaggle_bin();
     let deadline = Instant::now() + Duration::from_secs(timeout_s);
     while Instant::now() < deadline {
-        if let Ok(out) = Command::new(&kb)
-            .args(["datasets", "status", dataset_id])
-            .output()
-        {
+        let mut cmd = Command::new(&kb);
+        cmd.args(["datasets", "status", dataset_id]);
+        crate::kaggle_accounts::apply_kaggle_auth(&mut cmd);
+        if let Ok(out) = cmd.output() {
             if out.status.success()
                 && String::from_utf8_lossy(&out.stdout)
                     .to_lowercase()
@@ -63,26 +63,23 @@ pub fn upsert_kaggle_dataset(
     wait_timeout_s: u64,
 ) -> Result<(), String> {
     let kb = kaggle_bin();
-    let chk = Command::new(&kb)
-        .args(["datasets", "status", dataset_id])
-        .output()
-        .map_err(|e| e.to_string())?;
+    let mut chk_cmd = Command::new(&kb);
+    chk_cmd.args(["datasets", "status", dataset_id]);
+    crate::kaggle_accounts::apply_kaggle_auth(&mut chk_cmd);
+    let chk = chk_cmd.output().map_err(|e| e.to_string())?;
     let ready = chk.status.success()
         && String::from_utf8_lossy(&chk.stdout)
             .to_lowercase()
             .contains("ready");
     let st_str = staging_dir.to_string_lossy().into_owned();
-    let status = if ready {
-        Command::new(&kb)
-            .args(["datasets", "version", "-p", &st_str, "-m", version_msg, "--dir-mode", "zip"])
-            .status()
-            .map_err(|e| e.to_string())?
+    let mut cmd = Command::new(&kb);
+    if ready {
+        cmd.args(["datasets", "version", "-p", &st_str, "-m", version_msg, "--dir-mode", "zip"]);
     } else {
-        Command::new(&kb)
-            .args(["datasets", "create", "-p", &st_str, "--dir-mode", "zip"])
-            .status()
-            .map_err(|e| e.to_string())?
-    };
+        cmd.args(["datasets", "create", "-p", &st_str, "--dir-mode", "zip"]);
+    }
+    crate::kaggle_accounts::apply_kaggle_auth(&mut cmd);
+    let status = cmd.status().map_err(|e| e.to_string())?;
     if !status.success() {
         return Err(format!("kaggle dataset push failed with status {:?}", status.code()));
     }
@@ -201,10 +198,10 @@ pub fn stage_kaggle_kernel(
 
     if push {
         let kb = kaggle_bin();
-        let status = Command::new(&kb)
-            .args(["kernels", "push", "-p", &kernel_stage_dir.to_string_lossy()])
-            .status()
-            .map_err(|e| e.to_string())?;
+        let mut cmd = Command::new(&kb);
+        cmd.args(["kernels", "push", "-p", &kernel_stage_dir.to_string_lossy()]);
+        crate::kaggle_accounts::apply_kaggle_auth(&mut cmd);
+        let status = cmd.status().map_err(|e| e.to_string())?;
         if !status.success() {
             return Err(format!("kaggle kernels push failed with {:?}", status.code()));
         }

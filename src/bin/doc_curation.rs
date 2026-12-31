@@ -1278,7 +1278,7 @@ enum OcrCommands {
         batch_name: Option<String>,
         #[arg(long)]
         drive_upload: bool,
-        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,alt1,alt2")
         #[arg(long)]
         kaggle_accounts: Option<String>,
         #[arg(long, default_value_t = 0.5)]
@@ -1295,7 +1295,7 @@ enum OcrCommands {
         machine_shape: String,
         #[arg(long)]
         dry_run: bool,
-        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,alt1,alt2")
         #[arg(long)]
         kaggle_accounts: Option<String>,
         #[arg(long, default_value_t = 0.5)]
@@ -1336,7 +1336,7 @@ enum OcrCommands {
         batch_name: Option<String>,
         #[arg(long)]
         drive_upload: bool,
-        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,alt1,alt2")
         #[arg(long)]
         kaggle_accounts: Option<String>,
         #[arg(long, default_value_t = 0.5)]
@@ -1353,7 +1353,7 @@ enum OcrCommands {
         machine_shape: String,
         #[arg(long)]
         dry_run: bool,
-        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,alt1,alt2")
         #[arg(long)]
         kaggle_accounts: Option<String>,
         #[arg(long, default_value_t = 0.5)]
@@ -1390,7 +1390,7 @@ enum OcrCommands {
         batch_name: Option<String>,
         #[arg(long)]
         drive_upload: bool,
-        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,alt1,alt2")
         #[arg(long)]
         kaggle_accounts: Option<String>,
         #[arg(long, default_value_t = 0.5)]
@@ -1407,7 +1407,7 @@ enum OcrCommands {
         machine_shape: String,
         #[arg(long)]
         dry_run: bool,
-        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,alt1,alt2")
         #[arg(long)]
         kaggle_accounts: Option<String>,
         #[arg(long, default_value_t = 0.5)]
@@ -1434,7 +1434,7 @@ enum OcrCommands {
         batch_name: Option<String>,
         #[arg(long)]
         drive_upload: bool,
-        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,alt1,alt2")
         #[arg(long)]
         kaggle_accounts: Option<String>,
         #[arg(long, default_value_t = 0.5)]
@@ -1454,7 +1454,7 @@ enum RemoteJobsCommands {
     },
     /// Validate and store a Kaggle KGAT_... access token in kunchikA/tokens.toml
     KaggleRegisterToken {
-        /// Account alias (e.g. default, kashcid, shruthi, sb, vaishvaasi, vajrayudhma)
+        /// Account alias (e.g. default, alt1, ...)
         #[arg(long)]
         alias: String,
         /// Path to downloaded Kaggle access_token file
@@ -1482,7 +1482,7 @@ enum RemoteJobsCommands {
         poll_interval: f64,
         #[arg(long, default_value_t = 10800.0)]
         max_wait: f64,
-        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,alt1,alt2")
         #[arg(long)]
         kaggle_accounts: Option<String>,
         #[arg(long, default_value_t = 0.5)]
