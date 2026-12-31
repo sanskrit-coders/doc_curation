@@ -175,14 +175,15 @@ When the `default` Colab account hits GPU usage limits (`Cannot connect to GPU b
 1. Start the secondary agent profile headlessly: `~/.local/bin/chrome-agent --account <alias>`.
 2. Share the staged Drive notebook and batch zip with the secondary account (or make the batch zip link-readable so the notebook can fetch it with `gdown <file_id>`).
    - Secondary accounts mount *their own* `MyDrive/`, not the primary account's `MyDrive/` — either fetch the batch zip by Drive file ID (`gdown`) or add a Drive shortcut to the shared folder in the secondary account's `MyDrive/`.
-3. Run `colab-run` targeting that account's CDP port and email hint:
+3. Run `colab-run` with automatic multi-account rotation (`--accounts all` or a comma list) and built-in persistent `BrowserDownloadGuard` (`--wait-download` verifies `.crdownload` completion before disconnecting):
    ```bash
    doc-curation remote-jobs colab-run \
-     --cdp-url http://127.0.0.1:<port> \
-     --account-hint <email> \
-     --notebook <drive-id-or-url> --per-cell-timeout-s 1800
+     --accounts all \
+     --notebook <drive-id-or-url> \
+     --cells 1,3,4,5,6 --wait-download <results.zip> --per-cell-timeout-s 7200
    ```
-4. Retrieve the results zip either from `~/Downloads` via Colab's `files.download` (after enabling `Browser.setDownloadBehavior` on the target CDP port per `browser` skill — lets you skip `drive.mount` with `--cells` to avoid first-time Drive OAuth loops) or from the secondary account's Drive.
+   *(Or target a single port/account explicitly via `--cdp-url http://127.0.0.1:<port> --account-hint <email>`.)*
+4. Retrieve the results zip either from `~/Downloads` via Colab's `files.download` (`BrowserDownloadGuard` is active by default — lets you skip `drive.mount` with `--cells` to avoid first-time Drive OAuth loops) or from the secondary account's Drive.
 
 ### Live tunnel (interactive endpoint)
 

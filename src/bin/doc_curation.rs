@@ -6,7 +6,13 @@ use doc_curation::hugo_site::ocr_ingest::{
     ingest_ocr_books, IngestBookSpec, IngestOptions, DEFAULT_VV_ROOT,
 };
 use doc_curation::hugo_site::VISHVASA_DIR;
-use doc_curation::colab_cdp::{run_colab_notebook_via_cdp, ColabRunOptions, DEFAULT_CDP_URL};
+use doc_curation::colab_cdp::{
+    run_colab_notebook_via_cdp, run_colab_with_account_rotation, ColabRunOptions, DEFAULT_CDP_URL,
+};
+use doc_curation::kaggle_accounts::{
+    activate_kaggle_account_for_run, list_kaggle_account_quotas, load_kaggle_accounts,
+    parse_account_spec, register_kaggle_token, rewrite_kaggle_owner, set_active_kaggle_token,
+};
 use doc_curation::legal;
 use doc_curation::legal_redact;
 use doc_curation::legal_rti;
@@ -1272,6 +1278,11 @@ enum OcrCommands {
         batch_name: Option<String>,
         #[arg(long)]
         drive_upload: bool,
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        #[arg(long)]
+        kaggle_accounts: Option<String>,
+        #[arg(long, default_value_t = 0.5)]
+        min_gpu_hours: f64,
     },
     ChitrapathakPushKernel {
         #[arg(long)]
@@ -1284,6 +1295,11 @@ enum OcrCommands {
         machine_shape: String,
         #[arg(long)]
         dry_run: bool,
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        #[arg(long)]
+        kaggle_accounts: Option<String>,
+        #[arg(long, default_value_t = 0.5)]
+        min_gpu_hours: f64,
     },
     ChitrapathakExport {
         #[arg(long)]
@@ -1320,6 +1336,11 @@ enum OcrCommands {
         batch_name: Option<String>,
         #[arg(long)]
         drive_upload: bool,
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        #[arg(long)]
+        kaggle_accounts: Option<String>,
+        #[arg(long, default_value_t = 0.5)]
+        min_gpu_hours: f64,
     },
     DatalabPushKernel {
         #[arg(long)]
@@ -1332,6 +1353,11 @@ enum OcrCommands {
         machine_shape: String,
         #[arg(long)]
         dry_run: bool,
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        #[arg(long)]
+        kaggle_accounts: Option<String>,
+        #[arg(long, default_value_t = 0.5)]
+        min_gpu_hours: f64,
     },
     DatalabExport {
         #[arg(long)]
@@ -1364,6 +1390,11 @@ enum OcrCommands {
         batch_name: Option<String>,
         #[arg(long)]
         drive_upload: bool,
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        #[arg(long)]
+        kaggle_accounts: Option<String>,
+        #[arg(long, default_value_t = 0.5)]
+        min_gpu_hours: f64,
     },
     SansarPushKernel {
         #[arg(long)]
@@ -1376,6 +1407,11 @@ enum OcrCommands {
         machine_shape: String,
         #[arg(long)]
         dry_run: bool,
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        #[arg(long)]
+        kaggle_accounts: Option<String>,
+        #[arg(long, default_value_t = 0.5)]
+        min_gpu_hours: f64,
     },
     QwenVlStage {
         #[arg(long)]
@@ -1398,11 +1434,39 @@ enum OcrCommands {
         batch_name: Option<String>,
         #[arg(long)]
         drive_upload: bool,
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        #[arg(long)]
+        kaggle_accounts: Option<String>,
+        #[arg(long, default_value_t = 0.5)]
+        min_gpu_hours: f64,
     },
 }
 
 #[derive(Subcommand)]
 enum RemoteJobsCommands {
+    /// Check GPU/TPU quota across configured Kaggle accounts
+    KaggleQuota {
+        /// Comma-separated aliases or "all"
+        #[arg(long, default_value = "all")]
+        accounts: String,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate and store a Kaggle KGAT_... access token in kunchikA/tokens.toml
+    KaggleRegisterToken {
+        /// Account alias (e.g. default, kashcid, shruthi, sb, vaishvaasi, vajrayudhma)
+        #[arg(long)]
+        alias: String,
+        /// Path to downloaded Kaggle access_token file
+        #[arg(long)]
+        token_file: Option<PathBuf>,
+        /// Read token from X11 clipboard via xclip
+        #[arg(long)]
+        from_clipboard: bool,
+        /// Read token from stdin
+        #[arg(long)]
+        from_stdin: bool,
+    },
     KaggleRun {
         #[arg(long)]
         slug: String,
@@ -1418,10 +1482,18 @@ enum RemoteJobsCommands {
         poll_interval: f64,
         #[arg(long, default_value_t = 10800.0)]
         max_wait: f64,
+        /// Rotate/select Kaggle account(s) (e.g. "all" or "default,kashcid,shruthi")
+        #[arg(long)]
+        kaggle_accounts: Option<String>,
+        #[arg(long, default_value_t = 0.5)]
+        min_gpu_hours: f64,
     },
     KaggleCancel {
         #[arg(long)]
         session_id: i64,
+        /// Optional Kaggle account alias owning the session
+        #[arg(long)]
+        kaggle_account: Option<String>,
     },
     /// Drive a staged Colab notebook via logged-in chrome-agent CDP (auto-approves Drive OAuth)
     ColabRun {
@@ -1439,6 +1511,17 @@ enum RemoteJobsCommands {
         poll_interval_ms: u64,
         #[arg(long)]
         account_hint: Option<String>,
+        /// Rotate through chrome-agent account aliases (e.g. "all" or "default,kashcid,sb")
+        #[arg(long)]
+        accounts: Option<String>,
+        /// Directory for BrowserDownloadGuard (defaults to ~/Downloads)
+        #[arg(long)]
+        download_dir: Option<PathBuf>,
+        /// Optional filename expected in download_dir before disconnecting runtime
+        #[arg(long)]
+        wait_download: Option<String>,
+        #[arg(long, default_value_t = 300)]
+        wait_download_timeout_s: u64,
         #[arg(long)]
         rerun_completed: bool,
         #[arg(long)]
@@ -1673,6 +1756,27 @@ fn parse_pages_usize(spec: Option<&str>) -> Vec<usize> {
         .into_iter()
         .filter_map(|p| usize::try_from(p).ok())
         .collect()
+}
+
+fn resolve_kaggle_owner_override(
+    kaggle_accounts: Option<&str>,
+    min_gpu_hours: f64,
+) -> Result<Option<String>, String> {
+    let spec = kaggle_accounts
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            std::env::var("KAGGLE_ACCOUNTS")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+    let Some(spec_str) = spec else {
+        return Ok(None);
+    };
+    let chosen = activate_kaggle_account_for_run(&spec_str, min_gpu_hours)?;
+    Ok(Some(chosen.username))
 }
 
 fn run(cli: Cli) -> Result<(), String> {
@@ -2365,14 +2469,23 @@ fn run(cli: Cli) -> Result<(), String> {
                 pages,
                 targets_json,
                 staging_dir,
-                dataset_id,
+                mut dataset_id,
                 dpi,
                 split_two_column,
                 push,
                 colab,
                 batch_name,
                 drive_upload,
+                kaggle_accounts,
+                min_gpu_hours,
             } => {
+                if !colab {
+                    if let Some(owner) =
+                        resolve_kaggle_owner_override(kaggle_accounts.as_deref(), min_gpu_hours)?
+                    {
+                        dataset_id = rewrite_kaggle_owner(&dataset_id, &owner);
+                    }
+                }
                 let targets = if let Some(tj) = targets_json.as_ref() {
                     let raw = fs::read_to_string(tj).map_err(|e| e.to_string())?;
                     serde_json::from_str::<Vec<PdfPageTarget>>(&raw).map_err(|e| e.to_string())?
@@ -2414,11 +2527,19 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             OcrCommands::ChitrapathakPushKernel {
                 kernel_dir,
-                dataset_id,
-                kernel_id,
+                mut dataset_id,
+                mut kernel_id,
                 machine_shape,
                 dry_run,
+                kaggle_accounts,
+                min_gpu_hours,
             } => {
+                if let Some(owner) =
+                    resolve_kaggle_owner_override(kaggle_accounts.as_deref(), min_gpu_hours)?
+                {
+                    dataset_id = rewrite_kaggle_owner(&dataset_id, &owner);
+                    kernel_id = rewrite_kaggle_owner(&kernel_id, &owner);
+                }
                 let p = chitrapathak_ocr::push_chitrapathak_kernel(
                     &kernel_dir,
                     &dataset_id,
@@ -2448,14 +2569,23 @@ fn run(cli: Cli) -> Result<(), String> {
                 targets_json,
                 model,
                 staging_dir,
-                dataset_id,
+                mut dataset_id,
                 dpi,
                 split_two_column,
                 push,
                 colab,
                 batch_name,
                 drive_upload,
+                kaggle_accounts,
+                min_gpu_hours,
             } => {
+                if !colab {
+                    if let Some(owner) =
+                        resolve_kaggle_owner_override(kaggle_accounts.as_deref(), min_gpu_hours)?
+                    {
+                        dataset_id = rewrite_kaggle_owner(&dataset_id, &owner);
+                    }
+                }
                 let targets = if let Some(tj) = targets_json.as_ref() {
                     let raw = fs::read_to_string(tj).map_err(|e| e.to_string())?;
                     serde_json::from_str::<Vec<PdfPageTarget>>(&raw).map_err(|e| e.to_string())?
@@ -2498,11 +2628,19 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             OcrCommands::DatalabPushKernel {
                 kernel_dir,
-                dataset_id,
-                kernel_id,
+                mut dataset_id,
+                mut kernel_id,
                 machine_shape,
                 dry_run,
+                kaggle_accounts,
+                min_gpu_hours,
             } => {
+                if let Some(owner) =
+                    resolve_kaggle_owner_override(kaggle_accounts.as_deref(), min_gpu_hours)?
+                {
+                    dataset_id = rewrite_kaggle_owner(&dataset_id, &owner);
+                    kernel_id = rewrite_kaggle_owner(&kernel_id, &owner);
+                }
                 let p = datalab_ocr::push_datalab_kernel(
                     &kernel_dir,
                     &dataset_id,
@@ -2534,13 +2672,22 @@ fn run(cli: Cli) -> Result<(), String> {
                 source,
                 pages,
                 staging_dir,
-                dataset_id,
+                mut dataset_id,
                 split_two_column,
                 push,
                 colab,
                 batch_name,
                 drive_upload,
+                kaggle_accounts,
+                min_gpu_hours,
             } => {
+                if !colab {
+                    if let Some(owner) =
+                        resolve_kaggle_owner_override(kaggle_accounts.as_deref(), min_gpu_hours)?
+                    {
+                        dataset_id = rewrite_kaggle_owner(&dataset_id, &owner);
+                    }
+                }
                 let tgt = PdfPageTarget {
                     doc_id,
                     source_path: source,
@@ -2575,11 +2722,19 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             OcrCommands::SansarPushKernel {
                 kernel_dir,
-                dataset_id,
-                kernel_id,
+                mut dataset_id,
+                mut kernel_id,
                 machine_shape,
                 dry_run,
+                kaggle_accounts,
+                min_gpu_hours,
             } => {
+                if let Some(owner) =
+                    resolve_kaggle_owner_override(kaggle_accounts.as_deref(), min_gpu_hours)?
+                {
+                    dataset_id = rewrite_kaggle_owner(&dataset_id, &owner);
+                    kernel_id = rewrite_kaggle_owner(&kernel_id, &owner);
+                }
                 let p = sansar_ocr::push_sansar_kernel(
                     &kernel_dir,
                     &dataset_id,
@@ -2601,7 +2756,17 @@ fn run(cli: Cli) -> Result<(), String> {
                 colab,
                 batch_name,
                 drive_upload,
+                kaggle_accounts,
+                min_gpu_hours,
             } => {
+                let mut ds_id = qwen_vl::DEFAULT_QWEN_VL_DATASET_ID.to_string();
+                if !colab {
+                    if let Some(owner) =
+                        resolve_kaggle_owner_override(kaggle_accounts.as_deref(), min_gpu_hours)?
+                    {
+                        ds_id = rewrite_kaggle_owner(&ds_id, &owner);
+                    }
+                }
                 let prompt_str = prompt.unwrap_or_else(|| qwen_vl::DEFAULT_OCR_PROMPT.to_string());
                 let tasks = if let Some(tj) = targets_json.as_ref() {
                     let raw = fs::read_to_string(tj).map_err(|e| e.to_string())?;
@@ -2633,7 +2798,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 let p = qwen_vl::stage_qwen_vl_dataset(
                     &tasks,
                     &staging_dir,
-                    qwen_vl::DEFAULT_QWEN_VL_DATASET_ID,
+                    &ds_id,
                     300,
                     qwen_vl::DEFAULT_QWEN_GGUF_REPO,
                     qwen_vl::DEFAULT_QWEN_GGUF_FILE,
@@ -2660,15 +2825,94 @@ fn run(cli: Cli) -> Result<(), String> {
             }
         },
         Commands::RemoteJobs { cmd } => match cmd {
+            RemoteJobsCommands::KaggleQuota { accounts, json } => {
+                let rows = list_kaggle_account_quotas(&accounts)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&rows).unwrap());
+                } else {
+                    println!(
+                        "{:<14} {:<20} {:<18} {:<18} {}",
+                        "ALIAS", "USERNAME", "GPU_REMAIN/TOTAL", "TPU_REMAIN/TOTAL", "REFRESH_AT"
+                    );
+                    for r in &rows {
+                        let gpu = r
+                            .quota
+                            .gpu
+                            .as_ref()
+                            .map(|q| format!("{:.2}h/{:.2}h", q.remaining_h, q.total_h))
+                            .unwrap_or_else(|| "-".to_string());
+                        let tpu = r
+                            .quota
+                            .tpu
+                            .as_ref()
+                            .map(|q| format!("{:.2}h/{:.2}h", q.remaining_h, q.total_h))
+                            .unwrap_or_else(|| "-".to_string());
+                        let ref_at = r
+                            .quota
+                            .gpu
+                            .as_ref()
+                            .or(r.quota.tpu.as_ref())
+                            .map(|q| q.refresh_at.as_str())
+                            .unwrap_or("-");
+                        println!(
+                            "{:<14} {:<20} {:<18} {:<18} {}",
+                            r.alias, r.username, gpu, tpu, ref_at
+                        );
+                    }
+                }
+                Ok(())
+            }
+            RemoteJobsCommands::KaggleRegisterToken {
+                alias,
+                token_file,
+                from_clipboard,
+                from_stdin,
+            } => {
+                let raw_tok = if let Some(fp) = token_file {
+                    fs::read_to_string(&fp)
+                        .map_err(|e| format!("Failed to read {}: {e}", fp.display()))?
+                } else if from_clipboard {
+                    let out = std::process::Command::new("xclip")
+                        .args(["-o", "-selection", "clipboard"])
+                        .output()
+                        .map_err(|e| format!("Failed to run xclip: {e}"))?;
+                    if !out.status.success() {
+                        return Err("xclip failed to read clipboard".to_string());
+                    }
+                    String::from_utf8_lossy(&out.stdout).into_owned()
+                } else if from_stdin {
+                    use std::io::Read;
+                    let mut buf = String::new();
+                    std::io::stdin()
+                        .read_to_string(&mut buf)
+                        .map_err(|e| e.to_string())?;
+                    buf
+                } else {
+                    return Err(
+                        "Pass one of --token-file <path>, --from-clipboard, or --from-stdin"
+                            .to_string(),
+                    );
+                };
+                let status = register_kaggle_token(&alias, &raw_tok)?;
+                println!("{}", serde_json::to_string_pretty(&status).unwrap());
+                Ok(())
+            }
             RemoteJobsCommands::KaggleRun {
-                slug,
+                mut slug,
                 script,
                 out_dir,
                 output_files,
                 machine_shape,
                 poll_interval,
                 max_wait,
+                kaggle_accounts,
+                min_gpu_hours,
             } => {
+                if let Some(owner) =
+                    resolve_kaggle_owner_override(kaggle_accounts.as_deref(), min_gpu_hours)?
+                {
+                    slug = rewrite_kaggle_owner(&slug, &owner);
+                }
                 let val = run_on_kaggle_interactive(
                     &slug,
                     &script,
@@ -2684,7 +2928,17 @@ fn run(cli: Cli) -> Result<(), String> {
                 println!("{}", serde_json::to_string_pretty(&val).unwrap());
                 Ok(())
             }
-            RemoteJobsCommands::KaggleCancel { session_id } => {
+            RemoteJobsCommands::KaggleCancel {
+                session_id,
+                kaggle_account,
+            } => {
+                if let Some(spec) = kaggle_account {
+                    let all = load_kaggle_accounts()?;
+                    let picked = parse_account_spec(&all, &spec)?;
+                    if let Some(first) = picked.first() {
+                        set_active_kaggle_token(Some(first.token.clone()));
+                    }
+                }
                 let val = cancel_kaggle_session(session_id)?;
                 println!("{}", serde_json::to_string_pretty(&val).unwrap());
                 Ok(())
@@ -2696,11 +2950,15 @@ fn run(cli: Cli) -> Result<(), String> {
                 per_cell_timeout_s,
                 poll_interval_ms,
                 account_hint,
+                accounts,
+                download_dir,
+                wait_download,
+                wait_download_timeout_s,
                 rerun_completed,
                 keep_runtime,
                 keep_tab,
             } => {
-                let opts = ColabRunOptions {
+                let mut opts = ColabRunOptions {
                     notebook,
                     cdp_url,
                     cells,
@@ -2710,10 +2968,24 @@ fn run(cli: Cli) -> Result<(), String> {
                     skip_completed: !rerun_completed,
                     disconnect_runtime: !keep_runtime,
                     close_tab: !keep_tab,
+                    wait_download_file: wait_download,
+                    wait_download_timeout_s,
                     ..Default::default()
                 };
-                let res = run_colab_notebook_via_cdp(&opts)?;
-                println!("{}", serde_json::to_string_pretty(&res).unwrap());
+                if let Some(d) = download_dir {
+                    opts.download_dir = Some(d);
+                }
+                if let Some(acct_spec) = accounts {
+                    let (used_alias, res) = run_colab_with_account_rotation(&opts, &acct_spec)?;
+                    let out = serde_json::json!({
+                        "account": used_alias,
+                        "result": res,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&out).unwrap());
+                } else {
+                    let res = run_colab_notebook_via_cdp(&opts)?;
+                    println!("{}", serde_json::to_string_pretty(&res).unwrap());
+                }
                 Ok(())
             }
             RemoteJobsCommands::ProofreadColabStage {

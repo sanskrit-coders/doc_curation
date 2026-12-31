@@ -52,10 +52,19 @@ pub struct ColabRunOptions {
     pub disconnect_runtime: bool,
     pub close_tab: bool,
     pub screenshot_on_error: Option<PathBuf>,
+    /// Keep a browser-level CDP WebSocket open with `Browser.setDownloadBehavior(allow)`
+    /// pointing at this directory for the entire run (prevents Chrome headless download drops).
+    pub download_dir: Option<PathBuf>,
+    /// Optional filename expected inside `download_dir` (e.g. `results.zip`).
+    /// When set, waits until the file exists, has no `.crdownload` sibling, and stabilizes
+    /// before disconnecting the runtime or closing the tab.
+    pub wait_download_file: Option<String>,
+    pub wait_download_timeout_s: u64,
 }
 
 impl Default for ColabRunOptions {
     fn default() -> Self {
+        let dl_dir = PathBuf::from(crate::hugo_site::expanduser("~/Downloads"));
         Self {
             notebook: String::new(),
             cdp_url: DEFAULT_CDP_URL.to_string(),
@@ -67,7 +76,24 @@ impl Default for ColabRunOptions {
             disconnect_runtime: true,
             close_tab: true,
             screenshot_on_error: Some(PathBuf::from("/tmp/opencode/colab_cdp_error.png")),
+            download_dir: Some(dl_dir),
+            wait_download_file: None,
+            wait_download_timeout_s: 300,
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChromeAgentAccount {
+    pub alias: String,
+    pub port: u16,
+    pub email: String,
+    pub profile_dir: String,
+}
+
+impl ChromeAgentAccount {
+    pub fn cdp_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
     }
 }
 
@@ -573,11 +599,250 @@ fn disconnect_colab_runtime(sess: &mut CdpSession) -> bool {
     false
 }
 
+/// Parse `~/.local/bin/chrome-agent --list-accounts` tabular output into account entries.
+pub fn parse_chrome_agent_accounts_output(stdout: &str) -> Vec<ChromeAgentAccount> {
+    let mut out = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("ALIAS") {
+            continue;
+        }
+        let parts: Vec<&str> = trimmed.split_whitespace().collect();
+        if parts.len() >= 4 {
+            if let Ok(port) = parts[1].parse::<u16>() {
+                out.push(ChromeAgentAccount {
+                    alias: parts[0].to_string(),
+                    port,
+                    email: parts[2].to_string(),
+                    profile_dir: crate::hugo_site::expanduser(parts[3]),
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Query `~/.local/bin/chrome-agent --list-accounts` for configured agent profiles.
+pub fn list_chrome_agent_accounts() -> Result<Vec<ChromeAgentAccount>, String> {
+    let launcher = crate::hugo_site::expanduser("~/.local/bin/chrome-agent");
+    let out = Command::new(&launcher)
+        .arg("--list-accounts")
+        .output()
+        .map_err(|e| format!("Failed to run {launcher} --list-accounts: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{launcher} --list-accounts exited with {:?}",
+            out.status.code()
+        ));
+    }
+    Ok(parse_chrome_agent_accounts_output(
+        &String::from_utf8_lossy(&out.stdout),
+    ))
+}
+
+/// Launch `~/.local/bin/chrome-agent --account <alias> --headless` and wait until its CDP port responds.
+pub fn start_chrome_agent_account(acct: &ChromeAgentAccount) -> Result<(), String> {
+    let launcher = crate::hugo_site::expanduser("~/.local/bin/chrome-agent");
+    let st = Command::new(&launcher)
+        .args(["--account", &acct.alias, "--headless"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("Failed to launch chrome-agent [{}]: {e}", acct.alias))?;
+    if !st.success() {
+        return Err(format!(
+            "chrome-agent [{}] exited with {:?}",
+            acct.alias,
+            st.code()
+        ));
+    }
+    let url = acct.cdp_url();
+    for _ in 0..20 {
+        if cdp_is_listening(&url) {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    Err(format!("Timed out waiting for CDP at {url}"))
+}
+
+/// Stop a secondary `chrome-agent` profile cleanly (no-op for `default` on 9222).
+pub fn stop_secondary_chrome_agent(acct: &ChromeAgentAccount) {
+    if acct.alias == "default" {
+        return;
+    }
+    let pat = format!("user-data-dir={}( |$)", acct.profile_dir);
+    let _ = Command::new("pkill")
+        .args(["-TERM", "-f", &pat])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Keep a browser-level CDP WebSocket open with `Browser.setDownloadBehavior(allow)`
+/// so headless Chrome does not drop downloads initiated by Colab `files.download`.
+pub struct BrowserDownloadGuard {
+    _session: CdpSession,
+}
+
+impl BrowserDownloadGuard {
+    pub fn attach(cdp_url: &str, download_dir: &Path) -> Result<Self, String> {
+        let base = cdp_url.trim_end_matches('/');
+        let ver: Value = http_client()?
+            .get(format!("{base}/json/version"))
+            .send()
+            .map_err(|e| format!("CDP /json/version failed: {e}"))?
+            .json()
+            .map_err(|e| format!("CDP /json/version parse failed: {e}"))?;
+        let ws_url = ver
+            .get("webSocketDebuggerUrl")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "CDP /json/version missing webSocketDebuggerUrl".to_string())?;
+        let _ = fs::create_dir_all(download_dir);
+        let mut sess = CdpSession::connect(ws_url)?;
+        sess.call(
+            "Browser.setDownloadBehavior",
+            json!({
+                "behavior": "allow",
+                "downloadPath": download_dir.to_string_lossy(),
+                "eventsEnabled": true
+            }),
+        )?;
+        Ok(Self { _session: sess })
+    }
+}
+
+/// Wait until `download_dir/<filename>` exists, has non-zero size, has no `.crdownload`
+/// partial transfer file, and stabilizes across `stabilize_ms`.
+pub fn wait_for_download_file(
+    download_dir: &Path,
+    filename: &str,
+    timeout_s: u64,
+    stabilize_ms: u64,
+) -> Result<PathBuf, String> {
+    let target = download_dir.join(filename);
+    let stem = Path::new(filename)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(filename);
+    let started = Instant::now();
+    while started.elapsed().as_secs() <= timeout_s {
+        let has_crdownload = fs::read_dir(download_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|e| e.ok())
+            .any(|e| {
+                let n = e.file_name().to_string_lossy().into_owned();
+                n.ends_with(".crdownload") && n.contains(stem)
+            });
+        if !has_crdownload && target.is_file() {
+            if let Ok(m1) = fs::metadata(&target) {
+                let sz1 = m1.len();
+                if sz1 > 0 {
+                    std::thread::sleep(Duration::from_millis(stabilize_ms));
+                    if let Ok(m2) = fs::metadata(&target) {
+                        if m2.len() == sz1 {
+                            return Ok(target);
+                        }
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1000.min(stabilize_ms.max(50))));
+    }
+    Err(format!(
+        "Timed out after {timeout_s}s waiting for download {}",
+        target.display()
+    ))
+}
+
+pub fn is_colab_gpu_exhausted_err(err: &str) -> bool {
+    err.contains("Colab GPU quota exhausted")
+        || err.contains("Cannot connect to GPU backend")
+        || err.contains("due to usage limits in Colab")
+}
+
+/// Rotate through one or more `chrome-agent --account` aliases (or `"all"`), failing fast
+/// on GPU-limited accounts and running `run_colab_notebook_via_cdp` on the first account
+/// that allocates a GPU.
+pub fn run_colab_with_account_rotation(
+    base_opts: &ColabRunOptions,
+    account_spec: &str,
+) -> Result<(String, ColabRunResult), String> {
+    let all = list_chrome_agent_accounts()?;
+    if all.is_empty() {
+        return Err("No accounts returned by chrome-agent --list-accounts".to_string());
+    }
+    let selected: Vec<ChromeAgentAccount> = if account_spec.trim().eq_ignore_ascii_case("all") {
+        all
+    } else {
+        let mut chosen = Vec::new();
+        for tok in account_spec
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let found = all
+                .iter()
+                .find(|a| a.alias.eq_ignore_ascii_case(tok))
+                .ok_or_else(|| format!("Unknown chrome-agent account alias: {tok}"))?;
+            chosen.push(found.clone());
+        }
+        chosen
+    };
+
+    let mut quota_errors = Vec::new();
+    for acct in &selected {
+        eprintln!(
+            "[colab-cdp] Trying account {} ({}, port {})",
+            acct.alias, acct.email, acct.port
+        );
+        start_chrome_agent_account(acct)?;
+        let mut run_opts = base_opts.clone();
+        run_opts.cdp_url = acct.cdp_url();
+        run_opts.account_hint = Some(acct.email.clone());
+        let res = run_colab_notebook_via_cdp(&run_opts);
+        stop_secondary_chrome_agent(acct);
+        match res {
+            Ok(ok) => return Ok((acct.alias.clone(), ok)),
+            Err(e) if is_colab_gpu_exhausted_err(&e) => {
+                eprintln!("[colab-cdp] Account {} GPU-limited; rotating...", acct.alias);
+                quota_errors.push(format!("{}: {e}", acct.alias));
+            }
+            Err(e) => return Err(format!("Account {} failed: {e}", acct.alias)),
+        }
+    }
+
+    Err(format!(
+        "All {} Colab accounts GPU-limited: {}",
+        selected.len(),
+        quota_errors.join(" | ")
+    ))
+}
+
 pub fn run_colab_notebook_via_cdp(opts: &ColabRunOptions) -> Result<ColabRunResult, String> {
     if opts.notebook.trim().is_empty() {
         return Err("Colab notebook ID or URL is required".to_string());
     }
     ensure_chrome_agent(&opts.cdp_url)?;
+    // Keep browser-level CDP download permission open for the full run (prevents headless drops).
+    let _dl_guard = opts
+        .download_dir
+        .as_deref()
+        .and_then(|d| match BrowserDownloadGuard::attach(&opts.cdp_url, d) {
+            Ok(g) => {
+                eprintln!("[colab-cdp] BrowserDownloadGuard active -> {}", d.display());
+                Some(g)
+            }
+            Err(e) => {
+                eprintln!("[colab-cdp] WARN BrowserDownloadGuard skipped: {e}");
+                None
+            }
+        });
     let nb_url = normalize_colab_url(&opts.notebook);
     let match_key = opts
         .notebook
@@ -739,6 +1004,16 @@ pub fn run_colab_notebook_via_cdp(opts: &ColabRunOptions) -> Result<ColabRunResu
         }
     }
 
+    if let (Some(ref dl_dir), Some(ref fname)) = (&opts.download_dir, &opts.wait_download_file) {
+        eprintln!(
+            "[colab-cdp] Waiting up to {}s for download {}...",
+            opts.wait_download_timeout_s,
+            dl_dir.join(fname).display()
+        );
+        let landed = wait_for_download_file(dl_dir, fname, opts.wait_download_timeout_s, 3000)?;
+        eprintln!("[colab-cdp] Download verified: {}", landed.display());
+    }
+
     let final_v = sess.eval_js(JS_LIST_CODE_CELLS, false)?;
     let cell_outputs: Vec<ColabCellState> = serde_json::from_value(final_v).unwrap_or_default();
     let disconnected_runtime = if opts.disconnect_runtime {
@@ -781,6 +1056,27 @@ mod tests {
         assert!(parse_cell_indices(Some("0"), 5).is_err());
         assert!(parse_cell_indices(Some("6"), 5).is_err());
         assert!(parse_cell_indices(Some("bad"), 5).is_err());
+    }
+
+    #[test]
+    fn test_parse_accounts_and_wait_download() {
+        let sample = "ALIAS PORT EMAIL PROFILE_DIR\ndefault 9222 a@example.com ~/.config/agent\nalt 9223 b@example.com ~/.config/agent-alt\n";
+        let accts = parse_chrome_agent_accounts_output(sample);
+        assert_eq!(accts.len(), 2);
+        assert_eq!(accts[0].alias, "default");
+        assert_eq!(accts[0].cdp_url(), "http://127.0.0.1:9222");
+        assert_eq!(accts[1].alias, "alt");
+        assert_eq!(accts[1].port, 9223);
+        assert!(is_colab_gpu_exhausted_err(
+            "Colab GPU quota exhausted: Cannot connect to GPU backend"
+        ));
+        assert!(!is_colab_gpu_exhausted_err("Cell 3 failed: syntax error"));
+
+        let td = tempfile::tempdir().unwrap();
+        let target = td.path().join("results.zip");
+        fs::write(&target, b"zip-payload").unwrap();
+        let got = wait_for_download_file(td.path(), "results.zip", 2, 20).unwrap();
+        assert_eq!(got, target);
     }
 
     #[test]
