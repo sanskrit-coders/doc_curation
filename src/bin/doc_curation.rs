@@ -59,7 +59,7 @@ use doc_curation::sanskrit::veda::{
 };
 use doc_curation::scraping::geni;
 use doc_curation::scraping::whatsapp;
-use doc_curation::scraping::x_lists;
+use doc_curation::scraping::{x_lists, x_web};
 use doc_curation::scraping::misc_sites::{
     indike, indike_batch, meghamaalaa, muktabodha, nyasabhakti, pramana_sync, sanskrit_documents,
 };
@@ -415,6 +415,11 @@ enum Commands {
     Telegram {
         #[command(subcommand)]
         cmd: TelegramCommands,
+    },
+    /// Inspect live X (x.com) sessions in chrome-agent
+    X {
+        #[command(subcommand)]
+        cmd: XCommands,
     },
     /// Gather posts from curated X (x.com) lists and build Hugo reports under hindutva.github.io/xnews/
     XNews {
@@ -814,6 +819,25 @@ enum WhatsappCommands {
         limit: usize,
         #[arg(long)]
         chat: Option<String>,
+        #[arg(long, default_value_t = 2)]
+        scrolls: usize,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum XCommands {
+    /// Inspect live X (x.com) notifications, replies, and X Chat status via chrome-agent CDP
+    Web {
+        #[arg(long, default_value = "dyugangaa")]
+        account: String,
+        #[arg(long)]
+        cdp_url: Option<String>,
+        #[arg(long, default_value = "all")]
+        mode: String,
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
         #[arg(long, default_value_t = 2)]
         scrolls: usize,
         #[arg(long)]
@@ -4083,6 +4107,24 @@ fn run(cli: Cli) -> Result<(), String> {
                     println!("{}", serde_json::to_string_pretty(&rep).unwrap());
                 } else {
                     print!("{}", whatsapp::format_web_report(&rep));
+                }
+                Ok(())
+            }
+        },
+        Commands::X { cmd } => match cmd {
+            XCommands::Web {
+                account,
+                cdp_url,
+                mode,
+                limit,
+                scrolls,
+                json: as_json,
+            } => {
+                let rep = x_web::scrape_x_web(&account, cdp_url.as_deref(), &mode, limit, scrolls)?;
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+                } else {
+                    print!("{}", x_web::format_x_web_report(&rep));
                 }
                 Ok(())
             }

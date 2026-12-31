@@ -15,7 +15,8 @@ Credential, OAuth client, token cache, and session file paths live in the `keys`
 | **Google Groups** (own/manage list, subscriptions) | API first (Directory/Groups Settings — Workspace groups only); `chrome-agent` UI fallback for personal `@googlegroups.com` | Read-only Groups token (`keys` skill); see the Google Groups section |
 | **LinkedIn** | `curation_utils.social.linkedin` | LinkedIn API credentials & token cache (`keys` skill) |
 | **X (`x.com`)** | Draft-only API (`curation_utils.social.x_post`); live `chrome-agent` Web UI (`@dyugangaa` on `9222`, `@agnimaan` on `9223`) | API posting needs paid credits; Web sessions live on `chrome-agent` (`browser` skill) |
-| **Instagram** | `curation_utils.social.instagram` | Instagram API credentials & token cache (`keys` skill); Business/Creator account + public `https://` media URL required |
+| **Instagram** | `curation_utils.social.instagram` + live `chrome-agent` Web UI (`@vishvaasah` on `9222`) | API needs Business/Creator + `https://` media URL (`keys` skill); Web DMs (`/direct/inbox/`) live on `9222` |
+| **Facebook** | Live `chrome-agent` Web UI (`9222`) | Personal + `Dyugangā` page, `/notifications/`, and `/messages/` Messenger live on `9222` |
 | **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (`grammers` MTProto) + `doc-curation telegram audit` | Telegram API credentials & MTProto session (`keys` skill); see the Telegram section |
 | **YouTube** (video creation, publishing, comments, archives) | `video-making` skill (creation & audits) + `yt-pub` skill (upload, Studio, archiving) | Channel `@vishvasv`; both skills use `video_curation` + `chrome-agent` |
 | **WhatsApp** (offline archive, live Web audit; Status drafts) | `doc-curation whatsapp` (`audit`, `salient`, `person`, `web`); Status is draft-only | Offline `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/` + live WhatsApp Web in `chrome-agent`; no supported personal-account sending API here |
@@ -130,7 +131,7 @@ Never print, log, or commit API keys, tokens, or session contents (`keys` skill)
 
 - **Live Web inspection via `chrome-agent` (`browser` skill):**
   - `@dyugangaa` runs on CDP `9222` (`default`) and `@agnimaan` runs on CDP `9223` (see the `browser` skill's multi-account profiles).
-  - Read recent interactions headlessly from `https://x.com/notifications` and `https://x.com/<handle>/with_replies` (plus `/media/vvasuki/vData/text/x/` exported archives when available).
+  - Run `doc-curation x web --account dyugangaa|agnimaan [--mode all|notifications|replies|chat]` to extract notifications, replies, and (once unlocked) X Chat previews headlessly (alongside `/media/vvasuki/vData/text/x/` exported archives when available).
   - Encrypted X Chat (`/i/chat`) redirects to `/i/chat/pin/recovery` until the 4-digit X Chat PIN is entered once in `--headed` mode for that profile.
 - Prepare a draft fitting `x.com`'s **280-character** limit; it doubles as a WhatsApp Status (and as a Telegram Story, which also has no posting API here).
 - Skip the `Sent by ...` attribution header on such short messages, or preview via `--dry-run` without `--llm-name`/`--prompt`.
@@ -140,11 +141,14 @@ Never print, log, or commit API keys, tokens, or session contents (`keys` skill)
 2. Authorize: `python -m curation_utils.social.x_post auth`
 3. Preview & post: `python -m curation_utils.social.x_post post --body-file msg.txt --dry-run` (omit `--llm-name`/`--prompt` for short posts; drop `--dry-run` after user approval).
 
-## Instagram (`curation_utils.social.instagram`)
+## Instagram & Facebook (`curation_utils.social.instagram`; `chrome-agent` Web sessions)
 
 1. Use a Business/Creator Instagram account with a Meta app (**Instagram API with Instagram Login**, scopes `instagram_business_basic,instagram_business_content_publish`), and store app credentials per the `keys` skill.
 2. Authorize: `python -m curation_utils.social.instagram auth` (or `exchange --code <CODE>` if Meta uses an HTTPS callback).
 3. Preview & post (requires public `https://` image URL): `python -m curation_utils.social.instagram post --image-url https://... --body-file caption.txt --dry-run`
+4. **Live Web inspection via `chrome-agent` `default` (CDP `9222`, `browser` skill):**
+   - **Instagram (`@vishvaasah`):** `https://www.instagram.com/direct/inbox/` and `/direct/requests/` work headlessly without extra login prompts.
+   - **Facebook (`Vishvas Recreated Rareuse Vasuki` + `Dyugangā द्युगङ्गा`):** `https://www.facebook.com/notifications/` and `https://www.facebook.com/messages/` (Messenger) work headlessly on `9222`.
 
 ## YouTube
 

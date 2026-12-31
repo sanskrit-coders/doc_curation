@@ -1596,6 +1596,37 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                 })
                 .unwrap_or_else(|| q_raw.to_string());
 
+            let clear_wa_search = |cdp: &mut CdpSession| -> Result<(), String> {
+                if let Ok(bval) = cdp.eval_js(
+                    r#"(() => {
+                      const b = document.querySelector('#side button[aria-label="End icon button"]');
+                      if (!b) return "";
+                      const rc = b.getBoundingClientRect();
+                      return JSON.stringify({x: rc.left + rc.width/2, y: rc.top + rc.height/2});
+                    })()"#,
+                    false,
+                ) {
+                    if let Ok(btn) = serde_json::from_str::<Value>(bval.as_str().unwrap_or("{}")) {
+                        if let (Some(bx), Some(by)) = (btn.get("x").and_then(|v| v.as_f64()), btn.get("y").and_then(|v| v.as_f64())) {
+                            for ev in ["mousePressed", "mouseReleased"] {
+                                let _ = cdp.call("Input.dispatchMouseEvent", json!({"type": ev, "x": bx, "y": by, "button": "left", "clickCount": 1}));
+                            }
+                            std::thread::sleep(Duration::from_millis(600));
+                        }
+                    }
+                }
+                let _ = cdp.eval_js(
+                    r#"(() => { const i = document.querySelector('#side input'); if (i) { i.focus(); i.select(); } })()"#,
+                    false,
+                );
+                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Backspace"}));
+                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Backspace"}));
+                std::thread::sleep(Duration::from_millis(300));
+                Ok(())
+            };
+
+            clear_wa_search(&mut cdp)?;
+
             // Focus sidebar search box
             let sb_val = cdp.eval_js(
                 r#"(() => {
@@ -1613,10 +1644,7 @@ pub fn format_web_report(r: &WaWebReport) -> String {
             for (ev, cnt) in [("mousePressed", 1), ("mouseReleased", 1)] {
                 cdp.call("Input.dispatchMouseEvent", json!({"type": ev, "x": sx, "y": sy, "button": "left", "clickCount": cnt}))?;
             }
-            cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "a", "modifiers": 2}))?;
-            cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "a", "modifiers": 2}))?;
-            cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Backspace"}))?;
-            cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Backspace"}))?;
+            std::thread::sleep(Duration::from_millis(250));
             cdp.call("Input.insertText", json!({"text": search_term}))?;
             std::thread::sleep(Duration::from_secs(2));
 
@@ -1634,62 +1662,73 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                     };
                   }).filter(r => r.h >= 52 && r.hasCell && !/^(Chats|Contacts|Groups in common|Messages)$/i.test(r.txt))
                     .sort((a, b) => a.y - b.y);
-                  return JSON.stringify(rows.slice(0, 5));
+                  return JSON.stringify(rows.slice(0, 10));
                 })()"#,
                 false,
             )?;
             let hits: Vec<Value> = serde_json::from_str(rows_val.as_str().unwrap_or("[]")).unwrap_or_default();
-            if let Some(first) = hits.first() {
+            let picked = hits
+                .iter()
+                .find(|h| {
+                    h.get("txt")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|t| t.to_lowercase().contains(&search_term.to_lowercase()))
+                })
+                .or_else(|| hits.first());
+            if let Some(first) = picked {
                 let rx = first.get("x").and_then(|v| v.as_f64()).unwrap_or(200.0);
                 let ry = first.get("cy").and_then(|v| v.as_f64()).unwrap_or(240.0);
                 for ev in ["mousePressed", "mouseReleased"] {
                     cdp.call("Input.dispatchMouseEvent", json!({"type": ev, "x": rx, "y": ry, "button": "left", "clickCount": 1}))?;
                 }
                 std::thread::sleep(Duration::from_secs(3));
-                for _ in 0..scrolls {
-                    let _ = cdp.eval_js(
+                let mut seen_keys: HashSet<String> = HashSet::new();
+                for step in 0..=scrolls {
+                    let chat_val = cdp.eval_js(
                         r#"(() => {
-                          const sc = document.querySelector('#main [role="application"]')?.parentElement
-                            || document.querySelector('#main div[tabindex="-1"]');
-                          if (sc) sc.scrollTop = 0;
+                          const main = document.querySelector('#main');
+                          if (!main) return "{}";
+                          const hdr = main.querySelector('header') ? main.querySelector('header').innerText.replace(/\n+/g, ' | ') : '';
+                          const msgs = Array.from(main.querySelectorAll('[data-pre-plain-text]'))
+                            .map(el => ({
+                              meta: el.getAttribute('data-pre-plain-text') || '',
+                              text: (el.innerText || '').replace(/\n+/g, ' ')
+                            }))
+                            .filter(m => m.meta.startsWith('['));
+                          const scrollers = Array.from(main.querySelectorAll('div'))
+                            .filter(d => d.scrollHeight > d.clientHeight + 50 && getComputedStyle(d).overflowY !== 'visible')
+                            .sort((a, b) => b.scrollHeight - a.scrollHeight);
+                          let st = -1;
+                          if (scrollers[0]) {
+                            st = scrollers[0].scrollTop;
+                            scrollers[0].scrollTop = Math.max(0, scrollers[0].scrollTop - scrollers[0].clientHeight * 0.85);
+                          }
+                          return JSON.stringify({header: hdr, msgs, st});
                         })()"#,
                         false,
-                    );
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-                let chat_val = cdp.eval_js(
-                    r#"(() => {
-                      const main = document.querySelector('#main');
-                      if (!main) return "{}";
-                      const hdr = main.querySelector('header') ? main.querySelector('header').innerText.replace(/\n+/g, ' | ') : '';
-                      const msgs = Array.from(main.querySelectorAll('[data-pre-plain-text]'))
-                        .map(el => ({
-                          meta: el.getAttribute('data-pre-plain-text') || '',
-                          text: (el.innerText || '').replace(/\n+/g, ' ')
-                        }))
-                        .filter(m => m.meta.startsWith('['));
-                      return JSON.stringify({header: hdr, msgs});
-                    })()"#,
-                    false,
-                )?;
-                let chat_obj: Value = serde_json::from_str(chat_val.as_str().unwrap_or("{}")).unwrap_or_default();
-                opened_chat_header = chat_obj.get("header").and_then(|v| v.as_str()).map(|s| s.to_string());
-                if let Some(marr) = chat_obj.get("msgs").and_then(|v| v.as_array()) {
-                    for m in marr {
-                        opened_messages.push(WaWebMessage {
-                            meta: m.get("meta").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                            text: m.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-                        });
+                    )?;
+                    let chat_obj: Value = serde_json::from_str(chat_val.as_str().unwrap_or("{}")).unwrap_or_default();
+                    if opened_chat_header.is_none() {
+                        opened_chat_header = chat_obj.get("header").and_then(|v| v.as_str()).map(|s| s.to_string());
                     }
+                    if let Some(marr) = chat_obj.get("msgs").and_then(|v| v.as_array()) {
+                        for m in marr {
+                            let meta = m.get("meta").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let text = m.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let key = format!("{meta}{}", text.chars().take(100).collect::<String>());
+                            if seen_keys.insert(key) {
+                                opened_messages.push(WaWebMessage { meta, text });
+                            }
+                        }
+                    }
+                    let st = chat_obj.get("st").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    if step == scrolls || (st <= 0.0 && step > 0) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(1200));
                 }
             }
-            // Clear search box so sidebar returns to normal
-            let _ = cdp.call("Input.dispatchMouseEvent", json!({"type": "mousePressed", "x": sx, "y": sy, "button": "left", "clickCount": 1}));
-            let _ = cdp.call("Input.dispatchMouseEvent", json!({"type": "mouseReleased", "x": sx, "y": sy, "button": "left", "clickCount": 1}));
-            let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "a", "modifiers": 2}));
-            let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "a", "modifiers": 2}));
-            let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Backspace"}));
-            let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Backspace"}));
+            let _ = clear_wa_search(&mut cdp);
             let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape"}));
             let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Escape"}));
         }
