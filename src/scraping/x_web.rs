@@ -2,7 +2,7 @@
 //! via `chrome-agent` CDP (`http://127.0.0.1:9222` for `@dyugangaa`, `http://127.0.0.1:9223` for `@agnimaan`).
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -10,7 +10,8 @@ use std::thread;
 use std::time::Duration;
 
 use crate::colab_cdp::{
-    cdp_is_listening, close_target, ensure_chrome_agent, open_target, CdpSession, DEFAULT_CDP_URL,
+    cdp_is_listening, close_target, ensure_chrome_agent, eval_rect_center, open_target,
+    texts_match_after_normalize, CdpSession, DEFAULT_CDP_URL,
 };
 
 pub fn default_cdp_url_for_account(account: &str) -> &'static str {
@@ -325,6 +326,262 @@ pub fn scrape_x_web(
     res
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct XPostReport {
+    pub account: String,
+    pub cdp_url: String,
+    pub logged_in_handle: String,
+    pub dry_run: bool,
+    pub posted: bool,
+    pub tweet_url: String,
+    pub text_chars: usize,
+}
+
+fn validate_x_post_text(text: &str) -> Result<String, String> {
+    let t = text
+        .trim_end_matches(|c| c == '\n' || c == '\r')
+        .to_string();
+    if t.trim().is_empty() {
+        return Err("Post text is empty".to_string());
+    }
+    let n = t.chars().count();
+    if n > 280 {
+        return Err(format!(
+            "Post text is {n} chars; X limit is 280 (shorten --body-file)"
+        ));
+    }
+    Ok(t)
+}
+
+/// Distinctive prefix of the first line, used to spot the new post in the
+/// timeline/profile after clicking Post.
+fn first_line_needle(text: &str) -> String {
+    let first = text.lines().next().unwrap_or("").trim();
+    first.chars().take(16).collect()
+}
+
+fn detect_logged_in_handle(cdp: &mut CdpSession) -> Result<String, String> {
+    // The AppTabBar/SideNav testids are absent in the post-Nov-2026 sidebar
+    // design; fall back to an anchor whose single-segment href handle matches
+    // the "@handle" text it contains (the account switcher), then any @handle.
+    let v = cdp.eval_js(
+        r#"(() => {
+          const prof = document.querySelector('a[data-testid="AppTabBar_Profile_Link"], a[data-testid="SideNav_AccountSwitcher"]');
+          if (prof) {
+            const h = (prof.getAttribute('href') || '').replace(/^\//, '');
+            if (h) return h;
+          }
+          for (const a of document.querySelectorAll('a[href]')) {
+            const m = (a.getAttribute('href') || '').match(/^\/([A-Za-z0-9_]{2,20})$/);
+            if (m && (a.innerText || '').includes('@' + m[1])) return m[1];
+          }
+          const txt = document.body ? document.body.innerText : '';
+          const m = txt.match(/@([A-Za-z0-9_]{2,20})/);
+          return m ? m[1] : '';
+        })()"#,
+        false,
+    )?;
+    Ok(v.as_str().unwrap_or("").to_string())
+}
+
+/// Focus the home-timeline composer and return its center point (JS `""` if absent).
+/// The bare `textarea[aria-label*="What's happening?"]` is the post-Nov-2026
+/// composer shape; older `tweetTextarea*` testids are kept as fallback.
+const X_COMPOSER_RECT_JS: &str = r#"(() => {
+  const tas = Array.from(document.querySelectorAll('textarea'));
+  const ta = tas.find(t => (t.getAttribute('aria-label') || '').includes("What's happening?"))
+    || tas.find(t => (t.getAttribute('data-testid') || '').startsWith('tweetTextarea'))
+    || tas[0];
+  if (!ta) return "";
+  ta.scrollIntoView({block: 'center'});
+  ta.focus();
+  const r = ta.getBoundingClientRect();
+  if (r.width === 0 || r.height === 0) return "";
+  return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2});
+})()"#;
+
+const X_COMPOSER_VALUE_JS: &str = r#"(() => {
+  const tas = Array.from(document.querySelectorAll('textarea'));
+  const ta = tas.find(t => (t.getAttribute('aria-label') || '').includes("What's happening?"))
+    || tas.find(t => (t.getAttribute('data-testid') || '').startsWith('tweetTextarea'))
+    || tas[0];
+  return ta ? ta.value : "";
+})()"#;
+
+const X_POST_BUTTON_RECT_JS: &str = r#"(() => {
+  const legacy = document.querySelector('[data-testid="tweetButton"]');
+  let b = (legacy && !legacy.disabled) ? legacy : null;
+  if (!b) {
+    const cands = Array.from(document.querySelectorAll('button'))
+      .filter(x => (x.innerText || '').trim() === 'Post' && !x.disabled);
+    b = cands[cands.length - 1] || null;
+  }
+  if (!b) return "";
+  b.scrollIntoView({block: 'center'});
+  const r = b.getBoundingClientRect();
+  if (r.width === 0 || r.height === 0) return "";
+  return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2});
+})()"#;
+
+/// Post `text` to X from the home composer in a fresh chrome-agent tab.
+/// Verifies the logged-in handle matches `account` and the inserted text
+/// round-trips exactly before clicking Post; with `dry_run` it only verifies
+/// the session/handle/composer (nothing is typed, so no draft is created).
+pub fn post_x_web(
+    account: &str,
+    cdp_url_opt: Option<&str>,
+    text: &str,
+    dry_run: bool,
+) -> Result<XPostReport, String> {
+    let acct = account.trim().trim_start_matches('@').to_string();
+    let text = validate_x_post_text(text)?;
+    let text_chars = text.chars().count();
+    let needle = first_line_needle(&text);
+    let cdp_url = cdp_url_opt
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| default_cdp_url_for_account(&acct).to_string());
+    ensure_chrome_agent_for_x(&cdp_url, &acct)?;
+
+    let target = open_target(&cdp_url, "about:blank")?;
+    let tab_id = target.id.clone();
+    let res = (|| -> Result<XPostReport, String> {
+        let mut cdp = CdpSession::connect(&target.web_socket_debugger_url)?;
+        cdp.call("Page.enable", json!({}))?;
+        cdp.call("Runtime.enable", json!({}))?;
+
+        let cur = wait_for_url_ready(
+            &mut cdp,
+            "https://x.com/home",
+            r#"!!document.querySelector('textarea') || location.href.includes('login') || location.href.includes('onboarding')"#,
+            25,
+        )?;
+        check_not_login(&cur, &acct)?;
+        let logged_in_handle = detect_logged_in_handle(&mut cdp)?;
+        if logged_in_handle.is_empty() {
+            return Err(format!(
+                "Could not detect logged-in X handle on {cur} (CDP {cdp_url}); refusing to post"
+            ));
+        }
+        if !logged_in_handle.eq_ignore_ascii_case(&acct) {
+            return Err(format!(
+                "Logged-in X handle @{logged_in_handle} != requested @{acct} (CDP {cdp_url}); refusing to post — check --account / chrome-agent profile"
+            ));
+        }
+
+        let composer = eval_rect_center(&mut cdp, X_COMPOSER_RECT_JS)?
+            .ok_or_else(|| "X composer textarea not found on home timeline".to_string())?;
+
+        let mut posted = false;
+        let mut tweet_url = String::new();
+        if !dry_run {
+            cdp.click_xy(composer.0, composer.1)?;
+            cdp.insert_text(&text)?;
+            thread::sleep(Duration::from_millis(1500));
+            let val = cdp.eval_js(X_COMPOSER_VALUE_JS, false)?;
+            let val_s = val.as_str().unwrap_or("");
+            if !texts_match_after_normalize(val_s, &text) {
+                return Err(format!(
+                    "Composer text mismatch after insert (got {} chars, want {text_chars}); not posting",
+                    val_s.chars().count()
+                ));
+            }
+            let btn = eval_rect_center(&mut cdp, X_POST_BUTTON_RECT_JS)?.ok_or_else(|| {
+                "X Post button not found/enabled with text inserted; not posting".to_string()
+            })?;
+            cdp.click_xy(btn.0, btn.1)?;
+            thread::sleep(Duration::from_secs(6));
+
+            // Verify: composer cleared and/or the new article appeared in the timeline.
+            let mut composer_cleared = false;
+            for _ in 0..4 {
+                let v = cdp.eval_js(X_COMPOSER_VALUE_JS, false).unwrap_or(Value::Null);
+                if v.as_str().unwrap_or("").trim().is_empty() {
+                    composer_cleared = true;
+                }
+                let needle_js =
+                    serde_json::to_string(&needle).unwrap_or_else(|_| "\"\"".to_string());
+                let found_js = format!(
+                    r#"Array.from(document.querySelectorAll('article')).some(a => (a.innerText || '').includes({needle_js}))"#
+                );
+                let in_timeline = cdp
+                    .eval_js(&found_js, false)
+                    .ok()
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                if composer_cleared && in_timeline {
+                    break;
+                }
+                thread::sleep(Duration::from_secs(3));
+            }
+
+            // Locate the permalink on the profile (also final verification).
+            let prof_url = format!("https://x.com/{logged_in_handle}");
+            let _ = wait_for_url_ready(
+                &mut cdp,
+                &prof_url,
+                r#"document.querySelectorAll('article').length > 0 || location.href.includes('login')"#,
+                20,
+            );
+            for _ in 0..3 {
+                let needle_js =
+                    serde_json::to_string(&needle).unwrap_or_else(|_| "\"\"".to_string());
+                let link_js = format!(
+                    r#"(() => {{
+                      const needle = {needle_js};
+                      const art = Array.from(document.querySelectorAll('article')).find(a => (a.innerText || '').includes(needle));
+                      if (!art) return '';
+                      const link = art.querySelector('a[href*="/status/"]');
+                      return link ? link.href : '';
+                    }})()"#
+                );
+                let v = cdp.eval_js(&link_js, false).unwrap_or(Value::Null);
+                let href = v.as_str().unwrap_or("").to_string();
+                if href.contains("/status/") {
+                    tweet_url = href;
+                    break;
+                }
+                let _ = cdp.eval_js("window.scrollBy(0, 700);", false);
+                thread::sleep(Duration::from_secs(3));
+            }
+            if !tweet_url.is_empty() || composer_cleared {
+                posted = true;
+            } else {
+                return Err(
+                    "Clicked Post but composer did not clear and the new post was not found on the profile; check x.com manually before reposting"
+                        .to_string(),
+                );
+            }
+        }
+
+        Ok(XPostReport {
+            account: acct.clone(),
+            cdp_url: cdp_url.clone(),
+            logged_in_handle,
+            dry_run,
+            posted,
+            tweet_url,
+            text_chars,
+        })
+    })();
+    let _ = close_target(&cdp_url, &tab_id);
+    res
+}
+
+pub fn format_x_post_report(r: &XPostReport) -> String {
+    let mut out = format!(
+        "X post @{} via {} | logged_in=@{} | dry_run={} posted={} chars={}\n",
+        r.account, r.cdp_url, r.logged_in_handle, r.dry_run, r.posted, r.text_chars
+    );
+    if r.posted {
+        if r.tweet_url.is_empty() {
+            out.push_str("tweet_url: (not captured — see the profile timeline)\n");
+        } else {
+            out.push_str(&format!("tweet_url: {}\n", r.tweet_url));
+        }
+    }
+    out
+}
+
 pub fn format_x_web_report(r: &XWebReport) -> String {
     let mut out = format!(
         "X Web (@{}) via {} | logged_in=@{}\n",
@@ -369,5 +626,25 @@ mod tests {
     fn test_default_cdp_url_for_account() {
         assert_eq!(default_cdp_url_for_account("dyugangaa"), "http://127.0.0.1:9222");
         assert_eq!(default_cdp_url_for_account("agnimaan"), "http://127.0.0.1:9223");
+    }
+
+    #[test]
+    fn test_validate_x_post_text() {
+        assert_eq!(validate_x_post_text("hello\n\n").unwrap(), "hello");
+        assert_eq!(
+            validate_x_post_text(&"x".repeat(280)).unwrap().chars().count(),
+            280
+        );
+        assert!(validate_x_post_text(&"x".repeat(281)).is_err());
+        assert!(validate_x_post_text("  \n").is_err());
+        assert!(validate_x_post_text("").is_err());
+    }
+
+    #[test]
+    fn test_first_line_needle() {
+        let n = first_line_needle("ना᳓म नामैव᳓ ना᳓म मे । [50]\nsecond line");
+        assert_eq!(n.chars().count(), 16);
+        assert!(n.starts_with("ना"));
+        assert_eq!(first_line_needle("short\nline"), "short");
     }
 }

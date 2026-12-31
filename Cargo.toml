@@ -17,7 +17,7 @@ md_curation = "0.1.6"
 curation_utils = "0.3.1"
 genealogy_core = { path = "genealogy_core" }
 sanscript = "0.3.6"
-font_converter = "0.2.0"
+font_converter = "0.2.1"
 vidyut-kosha = { git = "https://github.com/ambuda-org/vidyut", rev = "f3ba416" }
 vidyut-prakriya = { git = "https://github.com/ambuda-org/vidyut", rev = "f3ba416" }
 vidyut-lipi = "0.2"

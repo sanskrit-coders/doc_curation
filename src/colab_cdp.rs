@@ -7,6 +7,7 @@ use futures_util::{SinkExt, StreamExt};
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -315,6 +316,19 @@ impl CdpSession {
         })
     }
 
+    /// Wait up to `wait` for one incoming CDP WebSocket JSON event/message.
+    pub fn next_event(&mut self, wait: Duration) -> Result<Option<Value>, String> {
+        self.rt.block_on(async {
+            match tokio::time::timeout(wait, self.ws.next()).await {
+                Err(_) => Ok(None),
+                Ok(None) => Err("CDP WebSocket closed".to_string()),
+                Ok(Some(Err(e))) => Err(e.to_string()),
+                Ok(Some(Ok(WsMessage::Text(txt)))) => Ok(serde_json::from_str::<Value>(&txt).ok()),
+                Ok(Some(Ok(_))) => Ok(None),
+            }
+        })
+    }
+
     pub fn eval_js(&mut self, expression: &str, await_promise: bool) -> Result<Value, String> {
         self.eval_js_with_timeout(expression, await_promise, 30)
     }
@@ -364,6 +378,12 @@ impl CdpSession {
         Ok(())
     }
 
+    /// Type `text` at the current focus (composer / status editors) via `Input.insertText`.
+    pub fn insert_text(&mut self, text: &str) -> Result<(), String> {
+        self.call("Input.insertText", json!({"text": text}))
+            .map(|_| ())
+    }
+
     pub fn capture_screenshot(&mut self, dest: &Path) -> Result<(), String> {
         let res = self.call("Page.captureScreenshot", json!({"format": "png"}))?;
         let b64 = res
@@ -376,6 +396,37 @@ impl CdpSession {
         }
         fs::write(dest, bytes).map_err(|e| e.to_string())
     }
+}
+
+/// Evaluate a JS snippet that returns `JSON.stringify({x, y})` (element center)
+/// or `""` when the element is absent/hidden; `None` in the latter case.
+/// Pairs with [`CdpSession::click_xy`] for posting flows (X composer, WhatsApp Status).
+pub fn eval_rect_center(
+    cdp: &mut CdpSession,
+    expression: &str,
+) -> Result<Option<(f64, f64)>, String> {
+    let v = cdp.eval_js(expression, false)?;
+    let s = v.as_str().unwrap_or("");
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let obj: Value = serde_json::from_str(s).unwrap_or_default();
+    let x = obj.get("x").and_then(|v| v.as_f64());
+    let y = obj.get("y").and_then(|v| v.as_f64());
+    Ok(match (x, y) {
+        (Some(x), Some(y)) => Some((x, y)),
+        _ => None,
+    })
+}
+
+/// Compare composer/editor read-back text with the intended text, ignoring
+/// CRLF-vs-LF and leading/trailing whitespace differences between the
+/// inserted text and the DOM (`innerText` / `value`) representation.
+pub fn texts_match_after_normalize(a: &str, b: &str) -> bool {
+    fn norm(s: &str) -> String {
+        s.replace("\r\n", "\n").trim().to_string()
+    }
+    norm(a) == norm(b)
 }
 
 const JS_LIST_CODE_CELLS: &str = r#"(() => {
@@ -681,10 +732,23 @@ pub fn stop_secondary_chrome_agent(acct: &ChromeAgentAccount) {
         .status();
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CdpDownloadedFile {
+    pub guid: String,
+    pub suggested_filename: String,
+    pub file_path: String,
+    pub total_bytes: u64,
+    pub state: String,
+}
+
 /// Keep a browser-level CDP WebSocket open with `Browser.setDownloadBehavior(allow)`
-/// so headless Chrome does not drop downloads initiated by Colab `files.download`.
+/// so headless Chrome does not drop downloads initiated by Colab `files.download` or
+/// WhatsApp Web attachment clicks.
 pub struct BrowserDownloadGuard {
-    _session: CdpSession,
+    session: CdpSession,
+    download_dir: PathBuf,
+    active: HashMap<String, String>,
+    completed: Vec<CdpDownloadedFile>,
 }
 
 impl BrowserDownloadGuard {
@@ -711,7 +775,109 @@ impl BrowserDownloadGuard {
                 "eventsEnabled": true
             }),
         )?;
-        Ok(Self { _session: sess })
+        Ok(Self {
+            session: sess,
+            download_dir: download_dir.to_path_buf(),
+            active: HashMap::new(),
+            completed: Vec::new(),
+        })
+    }
+
+    pub fn download_dir(&self) -> &Path {
+        &self.download_dir
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.active.len()
+    }
+
+    pub fn completed(&self) -> &[CdpDownloadedFile] {
+        &self.completed
+    }
+
+    pub fn drain_events(&mut self, wait: Duration) -> Result<(), String> {
+        let deadline = Instant::now() + wait;
+        loop {
+            let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            if rem.is_zero() {
+                break;
+            }
+            let step = rem.min(Duration::from_millis(500));
+            let Some(ev) = self.session.next_event(step)? else {
+                continue;
+            };
+            let method = ev.get("method").and_then(|v| v.as_str()).unwrap_or("");
+            let params = ev.get("params").cloned().unwrap_or(Value::Null);
+            match method {
+                "Browser.downloadWillBegin" => {
+                    let guid = params
+                        .get("guid")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let suggested = params
+                        .get("suggestedFilename")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if !guid.is_empty() {
+                        self.active.insert(guid, suggested);
+                    }
+                }
+                "Browser.downloadProgress" => {
+                    let state = params
+                        .get("state")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if state == "completed" || state == "canceled" {
+                        let guid = params
+                            .get("guid")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let suggested = self.active.remove(&guid).unwrap_or_default();
+                        let raw_fp = params
+                            .get("filePath")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        let file_path = if !raw_fp.is_empty() {
+                            raw_fp.to_string()
+                        } else if !suggested.is_empty() {
+                            self.download_dir
+                                .join(&suggested)
+                                .to_string_lossy()
+                                .into_owned()
+                        } else {
+                            String::new()
+                        };
+                        let total_bytes = params
+                            .get("totalBytes")
+                            .and_then(|v| v.as_u64())
+                            .or_else(|| params.get("receivedBytes").and_then(|v| v.as_u64()))
+                            .unwrap_or(0);
+                        self.completed.push(CdpDownloadedFile {
+                            guid,
+                            suggested_filename: suggested,
+                            file_path,
+                            total_bytes,
+                            state: state.to_string(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    pub fn wait_for_active(&mut self, max_wait: Duration) -> Result<(), String> {
+        let started = Instant::now();
+        while !self.active.is_empty() && started.elapsed() < max_wait {
+            self.drain_events(Duration::from_secs(1))?;
+        }
+        Ok(())
     }
 }
 
@@ -1056,6 +1222,14 @@ mod tests {
         assert!(parse_cell_indices(Some("0"), 5).is_err());
         assert!(parse_cell_indices(Some("6"), 5).is_err());
         assert!(parse_cell_indices(Some("bad"), 5).is_err());
+    }
+
+    #[test]
+    fn test_texts_match_after_normalize() {
+        assert!(texts_match_after_normalize("a\r\nb\n", "a\nb"));
+        assert!(texts_match_after_normalize("  padded  ", "padded"));
+        assert!(!texts_match_after_normalize("abc", "abd"));
+        assert!(!texts_match_after_normalize("abc", "abcd"));
     }
 
     #[test]

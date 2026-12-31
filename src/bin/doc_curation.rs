@@ -421,6 +421,11 @@ enum Commands {
         #[command(subcommand)]
         cmd: XCommands,
     },
+    /// Post a short text to X and/or WhatsApp Status via chrome-agent CDP
+    Social {
+        #[command(subcommand)]
+        cmd: SocialCommands,
+    },
     /// Gather posts from curated X (x.com) lists and build Hugo reports under hindutva.github.io/xnews/
     XNews {
         /// X accounts whose /lists pages to scan (comma-separated or repeatable)
@@ -821,6 +826,10 @@ enum WhatsappCommands {
         chat: Option<String>,
         #[arg(long, default_value_t = 2)]
         scrolls: usize,
+        #[arg(long = "download-pattern")]
+        download_patterns: Vec<String>,
+        #[arg(long)]
+        download_dir: Option<PathBuf>,
         #[arg(long)]
         json: bool,
     },
@@ -840,6 +849,29 @@ enum XCommands {
         limit: usize,
         #[arg(long, default_value_t = 2)]
         scrolls: usize,
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SocialCommands {
+    /// Post --body-file text to X (default @dyugangaa) and as a WhatsApp text Status
+    Post {
+        #[arg(long)]
+        body_file: PathBuf,
+        #[arg(long, default_value = "dyugangaa")]
+        x_account: String,
+        #[arg(long)]
+        x_cdp_url: Option<String>,
+        #[arg(long, default_value = DEFAULT_CDP_URL)]
+        whatsapp_cdp_url: String,
+        #[arg(long)]
+        skip_x: bool,
+        #[arg(long)]
+        skip_whatsapp: bool,
+        #[arg(long)]
+        dry_run: bool,
         #[arg(long)]
         json: bool,
     },
@@ -4090,6 +4122,8 @@ fn run(cli: Cli) -> Result<(), String> {
                 limit,
                 chat,
                 scrolls,
+                download_patterns,
+                download_dir,
                 json: as_json,
             } => {
                 let jdir = janah_dir.unwrap_or_else(whatsapp::default_janah_dir);
@@ -4102,6 +4136,8 @@ fn run(cli: Cli) -> Result<(), String> {
                     limit,
                     chat.as_deref(),
                     scrolls,
+                    &download_patterns,
+                    download_dir.as_deref(),
                 )?;
                 if as_json {
                     println!("{}", serde_json::to_string_pretty(&rep).unwrap());
@@ -4127,6 +4163,61 @@ fn run(cli: Cli) -> Result<(), String> {
                     print!("{}", x_web::format_x_web_report(&rep));
                 }
                 Ok(())
+            }
+        },
+        Commands::Social { cmd } => match cmd {
+            SocialCommands::Post {
+                body_file,
+                x_account,
+                x_cdp_url,
+                whatsapp_cdp_url,
+                skip_x,
+                skip_whatsapp,
+                dry_run,
+                json: as_json,
+            } => {
+                if skip_x && skip_whatsapp {
+                    return Err(
+                        "nothing to do: both --skip-x and --skip-whatsapp set".to_string(),
+                    );
+                }
+                let text = fs::read_to_string(&body_file)
+                    .map_err(|e| format!("read {}: {e}", body_file.display()))?;
+                let mut x_rep = None;
+                let mut wa_rep = None;
+                let mut errs: Vec<String> = Vec::new();
+                if !skip_x {
+                    match x_web::post_x_web(&x_account, x_cdp_url.as_deref(), &text, dry_run) {
+                        Ok(r) => x_rep = Some(r),
+                        Err(e) => errs.push(format!("X: {e}")),
+                    }
+                }
+                if !skip_whatsapp {
+                    match whatsapp::post_whatsapp_status(&whatsapp_cdp_url, &text, dry_run) {
+                        Ok(r) => wa_rep = Some(r),
+                        Err(e) => errs.push(format!("WhatsApp Status: {e}")),
+                    }
+                }
+                if as_json {
+                    let payload = serde_json::json!({
+                        "x": x_rep,
+                        "whatsapp_status": wa_rep,
+                        "errors": errs.clone(),
+                    });
+                    println!("{}", serde_json::to_string_pretty(&payload).unwrap());
+                } else {
+                    if let Some(ref r) = x_rep {
+                        print!("{}", x_web::format_x_post_report(r));
+                    }
+                    if let Some(ref r) = wa_rep {
+                        print!("{}", whatsapp::format_wa_status_post_report(r));
+                    }
+                }
+                if errs.is_empty() {
+                    Ok(())
+                } else {
+                    Err(errs.join("\n"))
+                }
             }
         },
         Commands::Telegram { cmd } => match cmd {

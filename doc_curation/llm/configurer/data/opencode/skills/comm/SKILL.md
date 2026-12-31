@@ -1,6 +1,6 @@
 ---
 name: comm
-description: Handles external communication — Gmail, Google Groups (own/manage; subscription toggles), Telegram MTProto (chats/channels/PDFs), LinkedIn, X, Instagram, and WhatsApp/Telegram Status drafts, plus shared safety/attribution rules (referring to yt-pub and video-making for YouTube publishing and video production). Use for mailing-list threads, Google Groups management, Telegram reads/PDFs, OAuth/MTProto auth, or announcements.
+description: Handles external communication — Gmail, Google Groups (own/manage; subscription toggles), Telegram MTProto (chats/channels/PDFs), LinkedIn, X, Instagram, WhatsApp Status posting and Telegram Status drafts, plus shared safety/attribution rules (referring to yt-pub and video-making for YouTube publishing and video production). Use for mailing-list threads, Google Groups management, Telegram reads/PDFs, OAuth/MTProto auth, or announcements.
 ---
 
 Inspect and publish external communications cleanly in `~/gitland/python_venv`.
@@ -19,7 +19,7 @@ Credential, OAuth client, token cache, and session file paths live in the `keys`
 | **Facebook** | Live `chrome-agent` Web UI (`9222`) | Personal + `Dyugangā` page, `/notifications/`, and `/messages/` Messenger live on `9222` |
 | **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (`grammers` MTProto) + `doc-curation telegram audit` | Telegram API credentials & MTProto session (`keys` skill); see the Telegram section |
 | **YouTube** (video creation, publishing, comments, archives) | `video-making` skill (creation & audits) + `yt-pub` skill (upload, Studio, archiving) | Channel `@vishvasv`; both skills use `video_curation` + `chrome-agent` |
-| **WhatsApp** (offline archive, live Web audit; Status drafts) | `doc-curation whatsapp` (`audit`, `salient`, `person`, `web`); Status is draft-only | Offline `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/` + live WhatsApp Web in `chrome-agent`; no supported personal-account sending API here |
+| **WhatsApp** (offline archive, live Web audit; Status posting) | `doc-curation whatsapp` (`audit`, `salient`, `person`, `web`); text Status via `doc-curation social post` | Offline `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/` + live WhatsApp Web in `chrome-agent`; no supported personal-account sending API here (Status posts drive the Web UI) |
 | **GitHub** (issues, PRs, comments) | `gh` CLI | Prepend the attribution line (see Safety & Attribution Rules) |
 
 Never print, log, or commit API keys, tokens, or session contents (`keys` skill). Local family/education/book/video logs live in the `logging` skill.
@@ -135,6 +135,10 @@ Never print, log, or commit API keys, tokens, or session contents (`keys` skill)
   - Encrypted X Chat (`/i/chat`) redirects to `/i/chat/pin/recovery` until the 4-digit X Chat PIN is entered once in `--headed` mode for that profile.
 - Prepare a draft fitting `x.com`'s **280-character** limit; it doubles as a WhatsApp Status (and as a Telegram Story, which also has no posting API here).
 - Skip the `Sent by ...` attribution header on such short messages, or preview via `--dry-run` without `--llm-name`/`--prompt`.
+- **Post a short text to X + WhatsApp Status together (`doc-curation social post`):**
+  - Preview first: `doc-curation social post --body-file msg.txt --dry-run` (verifies the logged-in X handle, composer, and WhatsApp Status editor; types/sends nothing), show the draft for approval per the Safety rules, then drop `--dry-run`.
+  - A live run posts to X (default `@dyugangaa`; `--x-account agnimaan` supported) and a WhatsApp text Status; `--skip-x` / `--skip-whatsapp` for one platform, `--json` for machine-readable results incl. the tweet URL.
+  - Gotchas: enforces X's 280-char limit; refuses when the logged-in handle ≠ requested account, inserted text doesn't round-trip, or WhatsApp's Send button isn't unique; revives hung WhatsApp tabs by reload. Details: `doc-curation social post --help`.
 - Run steps 1–3 below only if the user explicitly confirms paid X API credits:
 
 1. In X Developer Portal (**User authentication settings**), enable **Read and write**, register callback `http://localhost:18766/callback`, and configure client/token storage per the `keys` skill.
@@ -194,6 +198,8 @@ For web-UIs with no usable API here (such as Google Groups personal-group fallba
   - The matcher resolves `@lid` via `jid_map` + `wa.db` (`wa_contacts` / `wa_block_list`) and indexes both frontmatter `phone` and body/`### Google Contacts Notes` numbers (ASCII and Devanāgarī digits).
 - **Live WhatsApp Web audit (`doc-curation whatsapp web`):**
   - `chrome-agent` (`default`, CDP `9222`) maintains its own independent WhatsApp Web Linked Device (do not clone `Default`'s WhatsApp Web storage or click Log out on a cloned session, as Signal key collisions drop messages and can log out the primary Chrome device).
-  - Run `doc-curation whatsapp web [--since YYYY-MM-DD]` to summarize active DMs/groups from `model-storage` IndexedDB since the last offline dump and flag missing `janaH/` dossiers, or pass `--chat "<NAME|PHONE>" [--scrolls N]` to extract decrypted messages from the live DOM via CDP mouse/search events.
-  - `--chat` brings the WhatsApp Web tab to front (`Page.bringToFront`), expands `"Read more"` spans, and splits quoted-reply previews (`[replying to: ...]`, `WaWebMessage.quoted`) from the replier's own `text` so quoted sentences are never misattributed to the replier.
+  - Run `doc-curation whatsapp web [--since YYYY-MM-DD]` to summarize active DMs/groups from `model-storage` IndexedDB since the last offline dump and flag missing `janaH/` dossiers.
+  - Pass `--chat "<NAME|PHONE>" [--scrolls N]` to extract decrypted messages and `[data-id]` document cards; add `--download-pattern REGEX ... --download-dir DIR` to click matching attachments via CDP `Browser.setDownloadBehavior`.
+  - `--chat` brings the WhatsApp Web tab to front (`Page.bringToFront`), recovers stale renderer tabs automatically, expands `"Read more"` spans, and splits quoted-reply previews (`[replying to: ...]`, `WaWebMessage.quoted`) from the replier's own `text` so quoted sentences are never misattributed to the replier.
+  - Post a text Status with `doc-curation social post --body-file msg.txt` (see the X section's `social post` bullet for flags/gotchas).
   - If WhatsApp Web displays the QR screen, switch to `~/.local/bin/chrome-agent --headed https://web.whatsapp.com/`, have the user scan the QR code, then return to `--headless` (keeping the `web.whatsapp.com` tab open in headless mode preserves real-time sync).

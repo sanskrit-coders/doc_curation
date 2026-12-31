@@ -1,11 +1,14 @@
 //! Offline WhatsApp (`msgstore.db` + `wa.db` + `index.tsv` + `chats/*.txt`) auditing and
 //! `ME:`-anchored interpersonal salience scanning against `janaH/` dossiers.
 
-use crate::colab_cdp::{ensure_chrome_agent, list_targets, open_target, CdpSession};
+use crate::colab_cdp::{
+    close_target, ensure_chrome_agent, eval_rect_center, list_targets, open_target,
+    texts_match_after_normalize, BrowserDownloadGuard, CdpDownloadedFile, CdpSession,
+};
 use crate::hugo_site::janah_xetrasha::parse_jana_file;
 use chrono::{NaiveDate, TimeZone, Utc};
 use libsql::{Builder, Connection, OpenFlags};
-use regex::Regex;
+use regex::{Regex, RegexBuilder};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -17,6 +20,7 @@ use walkdir::WalkDir;
 
 pub const DEFAULT_WHATSAPP_ROOT: &str = "/media/vvasuki/vData/text/whatsapp";
 pub const DEFAULT_JANAH_REL: &str = "gitland/vishvAsa/rahaShTippanyaH/content/janaH";
+pub const DEFAULT_WA_DOWNLOAD_DIR: &str = "/tmp/opencode/wa_downloads";
 
 #[derive(Debug, Clone, Serialize)]
 pub struct JanaPhoneMatch {
@@ -1315,11 +1319,29 @@ pub fn format_web_report(r: &WaWebReport) -> String {
         if let Some(ref hdr) = r.opened_chat_header {
             out.push_str(&format!("\n=== OPENED CHAT: {hdr} ({} msgs) ===\n", r.opened_messages.len()));
             for m in &r.opened_messages {
+                let att = m
+                    .attachment_title
+                    .as_deref()
+                    .filter(|t| !t.is_empty())
+                    .map(|t| format!("[attachment: {t}] "))
+                    .unwrap_or_default();
                 if let Some(ref q) = m.quoted {
-                    out.push_str(&format!("  {}[replying to: {}] {}\n", m.meta, q, m.text.replace('\n', " \\n ")));
+                    out.push_str(&format!("  {}{}[replying to: {}] {}\n", m.meta, att, q, m.text.replace('\n', " \\n ")));
                 } else {
-                    out.push_str(&format!("  {}{}\n", m.meta, m.text.replace('\n', " \\n ")));
+                    out.push_str(&format!("  {}{}{}\n", m.meta, att, m.text.replace('\n', " \\n ")));
                 }
+            }
+        }
+        if !r.downloaded_files.is_empty() {
+            out.push_str(&format!(
+                "\n=== DOWNLOADED ATTACHMENTS: {} ===\n",
+                r.downloaded_files.len()
+            ));
+            for f in &r.downloaded_files {
+                out.push_str(&format!(
+                    "  [{}] {} ({} bytes) -> {}\n",
+                    f.state, f.suggested_filename, f.total_bytes, f.file_path
+                ));
             }
         }
         out
@@ -1344,6 +1366,10 @@ pub fn format_web_report(r: &WaWebReport) -> String {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub quoted: Option<String>,
         pub text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub data_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub attachment_title: Option<String>,
     }
 
     #[derive(Debug, Clone, Serialize)]
@@ -1358,6 +1384,21 @@ pub fn format_web_report(r: &WaWebReport) -> String {
         pub active_groups: Vec<WaWebChatRow>,
         pub opened_chat_header: Option<String>,
         pub opened_messages: Vec<WaWebMessage>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub downloaded_files: Vec<CdpDownloadedFile>,
+    }
+
+    pub fn compile_download_patterns(patterns: &[String]) -> Result<Vec<Regex>, String> {
+        patterns
+            .iter()
+            .filter(|s| !s.trim().is_empty())
+            .map(|pat| {
+                RegexBuilder::new(pat)
+                    .case_insensitive(true)
+                    .build()
+                    .map_err(|e| format!("Invalid --download-pattern '{pat}': {e}"))
+            })
+            .collect()
     }
 
     pub fn resolve_web_since_cutoff(since: Option<&str>) -> Result<(String, i64), String> {
@@ -1398,23 +1439,53 @@ pub fn format_web_report(r: &WaWebReport) -> String {
         limit: usize,
         chat_query: Option<&str>,
         scrolls: usize,
+        download_patterns: &[String],
+        download_dir: Option<&Path>,
     ) -> Result<WaWebReport, String> {
+        let download_regexes = compile_download_patterns(download_patterns)?;
+        if !download_regexes.is_empty()
+            && chat_query.map(str::trim).filter(|s| !s.is_empty()).is_none()
+        {
+            return Err("--download-pattern requires --chat".to_string());
+        }
         let (since_str, cutoff_ts) = resolve_web_since_cutoff(since)?;
         let janah_map = load_janah_phone_index(janah_dir)?;
         ensure_chrome_agent(cdp_url)?;
 
+        let mut dl_guard = if !download_regexes.is_empty() {
+            let dl_dir = download_dir
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from(DEFAULT_WA_DOWNLOAD_DIR));
+            Some(BrowserDownloadGuard::attach(cdp_url, &dl_dir)?)
+        } else {
+            None
+        };
+
         let targets = list_targets(cdp_url)?;
-        let target = if let Some(existing) = targets
+        let mut cdp = if let Some(existing) = targets
             .into_iter()
             .find(|t| t.target_type == "page" && t.url.contains("web.whatsapp.com"))
         {
-            existing
+            match CdpSession::connect(&existing.web_socket_debugger_url).and_then(|mut s| {
+                s.call_with_timeout("Runtime.enable", json!({}), 10)?;
+                Ok(s)
+            }) {
+                Ok(s) => s,
+                Err(_) => {
+                    let _ = close_target(cdp_url, &existing.id);
+                    std::thread::sleep(Duration::from_millis(500));
+                    let fresh = open_target(cdp_url, "https://web.whatsapp.com/")?;
+                    let mut s = CdpSession::connect(&fresh.web_socket_debugger_url)?;
+                    s.call_with_timeout("Runtime.enable", json!({}), 20)?;
+                    s
+                }
+            }
         } else {
-            open_target(cdp_url, "https://web.whatsapp.com/")?
+            let fresh = open_target(cdp_url, "https://web.whatsapp.com/")?;
+            let mut s = CdpSession::connect(&fresh.web_socket_debugger_url)?;
+            s.call_with_timeout("Runtime.enable", json!({}), 20)?;
+            s
         };
-
-        let mut cdp = CdpSession::connect(&target.web_socket_debugger_url)?;
-        cdp.call("Runtime.enable", json!({}))?;
         let _ = cdp.call("Page.bringToFront", json!({}));
         std::thread::sleep(Duration::from_millis(300));
 
@@ -1573,7 +1644,7 @@ pub fn format_web_report(r: &WaWebReport) -> String {
         }
 
         let mut opened_chat_header = None;
-        let mut opened_messages = Vec::new();
+        let mut opened_messages: Vec<WaWebMessage> = Vec::new();
         if let Some(q_raw) = chat_query.map(str::trim).filter(|s| !s.is_empty()) {
             let q_lc = q_raw.to_lowercase();
             let q_digits = phone_key_from_str(q_raw);
@@ -1690,8 +1761,28 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                 for ev in ["mousePressed", "mouseReleased"] {
                     cdp.call("Input.dispatchMouseEvent", json!({"type": ev, "x": rx, "y": ry, "button": "left", "clickCount": 1}))?;
                 }
-                std::thread::sleep(Duration::from_secs(3));
-                let mut seen_keys: HashSet<String> = HashSet::new();
+                std::thread::sleep(Duration::from_millis(2500));
+                // Ensure chat starts at the latest messages before scrolling upward.
+                for _ in 0..3 {
+                    let _ = cdp.eval_js(
+                        r#"(() => {
+                          const main = document.querySelector('#main');
+                          if (!main) return 0;
+                          const downBtn = main.querySelector('[aria-label*="Scroll to bottom" i], [data-icon="down"]');
+                          if (downBtn) downBtn.click();
+                          const s = Array.from(main.querySelectorAll('div'))
+                            .filter(d => d.scrollHeight > d.clientHeight + 50 && ['auto', 'scroll'].includes(getComputedStyle(d).overflowY))
+                            .sort((a, b) => b.scrollHeight - a.scrollHeight)[0];
+                          if (s) s.scrollTop = s.scrollHeight;
+                          return 1;
+                        })()"#,
+                        false,
+                    );
+                    std::thread::sleep(Duration::from_millis(450));
+                }
+                let mut msg_idx_by_key: HashMap<String, usize> = HashMap::new();
+                let mut clicked_downloads: HashSet<String> = HashSet::new();
+                let mut zero_top_streak: usize = 0;
                 for step in 0..=scrolls {
                     let _ = cdp.eval_js(
                         r#"(() => {
@@ -1710,39 +1801,51 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                           const main = document.querySelector('#main');
                           if (!main) return "{}";
                           const hdr = main.querySelector('header') ? main.querySelector('header').innerText.replace(/\n+/g, ' | ') : '';
-                          const msgs = Array.from(main.querySelectorAll('[data-pre-plain-text]'))
+                          const msgs = Array.from(main.querySelectorAll('[data-id]'))
                             .map(el => {
-                              const meta = el.getAttribute('data-pre-plain-text') || '';
-                              const qEl = el.querySelector('[aria-label="Quoted message"], [data-testid="quoted-message"], .quoted-mention');
+                              const did = el.getAttribute('data-id') || '';
+                              const preEl = el.querySelector('[data-pre-plain-text]');
+                              let meta = '';
                               let quoted = '';
                               let text = '';
-                              if (qEl) {
-                                let qBlock = qEl;
-                                while (qBlock && qBlock.parentElement && qBlock.parentElement !== el) {
-                                  qBlock = qBlock.parentElement;
+                              if (preEl) {
+                                meta = preEl.getAttribute('data-pre-plain-text') || '';
+                                const qEl = preEl.querySelector('[aria-label="Quoted message"], [data-testid="quoted-message"], .quoted-mention');
+                                if (qEl) {
+                                  let qBlock = qEl;
+                                  while (qBlock && qBlock.parentElement && qBlock.parentElement !== preEl) {
+                                    qBlock = qBlock.parentElement;
+                                  }
+                                  if (qBlock && qBlock.parentElement === preEl && preEl.children.length > 1) {
+                                    quoted = (qBlock.innerText || '').trim().replace(/\n+/g, ' | ');
+                                    text = Array.from(preEl.children)
+                                      .filter(c => c !== qBlock)
+                                      .map(c => (c.innerText || '').trim())
+                                      .filter(Boolean)
+                                      .join('\n');
+                                  }
                                 }
-                                if (qBlock && qBlock.parentElement === el && el.children.length > 1) {
-                                  quoted = (qBlock.innerText || '').trim().replace(/\n+/g, ' | ');
-                                  text = Array.from(el.children)
-                                    .filter(c => c !== qBlock)
-                                    .map(c => (c.innerText || '').trim())
-                                    .filter(Boolean)
-                                    .join('\n');
+                                if (!text) {
+                                  text = (preEl.innerText || '').trim();
                                 }
                               }
-                              if (!text) {
-                                text = (el.innerText || '').trim();
+                              const cardText = (el.innerText || '').trim();
+                              const dlBtn = el.querySelector('button[title^="Download "], [role="button"][title^="Download "], [title^="Download "], [data-icon*="download" i]');
+                              const dlTitle = dlBtn ? (dlBtn.getAttribute('title') || dlBtn.getAttribute('aria-label') || 'Download') : '';
+                              if (!text || (dlBtn && !quoted && cardText.length > text.length)) {
+                                text = cardText;
                               }
-                              return { meta, quoted, text };
+                              return { did, meta, quoted, text, dlTitle, hasDlBtn: !!dlBtn };
                             })
-                            .filter(m => m.meta.startsWith('['));
+                            .filter(m => m.did.length > 0 && (m.text.length > 0 || m.dlTitle.length > 0));
                           const scrollers = Array.from(main.querySelectorAll('div'))
                             .filter(d => d.scrollHeight > d.clientHeight + 50 && ['auto', 'scroll'].includes(getComputedStyle(d).overflowY))
                             .sort((a, b) => b.scrollHeight - a.scrollHeight);
                           let st = -1;
                           if (scrollers[0]) {
                             st = scrollers[0].scrollTop;
-                            scrollers[0].scrollTop = Math.max(0, scrollers[0].scrollTop - scrollers[0].clientHeight * 0.85);
+                            const delta = Math.max(500, Math.floor(scrollers[0].clientHeight * 0.85));
+                            scrollers[0].scrollTop = Math.max(0, scrollers[0].scrollTop - delta);
                           }
                           return JSON.stringify({header: hdr, msgs, st});
                         })()"#,
@@ -1754,20 +1857,99 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                     }
                     if let Some(marr) = chat_obj.get("msgs").and_then(|v| v.as_array()) {
                         for m in marr {
+                            let did = m.get("did").and_then(|v| v.as_str()).unwrap_or("").to_string();
                             let meta = m.get("meta").and_then(|v| v.as_str()).unwrap_or("").to_string();
                             let quoted = m.get("quoted").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
                             let text = m.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                            let key = format!("{meta}{}", text.chars().take(100).collect::<String>());
-                            if seen_keys.insert(key) {
-                                opened_messages.push(WaWebMessage { meta, quoted, text });
+                            let dl_title = m.get("dlTitle").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+                            let has_dl_btn = m.get("hasDlBtn").and_then(|v| v.as_bool()).unwrap_or(false);
+
+                            let key = if !did.is_empty() {
+                                did.clone()
+                            } else {
+                                format!("{meta}{}", text.chars().take(100).collect::<String>())
+                            };
+                            if let Some(&idx) = msg_idx_by_key.get(&key) {
+                                if text.len() > opened_messages[idx].text.len() {
+                                    opened_messages[idx].text = text.clone();
+                                }
+                                if opened_messages[idx].attachment_title.is_none() && dl_title.is_some() {
+                                    opened_messages[idx].attachment_title = dl_title.clone();
+                                }
+                            } else {
+                                msg_idx_by_key.insert(key.clone(), opened_messages.len());
+                                opened_messages.push(WaWebMessage {
+                                    meta,
+                                    quoted,
+                                    text: text.clone(),
+                                    data_id: if did.is_empty() { None } else { Some(did.clone()) },
+                                    attachment_title: dl_title.clone(),
+                                });
+                            }
+
+                            if has_dl_btn && !download_regexes.is_empty() {
+                                let title_str = dl_title.as_deref().unwrap_or("");
+                                let matched = download_regexes
+                                    .iter()
+                                    .any(|re| re.is_match(title_str) || re.is_match(&text));
+                                let dl_key = if !did.is_empty() {
+                                    did.clone()
+                                } else {
+                                    format!("{title_str}:{text}")
+                                };
+                                if matched && !clicked_downloads.contains(&dl_key) {
+                                    let did_json = serde_json::to_string(&did).unwrap_or_else(|_| "\"\"".to_string());
+                                    let coord_js = format!(
+                                        r#"((targetDid) => {{
+                                          const main = document.querySelector('#main');
+                                          if (!main) return "";
+                                          const el = Array.from(main.querySelectorAll('[data-id]')).find(e => (e.getAttribute('data-id') || '') === targetDid);
+                                          if (!el) return "";
+                                          const dlBtn = el.querySelector('button[title^="Download "], [role="button"][title^="Download "], [title^="Download "], [data-icon*="download" i]');
+                                          if (!dlBtn) return "";
+                                          dlBtn.scrollIntoView({{block: 'center'}});
+                                          const rc = dlBtn.getBoundingClientRect();
+                                          return JSON.stringify({{x: rc.left + rc.width/2, y: rc.top + rc.height/2}});
+                                        }})({did_json})"#
+                                    );
+                                    if let Ok(cval) = cdp.eval_js(&coord_js, false) {
+                                        if let Ok(cobj) = serde_json::from_str::<Value>(cval.as_str().unwrap_or("{}")) {
+                                            if let (Some(dx), Some(dy)) = (cobj.get("x").and_then(|v| v.as_f64()), cobj.get("y").and_then(|v| v.as_f64())) {
+                                                for ev in ["mousePressed", "mouseReleased"] {
+                                                    cdp.call("Input.dispatchMouseEvent", json!({"type": ev, "x": dx, "y": dy, "button": "left", "clickCount": 1}))?;
+                                                }
+                                                clicked_downloads.insert(dl_key);
+                                                if let Some(ref mut guard) = dl_guard {
+                                                    guard.drain_events(Duration::from_secs(4))?;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
                     let st = chat_obj.get("st").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                    if step == scrolls || (st <= 0.0 && step > 0) {
+                    if st <= 0.0 && step > 0 {
+                        zero_top_streak += 1;
+                    } else {
+                        zero_top_streak = 0;
+                    }
+                    if step == scrolls || zero_top_streak >= 3 {
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(1200));
+                    if st <= 0.0 {
+                        std::thread::sleep(Duration::from_millis(1500));
+                    } else {
+                        std::thread::sleep(Duration::from_millis(800));
+                    }
+                }
+                if let Some(ref mut guard) = dl_guard {
+                    if guard.active_count() > 0 {
+                        guard.wait_for_active(Duration::from_secs(60))?;
+                    } else {
+                        guard.drain_events(Duration::from_millis(800))?;
+                    }
                 }
             } else {
                 let _ = clear_wa_search(&mut cdp);
@@ -1777,6 +1959,10 @@ pub fn format_web_report(r: &WaWebReport) -> String {
             let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape"}));
             let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Escape"}));
         }
+
+        let downloaded_files = dl_guard
+            .map(|g| g.completed().to_vec())
+            .unwrap_or_default();
 
         Ok(WaWebReport {
             cdp_url: cdp_url.to_string(),
@@ -1789,7 +1975,338 @@ pub fn format_web_report(r: &WaWebReport) -> String {
             active_groups,
             opened_chat_header,
             opened_messages,
+            downloaded_files,
         })
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WaStatusPostReport {
+    pub cdp_url: String,
+    pub dry_run: bool,
+    pub posted: bool,
+    /// e.g. "Today at 19:44" once WhatsApp clears the "Sending..." state; "" in dry-run.
+    pub status_time_label: String,
+    pub text_chars: usize,
+}
+
+fn validate_wa_status_text(text: &str) -> Result<String, String> {
+    let t = text
+        .trim_end_matches(|c| c == '\n' || c == '\r')
+        .to_string();
+    if t.trim().is_empty() {
+        return Err("Status text is empty".to_string());
+    }
+    Ok(t)
+}
+
+fn wa_first_line_needle(text: &str) -> String {
+    let first = text.lines().next().unwrap_or("").trim();
+    first.chars().take(16).collect()
+}
+
+/// Connect to the existing WhatsApp Web tab (or open a fresh one), reviving a
+/// hung renderer tab via `Page.reload` sent *without* a prior `Page.enable`
+/// (on a blocked main thread `Page.enable`/`Runtime.evaluate` queue behind it,
+/// while `Page.reload` is still acked by the browser process).
+fn connect_whatsapp_web_tab(cdp_url: &str) -> Result<CdpSession, String> {
+    let targets = list_targets(cdp_url)?;
+    let existing = targets
+        .into_iter()
+        .find(|t| t.target_type == "page" && t.url.contains("web.whatsapp.com"));
+    if let Some(existing) = existing {
+        if let Ok(mut s) = CdpSession::connect(&existing.web_socket_debugger_url) {
+            if s.eval_js_with_timeout("document.readyState", false, 10)
+                .is_ok()
+            {
+                return Ok(s);
+            }
+            let _ = s.call_with_timeout("Page.reload", json!({}), 10);
+            drop(s);
+            std::thread::sleep(Duration::from_secs(8));
+            if let Ok(mut s2) = CdpSession::connect(&existing.web_socket_debugger_url) {
+                if s2.eval_js_with_timeout("document.readyState", false, 15)
+                    .is_ok()
+                {
+                    return Ok(s2);
+                }
+            }
+            let _ = close_target(cdp_url, &existing.id);
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+    let fresh = open_target(cdp_url, "https://web.whatsapp.com/")?;
+    CdpSession::connect(&fresh.web_socket_debugger_url)
+}
+
+fn wait_whatsapp_web_ready(cdp: &mut CdpSession) -> Result<(), String> {
+    for _ in 0..15 {
+        if let Ok(st) = cdp.eval_js(
+            r#"JSON.stringify({
+                has_pane: !!document.querySelector('#pane-side'),
+                has_qr: /Scan to log in/i.test(document.body ? document.body.innerText : '')
+            })"#,
+            false,
+        ) {
+            let parsed: Value =
+                serde_json::from_str(st.as_str().unwrap_or("{}")).unwrap_or_default();
+            if parsed.get("has_qr").and_then(|v| v.as_bool()) == Some(true) {
+                return Err("WhatsApp Web in chrome-agent is not linked (showing QR screen). Run `~/.local/bin/chrome-agent --headed https://web.whatsapp.com/`, scan QR, then switch back to `--headless`.".to_string());
+            }
+            if parsed.get("has_pane").and_then(|v| v.as_bool()) == Some(true) {
+                return Ok(());
+            }
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+    Err("Timed out waiting for WhatsApp Web #pane-side in chrome-agent".to_string())
+}
+
+const WA_STATUS_NAV_RECT_JS: &str = r#"(() => {
+  const b = document.querySelector('button[aria-label="Status"]');
+  if (!b) return "";
+  const r = b.getBoundingClientRect();
+  if (r.width === 0 || r.height === 0) return "";
+  return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2});
+})()"#;
+
+/// The ⊕ "Add status" button in the Status panel header. (Clicking the
+/// "My status" row itself does not reliably open the chooser once a status
+/// is active, so the ⊕ button is the entry point.)
+const WA_ADD_STATUS_RECT_JS: &str = r#"(() => {
+  const b = document.querySelector('button[aria-label="Add status"]');
+  if (!b) return "";
+  const r = b.getBoundingClientRect();
+  if (r.width === 0 || r.height === 0) return "";
+  return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2});
+})()"#;
+
+/// Chooser menuitem shown after clicking "My status" ("Photos & videos" / "Text").
+const WA_STATUS_TEXT_OPTION_RECT_JS: &str = r#"(() => {
+  const items = Array.from(document.querySelectorAll('button[aria-label="Text"], [role="menuitem"][aria-label="Text"], button, [role="menuitem"]'))
+    .filter(e => (e.getAttribute('aria-label') || '') === 'Text' || (e.innerText || '').trim() === 'Text');
+  const el = items.find(e => e.getBoundingClientRect().width > 0) || items[0];
+  if (!el) return "";
+  el.scrollIntoView({block: 'center'});
+  const r = el.getBoundingClientRect();
+  if (r.width === 0 || r.height === 0) return "";
+  return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2});
+})()"#;
+
+const WA_STATUS_EDITOR_RECT_JS: &str = r#"(() => {
+  const e = document.querySelector('[data-testid="rich-text-input-body"][contenteditable="true"], [data-testid="rich-text-input-body"]');
+  if (!e) return "";
+  e.scrollIntoView({block: 'center'});
+  e.focus();
+  const r = e.getBoundingClientRect();
+  if (r.width === 0 || r.height === 0) return "";
+  return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2});
+})()"#;
+
+const WA_STATUS_EDITOR_VALUE_JS: &str = r#"(() => {
+  const e = document.querySelector('[data-testid="rich-text-input-body"]');
+  return e ? (e.innerText || '') : '';
+})()"#;
+
+const WA_STATUS_EDITOR_SELECT_ALL_JS: &str = r#"(() => {
+  const e = document.querySelector('[data-testid="rich-text-input-body"]');
+  if (!e) return false;
+  e.focus();
+  document.execCommand('selectAll', false, null);
+  return true;
+})()"#;
+
+const WA_STATUS_SEND_CANDS_JS: &str = r#"JSON.stringify(Array.from(document.querySelectorAll('button')).filter(b => {
+  const r = b.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && !b.disabled
+    && ((b.getAttribute('aria-label') || '') === 'Send' || (b.innerText || '').trim() === 'Send');
+}).map(b => { const r = b.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }))"#;
+
+/// Open Status -> Add status (⊕) -> Text and return the editor center point.
+/// Idempotent: an already-open (e.g. leftover empty) editor is reused as-is.
+fn open_wa_text_status_editor(cdp: &mut CdpSession) -> Result<(f64, f64), String> {
+    if let Some(rect) = eval_rect_center(cdp, WA_STATUS_EDITOR_RECT_JS)? {
+        return Ok(rect);
+    }
+    let nav = eval_rect_center(cdp, WA_STATUS_NAV_RECT_JS)?.ok_or_else(|| {
+        "WhatsApp Status nav button (aria-label=Status) not found".to_string()
+    })?;
+    cdp.click_xy(nav.0, nav.1)?;
+    std::thread::sleep(Duration::from_secs(3));
+    // Clicking ⊕ toggles the chooser menu, so only click it when the "Text"
+    // option is not already showing; then poll (menu render is async).
+    let mut text_opt = eval_rect_center(cdp, WA_STATUS_TEXT_OPTION_RECT_JS)?;
+    if text_opt.is_none() {
+        let add_btn = eval_rect_center(cdp, WA_ADD_STATUS_RECT_JS)?.ok_or_else(|| {
+            "WhatsApp 'Add status' (⊕) button not found in Status panel".to_string()
+        })?;
+        cdp.click_xy(add_btn.0, add_btn.1)?;
+        for _ in 0..6 {
+            std::thread::sleep(Duration::from_secs(2));
+            text_opt = eval_rect_center(cdp, WA_STATUS_TEXT_OPTION_RECT_JS)?;
+            if text_opt.is_some() {
+                break;
+            }
+        }
+    }
+    let text_opt = text_opt.ok_or_else(|| {
+        "WhatsApp status chooser 'Text' option not found after clicking Add status".to_string()
+    })?;
+    cdp.click_xy(text_opt.0, text_opt.1)?;
+    std::thread::sleep(Duration::from_secs(3));
+    eval_rect_center(cdp, WA_STATUS_EDITOR_RECT_JS)?.ok_or_else(|| {
+        "WhatsApp text-status editor (rich-text-input-body) not found".to_string()
+    })
+}
+
+/// Best-effort close of an (empty) text-status editor via its ✕ button at
+/// the top-left. Escape does not reliably close the editor in WhatsApp Web.
+fn close_wa_status_editor(cdp: &mut CdpSession) {
+    let rect_js = r#"(() => {
+      const btns = Array.from(document.querySelectorAll('button'));
+      const b = btns.find(x => {
+        const r = x.getBoundingClientRect();
+        const label = (((x.getAttribute('aria-label') || '') + ' ' + (x.title || '') + ' ' + (x.innerText || '')).trim());
+        return r.width > 0 && r.left < 120 && r.top < 120 && (/close/i.test(label) || label === '×' || label === '✕');
+      });
+      if (!b) return "";
+      const r = b.getBoundingClientRect();
+      return JSON.stringify({x: r.left + r.width / 2, y: r.top + r.height / 2});
+    })()"#;
+    if let Ok(Some((x, y))) = eval_rect_center(cdp, rect_js) {
+        let _ = cdp.click_xy(x, y);
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+/// Post `text` as a WhatsApp text Status via WhatsApp Web in chrome-agent.
+/// Reuses the already-linked tab (left open afterwards, like `audit_whatsapp_web`);
+/// revives a hung renderer tab via `Page.reload` when needed. Verifies the
+/// inserted text round-trips and that exactly one Send button is present
+/// before sending, then polls until "Sending..." clears. With `dry_run` it
+/// only verifies the tab/session and that the Status text editor opens
+/// (nothing is typed or sent).
+pub fn post_whatsapp_status(
+    cdp_url: &str,
+    text: &str,
+    dry_run: bool,
+) -> Result<WaStatusPostReport, String> {
+    let text = validate_wa_status_text(text)?;
+    let text_chars = text.chars().count();
+    let needle = wa_first_line_needle(&text);
+    ensure_chrome_agent(cdp_url)?;
+    let mut cdp = connect_whatsapp_web_tab(cdp_url)?;
+    wait_whatsapp_web_ready(&mut cdp)?;
+
+    let editor = open_wa_text_status_editor(&mut cdp)?;
+    if dry_run {
+        close_wa_status_editor(&mut cdp);
+        return Ok(WaStatusPostReport {
+            cdp_url: cdp_url.to_string(),
+            dry_run: true,
+            posted: false,
+            status_time_label: String::new(),
+            text_chars,
+        });
+    }
+
+    cdp.click_xy(editor.0, editor.1)?;
+    cdp.insert_text(&text)?;
+    std::thread::sleep(Duration::from_millis(1500));
+    let readback = |cdp: &mut CdpSession| -> Result<String, String> {
+        let v = cdp.eval_js(WA_STATUS_EDITOR_VALUE_JS, false)?;
+        Ok(v.as_str().unwrap_or("").to_string())
+    };
+    let mut val = readback(&mut cdp)?;
+    if !texts_match_after_normalize(&val, &text) {
+        let _ = cdp.eval_js(WA_STATUS_EDITOR_SELECT_ALL_JS, false);
+        cdp.insert_text(&text)?;
+        std::thread::sleep(Duration::from_millis(1500));
+        val = readback(&mut cdp)?;
+    }
+    if !texts_match_after_normalize(&val, &text) {
+        return Err(format!(
+            "WhatsApp Status text mismatch after insert (got {} chars, want {text_chars}); not sending",
+            val.chars().count()
+        ));
+    }
+
+    let sends_val = cdp.eval_js(WA_STATUS_SEND_CANDS_JS, false)?;
+    let sends: Vec<Value> =
+        serde_json::from_str(sends_val.as_str().unwrap_or("[]")).unwrap_or_default();
+    if sends.len() != 1 {
+        return Err(format!(
+            "Expected exactly 1 visible enabled WhatsApp Send button, found {}; not sending",
+            sends.len()
+        ));
+    }
+    let sx = sends[0].get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let sy = sends[0].get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    cdp.click_xy(sx, sy)?;
+    std::thread::sleep(Duration::from_secs(5));
+
+    // Poll until "Sending..." clears and My status shows the posted text + time.
+    let needle_js = serde_json::to_string(&needle).unwrap_or_else(|_| "\"\"".to_string());
+    let verify_js = format!(
+        r#"(() => {{
+          const t = document.body ? document.body.innerText : '';
+          const idx = t.indexOf('My status');
+          const seg = idx >= 0 ? t.slice(Math.max(0, idx - 200), idx + 220) : '';
+          const m = seg.match(/My status\s*\n([^\n]*)/);
+          const needle = {needle_js};
+          return JSON.stringify({{
+            label: m ? m[1].trim() : '',
+            sending: t.includes('Sending'),
+            contains: needle === '' || t.includes(needle)
+          }});
+        }})()"#
+    );
+    let mut last_label = String::new();
+    let mut contains_text = false;
+    for _ in 0..15 {
+        if let Ok(v) = cdp.eval_js(&verify_js, false) {
+            let obj: Value =
+                serde_json::from_str(v.as_str().unwrap_or("{}")).unwrap_or_default();
+            last_label = obj
+                .get("label")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .to_string();
+            contains_text = obj
+                .get("contains")
+                .and_then(|x| x.as_bool())
+                .unwrap_or(false);
+            let sending = obj.get("sending").and_then(|x| x.as_bool()).unwrap_or(false);
+            if contains_text && !sending {
+                return Ok(WaStatusPostReport {
+                    cdp_url: cdp_url.to_string(),
+                    dry_run: false,
+                    posted: true,
+                    status_time_label: last_label,
+                    text_chars,
+                });
+            }
+        }
+        std::thread::sleep(Duration::from_secs(10));
+    }
+    if contains_text {
+        Err(format!(
+            "WhatsApp Status was submitted but still shows 'Sending...' after ~150s (last label: '{last_label}'); check WhatsApp Web manually before reposting"
+        ))
+    } else {
+        Err("WhatsApp Status editor closed but the posted text was not found in the Status panel; check WhatsApp Web manually before reposting".to_string())
+    }
+}
+
+pub fn format_wa_status_post_report(r: &WaStatusPostReport) -> String {
+    let mut out = format!(
+        "WhatsApp Status via {} | dry_run={} posted={} chars={}",
+        r.cdp_url, r.dry_run, r.posted, r.text_chars
+    );
+    if r.posted && !r.status_time_label.is_empty() {
+        out.push_str(&format!(" | status_time={}", r.status_time_label));
+    }
+    out.push('\n');
+    out
 }
 
 #[cfg(test)]
@@ -1859,5 +2376,54 @@ mod tests {
         // 2026-12-21 00:00:00 IST = 2026-12-20 18:30:00 UTC
         assert_eq!(ts, 1797791400);
         assert!(resolve_web_since_cutoff(Some("bad-date")).is_err());
+    }
+
+    #[test]
+    fn test_compile_download_patterns_and_format_web_report() {
+        let res = compile_download_patterns(&["\\.docx?".into(), "ahobilam".into()]).unwrap();
+        assert_eq!(res.len(), 2);
+        assert!(res[0].is_match("Download \"Ahobilam.doc\""));
+        assert!(res[1].is_match("Ahobilam and Ahobilam Mutt.doc"));
+        assert!(compile_download_patterns(&["[unclosed".into()]).is_err());
+
+        let rep = WaWebReport {
+            cdp_url: "http://127.0.0.1:9222".into(),
+            since: "2026-12-28".into(),
+            device_wid: "919999999999".into(),
+            total_indexed_chats: 10,
+            total_indexed_msgs: 100,
+            active_dms: vec![],
+            missing_dm_janah: vec![],
+            active_groups: vec![],
+            opened_chat_header: Some("van-blog".into()),
+            opened_messages: vec![WaWebMessage {
+                meta: String::new(),
+                quoted: None,
+                text: "Ahobilam.doc\n120 KB".into(),
+                data_id: Some("false_123_abc".into()),
+                attachment_title: Some("Download \"Ahobilam.doc\"".into()),
+            }],
+            downloaded_files: vec![CdpDownloadedFile {
+                guid: "g1".into(),
+                suggested_filename: "Ahobilam.doc".into(),
+                file_path: "/tmp/opencode/wa_downloads/Ahobilam.doc".into(),
+                total_bytes: 12345,
+                state: "completed".into(),
+            }],
+        };
+        let txt = format_web_report(&rep);
+        assert!(txt.contains("[attachment: Download \"Ahobilam.doc\"]"));
+        assert!(txt.contains("=== DOWNLOADED ATTACHMENTS: 1 ==="));
+        assert!(txt.contains("Ahobilam.doc (12345 bytes)"));
+    }
+
+    #[test]
+    fn test_validate_wa_status_text_and_needle() {
+        assert_eq!(validate_wa_status_text("hello\n\n").unwrap(), "hello");
+        assert!(validate_wa_status_text("").is_err());
+        assert!(validate_wa_status_text(" \n").is_err());
+        let n = wa_first_line_needle("ना᳓म नामैव᳓ ना᳓म मे । [50]\nsecond");
+        assert_eq!(n.chars().count(), 16);
+        assert!(n.starts_with("ना"));
     }
 }
