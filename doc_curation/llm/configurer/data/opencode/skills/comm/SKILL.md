@@ -18,7 +18,7 @@ Credential, OAuth client, token cache, and session file paths live in the `keys`
 | **Instagram** | `curation_utils.social.instagram` | Instagram API credentials & token cache (`keys` skill); Business/Creator account + public `https://` media URL required |
 | **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (`grammers` MTProto) + `doc-curation telegram audit` | Telegram API credentials & MTProto session (`keys` skill); see the Telegram section |
 | **YouTube** (video creation, publishing, comments, archives) | `video-making` skill (creation & audits) + `yt-pub` skill (upload, Studio, archiving) | Channel `@vishvasv`; both skills use `video_curation` + `chrome-agent` |
-| **WhatsApp** (offline archive & audit; Status drafts) | `doc-curation whatsapp` (`audit`, `salient`, `person`); Status is draft-only | Reads `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/`; no supported personal-account sending API here |
+| **WhatsApp** (offline archive, live Web audit; Status drafts) | `doc-curation whatsapp` (`audit`, `salient`, `person`, `web`); Status is draft-only | Offline `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/` + live WhatsApp Web in `chrome-agent`; no supported personal-account sending API here |
 | **GitHub** (issues, PRs, comments) | `gh` CLI | Prepend the attribution line (see Safety & Attribution Rules) |
 
 Never print, log, or commit API keys, tokens, or session contents (`keys` skill). Local family/education/book/video logs live in the `logging` skill.
@@ -184,3 +184,7 @@ For web-UIs with no usable API here (such as Google Groups personal-group fallba
 - **Offline WhatsApp audit & `ME:`-anchored scan:**
   - Run `doc-curation whatsapp audit`, `doc-curation whatsapp salient` (anchored on Vishvas's `from_me = 1` / `] ME:` lines to skip bystander noise), or `doc-curation whatsapp person --query <PHONE|NAME>` against `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/`.
   - The matcher resolves `@lid` via `jid_map` + `wa.db` (`wa_contacts` / `wa_block_list`) and indexes both frontmatter `phone` and body/`### Google Contacts Notes` numbers (ASCII and Devanāgarī digits).
+- **Live WhatsApp Web audit (`doc-curation whatsapp web`):**
+  - `chrome-agent` (`default`, CDP `9222`) maintains its own independent WhatsApp Web Linked Device (do not clone `Default`'s WhatsApp Web storage or click Log out on a cloned session, as Signal key collisions drop messages and can log out the primary Chrome device).
+  - Run `doc-curation whatsapp web [--since YYYY-MM-DD]` to summarize active DMs/groups from `model-storage` IndexedDB since the last offline dump and flag missing `janaH/` dossiers, or pass `--chat "<NAME|PHONE>" [--scrolls N]` to extract decrypted messages from the live DOM via CDP mouse/search events.
+  - If WhatsApp Web displays the QR screen, switch to `~/.local/bin/chrome-agent --headed https://web.whatsapp.com/`, have the user scan the QR code, then return to `--headless` (keeping the `web.whatsapp.com` tab open in headless mode preserves real-time sync).

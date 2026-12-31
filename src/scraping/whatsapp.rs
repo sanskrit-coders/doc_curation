@@ -1,14 +1,18 @@
 //! Offline WhatsApp (`msgstore.db` + `wa.db` + `index.tsv` + `chats/*.txt`) auditing and
 //! `ME:`-anchored interpersonal salience scanning against `janaH/` dossiers.
 
+use crate::colab_cdp::{ensure_chrome_agent, list_targets, open_target, CdpSession};
 use crate::hugo_site::janah_xetrasha::parse_jana_file;
+use chrono::{NaiveDate, TimeZone, Utc};
 use libsql::{Builder, Connection, OpenFlags};
 use regex::Regex;
 use serde::Serialize;
+use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::time::Duration;
 use walkdir::WalkDir;
 
 pub const DEFAULT_WHATSAPP_ROOT: &str = "/media/vvasuki/vData/text/whatsapp";
@@ -1276,6 +1280,434 @@ pub fn format_salient_reports(reports: &[ChatSalientReport], max_chats: usize, m
     out
 }
 
+pub fn format_web_report(r: &WaWebReport) -> String {
+        let mut out = format!(
+            "WhatsApp Web ({}) | device={} | since={} | indexed chats={} msgs={}\n",
+            r.cdp_url, r.device_wid, r.since, r.total_indexed_chats, r.total_indexed_msgs
+        );
+        out.push_str(&format!("\n=== ACTIVE DMs: {} ===\n", r.active_dms.len()));
+        for d in &r.active_dms {
+            let jtag = d
+                .janah
+                .as_ref()
+                .map(|j| format!(" -> {} (compat={:?}, notes_only={})", j.rel_path, j.compat_current, j.notes_only))
+                .unwrap_or_else(|| " [MISSING janaH/]".to_string());
+            out.push_str(&format!(
+                "  me={:3} tot={:4} | {} | {:14} | {}{}\n",
+                d.me_msgs,
+                d.total_msgs,
+                d.max_date,
+                d.phone_key,
+                if d.name.is_empty() { &d.jid } else { &d.name },
+                jtag
+            ));
+        }
+        out.push_str(&format!("\n=== ACTIVE GROUPS: {} ===\n", r.active_groups.len()));
+        for g in &r.active_groups {
+            out.push_str(&format!(
+                "  me={:3} tot={:4} | {} | {}\n",
+                g.me_msgs,
+                g.total_msgs,
+                g.max_date,
+                if g.name.is_empty() { &g.jid } else { &g.name }
+            ));
+        }
+        if let Some(ref hdr) = r.opened_chat_header {
+            out.push_str(&format!("\n=== OPENED CHAT: {hdr} ({} msgs) ===\n", r.opened_messages.len()));
+            for m in &r.opened_messages {
+                out.push_str(&format!("  {}{}\n", m.meta, m.text));
+            }
+        }
+        out
+    }
+
+    #[derive(Debug, Clone, Serialize)]
+    pub struct WaWebChatRow {
+        pub jid: String,
+        pub is_group: bool,
+        pub name: String,
+        pub phone: String,
+        pub phone_key: String,
+        pub total_msgs: i64,
+        pub me_msgs: i64,
+        pub max_date: String,
+        pub janah: Option<JanaPhoneMatch>,
+    }
+
+    #[derive(Debug, Clone, Serialize)]
+    pub struct WaWebMessage {
+        pub meta: String,
+        pub text: String,
+    }
+
+    #[derive(Debug, Clone, Serialize)]
+    pub struct WaWebReport {
+        pub cdp_url: String,
+        pub since: String,
+        pub device_wid: String,
+        pub total_indexed_chats: usize,
+        pub total_indexed_msgs: usize,
+        pub active_dms: Vec<WaWebChatRow>,
+        pub missing_dm_janah: Vec<WaWebChatRow>,
+        pub active_groups: Vec<WaWebChatRow>,
+        pub opened_chat_header: Option<String>,
+        pub opened_messages: Vec<WaWebMessage>,
+    }
+
+    pub fn resolve_web_since_cutoff(since: Option<&str>) -> Result<(String, i64), String> {
+        let date_str = match since {
+            Some(s) => s.trim().to_string(),
+            None => {
+                if let Ok(ddir) = resolve_dump_dir(None) {
+                    if let Some(fname) = ddir.file_name().and_then(|x| x.to_str()) {
+                        fname.to_string()
+                    } else {
+                        (Utc::now() - chrono::Duration::days(7))
+                            .format("%Y-%m-%d")
+                            .to_string()
+                    }
+                } else {
+                    (Utc::now() - chrono::Duration::days(7))
+                        .format("%Y-%m-%d")
+                        .to_string()
+                }
+            }
+        };
+        let nd = NaiveDate::parse_from_str(&date_str, "%Y-%m-%d")
+            .map_err(|e| format!("Invalid --since date '{date_str}' (expected YYYY-MM-DD): {e}"))?;
+        let dt = nd
+            .and_hms_opt(0, 0, 0)
+            .ok_or_else(|| format!("Invalid date time for {date_str}"))?;
+        // Convert IST midnight to UTC epoch seconds (UTC+05:30 = 19800s)
+        let ts = Utc.from_utc_datetime(&dt).timestamp() - 19800;
+        Ok((date_str, ts))
+    }
+
+    pub fn audit_whatsapp_web(
+        cdp_url: &str,
+        janah_dir: &Path,
+        since: Option<&str>,
+        min_dm: i64,
+        min_me_group: i64,
+        limit: usize,
+        chat_query: Option<&str>,
+        scrolls: usize,
+    ) -> Result<WaWebReport, String> {
+        let (since_str, cutoff_ts) = resolve_web_since_cutoff(since)?;
+        let janah_map = load_janah_phone_index(janah_dir)?;
+        ensure_chrome_agent(cdp_url)?;
+
+        let targets = list_targets(cdp_url)?;
+        let target = if let Some(existing) = targets
+            .into_iter()
+            .find(|t| t.target_type == "page" && t.url.contains("web.whatsapp.com"))
+        {
+            existing
+        } else {
+            open_target(cdp_url, "https://web.whatsapp.com/")?
+        };
+
+        let mut cdp = CdpSession::connect(&target.web_socket_debugger_url)?;
+        cdp.call("Runtime.enable", json!({}))?;
+
+        // Wait up to 30s for #pane-side or QR screen
+        let mut ready = false;
+        for _ in 0..15 {
+            let st = cdp.eval_js(
+                r#"JSON.stringify({
+                    has_pane: !!document.querySelector('#pane-side'),
+                    has_qr: /Scan to log in/i.test(document.body ? document.body.innerText : '')
+                })"#,
+                false,
+            )?;
+            let parsed: Value = serde_json::from_str(st.as_str().unwrap_or("{}")).unwrap_or_default();
+            if parsed.get("has_qr").and_then(|v| v.as_bool()) == Some(true) {
+                return Err("WhatsApp Web in chrome-agent is not linked (showing QR screen). Run `~/.local/bin/chrome-agent --headed https://web.whatsapp.com/`, scan QR, then switch back to `--headless`.".to_string());
+            }
+            if parsed.get("has_pane").and_then(|v| v.as_bool()) == Some(true) {
+                ready = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_secs(2));
+        }
+        if !ready {
+            return Err("Timed out waiting for WhatsApp Web #pane-side in chrome-agent".to_string());
+        }
+
+        let scan_js = format!(
+            r#"(async () => {{
+              const wid = localStorage.getItem("last-wid-md") || "";
+              const cutoff = {cutoff_ts};
+              return await new Promise((resolve, reject) => {{
+                const req = indexedDB.open("model-storage");
+                req.onerror = () => reject(String(req.error));
+                req.onsuccess = () => {{
+                  const db = req.result;
+                  const tx = db.transaction(["chat", "contact", "message"], "readonly");
+                  const contacts = new Map();
+                  let chats = [];
+                  let msgs = [];
+                  tx.objectStore("contact").getAll().onsuccess = e => {{
+                    for (const c of (e.target.result || [])) contacts.set(c.id, c);
+                  }};
+                  tx.objectStore("chat").getAll().onsuccess = e => {{ chats = e.target.result || []; }};
+                  tx.objectStore("message").getAll().onsuccess = e => {{ msgs = e.target.result || []; }};
+                  tx.oncomplete = () => {{
+                    const perChat = new Map();
+                    for (const m of msgs) {{
+                      if (!m.t || m.t < cutoff) continue;
+                      const idStr = String(m.id || "");
+                      const isMe = idStr.startsWith("true_");
+                      const peer = isMe
+                        ? (m.to && m.to._serialized ? m.to._serialized : String(m.to || ""))
+                        : String(m.from || "");
+                      if (!peer || peer === "status@broadcast" || peer.endsWith("@newsletter")) continue;
+                      const cur = perChat.get(peer) || {{total: 0, me: 0, maxT: m.t}};
+                      cur.total += 1;
+                      if (isMe) cur.me += 1;
+                      if (m.t > cur.maxT) cur.maxT = m.t;
+                      perChat.set(peer, cur);
+                    }}
+                    const rows = [];
+                    for (const [jid, st] of perChat.entries()) {{
+                      const ch = chats.find(x => x.id === jid) || {{}};
+                      const ct = contacts.get(jid) || {{}};
+                      rows.push({{
+                        jid,
+                        is_group: jid.endsWith("@g.us"),
+                        name: ch.name || ct.name || ct.pushname || "",
+                        phone: ct.phoneNumber || "",
+                        total_msgs: st.total,
+                        me_msgs: st.me,
+                        max_date: new Date((st.maxT + 19800) * 1000).toISOString().slice(0, 16).replace("T", " ")
+                      }});
+                    }}
+                    rows.sort((a, b) => (b.me_msgs - a.me_msgs) || (b.total_msgs - a.total_msgs));
+                    resolve(JSON.stringify({{
+                      device_wid: wid.replace(/^"|"$/g, ""),
+                      total_indexed_chats: chats.length,
+                      total_indexed_msgs: msgs.length,
+                      rows
+                    }}));
+                  }};
+                }};
+              }});
+            }})()"#
+        );
+        let raw_val = cdp.eval_js_with_timeout(&scan_js, true, 45)?;
+        let parsed: Value = serde_json::from_str(raw_val.as_str().unwrap_or("{}"))
+            .map_err(|e| format!("Failed parsing WhatsApp Web IndexedDB JSON: {e}"))?;
+
+        let device_wid = parsed
+            .get("device_wid")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let total_indexed_chats = parsed
+            .get("total_indexed_chats")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize;
+        let total_indexed_msgs = parsed
+            .get("total_indexed_msgs")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0) as usize;
+
+        let mut active_dms = Vec::new();
+        let mut missing_dm_janah = Vec::new();
+        let mut active_groups = Vec::new();
+
+        if let Some(arr) = parsed.get("rows").and_then(|v| v.as_array()) {
+            for item in arr {
+                let jid = item.get("jid").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let is_group = item.get("is_group").and_then(|v| v.as_bool()).unwrap_or(false);
+                let name = item.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let mut phone = item.get("phone").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                if phone.is_empty() && jid.ends_with("@c.us") {
+                    phone = jid.clone();
+                }
+                let total_msgs = item.get("total_msgs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let me_msgs = item.get("me_msgs").and_then(|v| v.as_i64()).unwrap_or(0);
+                let max_date = item.get("max_date").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                let phone_key = if is_group {
+                    String::new()
+                } else {
+                    phone_key_from_str(phone.split('@').next().unwrap_or(&phone))
+                };
+                let janah = if !is_group && !phone_key.is_empty() {
+                    janah_map.get(&phone_key).cloned()
+                } else {
+                    None
+                };
+                let row = WaWebChatRow {
+                    jid,
+                    is_group,
+                    name,
+                    phone,
+                    phone_key,
+                    total_msgs,
+                    me_msgs,
+                    max_date,
+                    janah: janah.clone(),
+                };
+                if is_group {
+                    if me_msgs >= min_me_group && active_groups.len() < limit {
+                        active_groups.push(row);
+                    }
+                } else if total_msgs >= min_dm {
+                    if janah.is_none() {
+                        missing_dm_janah.push(row.clone());
+                    }
+                    if active_dms.len() < limit {
+                        active_dms.push(row);
+                    }
+                }
+            }
+        }
+
+        let mut opened_chat_header = None;
+        let mut opened_messages = Vec::new();
+        if let Some(q_raw) = chat_query.map(str::trim).filter(|s| !s.is_empty()) {
+            let q_lc = q_raw.to_lowercase();
+            let q_digits = phone_key_from_str(q_raw);
+            let search_term = active_dms
+                .iter()
+                .chain(active_groups.iter())
+                .find(|r| {
+                    r.jid.to_lowercase().contains(&q_lc)
+                        || r.name.to_lowercase().contains(&q_lc)
+                        || (!q_digits.is_empty()
+                            && q_digits.len() >= 8
+                            && (r.phone_key == q_digits || r.phone.contains(&q_digits)))
+                })
+                .map(|r| {
+                    if !q_raw.contains('@') && q_digits.len() < 8 {
+                        q_raw.to_string()
+                    } else if !r.name.is_empty() {
+                        r.name
+                            .split_whitespace()
+                            .find(|w| w.is_ascii() && w.len() >= 3)
+                            .unwrap_or_else(|| r.name.split_whitespace().next().unwrap_or(q_raw))
+                            .to_string()
+                    } else if !r.phone_key.is_empty() {
+                        r.phone_key.clone()
+                    } else {
+                        q_raw.to_string()
+                    }
+                })
+                .unwrap_or_else(|| q_raw.to_string());
+
+            // Focus sidebar search box
+            let sb_val = cdp.eval_js(
+                r#"(() => {
+                  const b = document.querySelector('#side input[role="textbox"], #side [contenteditable="true"]');
+                  if (!b) return "";
+                  const rc = b.getBoundingClientRect();
+                  return JSON.stringify({x: rc.left + rc.width/2, y: rc.top + rc.height/2});
+                })()"#,
+                false,
+            )?;
+            let sb: Value = serde_json::from_str(sb_val.as_str().unwrap_or("{}")).unwrap_or_default();
+            let (Some(sx), Some(sy)) = (sb.get("x").and_then(|v| v.as_f64()), sb.get("y").and_then(|v| v.as_f64())) else {
+                return Err("Could not locate WhatsApp Web sidebar search box".to_string());
+            };
+            for (ev, cnt) in [("mousePressed", 1), ("mouseReleased", 1)] {
+                cdp.call("Input.dispatchMouseEvent", json!({"type": ev, "x": sx, "y": sy, "button": "left", "clickCount": cnt}))?;
+            }
+            cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "a", "modifiers": 2}))?;
+            cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "a", "modifiers": 2}))?;
+            cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Backspace"}))?;
+            cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Backspace"}))?;
+            cdp.call("Input.insertText", json!({"text": search_term}))?;
+            std::thread::sleep(Duration::from_secs(2));
+
+            let rows_val = cdp.eval_js(
+                r#"(() => {
+                  const rows = Array.from(document.querySelectorAll('#pane-side [role="row"]')).map(el => {
+                    const rc = el.getBoundingClientRect();
+                    return {
+                      y: rc.top,
+                      h: rc.height,
+                      x: rc.left + rc.width/2,
+                      cy: rc.top + rc.height/2,
+                      txt: (el.innerText || "").trim(),
+                      hasCell: !!el.querySelector('[role="gridcell"]')
+                    };
+                  }).filter(r => r.h >= 52 && r.hasCell && !/^(Chats|Contacts|Groups in common|Messages)$/i.test(r.txt))
+                    .sort((a, b) => a.y - b.y);
+                  return JSON.stringify(rows.slice(0, 5));
+                })()"#,
+                false,
+            )?;
+            let hits: Vec<Value> = serde_json::from_str(rows_val.as_str().unwrap_or("[]")).unwrap_or_default();
+            if let Some(first) = hits.first() {
+                let rx = first.get("x").and_then(|v| v.as_f64()).unwrap_or(200.0);
+                let ry = first.get("cy").and_then(|v| v.as_f64()).unwrap_or(240.0);
+                for ev in ["mousePressed", "mouseReleased"] {
+                    cdp.call("Input.dispatchMouseEvent", json!({"type": ev, "x": rx, "y": ry, "button": "left", "clickCount": 1}))?;
+                }
+                std::thread::sleep(Duration::from_secs(3));
+                for _ in 0..scrolls {
+                    let _ = cdp.eval_js(
+                        r#"(() => {
+                          const sc = document.querySelector('#main [role="application"]')?.parentElement
+                            || document.querySelector('#main div[tabindex="-1"]');
+                          if (sc) sc.scrollTop = 0;
+                        })()"#,
+                        false,
+                    );
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+                let chat_val = cdp.eval_js(
+                    r#"(() => {
+                      const main = document.querySelector('#main');
+                      if (!main) return "{}";
+                      const hdr = main.querySelector('header') ? main.querySelector('header').innerText.replace(/\n+/g, ' | ') : '';
+                      const msgs = Array.from(main.querySelectorAll('[data-pre-plain-text]'))
+                        .map(el => ({
+                          meta: el.getAttribute('data-pre-plain-text') || '',
+                          text: (el.innerText || '').replace(/\n+/g, ' ')
+                        }))
+                        .filter(m => m.meta.startsWith('['));
+                      return JSON.stringify({header: hdr, msgs});
+                    })()"#,
+                    false,
+                )?;
+                let chat_obj: Value = serde_json::from_str(chat_val.as_str().unwrap_or("{}")).unwrap_or_default();
+                opened_chat_header = chat_obj.get("header").and_then(|v| v.as_str()).map(|s| s.to_string());
+                if let Some(marr) = chat_obj.get("msgs").and_then(|v| v.as_array()) {
+                    for m in marr {
+                        opened_messages.push(WaWebMessage {
+                            meta: m.get("meta").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            text: m.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        });
+                    }
+                }
+            }
+            // Clear search box so sidebar returns to normal
+            let _ = cdp.call("Input.dispatchMouseEvent", json!({"type": "mousePressed", "x": sx, "y": sy, "button": "left", "clickCount": 1}));
+            let _ = cdp.call("Input.dispatchMouseEvent", json!({"type": "mouseReleased", "x": sx, "y": sy, "button": "left", "clickCount": 1}));
+            let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "a", "modifiers": 2}));
+            let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "a", "modifiers": 2}));
+            let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Backspace"}));
+            let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Backspace"}));
+            let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape"}));
+            let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Escape"}));
+        }
+
+        Ok(WaWebReport {
+            cdp_url: cdp_url.to_string(),
+            since: since_str,
+            device_wid,
+            total_indexed_chats,
+            total_indexed_msgs,
+            active_dms,
+            missing_dm_janah,
+            active_groups,
+            opened_chat_header,
+            opened_messages,
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1334,5 +1766,14 @@ mod tests {
         assert_eq!(wins[0].start_line, 3);
         assert_eq!(wins[0].end_line, 6);
         assert!(wins[0].score >= 4);
+    }
+
+    #[test]
+    fn test_resolve_web_since_cutoff() {
+        let (s, ts) = resolve_web_since_cutoff(Some("2026-12-21")).unwrap();
+        assert_eq!(s, "2026-12-21");
+        // 2026-12-21 00:00:00 IST = 2026-12-20 18:30:00 UTC
+        assert_eq!(ts, 1797791400);
+        assert!(resolve_web_since_cutoff(Some("bad-date")).is_err());
     }
 }

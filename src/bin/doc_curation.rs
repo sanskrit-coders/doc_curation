@@ -798,6 +798,27 @@ enum WhatsappCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Audit live WhatsApp Web session in chrome-agent (IndexedDB + DOM chat extraction)
+    Web {
+        #[arg(long, default_value = DEFAULT_CDP_URL)]
+        cdp_url: String,
+        #[arg(long)]
+        janah_dir: Option<PathBuf>,
+        #[arg(long)]
+        since: Option<String>,
+        #[arg(long, default_value_t = 2)]
+        min_dm: i64,
+        #[arg(long, default_value_t = 2)]
+        min_me_group: i64,
+        #[arg(long, default_value_t = 40)]
+        limit: usize,
+        #[arg(long)]
+        chat: Option<String>,
+        #[arg(long, default_value_t = 2)]
+        scrolls: usize,
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -4033,6 +4054,35 @@ fn run(cli: Cli) -> Result<(), String> {
                     println!("Wrote {} chat(s) to {}", rep.chats.len(), p.display());
                 } else {
                     print!("{rendered}");
+                }
+                Ok(())
+            }
+            WhatsappCommands::Web {
+                cdp_url,
+                janah_dir,
+                since,
+                min_dm,
+                min_me_group,
+                limit,
+                chat,
+                scrolls,
+                json: as_json,
+            } => {
+                let jdir = janah_dir.unwrap_or_else(whatsapp::default_janah_dir);
+                let rep = whatsapp::audit_whatsapp_web(
+                    &cdp_url,
+                    &jdir,
+                    since.as_deref(),
+                    min_dm,
+                    min_me_group,
+                    limit,
+                    chat.as_deref(),
+                    scrolls,
+                )?;
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+                } else {
+                    print!("{}", whatsapp::format_web_report(&rep));
                 }
                 Ok(())
             }
