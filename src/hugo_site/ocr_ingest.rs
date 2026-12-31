@@ -39,6 +39,8 @@ pub struct IngestBookSpec {
     pub script: Option<String>,
     #[serde(default)]
     pub extra_drop_regex: Option<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -93,6 +95,7 @@ impl Default for IngestOptions {
 #[derive(Debug, Clone, Serialize)]
 pub struct IngestRenderedBook {
     pub ao_id: String,
+    pub source_url: String,
     pub vv_rel: String,
     pub site_rel: String,
     pub pages: usize,
@@ -154,22 +157,34 @@ pub fn render_ingested_markdown(
     let cleaned = clean_non_sanskrit_markdown(raw_ocr, None, &cfg)?;
     let vv_key = format!("vv-pdfs:{}", spec.vv_rel);
     let ao_id = spec.ao_id.trim().to_string();
-
-    let src_line = if ao_id.is_empty() {
-        format!("> **Source**: `{vv_key}`.\n\n")
+    let explicit_url = spec.source_url.as_deref().unwrap_or("").trim().to_string();
+    let resolved_url = if !explicit_url.is_empty() {
+        explicit_url
+    } else if !ao_id.is_empty() {
+        format!("https://archive.org/details/{ao_id}")
     } else {
+        String::new()
+    };
+
+    let src_line = if !ao_id.is_empty() && resolved_url == format!("https://archive.org/details/{ao_id}") {
         format!(
-            "> **Source**: `{vv_key}` ([archive.org `{ao_id}`](https://archive.org/details/{ao_id})).\n\n"
+            "> **Source**: `{vv_key}` ([archive.org `{ao_id}`]({resolved_url})).\n\n"
         )
+    } else if !resolved_url.is_empty() {
+        format!("> **Source**: `{vv_key}` (<{resolved_url}>).\n\n")
+    } else {
+        format!("> **Source**: `{vv_key}`.\n\n")
     };
 
     let pend = if opts.no_pending {
         String::new()
     } else {
-        let ao_part = if ao_id.is_empty() {
-            String::new()
+        let ao_part = if !ao_id.is_empty() && resolved_url == format!("https://archive.org/details/{ao_id}") {
+            format!("; [archive.org `{ao_id}`]({resolved_url})")
+        } else if !resolved_url.is_empty() {
+            format!("; <{resolved_url}>")
         } else {
-            format!("; [archive.org `{ao_id}`](https://archive.org/details/{ao_id})")
+            String::new()
         };
         let dev_note = if opts.devanagarify_tamil {
             " + Tamil->Devanāgarī transliteration"
@@ -283,6 +298,7 @@ pub fn render_ingested_markdown(
 
     Ok(IngestRenderedBook {
         ao_id,
+        source_url: resolved_url,
         vv_rel: spec.vv_rel.clone(),
         site_rel: spec.site_rel.clone(),
         pages,
@@ -563,12 +579,7 @@ pub fn ingest_ocr_books(
         .map(|(_, r)| {
             let mut row = HashMap::new();
             row.insert("source_path".to_string(), format!("vv-pdfs:{}", r.vv_rel));
-            let archive_url = if r.ao_id.is_empty() {
-                String::new()
-            } else {
-                format!("https://archive.org/details/{}", r.ao_id)
-            };
-            row.insert("archive_urls".to_string(), archive_url);
+            row.insert("archive_urls".to_string(), r.source_url.clone());
             let stem_rel = r.site_rel.strip_suffix(".md").unwrap_or(&r.site_rel);
             row.insert(
                 "site_path".to_string(),
@@ -634,6 +645,7 @@ mod tests {
             pages: Some(32),
             script: None,
             extra_drop_regex: None,
+            source_url: None,
         };
         let opts = IngestOptions {
             devanagarify_tamil: true,
@@ -672,6 +684,7 @@ mod tests {
             pages: Some(10),
             script: None,
             extra_drop_regex: None,
+            source_url: Some("http://acharya.org/bk/test.pdf".to_string()),
         };
         let opts = IngestOptions {
             devanagarify_kannada: true,
@@ -683,5 +696,7 @@ mod tests {
         assert!(!res.markdown.contains("TODO: Pending"));
         assert!(res.markdown.contains("unicode_script = \"devanagari\""));
         assert!(res.markdown.contains("रामानुज"));
+        assert!(res.markdown.contains("<http://acharya.org/bk/test.pdf>"));
+        assert_eq!(res.source_url, "http://acharya.org/bk/test.pdf");
     }
 }

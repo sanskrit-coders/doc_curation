@@ -1,11 +1,26 @@
 ---
 name: computer
-description: "Computer health: what's grinding the CPU, memory hogs, orphaned (PPID=1) jobs, OOM/earlyoom protection, and attributing processes to the LLM session that spawned them. Use whenever asked to check CPU/memory/computer health, explain load, kill orphans, or protect a process from OOM killing."
+description: "Computer health and OS/GUI/hardware troubleshooting: checking CPU/RAM hogs (`cpu-table`), attributing processes to LLM sessions, killing orphans, OOM protection, and resolving OS/driver issues against the persistent problem log (`problems_fixes.md`). Use for CPU/memory checks, orphan sweeps, OOM rules, or local OS/desktop/driver problems."
 ---
 
-# Computer health
+# Computer health & troubleshooting
 
-Whenever the user asks about computer health ("what's grinding the CPU?", "check cpu", memory, load), **run `cpu-table` and report its table** — do not hand-roll `ps` pipelines when the tool suffices.
+Whenever the user asks about computer health ("what's grinding the CPU?", "check cpu", memory, load), **run `cpu-table` and report its table** — do not hand-roll `ps` pipelines when the tool suffices. For OS, GUI, driver, or hardware problems, follow the troubleshooting workflow below first.
+
+## OS, GUI & hardware troubleshooting
+
+### Looking up similar past problems
+
+- Before debugging from scratch, grep `~/gitland/vishvAsa/notes/content/computing/os/logs/problems_fixes.md` by subsystem or symptom (e.g., `cinnamon`, `nvidia`, `fontconfig`, `x11`) and read the top entries.
+- Check `~/gitland/vishvAsa/notes/content/computing/computer_architecture/use_history/` (`current_specs.txt`, linked at the top of `problems_fixes.md`) for GPU, CPU, disk, and peripheral details.
+
+### Solving & verifying
+
+- Run targeted diagnostics, verify fixes empirically (including visual checks for GUI issues), and restore any temporarily modified user configs if ruled out.
+
+### Updating the problem log
+
+- After confirming the fix, prepend a newest-first entry in `problems_fixes.md` following its top `<details>` layout block (also referenced in the `logging` skill, "OS & hardware problem log").
 
 ## First move: cpu-table
 
