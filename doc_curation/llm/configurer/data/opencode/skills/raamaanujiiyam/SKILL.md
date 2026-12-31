@@ -21,6 +21,7 @@ Answer Viśiṣṭādvaita doctrine questions from the local rAmAnujIyam collect
 - **LLM analysis notes:**
   - Always place LLM-generated analysis/summary notes in an **`LLM/`** subdirectory (capitalized) with an `_index.md` (`+++\ntitle = "+LLM"\n+++`), never directly in a work or topic folder.
   - This applies across `content/tattvam/` and `content/kriyA/` — whether under a topic folder (e.g. `content/tattvam/venkaTa-nAtha-shAkhA/LLM/laxmI/`) or a work folder (e.g. `.../rahasya-traya-jIvAtuH/LLM/`, `.../varadarAja-sad-anuShThAna-darpaNam/LLM/`).
+  - Begin every `LLM/` note with a model attribution line (`- **Model / updated:** <LLM model name>, YYYY-MM-DD`, using the actual active underlying LLM model name — never a harness name).
   - Never link to `private/` paths, raw `.md`/`.txt` filesystem paths, or internal file line numbers in `LLM/` notes; link to public Hugo pages using site-root URLs (`/rAmAnujIyam/.../`, trailing `/`, preserving exact case).
 - **File naming:**
   - Hugo storage names use a Harvard-Kyoto-flavoured transliteration (`puruSha-kAra-mImAMsA`, `laxmy-upAyatva-dIpaH`, `sh`).
