@@ -235,6 +235,8 @@ Use `doc-curation proofread-check` (`doc_curation::sanskrit::proofread_check`) o
 2. Read the contributor's own profile page — both `Mistakes` and `Agent review mistakes & calibration notes` (links below) — so known false positives are not repeated.
 3. Confident findings are internal: format-rule violations, duplicated/garbled text, suggestion markup resolved to the wrong side or to neither, footnote/page-marker breakage, deletions and reordering visible in the diff.
 4. Doubtful readings or unusual print-like punctuation (e.g. `!।`) cannot be confirmed without the source scan: phrase as "verify against the source image; if not certain, mark `[[??]]` and attach the image" — never invent a scan reading or assert a literal print quirk as a typo.
+5. **Account for boundary sandhi (including *anunāsika* sandhi)**: before flagging a word ending (e.g. `निहतत्वान् नेट्` ← `निहतत्वात् + नेट्`, Pāṇini 8.4.45) as a typo or trusting `[[OLD|NEW]]`, check the *following word* — *pada-separation* preserves sandhi-altered letters (`निहतत्वान्नेट्` → `निहतत्वान् नेट्`).
+6. **Check grammatical synonyms**: verify technical terms (e.g. `निहत` = *anudātta*, so `निहतत्वात्` = *anudāttet-tvāt*) before rejecting them in favor of a machine `[[OLD|NEW]]` gloss (`[[निहतत्वान्|अनिदित्वात्/अनिट्त्वात्]]`).
 
 #### 8. Draft the findings
 
