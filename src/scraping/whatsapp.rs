@@ -1315,7 +1315,11 @@ pub fn format_web_report(r: &WaWebReport) -> String {
         if let Some(ref hdr) = r.opened_chat_header {
             out.push_str(&format!("\n=== OPENED CHAT: {hdr} ({} msgs) ===\n", r.opened_messages.len()));
             for m in &r.opened_messages {
-                out.push_str(&format!("  {}{}\n", m.meta, m.text));
+                if let Some(ref q) = m.quoted {
+                    out.push_str(&format!("  {}[replying to: {}] {}\n", m.meta, q, m.text.replace('\n', " \\n ")));
+                } else {
+                    out.push_str(&format!("  {}{}\n", m.meta, m.text.replace('\n', " \\n ")));
+                }
             }
         }
         out
@@ -1337,6 +1341,8 @@ pub fn format_web_report(r: &WaWebReport) -> String {
     #[derive(Debug, Clone, Serialize)]
     pub struct WaWebMessage {
         pub meta: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub quoted: Option<String>,
         pub text: String,
     }
 
@@ -1409,6 +1415,8 @@ pub fn format_web_report(r: &WaWebReport) -> String {
 
         let mut cdp = CdpSession::connect(&target.web_socket_debugger_url)?;
         cdp.call("Runtime.enable", json!({}))?;
+        let _ = cdp.call("Page.bringToFront", json!({}));
+        std::thread::sleep(Duration::from_millis(300));
 
         // Wait up to 30s for #pane-side or QR screen
         let mut ready = false;
@@ -1599,7 +1607,8 @@ pub fn format_web_report(r: &WaWebReport) -> String {
             let clear_wa_search = |cdp: &mut CdpSession| -> Result<(), String> {
                 if let Ok(bval) = cdp.eval_js(
                     r#"(() => {
-                      const b = document.querySelector('#side button[aria-label="End icon button"]');
+                      const btns = Array.from(document.querySelectorAll('#side button'));
+                      const b = btns.find(x => /cancel|clear|back|end/i.test(x.getAttribute('aria-label') || ''));
                       if (!b) return "";
                       const rc = b.getBoundingClientRect();
                       return JSON.stringify({x: rc.left + rc.width/2, y: rc.top + rc.height/2});
@@ -1616,11 +1625,13 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                     }
                 }
                 let _ = cdp.eval_js(
-                    r#"(() => { const i = document.querySelector('#side input'); if (i) { i.focus(); i.select(); } })()"#,
+                    r#"(() => { const i = document.querySelector('#side input[role="textbox"], #side input'); if (i) { i.focus(); i.select(); } })()"#,
                     false,
                 );
-                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Backspace"}));
-                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Backspace"}));
+                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "a", "code": "KeyA", "modifiers": 2}));
+                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "a", "code": "KeyA", "modifiers": 2}));
+                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Backspace", "code": "Backspace"}));
+                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Backspace", "code": "Backspace"}));
                 std::thread::sleep(Duration::from_millis(300));
                 Ok(())
             };
@@ -1630,7 +1641,7 @@ pub fn format_web_report(r: &WaWebReport) -> String {
             // Focus sidebar search box
             let sb_val = cdp.eval_js(
                 r#"(() => {
-                  const b = document.querySelector('#side input[role="textbox"], #side [contenteditable="true"]');
+                  const b = document.querySelector('#side input[role="textbox"], #side [contenteditable="true"], #side input');
                   if (!b) return "";
                   const rc = b.getBoundingClientRect();
                   return JSON.stringify({x: rc.left + rc.width/2, y: rc.top + rc.height/2});
@@ -1667,14 +1678,12 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                 false,
             )?;
             let hits: Vec<Value> = serde_json::from_str(rows_val.as_str().unwrap_or("[]")).unwrap_or_default();
-            let picked = hits
-                .iter()
-                .find(|h| {
-                    h.get("txt")
-                        .and_then(|v| v.as_str())
-                        .is_some_and(|t| t.to_lowercase().contains(&search_term.to_lowercase()))
+            let picked = hits.iter().find(|h| {
+                h.get("txt").and_then(|v| v.as_str()).is_some_and(|t| {
+                    let tl = t.to_lowercase();
+                    tl.contains(&search_term.to_lowercase()) || tl.contains(&q_lc)
                 })
-                .or_else(|| hits.first());
+            });
             if let Some(first) = picked {
                 let rx = first.get("x").and_then(|v| v.as_f64()).unwrap_or(200.0);
                 let ry = first.get("cy").and_then(|v| v.as_f64()).unwrap_or(240.0);
@@ -1684,19 +1693,51 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                 std::thread::sleep(Duration::from_secs(3));
                 let mut seen_keys: HashSet<String> = HashSet::new();
                 for step in 0..=scrolls {
+                    let _ = cdp.eval_js(
+                        r#"(() => {
+                          const main = document.querySelector('#main');
+                          if (!main) return 0;
+                          const btns = Array.from(main.querySelectorAll('[role="button"], span'))
+                            .filter(e => (e.innerText || '').trim() === 'Read more');
+                          btns.forEach(e => e.click());
+                          return btns.length;
+                        })()"#,
+                        false,
+                    );
+                    std::thread::sleep(Duration::from_millis(350));
                     let chat_val = cdp.eval_js(
                         r#"(() => {
                           const main = document.querySelector('#main');
                           if (!main) return "{}";
                           const hdr = main.querySelector('header') ? main.querySelector('header').innerText.replace(/\n+/g, ' | ') : '';
                           const msgs = Array.from(main.querySelectorAll('[data-pre-plain-text]'))
-                            .map(el => ({
-                              meta: el.getAttribute('data-pre-plain-text') || '',
-                              text: (el.innerText || '').replace(/\n+/g, ' ')
-                            }))
+                            .map(el => {
+                              const meta = el.getAttribute('data-pre-plain-text') || '';
+                              const qEl = el.querySelector('[aria-label="Quoted message"], [data-testid="quoted-message"], .quoted-mention');
+                              let quoted = '';
+                              let text = '';
+                              if (qEl) {
+                                let qBlock = qEl;
+                                while (qBlock && qBlock.parentElement && qBlock.parentElement !== el) {
+                                  qBlock = qBlock.parentElement;
+                                }
+                                if (qBlock && qBlock.parentElement === el && el.children.length > 1) {
+                                  quoted = (qBlock.innerText || '').trim().replace(/\n+/g, ' | ');
+                                  text = Array.from(el.children)
+                                    .filter(c => c !== qBlock)
+                                    .map(c => (c.innerText || '').trim())
+                                    .filter(Boolean)
+                                    .join('\n');
+                                }
+                              }
+                              if (!text) {
+                                text = (el.innerText || '').trim();
+                              }
+                              return { meta, quoted, text };
+                            })
                             .filter(m => m.meta.startsWith('['));
                           const scrollers = Array.from(main.querySelectorAll('div'))
-                            .filter(d => d.scrollHeight > d.clientHeight + 50 && getComputedStyle(d).overflowY !== 'visible')
+                            .filter(d => d.scrollHeight > d.clientHeight + 50 && ['auto', 'scroll'].includes(getComputedStyle(d).overflowY))
                             .sort((a, b) => b.scrollHeight - a.scrollHeight);
                           let st = -1;
                           if (scrollers[0]) {
@@ -1714,10 +1755,11 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                     if let Some(marr) = chat_obj.get("msgs").and_then(|v| v.as_array()) {
                         for m in marr {
                             let meta = m.get("meta").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                            let quoted = m.get("quoted").and_then(|v| v.as_str()).map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
                             let text = m.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string();
                             let key = format!("{meta}{}", text.chars().take(100).collect::<String>());
                             if seen_keys.insert(key) {
-                                opened_messages.push(WaWebMessage { meta, text });
+                                opened_messages.push(WaWebMessage { meta, quoted, text });
                             }
                         }
                     }
@@ -1727,6 +1769,9 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                     }
                     std::thread::sleep(Duration::from_millis(1200));
                 }
+            } else {
+                let _ = clear_wa_search(&mut cdp);
+                return Err(format!("Could not find WhatsApp chat matching '{q_raw}' (search='{search_term}') in sidebar results"));
             }
             let _ = clear_wa_search(&mut cdp);
             let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Escape"}));
