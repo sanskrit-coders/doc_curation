@@ -28,7 +28,9 @@ Never print, log, or commit API keys, tokens, or session contents (`keys` skill)
 1. Authorize: `python -m curation_utils.google.gmail auth` (consents `gmail.readonly`, `gmail.send`, `gmail.modify`)
 2. Inspect latest thread: `python -m curation_utils.google.gmail latest --q "to:sanskrit-programmers@googlegroups.com OR list:sanskrit-programmers.googlegroups.com" --limit 5`
 3. Mark messages as read: `python -m curation_utils.google.gmail mark-read --q 'is:unread "Run failed"' --dry-run` (drop `--dry-run` to remove `UNREAD` via `messages.batchModify`; also accepts `--id <MSG_ID>`)
-4. Preview draft: `python -m curation_utils.google.gmail send --to ... --reply-query ... --body-file /path/to/msg.md --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
+4. Preview CLI send: `python -m curation_utils.google.gmail send --to ... --reply-query ... --body-file /path/to/msg.md --llm-name "<ACTUAL LLM NAME>" --prompt "<PROMPT>" --dry-run`
+   - `--dry-run` only prints to stdout locally — it does **not** create a draft in Gmail **Drafts** (the CLI token lacks `gmail.compose`).
+   - Whenever staging a draft for the user to view, edit, attach files, or send from their own browser, **always create a real server-side Gmail Draft via step 8 (`chrome-agent` web UI)** so it appears in Gmail **Drafts**.
 5. Send (only after user approval): drop `--dry-run`.
 6. **HTML formatting (default for Gmail):**
    - Gmail does **not** render raw Markdown in plain-text emails.
@@ -40,7 +42,8 @@ Never print, log, or commit API keys, tokens, or session contents (`keys` skill)
    - Live send (only after user approval): add `--execute --delay 6.0` (add `--only D01,D02` / `--skip ...` as needed).
    - Live sends are resumable via `sent_log.json` and rate-limited with 403/429 backoff.
    - `bvparishat` is excluded by default.
-8. **Gmail web UI drafts (`chrome-agent`, when API lacks `gmail.compose` or attachments are needed):**
+8. **Gmail web UI drafts (`chrome-agent` — required whenever user needs to see the draft in Gmail, or when attachments are needed):**
+   - Because the Gmail OAuth token (`keys` skill) lacks `gmail.compose`, `--dry-run` only prints locally; staging a visible browser draft requires creating it in Gmail web UI via `chrome-agent` and confirming the **Drafts** save.
    - Gmail's Reply-All control is an icon-only `<button aria-label="Reply to all">` (empty `innerText`), so text-matching selectors fall through to single-recipient Reply.
    - Discard any existing single-recipient draft first, click `button[aria-label="Reply to all"]`, and verify all `To`/`Cc` chips (`[data-hovercard-id]`/`span[email]`) inside the compose form.
    - Gmail enforces `TrustedHTML` CSP (`innerHTML` throws); set text via `textContent`/`innerText` and dispatch an `input` event.
