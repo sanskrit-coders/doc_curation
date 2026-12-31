@@ -51,9 +51,22 @@ fn is_bare_mula_prov(prov: &str) -> bool {
     )
 }
 
+fn is_lexicon_only_prov(prov: &str) -> bool {
+    let p = prov.trim();
+    if p.is_empty() {
+        return false;
+    }
+    p.split(',').all(|part| {
+        matches!(
+            part.trim(),
+            "*MW*" | "*Whitney*" | "*Lanman*" | "*Macdonell*" | "*Böhtlingk*"
+        )
+    })
+}
+
 fn is_recheckable_machine_prov(prov: &str) -> bool {
     let p = prov.trim();
-    if is_bare_mula_prov(p) {
+    if is_bare_mula_prov(p) || is_lexicon_only_prov(p) {
         return true;
     }
     matches!(
@@ -438,6 +451,17 @@ fn derive_paninian_fallback_for_single_pada(
     if slp.contains("iman") && acc_idx == 0 {
         return Some("इमनिच् पा॰ ५.१.१२२, आद्युदात्तम्".to_string());
     }
+    if (slp.ends_with("ukaH")
+        || slp.ends_with("ukA")
+        || slp.ends_with("ukam")
+        || slp.ends_with("ukAH")
+        || slp.ends_with("ukena")
+        || slp.ends_with("ukasya"))
+        && acc_idx == 0
+        && n_syl >= 3
+    {
+        return Some("उकञ् ञ्नित्यादिर्नित्यम् पा॰ ६.१.१९७".to_string());
+    }
     if (slp.ends_with("yAsam") || slp.ends_with("yAt") || slp.ends_with("yAsma"))
         && acc_idx + 2 == n_syl
     {
@@ -487,7 +511,11 @@ fn derive_paninian_fallback_for_single_pada(
             .iter()
             .any(|e| matches!(e, PadaEntry::Subanta(s) if s.vibhakti() == Vibhakti::Sambodhana));
         let looks_hapax_voc = ents.is_empty()
-            && (bare.ends_with('औ')
+            && (bare.ends_with('ौ')
+                || bare.ends_with('े')
+                || bare.ends_with('ो')
+                || bare.ends_with('ा')
+                || bare.ends_with('औ')
                 || bare.ends_with('ए')
                 || bare.ends_with('ओ')
                 || bare.ends_with('आ')
@@ -737,17 +765,24 @@ pub fn recover_mula_in_markdown(
         let mut block_changed = false;
         for (li, ln) in lines.iter().enumerate() {
             let s = ln.trim();
-            let (pref, tok, trail, was_mula) = if let Some(c) = re_bullet_with_prov().captures(ln) {
+            let (pref, tok, trail, was_mula, orig_lex_prov) = if let Some(c) = re_bullet_with_prov().captures(ln) {
                 let head = c[2].trim();
-                if head.contains('→') || !is_recheckable_machine_prov(c[3].trim()) {
+                let p_raw = c[3].trim();
+                if head.contains('→') || !is_recheckable_machine_prov(p_raw) {
                     new_lines.push((*ln).to_string());
                     continue;
                 }
+                let orig_lex = if is_lexicon_only_prov(p_raw) {
+                    Some(p_raw.to_string())
+                } else {
+                    None
+                };
                 (
                     c[1].to_string(),
                     head.trim_matches('*').to_string(),
                     c[4].to_string(),
                     true,
+                    orig_lex,
                 )
             } else if s.starts_with("- ") && !s.contains('(') && !s.contains('→') {
                 if let Some(c) = re_bare_bullet().captures(ln) {
@@ -756,6 +791,7 @@ pub fn recover_mula_in_markdown(
                         c[2].trim().trim_matches('*').to_string(),
                         String::new(),
                         false,
+                        None,
                     )
                 } else {
                     new_lines.push((*ln).to_string());
@@ -771,6 +807,10 @@ pub fn recover_mula_in_markdown(
 
             // Multi-accent fused chunk: try splitting via DP splitter with live Kosha!
             if acc_cnt > 1 && !is_dual_accent_word(&normalize_lookup_key(&tok)) {
+                if orig_lex_prov.is_some() {
+                    new_lines.push((*ln).to_string());
+                    continue;
+                }
                 let bare_raw = sanscript::accent::strip_accents(&tok).replace('-', "");
                 let norm0 = bare_raw
                     .replace("थ्स", "त्स")
@@ -935,11 +975,24 @@ pub fn recover_mula_in_markdown(
             });
 
             let rule_hint = rule.as_deref().unwrap_or("");
+            let is_generic_314_only = rule_hint == "प्रातिपदिकस्वरः पा॰ ३.१.४";
             if let Some(ref r) = rule {
-                parts.push(r.clone());
+                if !(orig_lex_prov.is_some() && is_generic_314_only) {
+                    parts.push(r.clone());
+                }
             }
             let ctags = format_cross_corpus_tags(&tok, rule_hint, counter, forbid);
             parts.extend(ctags);
+            if let Some(ref lex_orig) = orig_lex_prov {
+                if parts.is_empty() {
+                    // No specific Pāṇinian/Uṇādi/Phiṭ rule or corpus count found; keep original lexicon tag intact.
+                    new_lines.push((*ln).to_string());
+                    continue;
+                }
+                if !parts.iter().any(|p| p.contains(lex_orig.as_str())) {
+                    parts.push(lex_orig.clone());
+                }
+            }
             if parts.is_empty() {
                 parts.extend(lookup_dict_tags(&tok, lex));
             }
@@ -1169,6 +1222,33 @@ mod tests {
         assert!(
             voc_out.contains("पादादावामन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८"),
             "pāda-initial hapax vocative वा᳓सात्यौ must cite 6.1.198:\n{voc_out}"
+        );
+
+        // Bare (*MW*)-only bullets upgrade to specific Pāṇinian derivations while preserving *MW*
+        let mw_md = concat!(
+            "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n",
+            "अ᳓-युपिता रो᳓चुकः ।\n</details>\n\n",
+            "<details><summary>सर्वाष् टीकाः</summary>\n\n",
+            "<details><summary>मूलम्</summary>\n\nअयुपिता रोचुकः ।\n</details>\n\n",
+            "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n",
+            "- अ᳓-युपिता (*MW*)\n",
+            "- रो᳓चुकः (*MW*)\n",
+            "</details>\n</details>\n"
+        );
+        let (mw_out, _) = recover_mula_in_markdown(
+            mw_md,
+            Path::new("/tmp/test_mw.md"),
+            &counter,
+            &mut lex,
+            &tables,
+        );
+        assert!(
+            mw_out.contains("अ᳓-युपिता (") && mw_out.contains("पा॰ ६.२.२") && mw_out.contains("*MW*"),
+            "expected 6.2.2 + *MW* for अ᳓-युपिता:\n{mw_out}"
+        );
+        assert!(
+            mw_out.contains("रो᳓चुकः (उकञ् ञ्नित्यादिर्नित्यम् पा॰ ६.१.१९७") && mw_out.contains("*MW*"),
+            "expected उकञ् 6.1.197 + *MW* for रो᳓चुकः:\n{mw_out}"
         );
     }
 }
