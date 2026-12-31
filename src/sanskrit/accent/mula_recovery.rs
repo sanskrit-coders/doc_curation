@@ -431,7 +431,9 @@ fn derive_paninian_fallback_for_single_pada(
     {
         return Some("णिच् प्रत्ययस्वरः पा॰ ३.१.३, शतृ पा॰ ६.१.१८६".to_string());
     }
-    if (slp.contains("anIy") || slp.contains("aRIy")) && acc_idx + 2 == n_syl {
+    if (slp.contains("anIy") || slp.contains("aRIy") || slp.contains("AnIy") || slp.contains("ARIy"))
+        && acc_idx + 2 == n_syl
+    {
         return Some("अनीयर् पा॰ ६.१.२१७".to_string());
     }
     if slp.contains("tavya") && acc_idx + 1 == n_syl {
@@ -445,8 +447,29 @@ fn derive_paninian_fallback_for_single_pada(
     {
         return Some("त्व प्रत्ययस्वरः पा॰ ३.१.३".to_string());
     }
+    // तल् (`पा॰ ५.१.११९`) is लित् -> udātta immediately before `त` (`लिति पा॰ ६.१.१९३`)
+    if n_syl >= 3
+        && (((slp.ends_with("tA") || slp.ends_with("tAm")) && acc_idx + 2 == n_syl)
+            || ((slp.ends_with("tAyE")
+                || slp.ends_with("tAyAH")
+                || slp.ends_with("tAyAm")
+                || slp.ends_with("tayA")
+                || slp.ends_with("tayAH"))
+                && acc_idx + 3 == n_syl))
+    {
+        return Some("तल् लिति पा॰ ६.१.१९३".to_string());
+    }
+    // तसिल् (`पा॰ ५.३.७` / सार्वविभक्तिकः) is लित् -> udātta immediately before `तः`/`तस्`
+    if n_syl >= 3 && (slp.ends_with("taH") || slp.ends_with("tas")) && acc_idx + 2 == n_syl {
+        if !slp.ends_with("ataH") || slp.ends_with("tarataH") || slp.ends_with("taratas") {
+            return Some("तसिल् लिति पा॰ ६.१.१९३".to_string());
+        }
+    }
     if (slp.contains("Iyas") || slp.contains("IyAMs")) && acc_idx == 0 {
         return Some("ईयसुन् नित् आद्युदात्तम् पा॰ ६.१.१९७".to_string());
+    }
+    if slp.contains("izW") && acc_idx == 0 && n_syl >= 3 {
+        return Some("इष्ठन् नित् आद्युदात्तम् पा॰ ६.१.१९७".to_string());
     }
     if slp.contains("iman") && acc_idx == 0 {
         return Some("इमनिच् पा॰ ५.१.१२२, आद्युदात्तम्".to_string());
@@ -457,10 +480,60 @@ fn derive_paninian_fallback_for_single_pada(
         || slp.ends_with("ukAH")
         || slp.ends_with("ukena")
         || slp.ends_with("ukasya"))
-        && acc_idx == 0
         && n_syl >= 3
     {
-        return Some("उकञ् ञ्नित्यादिर्नित्यम् पा॰ ६.१.१९७".to_string());
+        if acc_idx == 0 {
+            return Some("उकञ् ञ्नित्यादिर्नित्यम् पा॰ ६.१.१९७".to_string());
+        }
+        if acc_idx + 3 == n_syl {
+            return Some("उकञ् पा॰ ३.२.१५४, गतिकारकोपपदात् कृत् पा॰ ६.२.१३९".to_string());
+        }
+    }
+    // मतुप् / वतुप् (`पा॰ ५.२.९४`, `ह्रस्वनुड्भ्यां मतुप् पा॰ ६.१.१७६`)
+    if n_syl >= 2 {
+        let acc_syl = &syls[acc_idx].0;
+        let is_mat_vat_ending = slp.ends_with("man")
+            || slp.ends_with("van")
+            || slp.ends_with("mantam")
+            || slp.ends_with("vantam")
+            || slp.ends_with("mantaH")
+            || slp.ends_with("vantaH")
+            || slp.ends_with("matI")
+            || slp.ends_with("vatI")
+            || slp.ends_with("matIH")
+            || slp.ends_with("vatIH")
+            || slp.ends_with("matIs")
+            || slp.ends_with("vatIs")
+            || slp.ends_with("matyAH")
+            || slp.ends_with("vatyAH")
+            || slp.ends_with("matyA")
+            || slp.ends_with("vatyA")
+            || slp.ends_with("matyaH")
+            || slp.ends_with("vatyaH")
+            || slp.ends_with("matIBiH")
+            || slp.ends_with("vatIBiH")
+            || slp.ends_with("matIByAm")
+            || slp.ends_with("vatIByAm");
+        if is_mat_vat_ending {
+            if (acc_syl.contains('म') || acc_syl.contains('व')) && acc_idx >= 1 {
+                return Some("मतुप्/वतुप् प्रत्ययस्वरः पा॰ ३.१.३, ६.१.१७६".to_string());
+            }
+            if acc_idx < n_syl.saturating_sub(1) {
+                return Some("मतुप्/वतुप् (प्रातिपदिक-प्रकृतिस्वरः पा॰ ६.१.१७६)".to_string());
+            }
+        }
+    }
+    // छ (`ईय` / `इय` प्रत्ययस्वरः `पा॰ ३.१.३`)
+    if n_syl >= 3
+        && (((slp.ends_with("IyaH")
+            || slp.ends_with("Iyam")
+            || slp.ends_with("IyAH")
+            || slp.ends_with("iyam"))
+            && acc_idx + 2 == n_syl)
+            || ((slp.ends_with("Iyena") || slp.ends_with("Iyasya") || slp.ends_with("IyAya"))
+                && acc_idx + 3 == n_syl))
+    {
+        return Some("छ प्रत्ययस्वरः पा॰ ३.१.३".to_string());
     }
     if (slp.ends_with("yAsam") || slp.ends_with("yAt") || slp.ends_with("yAsma"))
         && acc_idx + 2 == n_syl
@@ -469,6 +542,68 @@ fn derive_paninian_fallback_for_single_pada(
     }
     if slp.contains("yamAR") && acc_idx + 3 == n_syl {
         return Some("कर्मणि यक् पा॰ ३.१.६७, प्रत्ययस्वरः पा॰ ३.१.३".to_string());
+    }
+
+    // इनि (`पा॰ ५.२.११५` / `प्रत्ययस्वरः पा॰ ३.१.३`) — accent on `इ` of `-इन्` / `-इनी`
+    if n_syl >= 3
+        && (((slp.ends_with("inam") || slp.ends_with("inaH") || slp.ends_with("inI") || slp.ends_with("inyE") || slp.ends_with("inyAH"))
+            && acc_idx + 2 == n_syl)
+            || ((slp.ends_with("inena") || slp.ends_with("inasya") || slp.ends_with("inAya"))
+                && acc_idx + 3 == n_syl))
+    {
+        return Some("इनि प्रत्ययस्वरः पा॰ ३.१.३".to_string());
+    }
+    // Check if an unhyphenated token has an obvious nañ prefix (`अ-`/`अन्-`, incl. vowel-merged `अनुप...`, `अनप...`, `अना...`)
+    // Check BEFORE `for e in &ents` so Basic(_) Kosha entries don't shadow पा॰ ६.२.२ with generic पा॰ ३.१.४!
+    let bare_nohyph_nan = bare.replace('-', "");
+    if bare_nohyph_nan.starts_with('अ') && acc_idx == 0 && n_syl >= 3 {
+        let mut nan_tails: Vec<String> = Vec::new();
+        if let Some(t) = bare_nohyph_nan.strip_prefix("अन्") {
+            nan_tails.push(t.to_string());
+        } else if let Some(after_an) = bare_nohyph_nan.strip_prefix("अन") {
+            let mut cs = after_an.chars();
+            if let Some(first_c) = cs.next() {
+                let rest: String = cs.collect();
+                let restored = match first_c {
+                    'ा' => Some(format!("आ{rest}")),
+                    'ि' => Some(format!("इ{rest}")),
+                    'ी' => Some(format!("ई{rest}")),
+                    'ु' => Some(format!("उ{rest}")),
+                    'ू' => Some(format!("ऊ{rest}")),
+                    'ृ' => Some(format!("ऋ{rest}")),
+                    'े' => Some(format!("ए{rest}")),
+                    'ै' => Some(format!("ऐ{rest}")),
+                    'ो' => Some(format!("ओ{rest}")),
+                    'ौ' => Some(format!("औ{rest}")),
+                    c if ('क'..='ह').contains(&c) => Some(format!("अ{after_an}")),
+                    _ => None,
+                };
+                if let Some(rt) = restored {
+                    nan_tails.push(rt);
+                }
+            }
+        }
+        nan_tails.push(bare_nohyph_nan['अ'.len_utf8()..].to_string());
+
+        let known_upasarga_tail = |t: &str| {
+            t.starts_with("उप")
+                || t.starts_with("अप")
+                || t.starts_with("अन्तर्")
+                || t.starts_with("अन्तः")
+                || t.starts_with("अन्व")
+                || t.starts_with("अभि")
+                || t.starts_with("अभ्य")
+                || t.starts_with("एव")
+                || t.starts_with("अपर")
+        };
+        if nan_tails.iter().any(|t| {
+            !t.is_empty()
+                && (known_upasarga_tail(t)
+                    || !kosha_entries_for_deva(t).is_empty()
+                    || !lex.lookup_form(&normalize_lookup_key(t)).is_empty())
+        }) {
+            return Some("नञ्तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.२".to_string());
+        }
     }
 
     // Consult live vidyut-kosha
@@ -573,24 +708,6 @@ fn derive_paninian_fallback_for_single_pada(
                     return Some("प्रातिपदिकस्वरः पा॰ ३.१.४".to_string());
                 }
             }
-        }
-    }
-
-    // Check if a hyphenated or unhyphenated token has an obvious nañ prefix on a real stem
-    let bare_nohyph_nan = bare.replace('-', "");
-    if (bare_nohyph_nan.starts_with("अन्") || bare_nohyph_nan.starts_with('अ'))
-        && acc_idx == 0
-        && n_syl >= 3
-    {
-        let tail = if let Some(t) = bare_nohyph_nan.strip_prefix("अन्") {
-            t
-        } else {
-            &bare_nohyph_nan['अ'.len_utf8()..]
-        };
-        if !kosha_entries_for_deva(tail).is_empty()
-            || !lex.lookup_form(&normalize_lookup_key(tail)).is_empty()
-        {
-            return Some("नञ्तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.२".to_string());
         }
     }
 
@@ -1227,12 +1344,16 @@ mod tests {
         // Bare (*MW*)-only bullets upgrade to specific Pāṇinian derivations while preserving *MW*
         let mw_md = concat!(
             "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n",
-            "अ᳓-युपिता रो᳓चुकः ।\n</details>\n\n",
+            "अ᳓-युपिता रो᳓चुकः यज्ञ᳓तायै अ᳓नुपरतः म᳓धुमन् पा᳓पिष्ठेन ।\n</details>\n\n",
             "<details><summary>सर्वाष् टीकाः</summary>\n\n",
-            "<details><summary>मूलम्</summary>\n\nअयुपिता रोचुकः ।\n</details>\n\n",
+            "<details><summary>मूलम्</summary>\n\nअयुपिता रोचुकः यज्ञतायै अनुपरतः मधुमन् पापिष्ठेन ।\n</details>\n\n",
             "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n",
             "- अ᳓-युपिता (*MW*)\n",
             "- रो᳓चुकः (*MW*)\n",
+            "- यज्ञ᳓तायै (*MW*)\n",
+            "- अ᳓नुपरतः (*MW*)\n",
+            "- म᳓धुमन् (*MW*)\n",
+            "- पा᳓पिष्ठेन (*MW*)\n",
             "</details>\n</details>\n"
         );
         let (mw_out, _) = recover_mula_in_markdown(
@@ -1249,6 +1370,22 @@ mod tests {
         assert!(
             mw_out.contains("रो᳓चुकः (उकञ् ञ्नित्यादिर्नित्यम् पा॰ ६.१.१९७") && mw_out.contains("*MW*"),
             "expected उकञ् 6.1.197 + *MW* for रो᳓चुकः:\n{mw_out}"
+        );
+        assert!(
+            mw_out.contains("यज्ञ᳓तायै (तल् लिति पा॰ ६.१.१९३") && mw_out.contains("*MW*"),
+            "expected तल् 6.1.193 for यज्ञ᳓तायै:\n{mw_out}"
+        );
+        assert!(
+            mw_out.contains("अ᳓नुपरतः (नञ्तत्पुरुषे पूर्वपदप्रकृतिस्वरः पा॰ ६.२.२"),
+            "expected vowel-merged नञ् 6.2.2 for अ᳓नुपरतः:\n{mw_out}"
+        );
+        assert!(
+            mw_out.contains("म᳓धुमन् (मतुप्/वतुप्"),
+            "expected मतुप् for म᳓धुमन्:\n{mw_out}"
+        );
+        assert!(
+            mw_out.contains("पा᳓पिष्ठेन (इष्ठन् नित् आद्युदात्तम् पा॰ ६.१.१९७"),
+            "expected इष्ठन् 6.1.197 for पा᳓पिष्ठेन:\n{mw_out}"
         );
     }
 }
