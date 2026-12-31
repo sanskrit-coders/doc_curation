@@ -467,6 +467,36 @@ fn derive_paninian_fallback_for_single_pada(
         }
     }
 
+    // Pāda-initial ādyudātta vocative (`पा॰ ६.१.१९८`): check BEFORE `Basic(_)` returns
+    // `प्रातिपदिकस्वरः`, because dual/plural Kosha entries list Prathamā ahead of Sambodhana,
+    // and Vedic hapax vocatives (e.g. `वा᳓सात्यौ`) may be absent from Kosha.
+    let block_has_2nd_person = all_bare_padas.iter().skip(1).any(|w| {
+        let b = w.replace('-', "");
+        matches!(b.as_str(), "त्वम्" | "त्वा" | "ते" | "युवाम्" | "वाम्" | "यूयम्" | "वः")
+            || b.ends_with("थः")
+            || b.ends_with("थ")
+            || b.ends_with("सि")
+            || b.ends_with("हि")
+            || b.ends_with("धि")
+            || b.ends_with("तम्")
+            || b.ends_with("स्व")
+            || b.ends_with("ध्वम्")
+    });
+    if idx == 0 && acc_idx == 0 && n_syl >= 2 && !has_non_vocative_tail(&bare) {
+        let has_kosha_sambodhana = ents
+            .iter()
+            .any(|e| matches!(e, PadaEntry::Subanta(s) if s.vibhakti() == Vibhakti::Sambodhana));
+        let looks_hapax_voc = ents.is_empty()
+            && (bare.ends_with('औ')
+                || bare.ends_with('ए')
+                || bare.ends_with('ओ')
+                || bare.ends_with('आ')
+                || bare.ends_with("न्"));
+        if block_has_2nd_person && (has_kosha_sambodhana || looks_hapax_voc) {
+            return Some("पादादावामन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८".to_string());
+        }
+    }
+
     for e in &ents {
         if let PadaEntry::Subanta(s) = e {
             match s.pratipadika_entry() {
@@ -518,12 +548,16 @@ fn derive_paninian_fallback_for_single_pada(
         }
     }
 
-    // Check if an unhyphenated token has an obvious nañ prefix on a real stem
-    if (bare.starts_with("अन्") || bare.starts_with('अ')) && acc_idx == 0 && n_syl >= 3 {
-        let tail = if let Some(t) = bare.strip_prefix("अन्") {
+    // Check if a hyphenated or unhyphenated token has an obvious nañ prefix on a real stem
+    let bare_nohyph_nan = bare.replace('-', "");
+    if (bare_nohyph_nan.starts_with("अन्") || bare_nohyph_nan.starts_with('अ'))
+        && acc_idx == 0
+        && n_syl >= 3
+    {
+        let tail = if let Some(t) = bare_nohyph_nan.strip_prefix("अन्") {
             t
         } else {
-            &bare['अ'.len_utf8()..]
+            &bare_nohyph_nan['अ'.len_utf8()..]
         };
         if !kosha_entries_for_deva(tail).is_empty()
             || !lex.lookup_form(&normalize_lookup_key(tail)).is_empty()
@@ -1113,5 +1147,28 @@ mod tests {
         assert!(!out.contains("गो-व्यच्छस्य (आमन्त्रितम्"), "genitive -स्य must not cite 8.1.19:\n{out}");
         assert!(out.contains("पा॰ ८.१.२८"), "expected 8.1.28 for सन्तु:\n{out}");
         assert_eq!(st.files_changed, 1);
+
+        // Pāda-initial hapax vocative `वा᳓सात्यौ` with 2nd-person verb `चरथः` must cite पा॰ ६.१.१९८
+        let voc_md = concat!(
+            "<details open><summary>विश्वास-प्रस्तुतिः</summary>\n\n",
+            "वा᳓सात्यौ चरथः ।\n</details>\n\n",
+            "<details><summary>सर्वाष् टीकाः</summary>\n\n",
+            "<details><summary>मूलम्</summary>\n\nवासा॑त्यौ चरथः ।\n</details>\n\n",
+            "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n",
+            "- वा᳓सात्यौ (मूल-पाठः)\n",
+            "- चरथः (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)\n",
+            "</details>\n</details>\n"
+        );
+        let (voc_out, _) = recover_mula_in_markdown(
+            voc_md,
+            Path::new("/tmp/test_voc.md"),
+            &counter,
+            &mut lex,
+            &tables,
+        );
+        assert!(
+            voc_out.contains("पादादावामन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८"),
+            "pāda-initial hapax vocative वा᳓सात्यौ must cite 6.1.198:\n{voc_out}"
+        );
     }
 }

@@ -105,7 +105,9 @@ Do not accent classical Sanskrit, and do not insert accents of your own where th
    - Dictionary tags `*MW*`, `*Macdonell*`, `*Lanman*` omit counts.
 3. **Never** use `*TA*` (Taittirīya Āraṇyaka) or `*EK*` (Ekāgnikāṇḍa) as sources for `पद-पाठः (यान्त्रिकः)`; their traditional svara-s are dubious.
    - Permitted: `*SB-M*` (Mādhyandina Śatapatha), `*SB-K*` (Kāṇva Śatapatha), `*VS-M*` (Mādhyandina Vājasaneya Saṁhitā), `*VS-K*` (Kāṇva Vājasaneya Saṁhitā), and legacy `*ŚB*`/`*VS*`.
-4. **Never** rubber-stamp unattested words as bare `(मूल-पाठः)`, `(मूल-पाठः (अनाम्नातम्))`, `(आरण्यक-पाठः (अनाम्नातम्))`, bare no-parens bullets (outside compacted blocks), or bare `समासस्वरः` / `- समासः`.
+4. **Never** rubber-stamp unattested words as bare `(मूल-पाठः)`, `(मूल-पाठः (अनाम्नातम्))`, `(आरण्यक-पाठः (अनाम्नातम्))`, bare no-parens bullets (outside compacted blocks), bare `समासस्वरः` / `- समासः`, or bare lexicon-only tags like `(*MW*)` without a grammatical derivation.
+   - A dictionary tag (`*MW*`, `*Whitney*`, `*Lanman*`) only records attestation — it is **not** a derivation (`व्युत्पत्तिः`) and must never substitute for the governing svara rule (`auditor`'s `lexicon_only_no_derivation`).
+   - Always cite the governing Pāṇinian/Uṇādi/Phiṭ rule (e.g. `पादादावामन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८` for pāda-initial sambodhana like `वा᳓सात्यौ`, `पा॰ ६.२.१`/`६.२.२`, or `कृत्`/`तद्धित` sūtras) alongside `*MW*` / commentator notes.
    - Always derive the accent by Pāṇinian vyākaraṇa (`पा॰`, `उणादि॰`, `फि॰`) + cross-corpus counts + lexica/commentaries (`doc-curation accent recover-mula`; guarded permanently by `auditor`'s `bare_mula_provenance`).
    - Correct `मूलम्` via `OLD → **NEW**` whenever vyākaraṇa proves `मूलम्` wrong (especially in verses that already contain accent errors).
 5. **Never** invent fake or oxymoronic sūtra names like `बहुव्रीहौ समासस्य`; verify every sūtra against Aṣṭādhyāyī.

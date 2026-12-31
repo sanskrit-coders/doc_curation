@@ -945,6 +945,39 @@ pub fn audit_padapatha_markdown(
                 findings.push(AuditFinding { category: "mw_only_arrow".into(), path: path.to_string(), line: ln.clone(), detail: String::new() });
             }
 
+            // 5b. Lexicon-only non-arrow bullet (e.g. `- वा᳓सात्यौ (*MW*)`):
+            // A dictionary lookup alone is not a grammatical derivation (vyutpatti).
+            if !is_arrow
+                && !prov.is_empty()
+                && !re_corpus_count_tag().is_match(&prov)
+                && !re_sutra_ref().is_match(&prov)
+                && (prov.contains("*MW*")
+                    || prov.contains("*Whitney*")
+                    || prov.contains("*Lanman*")
+                    || prov.contains("*Macdonell*")
+                    || prov.contains("*Böhtlingk*"))
+                && !prov.contains("सन्दिग्ध")
+                && !prov.contains("उत्तरपद")
+                && !prov.contains("अनाम्नात")
+                && !prov.contains("भास्कर")
+                && !prov.contains("सायण")
+                && !prov.contains("हरदत्त")
+                && !prov.contains("उवट")
+                && !prov.contains("महीधर")
+            {
+                let hint = if idx_it == 0 && has_svara_mark(&rref) {
+                    "lexicon tag alone is not a derivation; check पादादावामन्त्रितम् पा॰ ६.१.१९८ or समास/कृत्/तद्धित sūtra"
+                } else {
+                    "lexicon tag alone is not a derivation; cite Pāṇinian/Uṇādi/Phiṭ sūtra or corpus attestation"
+                };
+                findings.push(AuditFinding {
+                    category: "lexicon_only_no_derivation".into(),
+                    path: path.to_string(),
+                    line: ln.clone(),
+                    detail: hint.to_string(),
+                });
+            }
+
             // 6. Mula svarita misread
             if is_arrow && mula_us.contains(US_SVARITA) && ar.contains(US_UDATTA) && !ar.contains(US_SVARITA) {
                 let bare_ar = strip_marks_for_probe(&ar);
@@ -1903,5 +1936,25 @@ mod tests {
         let (findings, _) = audit_padapatha_markdown(md, "pronoun.md", None, None, None, None);
         let hits: Vec<_> = findings.iter().filter(|f| f.category == "pronoun_sandhi_case_mismatch").collect();
         assert_eq!(hits.len(), 2, "expected both एतत्(for एतं मृत्युम्) and phantom इमा᳓त् to be flagged: {findings:?}");
+    }
+
+    #[test]
+    fn test_audit_flags_lexicon_only_no_derivation() {
+        let md = r#"
+<details><summary>मूलम्</summary>
+
+वासा॑त्यौ चित्रौ ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- वा᳓सात्यौ (*MW*)
+- चित्रौ᳓ (पादादावामन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८, *MW*)
+</details>
+"#;
+        let (findings, _) = audit_padapatha_markdown(md, "mw_only.md", None, None, None, None);
+        let hits: Vec<_> = findings.iter().filter(|f| f.category == "lexicon_only_no_derivation").collect();
+        assert_eq!(hits.len(), 1, "expected bare (*MW*) without derivation to be flagged: {findings:?}");
+        assert!(hits[0].line.contains("वा᳓सात्यौ"));
+        assert!(hits[0].detail.contains("६.१.१९८"));
     }
 }
