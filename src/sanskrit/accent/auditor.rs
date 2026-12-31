@@ -534,7 +534,7 @@ fn sandhi_leak_exact() -> &'static HashSet<&'static str> {
     S.get_or_init(|| ["टे","ट्वा","ट्वया","टत्","ट्वम्","टम्","टाः","टा","टान्","टः","णः","ष्मा","ष्म","षु","र्ते","ष्ठ","ष्ठात्","ष्वा","ष्य","ष्या","ष्यत","ष्याम","ष्यामि","ष्यतु","षेदुः","ष्परत्"].into_iter().collect())
 }
 fn sandhi_leak_prefixes() -> &'static [&'static str] {
-    static S: [&str; 41] = ["णय","णुद","षीद","ष्कभ","ष्कन्द","ष्ट्या","ष्यन्द","ष्वज","छिर","छिव","छची","छपथ","छुक्र","छुक","छत","छप्त","छ्वक","छशी","छिथ","छकध","छुन्ध","छ्यै","छिल","छ्रे","छरद","छृत","छ्लि","छलूल","छक्न","छेव","छिष","र्ष","ण्या","ट्वा","टे","षीद","ष्पर","छिद","छिन","छित","छृण"];
+    static S: [&str; 38] = ["णय","णुद","षीद","ष्कभ","ष्कन्द","ष्ट्या","ष्यन्द","ष्वज","छिर","छिव","छची","छपथ","छुक्र","छुक","छत","छप्त","छ्वक","छशी","छिथ","छकध","छुन्ध","छ्यै","छिल","छ्रे","छरद","छृत","छ्लि","छलूल","छक्न","छेव","छिष","र्ष","ण्या","ट्वा","टे","षीद","ष्पर","छृण"];
     &S
 }
 fn sandhi_leak_safe() -> &'static HashSet<&'static str> {
@@ -1136,7 +1136,7 @@ pub fn audit_padapatha_markdown(
                 findings.push(AuditFinding { category: "sandhi_leak_in_padapatha".into(), path: path.to_string(), line: ln.clone(), detail: format!("external sandhi form '{}' leaked into padapāṭha (restore unsandhied pada)", bare_ref) });
             }
             let prov_primary = prov.split(';').next().unwrap_or(&prov);
-            if prov_primary.contains("८.१.१९") && !prov_primary.contains("न पा॰ ८.१.१९") && !prov_primary.contains("२.१.२") && !["सम्राट्","भगवति","आङ्गिरसि","सरस्वति","भूमि","शमि","प्रवत्वति","अरुन्धति"].contains(&bare_ref.as_str()) {
+            if prov_primary.contains("८.१.१९") && !prov_primary.contains("न पा॰ ८.१.१९") && !prov_primary.contains("२.१.२") && !["सम्राट्","भगवति","आङ्गिरसि","सरस्वति","भूमि","शमि","प्रवत्वति","अरुन्धति","अदिति","अ-दिति"].contains(&bare_ref.as_str()) {
                 let has_acc_8119 = has_svara_mark(&new_tok);
                 let is_bad_hal = bare_ref.ends_with('्') && !bare_ref.ends_with("न्") && !bare_ref.ends_with("त्") && !bare_ref.ends_with("र्");
                 let has_nonvoc_tail = nonvoc_8119_endings().iter().any(|s| bare_ref.ends_with(s)) && !bare_ref.ends_with("ान्ते");

@@ -42,6 +42,179 @@ fn re_bul() -> &'static Regex {
     R.get_or_init(|| Regex::new(r"^(\s*-\s+)([^(\n]+?)\s*\(([^\n]+)\)(.*)$").unwrap())
 }
 
+fn re_bare_corpus_tag() -> &'static fancy_regex::Regex {
+    static R: OnceLock<fancy_regex::Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        fancy_regex::Regex::new(
+            r"\*(?:TS|RV|TB|TK|AV|SB-M|SB-K|ŚB|VS-M|VS-K|VS|KS|MS)\*(?!-\d)",
+        )
+        .unwrap()
+    })
+}
+
+fn re_bogus_8119_clause() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"(?:अपादादिः\s*|अपादादौ\s*)?आमन्त्रितम्\s*(?:अनुदात्तम्)?,?\s*पा[॰०]\s*८\.१\.१९")
+            .unwrap()
+    })
+}
+
+fn clean_prov_punct(s: &str) -> String {
+    let mut out = s.to_string();
+    loop {
+        let next = out
+            .replace(", ,", ",")
+            .replace(",,", ",")
+            .replace("; ;", ";")
+            .replace(";;", ";")
+            .replace(", ;", ";")
+            .replace("; ,", ";")
+            .replace("  ", " ");
+        if next == out {
+            break;
+        }
+        out = next;
+    }
+    out.trim()
+        .trim_matches(|c: char| matches!(c, ',' | ';' | ' '))
+        .to_string()
+}
+
+fn prune_bare_corpus_tags(prov: &str) -> Option<String> {
+    if !re_bare_corpus_tag().is_match(prov).unwrap_or(false) {
+        return None;
+    }
+    let stripped = re_bare_corpus_tag().replace_all(prov, "").into_owned();
+    let cleaned = clean_prov_punct(&stripped);
+    if cleaned == prov.trim() {
+        None
+    } else {
+        Some(cleaned)
+    }
+}
+
+fn unsandhi_auditor_leak(tok: &str) -> Option<(String, &'static str)> {
+    let bare = sanscript::accent::strip_accents(tok).replace('-', "");
+    if bare.is_empty()
+        || matches!(
+            bare.as_str(),
+            "छन्दः" | "छन्दसा" | "छन्दसि" | "छन्दांसि" | "छन्दोभिः" | "छन्दःसु" | "छदिः" | "छर्दिसः" | "छर्दिः" | "छविः" | "छत्"
+        )
+    {
+        return None;
+    }
+    let (_, mks) = syllables_with_marks(tok);
+    let exact_rep: Option<(&str, &str)> = match bare.as_str() {
+        "टे" => Some(("ते", "ष्टुना ष्टुः पा॰ ८.४.४१")),
+        "ट्वा" => Some(("त्वा", "ष्टुना ष्टुः पा॰ ८.४.४१")),
+        "ट्वया" => Some(("त्वया", "ष्टुना ष्टुः पा॰ ८.४.४१")),
+        "टत्" => Some(("तत्", "ष्टुना ष्टुः पा॰ ८.४.४१")),
+        "ट्वम्" => Some(("त्वम्", "ष्टुना ष्टुः पा॰ ८.४.४१")),
+        "टम्" => Some(("तम्", "ष्टुना ष्टुः पा॰ ८.४.४१")),
+        "टाः" => Some(("ताः", "ष्टुना ष्टुः पा॰ ८.४.४१")),
+        "टा" => Some(("ता", "ष्टुना ष्टुः पा॰ ८.४.४१")),
+        "टान्" => Some(("तान्", "ष्टुना ष्टुः पा॰ ८.४.४१")),
+        "टः" => Some(("तः", "ष्टुना ष्टुः पा॰ ८.४.४१")),
+        "णः" => Some(("नः", "णत्वम् पा॰ ८.४.२७")),
+        "ष्मा" => Some(("स्मा", "षत्वम् पा॰ ८.३.५९")),
+        "ष्म" => Some(("स्म", "षत्वम् पा॰ ८.३.५९")),
+        "षु" => Some(("सु", "षत्वम् पा॰ ८.३.५९")),
+        "र्ते" => Some(("ऋते", "सन्धि-पाठः")),
+        "ष्ठ" => Some(("स्थ", "षत्वम् पा॰ ८.३.५९")),
+        "ष्ठात्" => Some(("स्थात्", "षत्वम् पा॰ ८.३.५९")),
+        "ष्वा" => Some(("स्वा", "षत्वम् पा॰ ८.३.५९")),
+        "ष्य" => Some(("स्य", "षत्वम् पा॰ ८.३.५९")),
+        "ष्या" => Some(("स्या", "षत्वम् पा॰ ८.३.५९")),
+        "ष्यत" => Some(("स्यत", "षत्वम् पा॰ ८.३.५९")),
+        "ष्याम" => Some(("स्याम", "षत्वम् पा॰ ८.३.५९")),
+        "ष्यामि" => Some(("स्यामि", "षत्वम् पा॰ ८.३.५९")),
+        "ष्यतु" => Some(("स्यतु", "षत्वम् पा॰ ८.३.५९")),
+        "षेदुः" => Some(("सेदुः", "षत्वम् पा॰ ८.३.५९")),
+        "ष्परत्" => Some(("स्परत्", "षत्वम् पा॰ ८.३.५९")),
+        _ => None,
+    };
+    if let Some((rep_bare, note)) = exact_rep {
+        if syllables_with_marks(rep_bare).0.len() == mks.len() {
+            return Some((fast_apply_us_marks(rep_bare, &mks), note));
+        }
+    }
+    let pref_rules: &[(&str, &str, &str)] = &[
+        ("णय", "नय", "णत्वम् पा॰ ८.४.२७"),
+        ("णुद", "नुद", "णत्वम् पा॰ ८.४.२७"),
+        ("ण्या", "न्या", "णत्वम् पा॰ ८.४.२७"),
+        ("षीद", "सीद", "षत्वम् पा॰ ८.३.५९"),
+        ("ष्कभ", "स्कभ", "षत्वम् पा॰ ८.३.५९"),
+        ("ष्कन्द", "स्कन्द", "षत्वम् पा॰ ८.३.५९"),
+        ("ष्ट्या", "स्त्या", "षत्वम् पा॰ ८.३.५९"),
+        ("ष्यन्द", "स्यन्द", "षत्वम् पा॰ ८.३.५९"),
+        ("ष्वज", "स्वज", "षत्वम् पा॰ ८.३.५९"),
+        ("ष्पर", "स्पर", "षत्वम् पा॰ ८.३.५९"),
+        ("ट्वा", "त्वा", "ष्टुना ष्टुः पा॰ ८.४.४१"),
+        ("टे", "ते", "ष्टुना ष्टुः पा॰ ८.४.४१"),
+        ("छिर", "शिर", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छिव", "शिव", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छची", "शची", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छपथ", "शपथ", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छुक्र", "शुक्र", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छुक", "शुक", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छत", "शत", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छप्त", "शप्त", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छ्वक", "श्वक", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छशी", "शशी", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छिथ", "शिथ", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छकध", "शकध", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छुन्ध", "शुन्ध", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छ्यै", "श्यै", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छिल", "शिल", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छ्रे", "श्रे", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छरद", "शरद", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छृत", "शृत", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छ्लि", "श्लि", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छलूल", "शलूल", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छक्न", "शक्न", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छेव", "शेव", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छिष", "शिष", "शश्छोऽटि पा॰ ८.४.६३"),
+        ("छृण", "शृण", "शश्छोऽटि पा॰ ८.४.६३"),
+    ];
+    for &(p_old, p_new, note) in pref_rules {
+        if let Some(rest) = bare.strip_prefix(p_old) {
+            let rep_bare = format!("{p_new}{rest}");
+            if syllables_with_marks(&rep_bare).0.len() == mks.len() {
+                return Some((fast_apply_us_marks(&rep_bare, &mks), note));
+            }
+        }
+    }
+    None
+}
+
+fn is_nonvoc_8119(tok: &str, prov: &str) -> bool {
+    let prov_primary = prov.split(';').next().unwrap_or(prov);
+    if !prov_primary.contains("८.१.१९")
+        || prov_primary.contains("न पा॰ ८.१.१९")
+        || prov_primary.contains("२.१.२")
+    {
+        return false;
+    }
+    let bare = sanscript::accent::strip_accents(tok).replace('-', "");
+    if matches!(
+        bare.as_str(),
+        "सम्राट्" | "भगवति" | "आङ्गिरसि" | "सरस्वति" | "भूमि" | "शमि" | "प्रवत्वति" | "अरुन्धति" | "अदिति"
+    ) {
+        return false;
+    }
+    let has_acc = tok.contains('᳓') || tok.contains('᳙');
+    let is_bad_hal =
+        bare.ends_with('्') && !bare.ends_with("न्") && !bare.ends_with("त्") && !bare.ends_with("र्");
+    let nonvoc_ends = [
+        "ति", "न्ति", "न्ते", "सि", "मि", "मः", "तु", "न्तु", "ताम्", "मसि", "आमि", "आसि",
+        "अत्", "आत्", "ईत्", "उः", "अम्", "आम्", "ईम्", "ऊम्", "एभ्यः", "आभ्यः", "एभिः", "आभिः",
+        "आनाम्", "स्य", "आयाः", "आनि", "ईनि", "ऊनि", "ऐः",
+    ];
+    let has_nonvoc_tail = nonvoc_ends.iter().any(|s| bare.ends_with(s)) && !bare.ends_with("ान्ते");
+    has_acc || is_bad_hal || has_nonvoc_tail
+}
+
 #[derive(Debug, Clone)]
 struct BulletLine {
     raw: String,
@@ -274,6 +447,8 @@ pub struct SplitRepairStats {
     pub exact_rewrites: usize,
     pub compound_rejoins: usize,
     pub sandhi_normalizations: usize,
+    pub bare_tags_pruned: usize,
+    pub nonvoc_8119_fixed: usize,
 }
 
 pub fn repair_splits_in_markdown(
@@ -284,9 +459,7 @@ pub fn repair_splits_in_markdown(
     tables: &GrammarTables,
 ) -> (String, SplitRepairStats) {
     let mut stats = SplitRepairStats::default();
-    if !markdown_text.contains("पद-पाठः (यान्त्रिकः")
-        || (!markdown_text.contains("सन्दिग्ध-") && !markdown_text.contains("उत्तरपद-खण्डः"))
-    {
+    if !markdown_text.contains("पद-पाठः (यान्त्रिकः") {
         return (markdown_text.to_string(), stats);
     }
 
@@ -311,7 +484,7 @@ pub fn repair_splits_in_markdown(
         if in_js(start_b) || !m.title.starts_with("पद-पाठः (यान्त्रिकः") {
             continue;
         }
-        if !m.body_raw.contains("सन्दिग्ध-") && !m.body_raw.contains("उत्तरपद-खण्डः") {
+        if m.body_raw.contains("Non-differing pada-s") {
             continue;
         }
 
@@ -703,7 +876,89 @@ pub fn repair_splits_in_markdown(
                 }
             }
 
-            out_lines.push(cur.raw.clone());
+            // --- Stage 4: General audit cleanup on ALL bullets (sandhi leaks, non-vocative 8.1.19, bare 0-count corpus tags) ---
+            let mut eff_head = cur.head.clone();
+            let mut eff_prov = cur.prov.clone();
+            let mut line_mod = false;
+
+            // 4a. Unsandhi auditor-flagged sandhi leaks (non-arrow bullets)
+            if !cur.is_arrow {
+                if let Some((fixed_us, rule_note)) = unsandhi_auditor_leak(&eff_head) {
+                    eff_head = fixed_us;
+                    let ctags = format_corpus_tags(&eff_head, rule_note, counter, forbid);
+                    let mut p_clean = clean_prov_punct(&eff_prov);
+                    if !p_clean.contains(rule_note) {
+                        if p_clean.is_empty() {
+                            p_clean = rule_note.to_string();
+                        } else {
+                            p_clean = format!("{rule_note}, {p_clean}");
+                        }
+                    }
+                    for ct in ctags {
+                        let tag_id = ct.split('-').next().unwrap_or("");
+                        if !tag_id.is_empty() && !p_clean.contains(tag_id) {
+                            p_clean = format!("{p_clean}, {ct}");
+                        }
+                    }
+                    eff_prov = p_clean;
+                    stats.sandhi_normalizations += 1;
+                    line_mod = true;
+                }
+            }
+
+            // 4b. Remove bogus non-vocative पा॰ ८.१.१९ on accented/oblique/finite bullets
+            let ref_tok = if cur.is_arrow {
+                eff_head
+                    .split_once('→')
+                    .map(|(_, r)| r.trim().trim_matches('*').to_string())
+                    .unwrap_or_else(|| eff_head.clone())
+            } else {
+                eff_head.clone()
+            };
+            if is_nonvoc_8119(&ref_tok, &eff_prov) {
+                let stripped = re_bogus_8119_clause().replace_all(&eff_prov, "").into_owned();
+                let mut p_clean = clean_prov_punct(&stripped);
+                let has_acc = ref_tok.contains('᳓') || ref_tok.contains('᳙');
+                let bare_ref = sanscript::accent::strip_accents(&ref_tok).replace('-', "");
+                let verb_ends = [
+                    "ति", "न्ति", "न्ते", "सि", "मि", "मः", "तु", "न्तु", "ताम्", "मसि", "आमि",
+                    "आसि", "अत्", "ईत्", "उः",
+                ];
+                if !has_acc
+                    && (verb_ends.iter().any(|s| bare_ref.ends_with(s))
+                        || kosha_entries(&bare_ref)
+                            .iter()
+                            .any(|e| matches!(e, PadaEntry::Tinanta(_))))
+                {
+                    if p_clean.is_empty() {
+                        p_clean = "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८".to_string();
+                    } else if !p_clean.contains("८.१.२८") {
+                        p_clean = format!("तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, {p_clean}");
+                    }
+                }
+                eff_prov = p_clean;
+                stats.nonvoc_8119_fixed += 1;
+                line_mod = true;
+            }
+
+            // 4c. Prune legacy uncounted bare `*CORPUS*` tags (0 hits after backfill)
+            if let Some(pruned) = prune_bare_corpus_tags(&eff_prov) {
+                eff_prov = pruned;
+                stats.bare_tags_pruned += 1;
+                line_mod = true;
+            }
+
+            if line_mod {
+                blk_changed = true;
+                if eff_prov.is_empty() {
+                    // Leave bare so trailing `recover_mula_in_markdown` justifies it cleanly!
+                    out_lines.push(format!("{}{eff_head}{}", cur.pref, cur.trail));
+                } else {
+                    out_lines.push(format!("{}{eff_head} ({eff_prov}){}", cur.pref, cur.trail));
+                }
+            } else {
+                out_lines.push(cur.raw.clone());
+            }
             i += 1;
         }
 
@@ -802,7 +1057,7 @@ pub fn repair_splits_paths(paths: &[PathBuf], write: bool) -> Result<Value, Stri
         let Ok(orig) = fs::read_to_string(fp) else {
             return Ok(SplitRepairStats::default());
         };
-        if !orig.contains("सन्दिग्ध-") && !orig.contains("उत्तरपद-खण्डः") {
+        if !orig.contains("पद-पाठः (यान्त्रिकः") {
             return Ok(SplitRepairStats::default());
         }
         let (updated, st) = repair_splits_in_markdown(&orig, fp, &counter, lex, &tables);
@@ -833,6 +1088,8 @@ pub fn repair_splits_paths(paths: &[PathBuf], write: bool) -> Result<Value, Stri
         tot.exact_rewrites += st.exact_rewrites;
         tot.compound_rejoins += st.compound_rejoins;
         tot.sandhi_normalizations += st.sandhi_normalizations;
+        tot.bare_tags_pruned += st.bare_tags_pruned;
+        tot.nonvoc_8119_fixed += st.nonvoc_8119_fixed;
     }
     Ok(json!({
         "files_scanned": tot.files_scanned,
@@ -840,6 +1097,8 @@ pub fn repair_splits_paths(paths: &[PathBuf], write: bool) -> Result<Value, Stri
         "exact_rewrites": tot.exact_rewrites,
         "compound_rejoins": tot.compound_rejoins,
         "sandhi_normalizations": tot.sandhi_normalizations,
+        "bare_tags_pruned": tot.bare_tags_pruned,
+        "nonvoc_8119_fixed": tot.nonvoc_8119_fixed,
         "write": write,
     }))
 }
@@ -889,5 +1148,37 @@ mod tests {
         assert!(out.contains("- ऊ᳓र्ण-म्रदम् ("), "expected ऊ᳓र्ण-म्रदम्:\n{out}");
         assert!(out.contains("- चमस᳓म् ("), "expected चमस᳓ङ् -> चमस᳓म्:\n{out}");
         assert_eq!(st.files_changed, 1);
+    }
+
+    #[test]
+    fn test_stage4_bare_tags_nonvoc_8119_and_sandhi_leaks() {
+        let mut lex = UnifiedVedicLexicon::default();
+        let tables = load_grammar_tables(None);
+        let counter = VedicCorpusCounter::new();
+        let md = concat!(
+            "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n",
+            "- देव᳓-हितम् (*RV*-6, *SB-M*-1, *SB-K*, *VS-M*-3)\n",
+            "- नमः᳓ (*TS*)\n",
+            "- णः (अनुदात्तम्, पा॰ ८.१.२१)\n",
+            "- छृण᳓त्तु (पादादिः)\n",
+            "- भवति (अपादादिः आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)\n",
+            "- देव᳓स्य (आमन्त्रितम् अनुदात्तम्, पा॰ ८.१.१९)\n",
+            "</details>\n",
+        );
+        let (out, st) = repair_splits_in_markdown(
+            md,
+            Path::new("/tmp/test4.md"),
+            &counter,
+            &mut lex,
+            &tables,
+        );
+        assert!(out.contains("- देव᳓-हितम् (*RV*-6, *SB-M*-1, *VS-M*-3)"), "bare *SB-K* must be pruned:\n{out}");
+        assert!(!out.contains("- नमः᳓ (*TS*)") && !out.contains("- नमः᳓\n"), "empty prov after bare tag prune must be re-justified:\n{out}");
+        assert!(out.contains("- नः (णत्वम् पा॰ ८.४.२७"), "णः must unsandhi to नः:\n{out}");
+        assert!(out.contains("- शृण᳓त्तु (शश्छोऽटि पा॰ ८.४.६३"), "छृण᳓त्तु must unsandhi to शृण᳓त्तु:\n{out}");
+        assert!(out.contains("- भवति (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८)"), "भवति under 8.1.19 must become 8.1.28:\n{out}");
+        assert!(!out.contains("देव᳓स्य (आमन्त्रितम्"), "accented genitive देव᳓स्य must not cite 8.1.19:\n{out}");
+        assert_eq!(st.bare_tags_pruned, 2);
+        assert_eq!(st.nonvoc_8119_fixed, 2);
     }
 }

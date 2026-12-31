@@ -55,6 +55,24 @@ pub const KS_PADASVARA_DEST: &str =
 pub const KS_PRAKRTI_DEST: &str =
     "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/kyv-ks-prakRti-svara";
 
+pub const SBM_SOURCE_DIR: &str =
+    "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/vAjasaneyam/mAdhyandinam/shatapatha-brAhmaNam/sarva-prastutiH";
+pub const SBM_STATIC_URL_PREFIX: &str =
+    "/vedAH_yajuH/vAjasaneyam/mAdhyandinam/shatapatha-brAhmaNam/";
+pub const SBM_PADASVARA_DEST: &str =
+    "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/syv-sb-m-pada-svara";
+pub const SBM_PRAKRTI_DEST: &str =
+    "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/syv-sb-m-prakRti-svara";
+
+pub const SBK_SOURCE_DIR: &str =
+    "/home/vvasuki/gitland/vishvAsa/vedAH_yajuH/content/vAjasaneyam/kANvam/shatapatha-brAhmaNam/sarva-prastutiH";
+pub const SBK_STATIC_URL_PREFIX: &str =
+    "/vedAH_yajuH/vAjasaneyam/kANvam/shatapatha-brAhmaNam/";
+pub const SBK_PADASVARA_DEST: &str =
+    "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/syv-sb-k-pada-svara";
+pub const SBK_PRAKRTI_DEST: &str =
+    "/home/vvasuki/gitland/indic-dict/dicts/stardict-sanskrit-kAvya/syv-sb-k-prakRti-svara";
+
 pub const VISHVASA_ROOT: &str = "/home/vvasuki/gitland/vishvAsa";
 pub const VEDAWEB_RK_DIR: &str =
     "/home/vvasuki/gitland/vishvAsa/vedAH_Rk/static/shAkalam/saMhitA/sarvASh_TIkAH";
@@ -66,9 +84,83 @@ const DERIVATION_PREFIX: &str = "<i>व्युत्पत्तिः:</i> ";
 fn re_pp_block() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| {
-        Regex::new(r"(?s)<details[^>]*>\s*<summary>\s*पद-पाठः \(यान्त्रिकः[^<]*</summary>(.*?)</details>")
+        Regex::new(r"(?s)<details[^>]*>\s*<summary>\s*(पद-पाठः \(यान्त्रिकः[^<]*)</summary>(.*?)</details>")
             .unwrap()
     })
+}
+
+fn re_kandika_heading() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"(?m)^##\s+([०-९0-9]+)").unwrap())
+}
+
+fn parse_deva_or_ascii_int(s: &str) -> Option<i64> {
+    let mut ascii = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            ascii.push(c);
+        } else if ('०'..='९').contains(&c) {
+            ascii.push((b'0' + (c as u32 - '०' as u32) as u8) as char);
+        }
+    }
+    ascii.parse::<i64>().ok()
+}
+
+fn build_kandika_index(txt: &str) -> Vec<(usize, String)> {
+    re_kandika_heading()
+        .captures_iter(txt)
+        .filter_map(|c| {
+            let pos = c.get(0)?.start();
+            let n = parse_deva_or_ascii_int(&c[1])?;
+            Some((pos, n.to_string()))
+        })
+        .collect()
+}
+
+fn kandika_locus_at(base_locus: &str, k_idx: &[(usize, String)], byte_pos: usize) -> String {
+    if k_idx.is_empty() {
+        return base_locus.to_string();
+    }
+    let idx = k_idx.partition_point(|&(p, _)| p <= byte_pos);
+    if idx > 0 {
+        format!("{base_locus}.{}", k_idx[idx - 1].1)
+    } else {
+        base_locus.to_string()
+    }
+}
+
+fn locus_for_sb_file(rel: &Path) -> Option<(Vec<i64>, String)> {
+    let fname = rel.file_name()?.to_str()?;
+    if fname.starts_with('_') || fname == "file_list.md" {
+        return None;
+    }
+    let comps: Vec<&str> = rel.iter().filter_map(|c| c.to_str()).collect();
+    let mut dir_nums: Vec<i64> = Vec::new();
+    for part in &comps[..comps.len().saturating_sub(1)] {
+        // Skip range folder headers like `01-05_bRhad-AraNyakopaniShat`, `01-02_madhu-kANDaH`
+        let head = part.split('_').next().unwrap_or("");
+        if head.contains('-') {
+            continue;
+        }
+        if !head.is_empty() && head.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(n) = head.parse::<i64>() {
+                dir_nums.push(n);
+            }
+        }
+    }
+    let stem = rel.file_stem()?.to_str()?;
+    let lead = stem.split(['_', '-']).next().unwrap_or("");
+    let fnum = lead.parse::<i64>().ok()?;
+    dir_nums.push(fnum);
+    if dir_nums.len() < 2 {
+        return None;
+    }
+    let loc = dir_nums
+        .iter()
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join(".");
+    Some((dir_nums, loc))
 }
 
 fn re_vyut_block() -> &'static Regex {
@@ -759,6 +851,7 @@ pub fn build_taittiriya_padasvara(
 ) -> Result<(usize, usize, usize), String> {
     assert_writable_dict_dest(dest_dir)?;
     let cp = corpus.to_ascii_lowercase();
+    let is_sb = cp == "sb-m" || cp == "sb-k";
     let (dict_name, static_url_prefix, title_desc) = match cp.as_str() {
         "tk" => (
             "kyv-tk-pada-svara",
@@ -774,6 +867,16 @@ pub fn build_taittiriya_padasvara(
             "kyv-ks-pada-svara",
             KS_STATIC_URL_PREFIX,
             "Kṛṣṇa Yajurveda Kāṭhaka Saṃhitā padapāṭha",
+        ),
+        "sb-m" => (
+            "syv-sb-m-pada-svara",
+            SBM_STATIC_URL_PREFIX,
+            "Śukla Yajurveda Mādhyandina Śatapatha Brāhmaṇa padapāṭha",
+        ),
+        "sb-k" => (
+            "syv-sb-k-pada-svara",
+            SBK_STATIC_URL_PREFIX,
+            "Śukla Yajurveda Kāṇva Śatapatha Brāhmaṇa padapāṭha",
         ),
         _ => (
             "kyv-tb-pada-svara",
@@ -798,6 +901,7 @@ pub fn build_taittiriya_padasvara(
                 "tk" => locus_for_tk_file(rel),
                 "ms" => locus_for_ms_file(rel),
                 "ks" => locus_for_ks_file(rel),
+                "sb-m" | "sb-k" => locus_for_sb_file(rel),
                 _ => locus_for_tb_file(rel),
             };
             if let Some((sk, loc)) = loc_opt {
@@ -841,20 +945,38 @@ pub fn build_taittiriya_padasvara(
             .map(|(a, b)| (cmap.byte_index(a), cmap.byte_index(b)))
             .collect();
 
+        let k_idx = if is_sb {
+            build_kandika_index(&txt)
+        } else {
+            Vec::new()
+        };
+
         // 1. Native `पद-पाठः (यान्त्रिकः)` blocks outside js_include
         for cap in re_pp_block().captures_iter(&txt) {
             let m0 = cap.get(0).unwrap();
             if inc_spans.iter().any(|&(a, b)| m0.start() >= a && m0.start() < b) {
                 continue;
             }
-            let body = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+            let title = cap.get(1).map(|m| m.as_str()).unwrap_or("");
+            if cp == "sb-m" && title.contains("काण्व-ब्राह्मणम्") {
+                continue;
+            }
+            if cp == "sb-k" && title.contains("माध्यन्दिन-ब्राह्मणम्") {
+                continue;
+            }
+            let body = cap.get(2).map(|m| m.as_str()).unwrap_or("");
+            let eff_locus = if is_sb {
+                kandika_locus_at(locus, &k_idx, m0.start())
+            } else {
+                locus.clone()
+            };
             let (padas, sk) = extract_padas_from_block(body);
             skipped += sk;
             for pada in padas {
                 *counts.entry(pada.clone()).or_insert(0) += 1;
                 let lv = loci.entry(pada).or_default();
-                if lv.last().map(|s| s.as_str()) != Some(locus.as_str()) {
-                    lv.push(locus.clone());
+                if lv.last().map(|s| s.as_str()) != Some(eff_locus.as_str()) {
+                    lv.push(eff_locus.clone());
                 }
             }
         }
@@ -866,13 +988,14 @@ pub fn build_taittiriya_padasvara(
         }
 
         // 3. Follow js_include links:
-        //    - For TB-owned static files (`/vedAH_yajuH/taittirIyam/sArasvata-vibhAgaH/brAhmaNam/...`),
-        //      ALSO collect their native `पद-पाठः (यान्त्रिकः)` padas under this TB locus!
+        //    - For corpus-owned static files (and for SB-K, shared SB-M brāhmaṇa static files),
+        //      ALSO collect their native `पद-पाठः (यान्त्रिकः)` padas under this locus!
         //    - For all `/vedAH...` static files, collect svara derivations.
         if txt.contains("js_include") {
             let vroot_str = vishvasa_root.to_string_lossy();
             let cur_str = path.to_string_lossy();
             for cap in re_js_include_url().captures_iter(&txt) {
+                let inc_start = cap.get(0).unwrap().start();
                 let url = &cap[1];
                 if !url.starts_with("/vedAH") {
                     continue;
@@ -896,9 +1019,9 @@ pub fn build_taittiriya_padasvara(
                 ingest_derivs(dpairs, &mut deriv_counts);
 
                 // Corpus-owned static padapāṭhas
-                if url.starts_with(static_url_prefix)
-                    && !url.contains("/vishvAsa-prastutiH/")
-                {
+                let matches_static_owner = url.starts_with(static_url_prefix)
+                    || (cp == "sb-k" && url.starts_with(SBM_STATIC_URL_PREFIX));
+                if matches_static_owner && !url.contains("/vishvAsa-prastutiH/") {
                     let (spadas, ssk) = static_pp_cache
                         .entry(resolved.clone())
                         .or_insert_with(|| {
@@ -911,27 +1034,46 @@ pub fn build_taittiriya_padasvara(
                                     .into_iter()
                                     .map(|(a, b)| (scmap.byte_index(a), scmap.byte_index(b)))
                                     .collect();
+                            let blocks: Vec<(&str, &str)> = re_pp_block()
+                                .captures_iter(&stxt)
+                                .filter_map(|c2| {
+                                    let m0 = c2.get(0)?;
+                                    if sspans.iter().any(|&(a, b)| m0.start() >= a && m0.start() < b) {
+                                        return None;
+                                    }
+                                    Some((
+                                        c2.get(1).map(|m| m.as_str()).unwrap_or(""),
+                                        c2.get(2).map(|m| m.as_str()).unwrap_or(""),
+                                    ))
+                                })
+                                .collect();
+                            let has_kanva = blocks.iter().any(|(t, _)| t.contains("काण्व-ब्राह्मणम्"));
                             let mut all_p = Vec::new();
                             let mut all_sk = 0usize;
-                            for c2 in re_pp_block().captures_iter(&stxt) {
-                                let m0 = c2.get(0).unwrap();
-                                if sspans.iter().any(|&(a, b)| m0.start() >= a && m0.start() < b) {
+                            for (t, b) in blocks {
+                                if cp == "sb-m" && t.contains("काण्व-ब्राह्मणम्") {
                                     continue;
                                 }
-                                let (ps, sk) = extract_padas_from_block(
-                                    c2.get(1).map(|m| m.as_str()).unwrap_or(""),
-                                );
+                                if cp == "sb-k" && has_kanva && !t.contains("काण्व-ब्राह्मणम्") {
+                                    continue;
+                                }
+                                let (ps, sk) = extract_padas_from_block(b);
                                 all_p.extend(ps);
                                 all_sk += sk;
                             }
                             (all_p, all_sk)
                         });
                     skipped += *ssk;
+                    let eff_locus = if is_sb {
+                        kandika_locus_at(locus, &k_idx, inc_start)
+                    } else {
+                        locus.clone()
+                    };
                     for pada in spadas.iter() {
                         *counts.entry(pada.clone()).or_insert(0) += 1;
                         let lv = loci.entry(pada.clone()).or_default();
-                        if lv.last().map(|s| s.as_str()) != Some(locus.as_str()) {
-                            lv.push(locus.clone());
+                        if lv.last().map(|s| s.as_str()) != Some(eff_locus.as_str()) {
+                            lv.push(eff_locus.clone());
                         }
                     }
                 }
@@ -2456,6 +2598,16 @@ pub fn build_taittiriya_prakrti_svara(
             "kyv-ks-prakRti-svara",
             "Kṛṣṇa Yajurveda Kāṭhaka Saṃhitā prakṛti-svara",
         ),
+        "sb-m" => (
+            "syv-sb-m-pada-svara",
+            "syv-sb-m-prakRti-svara",
+            "Śukla Yajurveda Mādhyandina Śatapatha Brāhmaṇa prakṛti-svara",
+        ),
+        "sb-k" => (
+            "syv-sb-k-pada-svara",
+            "syv-sb-k-prakRti-svara",
+            "Śukla Yajurveda Kāṇva Śatapatha Brāhmaṇa prakṛti-svara",
+        ),
         _ => (
             "kyv-tb-pada-svara",
             "kyv-tb-prakRti-svara",
@@ -2887,6 +3039,8 @@ pub fn rebuild_taittiriya_dicts(
         "tk" => (TK_SOURCE_DIR, TK_PADASVARA_DEST, TK_PRAKRTI_DEST),
         "ms" => (MS_SOURCE_DIR, MS_PADASVARA_DEST, MS_PRAKRTI_DEST),
         "ks" => (KS_SOURCE_DIR, KS_PADASVARA_DEST, KS_PRAKRTI_DEST),
+        "sb-m" => (SBM_SOURCE_DIR, SBM_PADASVARA_DEST, SBM_PRAKRTI_DEST),
+        "sb-k" => (SBK_SOURCE_DIR, SBK_PADASVARA_DEST, SBK_PRAKRTI_DEST),
         _ => (TB_SOURCE_DIR, TB_PADASVARA_DEST, TB_PRAKRTI_DEST),
     };
     let src = source_dir.unwrap_or_else(|| Path::new(def_src));
@@ -2936,6 +3090,21 @@ mod tests {
             locus_for_ks_file(Path::new("5_ashvamedhaH/13_shAdAnuvachanam/10.md")),
             Some((vec![5, 13, 10], "5.13.10".to_string()))
         );
+        assert_eq!(
+            locus_for_sb_file(Path::new("01/06/4.md")),
+            Some((vec![1, 6, 4], "1.6.4".to_string()))
+        );
+        assert_eq!(
+            locus_for_sb_file(Path::new("14/01-05_bRhad-AraNyakopaniShat/01-02_madhu-kANDaH/01/1.md")),
+            Some((vec![14, 1, 1], "14.1.1".to_string()))
+        );
+        assert_eq!(
+            locus_for_sb_file(Path::new("03_uddhArikANDam/02/5.md")),
+            Some((vec![3, 2, 5], "3.2.5".to_string()))
+        );
+        let k_idx = build_kandika_index("## ०१\nfoo\n## ०९\nbar\n");
+        assert_eq!(kandika_locus_at("1.6.4", &k_idx, 10), "1.6.4.1");
+        assert_eq!(kandika_locus_at("1.6.4", &k_idx, 25), "1.6.4.9");
         assert_eq!(join_compound_sandhi("अंहः-मुच्"), "अंहोमुच्");
         assert_eq!(join_compound_sandhi("वृत्र-हा"), "वृत्रहा");
         assert_eq!(
