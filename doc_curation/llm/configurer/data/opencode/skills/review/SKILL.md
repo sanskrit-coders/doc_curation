@@ -149,7 +149,7 @@ Source: `~/gitland/vishvAsa/sanskrit/content/lekhanam/punctuation/` → <https:/
 - `pada-separation.md`: no space inside a pada; spaces between padas.
 - **Never alter letters when splitting sandhi** (`ह्यस्तु` → `ह्य् अस्तु`, never `हि अस्तु`).
 - Compound members joined by `-`, sub-compounds by `--`; a non-compound `-` takes spaces on both sides.
-- Exceptions to splitting: ekādeśa sandhi, after upasargas, taddhitānta, before pratyaya.
+- Exceptions to splitting: ekādeśa sandhi, after the 22 Pāṇinian upasargas (`प्र`..`उप`; **not** non-upasarga prefixes such as `कु-` in `कु-दृष्टिः`), taddhitānta, before pratyaya.
 - `whitespace.md`: spacing conventions and rationale.
 - Browser hyphenator under `punctuation/hyphenator/`.
 
@@ -237,6 +237,7 @@ Use `doc-curation proofread-check` (`doc_curation::sanskrit::proofread_check`) o
 4. Doubtful readings or unusual print-like punctuation (e.g. `!।`) cannot be confirmed without the source scan: phrase as "verify against the source image; if not certain, mark `[[??]]` and attach the image" — never invent a scan reading or assert a literal print quirk as a typo.
 5. **Account for boundary sandhi (including *anunāsika* sandhi)**: before flagging a word ending (e.g. `निहतत्वान् नेट्` ← `निहतत्वात् + नेट्`, Pāṇini 8.4.45) as a typo or trusting `[[OLD|NEW]]`, check the *following word* — *pada-separation* preserves sandhi-altered letters (`निहतत्वान्नेट्` → `निहतत्वान् नेट्`).
 6. **Check grammatical synonyms**: verify technical terms (e.g. `निहत` = *anudātta*, so `निहतत्वात्` = *anudāttet-tvāt*) before rejecting them in favor of a machine `[[OLD|NEW]]` gloss (`[[निहतत्वान्|अनिदित्वात्/अनिट्त्वात्]]`).
+7. **Only the 22 Pāṇinian *prādi* upasargas disallow hyphens**: `प्र, परा, अप, सम्, अनु, अव, निस्, निर्, दुस्, दुर्, वि, आङ्, नि, अधि, अपि, अति, सु, उत्, अभि, प्रति, परि, उप`. Never flag `कु-` (e.g. `कु-दृष्टिः`, `कुगतिप्रादयः`) or other non-upasarga compound members as upasarga hyphen errors.
 
 #### 8. Draft the findings
 
