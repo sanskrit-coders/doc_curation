@@ -495,7 +495,7 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Extract and interleave Tiruvāymoḻi Bhagavad Viṣayam commentaries (9k, 24k, 36k, Sīyar Arumpadavurai)
+    /// Extract and interleave Tiruvāymoḻi Bhagavad Viṣayam commentaries (9k, 12k, 24k, 36k, Sīyar Arumpadavurai, Nūṟṟantādi)
     BhagavadVishayam {
         #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/sarva-prastutiH")]
         sarva_dir: PathBuf,
@@ -503,9 +503,11 @@ enum Commands {
         pba75_dir: PathBuf,
         #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/bhagavad-viShayam/che-kRShNamAchAryaH_1925")]
         ck25_dir: PathBuf,
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/vara-vara-saumya-sundara-jAmAtR-muniH/tiruvAy-moLHi-nURRaNDAdi/sarva-prastutiH.md")]
+        nrr_path: PathBuf,
         #[arg(long, value_delimiter = ',', default_values_t = [1usize, 2, 3, 4, 5, 6, 7, 8, 9, 10])]
         centums: Vec<usize>,
-        #[arg(long, value_delimiter = ',', default_values_t = vec!["9k".to_string(), "24k".to_string(), "36k".to_string(), "arumpadam".to_string()])]
+        #[arg(long, value_delimiter = ',', default_values_t = vec!["9k".to_string(), "12k".to_string(), "24k".to_string(), "36k".to_string(), "arumpadam".to_string(), "nrr".to_string()])]
         layers: Vec<String>,
         #[arg(long)]
         no_prune_sources: bool,
@@ -4220,34 +4222,44 @@ fn run(cli: Cli) -> Result<(), String> {
             sarva_dir,
             pba75_dir,
             ck25_dir,
+            nrr_path,
             centums,
             layers,
             no_prune_sources,
             dry_run,
         } => {
             let want_9k = layers.iter().any(|s| s == "9k");
+            let want_12k = layers.iter().any(|s| s == "12k");
             let want_24k = layers.iter().any(|s| s == "24k");
             let want_36k = layers.iter().any(|s| s == "36k");
             let want_arumpadam = layers.iter().any(|s| s == "arumpadam");
+            let want_nrr = layers.iter().any(|s| s == "nrr");
             let stats = bhagavad_vishayam::interleave_centums(
                 &sarva_dir,
                 &pba75_dir,
                 &ck25_dir,
+                Some(&nrr_path),
                 &centums,
                 want_9k,
+                want_12k,
                 want_24k,
                 want_36k,
                 want_arumpadam,
+                want_nrr,
                 !no_prune_sources,
                 dry_run,
             ).map_err(|e| e.to_string())?;
             println!(
-                "files_modified={}, inserted_9k={}, inserted_24k={}, inserted_36k={}, inserted_arumpadam={}, pruned_pba={}/{}B, pruned_ck={}/{}L, missing_units={}",
+                "files_modified={}, inserted_9k={} (ck_fb={}), inserted_12k={}, inserted_24k={} (ck_fb={}), inserted_36k={}, inserted_arumpadam={}, inserted_nrr={}, pruned_pba={}/{}B, pruned_ck={}/{}L, missing_units={}",
                 stats.files_modified,
                 stats.inserted_9k,
+                stats.fallback_9k_from_ck,
+                stats.inserted_12k,
                 stats.inserted_24k,
+                stats.fallback_24k_from_ck,
                 stats.inserted_36k,
                 stats.inserted_arumpadam,
+                stats.inserted_nrr,
                 stats.pruned_pba_files,
                 stats.pruned_pba_bytes,
                 stats.pruned_ck_files,
@@ -4256,14 +4268,16 @@ fn run(cli: Cli) -> Result<(), String> {
             );
             for cs in &stats.per_centum {
                 println!(
-                    "  C{:02}: targets={}, 9k={}, 24k={}, 36k={}, ar_ins={}/{}",
+                    "  C{:02}: targets={}, 9k={}, 12k={}/{}, 24k={}, 36k={}, ar={}, nrr={}",
                     cs.centum,
                     cs.total_targets,
                     cs.inserted_9k,
+                    cs.inserted_12k,
+                    cs.c12k_extracted,
                     cs.inserted_24k,
                     cs.inserted_36k,
                     cs.inserted_arumpadam,
-                    cs.ar_extracted
+                    cs.inserted_nrr
                 );
             }
             for m in &stats.missing_units {
