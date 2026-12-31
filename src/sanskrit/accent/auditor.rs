@@ -1153,7 +1153,7 @@ pub fn audit_padapatha_markdown(
                 }
             }
             let acc_count_new = new_tok.chars().filter(|c| *c==US_UDATTA || *c==US_SVARITA).count();
-            if acc_count_new >= 2 && !new_tok.contains('-') && bare_ref != "वाव" && bare_ref != "नक्तोषासा" && !bare_ref.ends_with("तवै") && !bare_ref.ends_with("टवै") && !bare_ref.ends_with("धवै") {
+            if acc_count_new >= 2 && !new_tok.contains('-') && !prov.contains("सन्दिग्ध-विच्छेदः") && bare_ref != "वाव" && bare_ref != "नक्तोषासा" && !bare_ref.ends_with("तवै") && !bare_ref.ends_with("टवै") && !bare_ref.ends_with("धवै") {
                 findings.push(AuditFinding { category: "unhyphenated_dual_accent_compound".into(), path: path.to_string(), line: ln.clone(), detail: format!("multi-accent compound '{}' lacks compound hyphen", new_tok) });
             }
 

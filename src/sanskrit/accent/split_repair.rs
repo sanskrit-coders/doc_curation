@@ -60,6 +60,37 @@ fn re_bogus_8119_clause() -> &'static Regex {
     })
 }
 
+fn re_bogus_8166_clause() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"(?:यद्वृत्तान्नित्यम्,?\s*)?पा[॰०]\s*८\.१\.६६").unwrap()
+    })
+}
+
+fn re_bogus_61198_clause() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| {
+        Regex::new(r"(?:पादादावामन्त्रितम्\s*आद्युदात्तम्|पादादिः\s*आमन्त्रितम्\s*आद्युदात्तम्|आमन्त्रितम्\s*आद्युदात्तम्),?\s*पा[॰०]\s*६\.१\.१९८")
+            .unwrap()
+    })
+}
+
+fn is_yad_or_ca_va(w: &str) -> bool {
+    w == "च"
+        || w == "वा"
+        || w.starts_with("यद")
+        || w.starts_with("यद्")
+        || w.starts_with("याव")
+        || matches!(
+            w,
+            "यः" | "या" | "यत्" | "यम्" | "याम्" | "येन" | "येना" | "यया" | "यस्मै" | "यस्यै"
+                | "यस्मात्" | "यस्याः" | "यस्य" | "यस्मिन्" | "यस्याम्" | "यत्र" | "यत्रा"
+                | "यथा" | "यतः" | "यर्हि" | "ये" | "यौ" | "याः" | "यान्" | "यानि" | "याभ्याम्"
+                | "यैः" | "येभिः" | "याभिः" | "येषाम्" | "यासाम्" | "येभ्यः" | "याभ्यः"
+                | "ययोः" | "येषु" | "यासु"
+        )
+}
+
 fn clean_prov_punct(s: &str) -> String {
     let mut out = s.to_string();
     loop {
@@ -449,6 +480,8 @@ pub struct SplitRepairStats {
     pub sandhi_normalizations: usize,
     pub bare_tags_pruned: usize,
     pub nonvoc_8119_fixed: usize,
+    pub spurious_8166_fixed: usize,
+    pub non_init_61198_fixed: usize,
 }
 
 pub fn repair_splits_in_markdown(
@@ -492,6 +525,22 @@ pub fn repair_splits_in_markdown(
         let raw_lines: Vec<&str> = m.body_raw.lines().collect();
         let parsed: Vec<Option<BulletLine>> =
             raw_lines.iter().map(|ln| parse_bullet_line(ln)).collect();
+        let mut bullet_order_bare: Vec<String> = Vec::new();
+        let mut line_to_bidx: Vec<Option<usize>> = vec![None; raw_lines.len()];
+        for (li, opt) in parsed.iter().enumerate() {
+            if let Some(b) = opt {
+                let rtok = if b.is_arrow {
+                    b.head
+                        .split_once('→')
+                        .map(|(_, r)| r.trim().trim_matches('*'))
+                        .unwrap_or(&b.head)
+                } else {
+                    b.head.trim_matches('*')
+                };
+                line_to_bidx[li] = Some(bullet_order_bare.len());
+                bullet_order_bare.push(sanscript::accent::strip_accents(rtok).replace('-', ""));
+            }
+        }
 
         let mut out_lines: Vec<String> = Vec::with_capacity(raw_lines.len());
         let mut blk_changed = false;
@@ -948,6 +997,60 @@ pub fn repair_splits_in_markdown(
                 line_mod = true;
             }
 
+            // 4d. Remove spurious `पा॰ ८.१.६६` when NO preceding `यद्`/`च`/`वा` exists in the block
+            let bidx = line_to_bidx.get(i).copied().flatten().unwrap_or(0);
+            if eff_prov.contains("८.१.६६")
+                && !["८.१.२८", "८.१.५९", "८.१.६४", "मुख्यवाक्य", "अनेकाख्यात", "चवायोग", "पादादि"]
+                    .iter()
+                    .any(|t| eff_prov.contains(t))
+            {
+                let has_prec_yad = bullet_order_bare[..bidx]
+                    .iter()
+                    .any(|w| is_yad_or_ca_va(w));
+                if !has_prec_yad {
+                    let stripped = re_bogus_8166_clause().replace_all(&eff_prov, "").into_owned();
+                    eff_prov = clean_prov_punct(&stripped);
+                    stats.spurious_8166_fixed += 1;
+                    line_mod = true;
+                }
+            }
+
+            // 4e. Remove spurious non-initial `पा॰ ६.१.१९८` vocative at `bidx > 0`
+            // (when not after `आह`/`उवाच`/`आहुः`/`इति`, and without `८.१.७२`, and when the word is not a pure vocative)
+            if bidx > 0
+                && (ref_tok.contains('᳓') || ref_tok.contains('᳙'))
+                && eff_prov.contains("६.१.१९८")
+                && !eff_prov.contains("८.१.७२")
+                && !eff_prov.contains("मते")
+            {
+                let prev_b = bullet_order_bare.get(bidx - 1).map(|s| s.as_str()).unwrap_or("");
+                let at_quote = matches!(prev_b, "आह" | "उवाच" | "आहुः" | "इति");
+                if !at_quote {
+                    let stripped = re_bogus_61198_clause().replace_all(&eff_prov, "").into_owned();
+                    let cleaned = clean_prov_punct(&stripped);
+                    if cleaned != eff_prov.trim() {
+                        eff_prov = cleaned;
+                        stats.non_init_61198_fixed += 1;
+                        line_mod = true;
+                    }
+                }
+            }
+
+            // 4f. Fix `कर्ता` under `पा॰ ८.१.२८` (`न लुट् पा॰ ८.१.२९`)
+            let bare_ref_4f = sanscript::accent::strip_accents(&ref_tok).replace('-', "");
+            if bare_ref_4f == "कर्ता"
+                && !ref_tok.contains('᳓')
+                && !ref_tok.contains('᳙')
+                && eff_prov.contains("८.१.२८")
+                && !eff_prov.contains("८.१.२९")
+            {
+                eff_prov = eff_prov.replace(
+                    "तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८",
+                    "अपादादिः आमन्त्रितम् / लुट्-अपवादः पा॰ ८.१.२९",
+                );
+                line_mod = true;
+            }
+
             if line_mod {
                 blk_changed = true;
                 if eff_prov.is_empty() {
@@ -1090,6 +1193,8 @@ pub fn repair_splits_paths(paths: &[PathBuf], write: bool) -> Result<Value, Stri
         tot.sandhi_normalizations += st.sandhi_normalizations;
         tot.bare_tags_pruned += st.bare_tags_pruned;
         tot.nonvoc_8119_fixed += st.nonvoc_8119_fixed;
+        tot.spurious_8166_fixed += st.spurious_8166_fixed;
+        tot.non_init_61198_fixed += st.non_init_61198_fixed;
     }
     Ok(json!({
         "files_scanned": tot.files_scanned,
@@ -1099,6 +1204,8 @@ pub fn repair_splits_paths(paths: &[PathBuf], write: bool) -> Result<Value, Stri
         "sandhi_normalizations": tot.sandhi_normalizations,
         "bare_tags_pruned": tot.bare_tags_pruned,
         "nonvoc_8119_fixed": tot.nonvoc_8119_fixed,
+        "spurious_8166_fixed": tot.spurious_8166_fixed,
+        "non_init_61198_fixed": tot.non_init_61198_fixed,
         "write": write,
     }))
 }
@@ -1180,5 +1287,25 @@ mod tests {
         assert!(!out.contains("देव᳓स्य (आमन्त्रितम्"), "accented genitive देव᳓स्य must not cite 8.1.19:\n{out}");
         assert_eq!(st.bare_tags_pruned, 2);
         assert_eq!(st.nonvoc_8119_fixed, 2);
+
+        // Verify spurious 8.1.66 without yad and non-initial 6.1.198 cleanup
+        let md2 = concat!(
+            "<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n",
+            "- अ᳓ग्निः (*TS*-100)\n",
+            "- उ᳓प-भृत् (पादादावामन्त्रितम् आद्युदात्तम्, पा॰ ६.१.१९८, *TS*-1)\n",
+            "- प्रा᳓पयेत् (यद्वृत्तान्नित्यम् पा॰ ८.१.६६, णिच् पा॰ ३.१.३)\n",
+            "</details>\n",
+        );
+        let (out2, st2) = repair_splits_in_markdown(
+            md2,
+            Path::new("/tmp/test4b.md"),
+            &counter,
+            &mut lex,
+            &tables,
+        );
+        assert!(out2.contains("- उ᳓प-भृत् (*TS*-1)"), "non-initial 6.1.198 must be stripped:\n{out2}");
+        assert!(out2.contains("- प्रा᳓पयेत् (णिच् पा॰ ३.१.३)"), "spurious 8.1.66 without yad must be stripped:\n{out2}");
+        assert_eq!(st2.spurious_8166_fixed, 1);
+        assert_eq!(st2.non_init_61198_fixed, 1);
     }
 }
