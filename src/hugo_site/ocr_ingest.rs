@@ -338,6 +338,16 @@ fn sync_ff_only(repo_dir: &Path, branch: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn same_existing_file(src: &Path, dst: &Path) -> bool {
+    if !dst.exists() {
+        return false;
+    }
+    match (fs::canonicalize(src), fs::canonicalize(dst)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
 pub fn ingest_ocr_books(
     specs: &[IngestBookSpec],
     opts: &IngestOptions,
@@ -403,15 +413,19 @@ pub fn ingest_ocr_books(
                     .map_err(|e| format!("create_dir_all {}: {e}", parent.display()))?;
             }
             if let Some(src_pdf) = &spec.src_pdf {
-                fs::copy(src_pdf, &dst_pdf).map_err(|e| {
-                    format!("copy {} -> {}: {e}", src_pdf.display(), dst_pdf.display())
-                })?;
-                archived_pdfs += 1;
+                if !same_existing_file(src_pdf, &dst_pdf) {
+                    fs::copy(src_pdf, &dst_pdf).map_err(|e| {
+                        format!("copy {} -> {}: {e}", src_pdf.display(), dst_pdf.display())
+                    })?;
+                    archived_pdfs += 1;
+                }
             }
             let dst_txt = PathBuf::from(format!("{}.txt", dst_pdf.display()));
-            fs::copy(&spec.src_txt, &dst_txt).map_err(|e| {
-                format!("copy {} -> {}: {e}", spec.src_txt.display(), dst_txt.display())
-            })?;
+            if !same_existing_file(&spec.src_txt, &dst_txt) {
+                fs::copy(&spec.src_txt, &dst_txt).map_err(|e| {
+                    format!("copy {} -> {}: {e}", spec.src_txt.display(), dst_txt.display())
+                })?;
+            }
         }
     }
 
