@@ -3,7 +3,7 @@
 
 use fancy_regex::Regex as FRegex;
 use regex::Regex;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -455,11 +455,14 @@ fn table_get(table: &CountTable, key: &str, marks: &Vec<String>) -> i64 {
     *table.get(&(key.to_string(), marks.clone())).unwrap_or(&0)
 }
 
+pub type PrakrtiStemTable = HashMap<String, BTreeMap<Vec<String>, BTreeMap<String, (String, i64)>>>;
+
 #[derive(Clone, Debug)]
 pub struct VedicCorpusCounter {
     pub exact_counts: HashMap<String, CountTable>,
     pub allograph_counts: HashMap<String, CountTable>,
     pub stem_prefix_counts: HashMap<String, CountTable>,
+    pub prakrti_counts: PrakrtiStemTable,
 }
 
 impl VedicCorpusCounter {
@@ -468,7 +471,7 @@ impl VedicCorpusCounter {
         let mut allo = HashMap::new();
         let mut stem = HashMap::new();
         for c in CORPUS_TAGS { exact.insert(c.to_string(), HashMap::new()); allo.insert(c.to_string(), HashMap::new()); stem.insert(c.to_string(), HashMap::new()); }
-        Self { exact_counts: exact, allograph_counts: allo, stem_prefix_counts: stem }
+        Self { exact_counts: exact, allograph_counts: allo, stem_prefix_counts: stem, prakrti_counts: HashMap::new() }
     }
 
     pub fn add(&mut self, corpus: &str, key: &str, marks: &Vec<String>, freq: i64, mode: &str) {
@@ -2284,6 +2287,158 @@ impl VedicCorpusCounter {
     }
     pub fn _ingest_babylon(&mut self, path: &str, corpus: &str) { self.ingest_babylon(path, corpus); }
 
+    fn prakrti_norm_key(s: &str) -> String {
+        strip_accents_marks(s)
+            .replace('-', "")
+            .replace('ँ', "ं")
+            .replace('ळ', "ल")
+            .trim()
+            .to_string()
+    }
+
+    pub fn ingest_prakrti_babylon(&mut self, path: &str, corpus: &str) {
+        if forbidden_tag_set().contains(corpus) {
+            return;
+        }
+        let raw = match fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        let mut lines = raw.lines();
+        while let Some(ln) = lines.next() {
+            let head = ln.trim();
+            if head.is_empty() || head.starts_with('#') {
+                continue;
+            }
+            let def = match lines.next() {
+                Some(d) => d.trim(),
+                None => break,
+            };
+            if def.is_empty() || def.starts_with('#') {
+                continue;
+            }
+            let first_line = def.split("<br>").next().unwrap_or(def);
+            for part in first_line.split(" · ") {
+                let p = part.trim();
+                if p.contains("[अनुदात्त") {
+                    continue;
+                }
+                if let Some(lp) = p.rfind('(') {
+                    if let Some(rp) = p[lp..].find(')') {
+                        let cnt_str = &p[lp + 1..lp + rp];
+                        if let Ok(cnt) = cnt_str.trim().parse::<i64>() {
+                            if cnt <= 0 {
+                                continue;
+                            }
+                            let form = p[..lp].trim();
+                            if form.is_empty() || form.contains(' ') {
+                                continue;
+                            }
+                            let marks = super::reconciler::syllables_with_marks(form).1;
+                            if marks.iter().filter(|m| !m.is_empty()).count() != 1 {
+                                continue;
+                            }
+                            let fkey = Self::prakrti_norm_key(form);
+                            let mut keys = vec![fkey];
+                            for hw in head.split('|') {
+                                let hk = Self::prakrti_norm_key(hw);
+                                if !hk.is_empty() && !keys.contains(&hk) {
+                                    keys.push(hk);
+                                }
+                            }
+                            for k in keys {
+                                if super::reconciler::syllables_with_marks(&k).1.len() != marks.len() {
+                                    continue;
+                                }
+                                let entry = self
+                                    .prakrti_counts
+                                    .entry(k)
+                                    .or_default()
+                                    .entry(marks.clone())
+                                    .or_default()
+                                    .entry(corpus.to_string())
+                                    .or_insert_with(|| (form.to_string(), 0));
+                                entry.1 += cnt;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn prakrti_svara_profiles(
+        &self,
+        bare_stem: &str,
+        forbid_corpus: &str,
+    ) -> Vec<super::auditor::PrakrtiSvaraProfile> {
+        let k0 = Self::prakrti_norm_key(bare_stem);
+        if k0.is_empty() {
+            return Vec::new();
+        }
+        let mut keys = vec![k0.clone()];
+        if let Some(st) = k0.strip_suffix("द्") {
+            keys.push(format!("{st}त्"));
+        }
+        if let Some(st) = k0.strip_suffix('ः') {
+            keys.push(format!("{st}स्"));
+            keys.push(format!("{st}र्"));
+            keys.push(format!("{st}न्"));
+        }
+        if let Some(st) = k0.strip_suffix('ो') {
+            keys.push(format!("{st}स्"));
+        }
+        if !k0.ends_with('्') && !k0.ends_with('ः') {
+            keys.push(format!("{k0}न्"));
+        }
+        let orig_syls = super::reconciler::syllables_with_marks(&k0).1.len();
+
+        let mut agg: BTreeMap<Vec<String>, BTreeMap<String, (String, i64)>> = BTreeMap::new();
+        for k in &keys {
+            if super::reconciler::syllables_with_marks(k).1.len() != orig_syls {
+                continue;
+            }
+            if let Some(by_marks) = self.prakrti_counts.get(k) {
+                for (marks, by_corp) in by_marks {
+                    for (corp, (form, cnt)) in by_corp {
+                        if !forbid_corpus.is_empty() && corp == forbid_corpus {
+                            continue;
+                        }
+                        let e = agg
+                            .entry(marks.clone())
+                            .or_default()
+                            .entry(corp.clone())
+                            .or_insert_with(|| (form.clone(), 0));
+                        e.1 += *cnt;
+                    }
+                }
+            }
+        }
+
+        let mut res: Vec<super::auditor::PrakrtiSvaraProfile> = Vec::new();
+        for (marks, by_corp) in agg {
+            let total_count: i64 = by_corp.values().map(|(_, c)| *c).sum();
+            let sample_form = by_corp
+                .values()
+                .max_by_key(|(_, c)| *c)
+                .map(|(f, _)| f.clone())
+                .unwrap_or_default();
+            let citation = by_corp
+                .iter()
+                .map(|(c, (_, n))| format!("*{c}*-{n}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            res.push(super::auditor::PrakrtiSvaraProfile {
+                marks,
+                sample_form,
+                total_count,
+                citation,
+            });
+        }
+        res.sort_by(|a, b| b.total_count.cmp(&a.total_count).then_with(|| a.sample_form.cmp(&b.sample_form)));
+        res
+    }
+
     pub fn build(dict_root: Option<&str>, corpus_dirs: Option<HashMap<String,String>>) -> Self {
         let dict_root = dict_root.unwrap_or(DEFAULT_DICT_ROOT).to_string();
         let mut dirs = default_corpus_dirs();
@@ -2305,6 +2460,25 @@ impl VedicCorpusCounter {
         for (tag, rel) in bab_sources {
             let bpath = Path::new(&dict_root).join(rel);
             if bpath.is_file() { counter.ingest_babylon(bpath.to_str().unwrap_or(""), tag); }
+        }
+        let prakrti_sources: Vec<(&str, &str)> = vec![
+            ("RV", "stardict-sanskrit-kAvya/rv-prakRti-svara-dev/rv-prakRti-svara-dev.babylon"),
+            ("TS", "stardict-sanskrit-kAvya/kyv-ts-prakRti-svara/kyv-ts-prakRti-svara.babylon"),
+            ("TB", "stardict-sanskrit-kAvya/kyv-tb-prakRti-svara/kyv-tb-prakRti-svara.babylon"),
+            ("TK", "stardict-sanskrit-kAvya/kyv-tk-prakRti-svara/kyv-tk-prakRti-svara.babylon"),
+            ("AV", "stardict-sanskrit-kAvya/av-prakRti-svara/av-prakRti-svara.babylon"),
+            ("VS-M", "stardict-sanskrit-kAvya/syv-vs-m-prakRti-svara/syv-vs-m-prakRti-svara.babylon"),
+            ("VS-K", "stardict-sanskrit-kAvya/syv-vs-k-prakRti-svara/syv-vs-k-prakRti-svara.babylon"),
+            ("SB-M", "stardict-sanskrit-kAvya/syv-sb-m-prakRti-svara/syv-sb-m-prakRti-svara.babylon"),
+            ("SB-K", "stardict-sanskrit-kAvya/syv-sb-k-prakRti-svara/syv-sb-k-prakRti-svara.babylon"),
+            ("MS", "stardict-sanskrit-kAvya/kyv-ms-prakRti-svara/kyv-ms-prakRti-svara.babylon"),
+            ("KS", "stardict-sanskrit-kAvya/kyv-ks-prakRti-svara/kyv-ks-prakRti-svara.babylon"),
+        ];
+        for (tag, rel) in prakrti_sources {
+            let bpath = Path::new(&dict_root).join(rel);
+            if bpath.is_file() {
+                counter.ingest_prakrti_babylon(bpath.to_str().unwrap_or(""), tag);
+            }
         }
         // Minimal corpus-dir ingestion: scan markdown files for US-accented विश्वास-प्रस्तुतिः tokens.
         // This is a pragmatic subset of Python's ingestion (enough for "count directly from corpus dirs").
@@ -2499,4 +2673,72 @@ pub fn include_block_matches_corpus(hdr: &str, src_url: &str, corpus: &str) -> b
         }
     }
     false
+}
+
+impl super::auditor::CounterLike for VedicCorpusCounter {
+    fn count(&self, word: &str, corpus: &str) -> i64 {
+        VedicCorpusCounter::count(self, word, corpus)
+    }
+
+    fn count_with_stem(&self, word: &str, corpus: &str) -> (i64, i64) {
+        VedicCorpusCounter::count_with_stem(self, word, corpus, true)
+    }
+
+    fn prakrti_svara_profiles(
+        &self,
+        bare_stem: &str,
+        forbid_corpus: &str,
+    ) -> Vec<super::auditor::PrakrtiSvaraProfile> {
+        VedicCorpusCounter::prakrti_svara_profiles(self, bare_stem, forbid_corpus)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sanskrit::accent::auditor::{audit_padapatha_markdown, CounterLike};
+
+    #[test]
+    fn test_prakrti_svara_profiles_and_counter_like() {
+        let dir = std::env::temp_dir().join("doc_curation_test_prakrti_profiles");
+        let _ = fs::create_dir_all(&dir);
+        let rv_path = dir.join("rv.babylon");
+        let ts_path = dir.join("ts.babylon");
+        fs::write(
+            &rv_path,
+            "#bookname=rv-prakRti-svara\n\nविभ्राष्टि|वि-भ्राष्टि\nवि᳓भ्राष्टि (2)<br>1.1.1\n\nपयस्\nप᳓यस् (5)<br>1.2.3\n",
+        )
+        .unwrap();
+        fs::write(
+            &ts_path,
+            "#bookname=ts-prakRti-svara\n\nविभ्राष्टि\nवि᳓भ्राष्टि (3)<br>1.1.1\n",
+        )
+        .unwrap();
+
+        let mut ctr = VedicCorpusCounter::new();
+        ctr.ingest_prakrti_babylon(rv_path.to_str().unwrap(), "RV");
+        ctr.ingest_prakrti_babylon(ts_path.to_str().unwrap(), "TS");
+        let _ = fs::remove_dir_all(&dir);
+
+        let profs = ctr.prakrti_svara_profiles("विभ्राष्टि", "");
+        assert_eq!(profs.len(), 1);
+        assert_eq!(profs[0].total_count, 5);
+        assert_eq!(profs[0].marks, vec!["U", "", ""]);
+        assert_eq!(profs[0].citation, "*RV*-2, *TS*-3");
+
+        // Self-corpus exclusion works
+        let profs_no_ts = ctr.prakrti_svara_profiles("विभ्राष्टि", "TS");
+        assert_eq!(profs_no_ts.len(), 1);
+        assert_eq!(profs_no_ts[0].total_count, 2);
+
+        // Stem sandhi variant `पयो` -> `पयस्`
+        let payo = ctr.prakrti_svara_profiles("पयो", "");
+        assert_eq!(payo.len(), 1);
+        assert_eq!(payo[0].sample_form, "प᳓यस्");
+
+        // End-to-end through auditor::audit_padapatha_markdown with VedicCorpusCounter as CounterLike
+        let md = "<details><summary>मूलम्</summary>\n\nविभ्राष्टिवसनः ।\n</details>\n<details><summary>पद-पाठः (यान्त्रिकः)</summary>\n\n- विभ्रा᳓ष्टि-वसनः (बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१)\n</details>\n";
+        let (findings, _) = audit_padapatha_markdown(md, "ta/12.md", None, None, Some(&ctr as &dyn CounterLike), None);
+        assert!(findings.iter().any(|f| f.category == "purvapada_corpus_svara_mismatch_621"));
+    }
 }

@@ -1163,6 +1163,9 @@ enum AccentCommands {
         with_reconciler: bool,
         #[arg(long)]
         check_vp_tiikaa_includes: bool,
+        /// Load VedicCorpusCounter (pada-svara + prakRti-svara dicts) to enable cross-corpus checks (incl. पा॰ ६.२.१/६.२.२ pūrvapada verification)
+        #[arg(long)]
+        with_corpus_counter: bool,
     },
     Backfill {
         #[arg(long)]
@@ -2155,19 +2158,45 @@ fn run(cli: Cli) -> Result<(), String> {
             );
             Ok(())
         }
+        Commands::DevanagarifyTelugu { paths, dry_run } => {
+            let (scanned, changed) =
+                doc_curation::sanskrit::fixer::devanagarify_telugu_paths(&paths, dry_run)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&serde_json::json!({
+                    "scanned_md": scanned,
+                    "changed_md": changed,
+                    "dry_run": dry_run,
+                }))
+                .unwrap()
+            );
+            Ok(())
+        }
         Commands::Accent { cmd } => match cmd {
             AccentCommands::Audit {
                 dirs,
                 with_reconciler,
                 check_vp_tiikaa_includes,
+                with_corpus_counter,
             } => {
+                let vc = if with_corpus_counter {
+                    Some(
+                        doc_curation::sanskrit::accent::provenance::VedicCorpusCounter::load_or_build(
+                            None, None, None, false,
+                        ),
+                    )
+                } else {
+                    None
+                };
+                let counter_ref: Option<&dyn doc_curation::sanskrit::accent::auditor::CounterLike> =
+                    vc.as_ref().map(|c| c as &dyn doc_curation::sanskrit::accent::auditor::CounterLike);
                 let rep = audit_directory_trees_with_options(
                     dirs,
                     true,
                     with_reconciler,
                     check_vp_tiikaa_includes,
                     None,
-                    None,
+                    counter_ref,
                     None,
                 );
                 println!("{}", rep.format_summary(20));

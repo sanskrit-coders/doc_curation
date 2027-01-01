@@ -20,9 +20,62 @@ use crate::sanskrit::accent::reconciler::{
 pub const US_UDATTA_STR: &str = "\u{1CD3}";
 pub const US_SVARITA_STR: &str = "\u{1CD9}";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PrakrtiSvaraProfile {
+    pub marks: Vec<String>,
+    pub sample_form: String,
+    pub total_count: i64,
+    pub citation: String,
+}
+
 pub trait CounterLike {
     fn count(&self, word: &str, corpus: &str) -> i64;
     fn count_with_stem(&self, word: &str, corpus: &str) -> (i64, i64);
+
+    fn prakrti_svara_profiles(&self, _bare_stem: &str, _forbid_corpus: &str) -> Vec<PrakrtiSvaraProfile> {
+        Vec::new()
+    }
+
+    fn independent_pada_or_stem_count(&self, word: &str, forbid_corpus: &str) -> i64 {
+        const CORPORA: &[&str] = &["TS", "RV", "TB", "TK", "AV", "SB-M", "SB-K", "VS-M", "VS-K", "KS", "MS"];
+        CORPORA
+            .iter()
+            .filter(|&&c| c != forbid_corpus)
+            .map(|&c| {
+                let (exact, stem) = self.count_with_stem(word, c);
+                exact.max(stem)
+            })
+            .sum()
+    }
+}
+
+pub fn infer_self_corpus_from_path(path: &str) -> &'static str {
+    let p = path.replace('\\', "/");
+    if p.contains("taittirIyam/sArasvata-vibhAgaH/saMhitA") {
+        "TS"
+    } else if p.contains("taittirIyam/sArasvata-vibhAgaH/brAhmaNam") {
+        "TB"
+    } else if p.contains("taittirIyam/sArasvata-vibhAgaH/kAThakam") {
+        "TK"
+    } else if p.contains("maitrAyaNIyam/saMhitA") {
+        "MS"
+    } else if p.contains("kAThakam/kaTha-kapiShTalAH/saMhitA") {
+        "KS"
+    } else if p.contains("vAjasaneyam/mAdhyandinam/saMhitA") {
+        "VS-M"
+    } else if p.contains("vAjasaneyam/kANvam/saMhitA") {
+        "VS-K"
+    } else if p.contains("vAjasaneyam/mAdhyandinam/shatapatha-brAhmaNam") {
+        "SB-M"
+    } else if p.contains("vAjasaneyam/kANvam/shatapatha-brAhmaNam") {
+        "SB-K"
+    } else if p.contains("shAkalam/saMhitA") {
+        "RV"
+    } else if p.contains("shaunakam/") {
+        "AV"
+    } else {
+        ""
+    }
 }
 
 
@@ -1475,13 +1528,23 @@ pub fn audit_padapatha_markdown(
                         }
                         if parts.len() == 2 && has_svara_mark(parts[0]) {
                             let p0_marks = syllables_with_marks(parts[0]).1;
+                            let mut self_contradicted_621 = false;
+                            let mut p0_cited_matching_corpus = false;
+                            let prim_has_corpus = re_corpus_count_tag().is_match(prim);
                             for wtok in prim.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | '+' | ';')) {
                                 if !has_svara_mark(wtok) { continue; }
                                 let wb = strip_marks_for_probe(wtok).replace('-', "");
-                                if wb == p0_bare {
+                                let wb_stem = wb.trim_end_matches(&['ः', 'ं'][..]);
+                                if wb == p0_bare || wb_stem == p0_bare {
                                     let wm = syllables_with_marks(wtok).1;
-                                    if wm == p0_marks { break; }
-                                    if wm.len() == p0_marks.len() {
+                                    if wm == p0_marks {
+                                        if prim_has_corpus {
+                                            p0_cited_matching_corpus = true;
+                                        }
+                                        break;
+                                    }
+                                    if wb == p0_bare && wm.len() == p0_marks.len() {
+                                        self_contradicted_621 = true;
                                         findings.push(AuditFinding {
                                             category: "purvapada_svara_mismatch_621".into(),
                                             path: path.to_string(),
@@ -1489,6 +1552,47 @@ pub fn audit_padapatha_markdown(
                                             detail: format!("'{}' has pūrvapada '{}' contradicting cited prakṛti-svara '{}' under पा॰ ६.२.१/६.२.२", new_tok, parts[0], wtok),
                                         });
                                         break;
+                                    }
+                                }
+                            }
+                            if !self_contradicted_621
+                                && !p0_cited_matching_corpus
+                                && !prim.contains("नञ्")
+                                && p0_marks.len() >= 2
+                                && p0_marks.iter().filter(|m| !m.is_empty()).count() == 1
+                                && !matches!(
+                                    p0_bare.as_str(),
+                                    "अ" | "अन्" | "स" | "सु" | "दुः" | "दुर्" | "निः" | "निर्" | "कु"
+                                        | "चतुर्" | "चतुः" | "चतुष्" | "चतुस्" | "पञ्च"
+                                )
+                            {
+                                if let Some(ctr) = counter {
+                                    let self_corpus = infer_self_corpus_from_path(path);
+                                    let profs = ctr.prakrti_svara_profiles(&p0_bare, self_corpus);
+                                    if let Some(best) = profs.first() {
+                                        let tot_all: i64 = profs.iter().map(|p| p.total_count).sum();
+                                        let cur_cnt: i64 = profs
+                                            .iter()
+                                            .filter(|p| p.marks == p0_marks)
+                                            .map(|p| p.total_count)
+                                            .sum();
+                                        if best.marks != p0_marks
+                                            && best.marks.len() == p0_marks.len()
+                                            && cur_cnt == 0
+                                            && best.total_count >= 2
+                                            && best.total_count * 10 >= tot_all * 9
+                                            && ctr.independent_pada_or_stem_count(&new_tok, self_corpus) == 0
+                                        {
+                                            findings.push(AuditFinding {
+                                                category: "purvapada_corpus_svara_mismatch_621".into(),
+                                                path: path.to_string(),
+                                                line: ln.clone(),
+                                                detail: format!(
+                                                    "'{}' under पा॰ ६.२.१/६.२.२ has unattested pūrvapada '{}' (0 hits) vs unanimous prakṛti-svara '{}' ({} hits: {})",
+                                                    new_tok, parts[0], best.sample_form, best.total_count, best.citation
+                                                ),
+                                            });
+                                        }
                                     }
                                 }
                             }
@@ -2048,5 +2152,78 @@ mod tests {
         assert!(findings.iter().any(|f| f.category == "purvapada_svara_mismatch_621" && f.line.contains("रास᳓भ-अश्वा")));
         assert!(findings.iter().any(|f| f.category == "accent_on_uttarapada_621" && f.line.contains("अ-वा᳓क्")));
         assert!(!findings.iter().any(|f| f.line.contains("वि᳓भ्राष्टि-वसनः")));
+    }
+
+    #[test]
+    fn test_audit_flags_621_corpus_purvapada_mismatch() {
+        struct MockCounter;
+        impl CounterLike for MockCounter {
+            fn count(&self, word: &str, corpus: &str) -> i64 {
+                if word == "सु᳓मित्र-धः" && corpus == "VS-M" { 2 } else { 0 }
+            }
+            fn count_with_stem(&self, word: &str, corpus: &str) -> (i64, i64) {
+                let c = self.count(word, corpus);
+                (c, c)
+            }
+            fn prakrti_svara_profiles(&self, bare_stem: &str, _forbid: &str) -> Vec<PrakrtiSvaraProfile> {
+                match bare_stem {
+                    "विभ्राष्टि" => vec![PrakrtiSvaraProfile {
+                        marks: vec!["U".into(), "".into(), "".into()],
+                        sample_form: "वि᳓भ्राष्टि".into(),
+                        total_count: 6,
+                        citation: "*AV*-1, *KS*-2, *RV*-1, *TS*-1, *VS-M*-1".into(),
+                    }],
+                    "सुमित्र" => vec![PrakrtiSvaraProfile {
+                        marks: vec!["".into(), "".into(), "U".into()],
+                        sample_form: "सु-मित्र᳓".into(),
+                        total_count: 13,
+                        citation: "*RV*-7, *TS*-2".into(),
+                    }],
+                    "चतुर्" => vec![PrakrtiSvaraProfile {
+                        marks: vec!["".into(), "U".into()],
+                        sample_form: "चतु᳓र्".into(),
+                        total_count: 300,
+                        citation: "*RV*-23, *TS*-43".into(),
+                    }],
+                    "आचार्य" => vec![PrakrtiSvaraProfile {
+                        marks: vec!["".into(), "".into(), "S".into()],
+                        sample_form: "आ-चार्य᳙".into(),
+                        total_count: 7,
+                        citation: "*AV*-2, *SB-M*-3".into(),
+                    }],
+                    _ => Vec::new(),
+                }
+            }
+        }
+
+        let md = r#"
+<details><summary>मूलम्</summary>
+
+विभ्राष्टिवसनः विभ्राष्टिवसनः सुमित्रधः चतुर्व्रतः आचार्यदेवः ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- विभ्रा᳓ष्टि-वसनः (बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१)
+- विभ्रा᳓ष्टि-वसनः (वि᳓भ्राष्टि (*RV*-1), बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१)
+- वि᳓भ्राष्टि-वसनः (वि᳓भ्राष्टि (*RV*-1, *TS*-1), बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१)
+- सु᳓मित्र-धः (बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१)
+- च᳓तुर्-व्रतः (बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१)
+- आचा᳓र्य-देवः (बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१, आचा᳓र्यः *TK*-1)
+</details>
+"#;
+        let ctr = MockCounter;
+        let (findings, _) = audit_padapatha_markdown(md, "ta/12.md", None, None, Some(&ctr), None);
+        let corpus_hits: Vec<_> = findings
+            .iter()
+            .filter(|f| f.category == "purvapada_corpus_svara_mismatch_621")
+            .collect();
+        assert_eq!(corpus_hits.len(), 1, "expected exactly 1 corpus 6.2.1 mismatch: {findings:?}");
+        assert!(corpus_hits[0].line.contains("विभ्रा᳓ष्टि-वसनः (बहुव्रीहौ"));
+        assert!(corpus_hits[0].detail.contains("वि᳓भ्राष्टि"));
+        // Self-contradicting line stays purvapada_svara_mismatch_621 without duplicating corpus mismatch
+        assert_eq!(
+            findings.iter().filter(|f| f.category == "purvapada_svara_mismatch_621").count(),
+            1
+        );
     }
 }
