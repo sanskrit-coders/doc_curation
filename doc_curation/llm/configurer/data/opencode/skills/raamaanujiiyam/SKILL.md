@@ -116,7 +116,7 @@ Verified per-work findings on *"is Nārāyaṇa Lakṣmī's śarīri?"* (line-nu
 ### 4.2 Verify and quote
 
 1. Search the candidate files for the load-bearing terms: `शरीर`/`sharIra`, `शरीरी`/`sharIrI` (and `śariri`), `अप्रथक्`/`aprthak`, `प्रकार`/`prakAra`, `विशेषण`/`viśeṣaṇa`, `उपाय`/`upAya`, `पुरुषकार`/`puruShakAra` — in Devanagari and in storage transliteration, since files mix scripts.
-2. Quote the exact line(s) with path (and line number where available). Distinguish mūla, commentary (MD on PM; Śrīvatsāṅka on LUD), and any `sarva-prastutiH` layering.
+2. Quote the exact line(s) verbatim with path (and line number where available). Never silently skip intervening words or merge non-adjacent clauses as a continuous quote; always insert `…` (`U+2026`) wherever a quotation is condensed or words are omitted. Distinguish mūla, commentary (MD on PM; Śrīvatsāṅka on LUD), and any `sarva-prastutiH` layering.
 3. If the passage is not found in any of the four works, say so plainly and state where you searched; do not invent a citation. Suggest checking archive.org / print sources via the `archival-cataloging` skill, or conversion via the `pdf-to-md` skill, as next steps.
 
 ### 4.3 Report
