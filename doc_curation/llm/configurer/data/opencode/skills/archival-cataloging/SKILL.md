@@ -100,15 +100,16 @@ the `varada-rAjaH_vyavahAra-nirNayaH/intro.md` works list):
 
 ## Audio/video transcription (YouTube etc.)
 
-- **Download:** `yt-dlp -x --audio-format mp3 -o <out>.mp3 <url>` (or reuse existing audio). Prefer auto-subs (`--write-auto-subs --sub-langs ta,en --skip-download`) as a base when available; verify/correct against audio.
-- **Store:** in the relevant content repo (not `/tmp`) with Hugo frontmatter and a `Source: [YouTube (...)](<url>)` line.
-- **Structure:** logical `##/###/####` sections/subsections; headings bilingual with English in parentheses (e.g. `## अऱिमुगम् (Introduction)` / `## इतिहासः (History)`).
-- **Timestamps:** insert `[[M:SS]]` (or `[[H:MM:SS]]`) at the beginning of each sentence/speaker turn (e.g. `[[2:06]] ...`).
-- **Layout (mūlam + English details, interleaved):** follow `commentary-translation` skill layout.
-  - Within each section/subsection, wrap the transcript paragraphs in `<details open><summary>मूलम्</summary>\n\n...\n\n</details>` (with blank lines around the body so paragraphs render properly; never put `#` headings inside `<details>`).
-  - Immediately below it, add an interleaved `<details><summary>English</summary>\n\n...\n\n</details>` translation block; do not dump the whole English translation only at the end.
-- **Script/transliteration:** transliterate Tamil and Kannada to **Devanagari** per the `website` skill (`aksharamukha_helper.transliterate_tamil` / `sanscript`; see `transliteration` skill), not IAST or Tamil/Kannada script, unless the source/context specifically requires the native script; preserve Sanskrit terms faithfully.
-- **Long audio / LLM:** for long audio use an existing Gemini/LLM workflow (chunk as needed, grounding timestamps to VTT cue indices); if a paid-LLM pass is pending, record a `<details><summary>TODO: Pending</summary>` block (do not claim done).
+- **Use YouTube captions when good enough:** Check and download YouTube-provided or auto-generated transcripts first (`youtube_transcript_api`, or `yt-dlp --list-subs` / `--write-subs --write-auto-subs --sub-langs "en,en-orig,..." --sub-format vtt --skip-download`).
+  - Reuse them directly without downloading audio or re-running speech-to-text wherever quality is sufficient (e.g., English videos or English parts of a video).
+- **Selective audio fallback:** Download audio (`yt-dlp -x --audio-format mp3 -o <out>.mp3 <url>`) and run ASR/LLM transcription (`video_curation` / Gemini / Kaggle) only when YouTube captions are missing or too garbled (e.g., dense Sanskrit, Tamil, Telugu, Kannada, or mixed-script segments).
+- **Clean & timestamp VTTs:** Deduplicate rolling VTT cue overlaps, strip timing/noise tags (`<c>`, `[Music]`), and insert `[[M:SS]]` (or `[[H:MM:SS]]`) at sentence or speaker-turn starts (e.g., `[[2:06]] ...`).
+- **Store & structure:** Save in the relevant content repo (not `/tmp`) with Hugo frontmatter, a `Source: [YouTube (...)](<url>)` line, and logical `##/###/####` headings (bilingual with English in parentheses for non-English talks, e.g., `## अऱिमुगम् (Introduction)`).
+- **Layout:**
+  - For non-English or mixed-language talks needing translation, follow `commentary-translation` per section: `<details open><summary>मूलम्</summary>` followed immediately by `<details><summary>English</summary>` (blank lines around bodies; no `#` headings inside `<details>`).
+  - For purely English transcripts, place timestamped paragraphs directly under section headings without a redundant `English` wrapper.
+- **Script/transliteration:** Transliterate Tamil and Kannada to **Devanagari** per the `website` skill (`sanscript` / `indic_transliteration`; see `transliteration` skill), not IAST or native Dravidian scripts, unless the context requires native script; preserve Sanskrit terms faithfully.
+- **Long audio / pending passes:** For long non-English audio, chunk (`<= 45 s` per `video-making` skill or VTT-grounded LLM chunks); if an LLM pass or cleanup is pending, record a `<details><summary>TODO: Pending</summary>` block (do not claim done).
 
 ## Markdown deduplication
 
