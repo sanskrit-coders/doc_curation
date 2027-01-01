@@ -1430,6 +1430,74 @@ pub fn format_web_report(r: &WaWebReport) -> String {
         Ok((date_str, ts))
     }
 
+/// Choose the best sidebar search hit index for `--chat`, handling phone-number
+/// queries whose sidebar rows display the contact's saved name (or spaced
+/// `"+91 88258 79495"`), while filtering out `"is also in this group"` shared-group
+/// rows when targeting a DM.
+fn pick_sidebar_hit_index(
+    hits: &[Value],
+    search_term: &str,
+    q_raw: &str,
+    matched_name: Option<&str>,
+    matched_is_group: Option<bool>,
+) -> Option<usize> {
+    let st_lc = search_term.to_lowercase();
+    let q_lc = q_raw.to_lowercase();
+    let q_digits = phone_key_from_str(q_raw);
+    let mname_lc = matched_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase);
+    let want_dm = matched_is_group == Some(false) || (matched_is_group.is_none() && q_digits.len() >= 8);
+
+    let row_txt = |h: &Value| -> String {
+        h.get("txt")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string()
+    };
+    let is_shared_group_subrow = |tl: &str| -> bool { tl.contains("is also in this group") };
+
+    // 1. Direct text / contact-name / digit match (skipping shared-group subrows for DMs)
+    if let Some(idx) = hits.iter().position(|h| {
+        let t = row_txt(h);
+        if t.is_empty() {
+            return false;
+        }
+        let tl = t.to_lowercase();
+        if want_dm && is_shared_group_subrow(&tl) {
+            return false;
+        }
+        tl.contains(&st_lc)
+            || tl.contains(&q_lc)
+            || mname_lc.as_ref().is_some_and(|mn| tl.contains(mn))
+            || (q_digits.len() >= 8 && phone_key_from_str(&tl).contains(&q_digits))
+    }) {
+        return Some(idx);
+    }
+
+    // 2. When searching by phone digits (e.g. unsaved contact whose sidebar shows
+    // only pushname, or a saved contact whose name was not in IndexedDB), pick the
+    // sole non-shared-group row returned by WhatsApp Web.
+    if q_digits.len() >= 8 {
+        let dm_cands: Vec<usize> = hits
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| {
+                let t = row_txt(h);
+                !t.is_empty() && !is_shared_group_subrow(&t.to_lowercase())
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if dm_cands.len() == 1 {
+            return Some(dm_cands[0]);
+        }
+    }
+
+    None
+}
+
     pub fn audit_whatsapp_web(
         cdp_url: &str,
         janah_dir: &Path,
@@ -1524,12 +1592,30 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                   const db = req.result;
                   const tx = db.transaction(["chat", "contact", "message"], "readonly");
                   const contacts = new Map();
+                  const putContact = (k, c) => {{
+                    if (!k) return;
+                    const prev = contacts.get(k);
+                    if (!prev || (!prev.name && c.name)) contacts.set(k, c);
+                  }};
+                  const chatsById = new Map();
                   let chats = [];
                   let msgs = [];
                   tx.objectStore("contact").getAll().onsuccess = e => {{
-                    for (const c of (e.target.result || [])) contacts.set(c.id, c);
+                    for (const c of (e.target.result || [])) {{
+                      putContact(c.id, c);
+                      if (typeof c.id === "string" && c.id.endsWith("@s.whatsapp.net")) {{
+                        putContact(c.id.replace("@s.whatsapp.net", "@c.us"), c);
+                      }}
+                      if (c.phoneNumber) putContact(c.phoneNumber, c);
+                    }}
                   }};
-                  tx.objectStore("chat").getAll().onsuccess = e => {{ chats = e.target.result || []; }};
+                  tx.objectStore("chat").getAll().onsuccess = e => {{
+                    chats = e.target.result || [];
+                    for (const x of chats) {{
+                      if (x.id) chatsById.set(x.id, x);
+                      if (x.historyChatId && !chatsById.has(x.historyChatId)) chatsById.set(x.historyChatId, x);
+                    }}
+                  }};
                   tx.objectStore("message").getAll().onsuccess = e => {{ msgs = e.target.result || []; }};
                   tx.oncomplete = () => {{
                     const perChat = new Map();
@@ -1549,7 +1635,7 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                     }}
                     const rows = [];
                     for (const [jid, st] of perChat.entries()) {{
-                      const ch = chats.find(x => x.id === jid) || {{}};
+                      const ch = chatsById.get(jid) || {{}};
                       const ct = contacts.get(jid) || {{}};
                       rows.push({{
                         jid,
@@ -1648,7 +1734,7 @@ pub fn format_web_report(r: &WaWebReport) -> String {
         if let Some(q_raw) = chat_query.map(str::trim).filter(|s| !s.is_empty()) {
             let q_lc = q_raw.to_lowercase();
             let q_digits = phone_key_from_str(q_raw);
-            let search_term = active_dms
+            let matched_row = active_dms
                 .iter()
                 .chain(active_groups.iter())
                 .find(|r| {
@@ -1657,9 +1743,21 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                         || (!q_digits.is_empty()
                             && q_digits.len() >= 8
                             && (r.phone_key == q_digits || r.phone.contains(&q_digits)))
-                })
+                });
+            let matched_name = matched_row.and_then(|r| {
+                let n = r.name.trim();
+                if n.is_empty() { None } else { Some(n.to_string()) }
+            });
+            let matched_is_group = matched_row.map(|r| r.is_group);
+            let search_term = matched_row
                 .map(|r| {
-                    if !q_raw.contains('@') && q_digits.len() < 8 {
+                    if !r.is_group
+                        && r.phone_key.len() >= 8
+                        && (q_digits.len() >= 8 || q_raw.contains('@'))
+                    {
+                        // Phone queries avoid namesake collisions in the sidebar search.
+                        r.phone_key.clone()
+                    } else if !q_raw.contains('@') && q_digits.len() < 8 {
                         q_raw.to_string()
                     } else if !r.name.is_empty() {
                         r.name
@@ -1716,13 +1814,11 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                     }
                 }
                 let _ = cdp.eval_js(
-                    r#"(() => { const i = document.querySelector('#side input[role="textbox"], #side input'); if (i) { i.focus(); i.select(); } })()"#,
+                    r#"(() => { const i = document.querySelector('#side input[role="textbox"], #side [contenteditable="true"], #side input'); if (i) { i.focus(); if (i.select) i.select(); document.execCommand('selectAll', false, null); } })()"#,
                     false,
                 );
-                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "a", "code": "KeyA", "modifiers": 2}));
-                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "a", "code": "KeyA", "modifiers": 2}));
-                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Backspace", "code": "Backspace"}));
-                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Backspace", "code": "Backspace"}));
+                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyDown", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8}));
+                let _ = cdp.call("Input.dispatchKeyEvent", json!({"type": "keyUp", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8}));
                 std::thread::sleep(Duration::from_millis(300));
                 Ok(())
             };
@@ -1769,12 +1865,14 @@ pub fn format_web_report(r: &WaWebReport) -> String {
                 false,
             )?;
             let hits: Vec<Value> = serde_json::from_str(rows_val.as_str().unwrap_or("[]")).unwrap_or_default();
-            let picked = hits.iter().find(|h| {
-                h.get("txt").and_then(|v| v.as_str()).is_some_and(|t| {
-                    let tl = t.to_lowercase();
-                    tl.contains(&search_term.to_lowercase()) || tl.contains(&q_lc)
-                })
-            });
+            let picked = pick_sidebar_hit_index(
+                &hits,
+                &search_term,
+                q_raw,
+                matched_name.as_deref(),
+                matched_is_group,
+            )
+            .and_then(|i| hits.get(i));
             if let Some(first) = picked {
                 let rx = first.get("x").and_then(|v| v.as_f64()).unwrap_or(200.0);
                 let ry = first.get("cy").and_then(|v| v.as_f64()).unwrap_or(240.0);
@@ -2466,5 +2564,41 @@ mod tests {
         let n = wa_first_line_needle("ना᳓म नामैव᳓ ना᳓म मे । [50]\nsecond");
         assert_eq!(n.chars().count(), 16);
         assert!(n.starts_with("ना"));
+    }
+
+    #[test]
+    fn test_pick_sidebar_hit_index() {
+        // 1. Phone query where sidebar row displays contact name + shared groups
+        let hits = vec![
+            json!({"txt": "Animation\nManjunath मञ्जुनाथः Cleverkare is also in this group"}),
+            json!({"txt": "Manjunath मञ्जुनाथः Cleverkare\nWednesday"}),
+        ];
+        assert_eq!(
+            pick_sidebar_hit_index(
+                &hits,
+                "9148111199",
+                "9148111199",
+                Some("Manjunath मञ्जुनाथः Cleverkare"),
+                Some(false)
+            ),
+            Some(1)
+        );
+
+        // 2. Spaced phone string when unsaved contact displays "+91 88258 79495"
+        let hits2 = vec![json!({"txt": "+91 88258 79495\nYesterday\nhi"})];
+        assert_eq!(
+            pick_sidebar_hit_index(&hits2, "8825879495", "8825879495", None, Some(false)),
+            Some(0)
+        );
+
+        // 3. Unique non-group hit by phone query even if row shows pushname only
+        let hits3 = vec![
+            json!({"txt": "SomeGroup\nMadhu is also in this group"}),
+            json!({"txt": "madhusuudano rasaayanajJNaH मधुसूदनः\nYesterday"}),
+        ];
+        assert_eq!(
+            pick_sidebar_hit_index(&hits3, "8825879495", "918825879495@c.us", None, Some(false)),
+            Some(1)
+        );
     }
 }
