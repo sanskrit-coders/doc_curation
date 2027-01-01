@@ -100,13 +100,17 @@ the `varada-rAjaH_vyavahAra-nirNayaH/intro.md` works list):
 
 ## Audio/video transcription (YouTube etc.)
 
-- **Use YouTube captions when good enough:** Check and download YouTube-provided or auto-generated transcripts first without downloading audio or re-running speech-to-text wherever quality is sufficient (e.g., English videos or English parts of a video).
-  - Bulk channel/playlist fetcher: `~/gitland/python_venv/bin/python -m audio_curation.scraping.youtube_transcripts --channel-url <url> --raw-dir <dir> --out-dir <md_dir> [--rules <rules.json>] [--kaggle-accounts default,shruthi]`.
+- **Use YouTube captions when good enough:** Check and download YouTube-provided or auto-generated transcripts first without downloading audio or re-running speech-to-text wherever quality is sufficient (e.g., English videos or native-language talks not mis-detected by YouTube ASR).
+  - Bulk channel/playlist fetcher: `~/gitland/python_venv/bin/python -m audio_curation.scraping.youtube_transcripts --channel-url <url> --raw-dir <dir> --out-dir <md_dir> [--rules <rules.json>] [--accepted-langs ta,sa] [--kaggle-accounts default,shruthi]`.
   - Pass `--kaggle-accounts` to rotate phone-verified Kaggle CPU batch kernels across separate VMs (zero GPU quota) whenever local IPs hit `/api/timedtext` rate limits.
-  - Rust formatter (`doc-curation youtube-transcripts render|vtt-to-md`): deduplicates rolling VTT overlaps, adds `[[M:SS]]` timestamps, and formats Hugo Markdown trees.
-- **Selective audio fallback:** Download audio (`yt-dlp -x --audio-format mp3 -o <out>.mp3 <url>`) and run ASR/LLM transcription (`video_curation` / Gemini / Kaggle) only when YouTube captions are missing or too garbled (e.g., dense Sanskrit, Tamil, Telugu, Kannada, or mixed-script segments).
+  - Rust renderer (`audio_curation._core.render_transcript_tree_py` in `audio_curation/src/youtube_transcripts.rs`; VTT fallback `doc-curation youtube-transcripts vtt-to-md`): filters out mis-detected languages and garbled/stub ASR, transliterates Tamil/Kannada/Telugu/Malayalam to Devanāgarī (`sanscript`), adds `[[M:SS]]` timestamps, and records uncaptioned/rejected episodes in `MISSING.md`.
+- **Podcast transcript archive repos (`hindu-comm/podcasts`):**
+  - Local checkouts: `~/gitland/hindu-comm/podcasts/<podcast-repo>` (GitHub: `https://github.com/hindu-comm/<podcast-repo>`).
+  - Raw caption JSON cache: `/media/vvasuki/vData/audio/curation/archive/transcripts_raw/<podcast-repo>/`.
+  - Śrīvaiṣṇava batch runner: `~/gitland/python_venv/bin/python -m audio_curation_projects.shaastra_audio.srivaishnava_transcripts` (`--build-catalogs`, `--fetch`, `--render`, `--push`).
+- **Selective audio fallback:** Download audio (`yt-dlp -x --audio-format mp3 -o <out>.mp3 <url>`) and run ASR/LLM transcription (`video_curation` / Gemini / Kaggle) only when YouTube captions are missing, mis-detected, or too garbled (tracked per podcast in `MISSING.md`).
 - **Clean & timestamp VTTs:** Deduplicate rolling VTT cue overlaps, strip timing/noise tags (`<c>`, `[Music]`), and insert `[[M:SS]]` (or `[[H:MM:SS]]`) at sentence or speaker-turn starts (e.g., `[[2:06]] ...`).
-- **Store & structure:** Save in the relevant content repo (not `/tmp`) with Hugo frontmatter, a `Source: [YouTube (...)](<url>)` line, and logical `##/###/####` headings (bilingual with English in parentheses for non-English talks, e.g., `## अऱिमुगम् (Introduction)`).
+- **Store & structure:** Save in the relevant content or podcast transcript repo (not `/tmp`) with frontmatter, a `Source: [YouTube (...)](<url>)` line, and logical `##/###/####` headings (bilingual with English in parentheses for non-English talks, e.g., `## अऱिमुगम् (Introduction)`).
 - **Layout:**
   - For non-English or mixed-language talks needing translation, follow `commentary-translation` per section: `<details open><summary>मूलम्</summary>` followed immediately by `<details><summary>English</summary>` (blank lines around bodies; no `#` headings inside `<details>`).
   - For purely English transcripts, place timestamped paragraphs directly under section headings without a redundant `English` wrapper.
