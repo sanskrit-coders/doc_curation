@@ -10,7 +10,7 @@ Handle uploads, subtitles, playlists, Studio end screens, comment moderation, Hu
 ## 1. Binary, Channel & Credentials
 
 - **CLI binary:** pure Rust `video_curation` (`~/gitland/sanskrit-coders/video_curation/target/release/video_curation`).
-- **OAuth & cookies:** Google OAuth client and YouTube token cache (`youtube.force-ssl`) live in the `keys` skill; authorize via `video_curation auth` and verify via `video_curation whoami`.
+- **OAuth & cookies:** Google OAuth client and personal/YouTube token paths live in the `keys` skill; authorize once via `video_curation auth --all-personal` (Personal-mode client, no 7-day expiry) and verify via `video_curation whoami`.
 - **Secondary channels:** `@sampige-shrinivasa7104`, `@samskritabharatisf` share the Google account — avoid switching permanently, or switch back to `UCaW_zLS-hoBprSNfSnbkJ1w`.
 - **Approval policy:** Read-only checks run freely; follow `comm` skill approval/attribution rules before moderating comments or posting replies.
 

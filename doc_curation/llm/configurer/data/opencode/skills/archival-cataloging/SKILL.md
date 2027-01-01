@@ -100,8 +100,9 @@ the `varada-rAjaH_vyavahAra-nirNayaH/intro.md` works list):
 
 ## Audio/video transcription (YouTube etc.)
 
-- **Use YouTube captions when good enough:** Check and download YouTube-provided or auto-generated transcripts first (`youtube_transcript_api`, or `yt-dlp --list-subs` / `--write-subs --write-auto-subs --sub-langs "en,en-orig,..." --sub-format vtt --skip-download`).
-  - Reuse them directly without downloading audio or re-running speech-to-text wherever quality is sufficient (e.g., English videos or English parts of a video).
+- **Use YouTube captions when good enough:** Check and download YouTube-provided or auto-generated transcripts first without downloading audio or re-running speech-to-text wherever quality is sufficient (e.g., English videos or English parts of a video).
+  - Bulk channel/playlist fetcher: `~/gitland/python_venv/bin/python -m audio_curation.scraping.youtube_transcripts --channel-url <url> --raw-dir <dir> --out-dir <md_dir> [--rules <rules.json>]` (uses `--sleep 3.0` and resumes safely if YouTube rate-limits `/api/timedtext`).
+  - Rust formatter (`doc-curation youtube-transcripts render|vtt-to-md`): deduplicates rolling VTT overlaps, adds `[[M:SS]]` timestamps, and formats Hugo Markdown trees.
 - **Selective audio fallback:** Download audio (`yt-dlp -x --audio-format mp3 -o <out>.mp3 <url>`) and run ASR/LLM transcription (`video_curation` / Gemini / Kaggle) only when YouTube captions are missing or too garbled (e.g., dense Sanskrit, Tamil, Telugu, Kannada, or mixed-script segments).
 - **Clean & timestamp VTTs:** Deduplicate rolling VTT cue overlaps, strip timing/noise tags (`<c>`, `[Music]`), and insert `[[M:SS]]` (or `[[H:MM:SS]]`) at sentence or speaker-turn starts (e.g., `[[2:06]] ...`).
 - **Store & structure:** Save in the relevant content repo (not `/tmp`) with Hugo frontmatter, a `Source: [YouTube (...)](<url>)` line, and logical `##/###/####` headings (bilingual with English in parentheses for non-English talks, e.g., `## अऱिमुगम् (Introduction)`).

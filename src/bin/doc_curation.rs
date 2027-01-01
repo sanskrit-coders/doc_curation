@@ -16,6 +16,7 @@ use doc_curation::kaggle_accounts::{
 use doc_curation::legal;
 use doc_curation::legal_redact;
 use doc_curation::legal_rti;
+use doc_curation::scraping::youtube_transcripts;
 use doc_curation::llm::configurer::{run_symlinks, run_sync};
 use doc_curation::llm::session::{airsession_to_transcript, list_airsession_prompts};
 use doc_curation::llm::proofreader::guards::{
@@ -530,6 +531,51 @@ enum Commands {
         no_prune_sources: bool,
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Format YouTube transcripts (JSON dumps or VTT) into timestamped Hugo Markdown trees
+    YoutubeTranscripts {
+        #[command(subcommand)]
+        cmd: YoutubeTranscriptsCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum YoutubeTranscriptsCommands {
+    /// Render a directory of per-video transcript JSONs into Hugo Markdown subfolders
+    Render {
+        #[arg(long)]
+        raw_dir: PathBuf,
+        #[arg(long)]
+        out_dir: PathBuf,
+        #[arg(long)]
+        catalog_json: Option<PathBuf>,
+        #[arg(long)]
+        rules: Option<PathBuf>,
+        #[arg(long)]
+        slugs: Option<PathBuf>,
+        #[arg(long)]
+        root_title: Option<String>,
+        #[arg(long)]
+        channel_label: Option<String>,
+        #[arg(long, default_value_t = 8.0)]
+        pause_gap: f64,
+        #[arg(long)]
+        clean: bool,
+    },
+    /// Convert a single WebVTT (.vtt) file into timestamped Hugo Markdown
+    VttToMd {
+        #[arg(long)]
+        vtt: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        url: String,
+        #[arg(long, default_value = "YouTube")]
+        channel_label: String,
+        #[arg(long, default_value_t = 8.0)]
+        pause_gap: f64,
     },
 }
 
@@ -4774,6 +4820,61 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             Ok(())
         }
+        Commands::YoutubeTranscripts { cmd } => match cmd {
+            YoutubeTranscriptsCommands::Render {
+                raw_dir,
+                out_dir,
+                catalog_json,
+                rules,
+                slugs,
+                root_title,
+                channel_label,
+                pause_gap,
+                clean,
+            } => {
+                let summary = youtube_transcripts::render_transcript_tree(
+                    &youtube_transcripts::RenderConfig {
+                        raw_dir,
+                        catalog_json,
+                        out_dir,
+                        rules_file: rules,
+                        slugs_file: slugs,
+                        root_title,
+                        channel_label,
+                        pause_gap_secs: pause_gap,
+                        clean_out: clean,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+                println!(
+                    "written={}/{} pending_videos={} non_en_pending={}",
+                    summary.total_written,
+                    summary.total_catalog,
+                    summary.pending_videos,
+                    summary.non_en_pending
+                );
+                for (f, n) in &summary.by_folder {
+                    println!("  {f}: {n}");
+                }
+                Ok(())
+            }
+            YoutubeTranscriptsCommands::VttToMd {
+                vtt,
+                out,
+                title,
+                url,
+                channel_label,
+                pause_gap,
+            } => youtube_transcripts::render_vtt_file(
+                &vtt,
+                &out,
+                &title,
+                &url,
+                &channel_label,
+                pause_gap,
+            )
+            .map_err(|e| e.to_string()),
+        },
     }
 }
 
