@@ -1427,6 +1427,76 @@ pub fn audit_padapatha_markdown(
                 }
             }
 
+            // 10c-sexies. Pūrvapada-prakṛti-svara (पा॰ ६.२.१ / ६.२.२) guards:
+            // (a) Accent on uttarapada while citing 6.2.1/6.2.2 (`accent_on_uttarapada_621`)
+            // (b) Provenance cites uttarapada `(*MW*)` without pūrvapada (`uttarapada_only_prov_621`)
+            // (c) Self-contradictory pūrvapada accent in provenance vs bullet (`purvapada_svara_mismatch_621`)
+            if new_tok.contains('-') {
+                let prim = prov.split(';').next().unwrap_or("");
+                let exact_6212 = prim.contains("पूर्वपदप्रकृतिस्वर")
+                    || prim.contains("बहुव्रीहौ प्रकृत्या पूर्वपदम्")
+                    || Regex::new(r"पा[॰०]\s*६\.२\.[१२](?:[^०-९]|$)").unwrap().is_match(prim);
+                let has_override_6212 = [
+                    "६.२.१७२", "६.२.१७७", "६.२.१९९", "६.२.१०६", "६.२.११६", "६.२.११७",
+                    "६.२.११९", "६.२.१३९", "६.१.२२३", "६.२.४९", "६.२.१८", "६.२.१४०",
+                    "६.२.१४१", "६.२.१४४", "६.२.१४५", "६.२.१९१", "द्वन्द्व", "६.१.१७६",
+                ]
+                .iter()
+                .any(|ex| prim.contains(ex));
+                if exact_6212 && !has_override_6212 {
+                    let parts: Vec<&str> = new_tok.split('-').collect();
+                    if parts.len() >= 2 {
+                        let earlier = parts[..parts.len() - 1].join("-");
+                        let p_last = parts[parts.len() - 1];
+                        if !has_svara_mark(&earlier) && has_svara_mark(p_last) {
+                            findings.push(AuditFinding {
+                                category: "accent_on_uttarapada_621".into(),
+                                path: path.to_string(),
+                                line: ln.clone(),
+                                detail: format!("'{}' accents uttarapada '{}' while citing pūrvapada rule पा॰ ६.२.१/६.२.२ (use पा॰ ६.२.१७२/६.२.११९/६.२.१३९ or fix accent)", new_tok, p_last),
+                            });
+                        }
+                        let p0_bare = strip_marks_for_probe(&earlier).replace('-', "");
+                        let pl_bare = strip_marks_for_probe(p_last);
+                        let p0_stem: String = p0_bare.chars().take(p0_bare.chars().count().saturating_sub(1).max(2)).collect();
+                        let pl_stem: String = pl_bare.chars().take(pl_bare.chars().count().saturating_sub(1).max(2)).collect();
+                        let prim_bare = strip_marks_for_probe(prim);
+                        if prim.contains("(*MW*)")
+                            && pl_stem.chars().count() >= 3
+                            && prim_bare.contains(&pl_stem)
+                            && !prim_bare.contains(&p0_stem)
+                        {
+                            findings.push(AuditFinding {
+                                category: "uttarapada_only_prov_621".into(),
+                                path: path.to_string(),
+                                line: ln.clone(),
+                                detail: format!("'{}' under पा॰ ६.२.१/६.२.२ cites uttarapada '{}' (*MW*) without checking pūrvapada '{}' attested prakṛti-svara", new_tok, p_last, parts[0]),
+                            });
+                        }
+                        if parts.len() == 2 && has_svara_mark(parts[0]) {
+                            let p0_marks = syllables_with_marks(parts[0]).1;
+                            for wtok in prim.split(|c: char| c.is_whitespace() || matches!(c, '(' | ')' | ',' | '+' | ';')) {
+                                if !has_svara_mark(wtok) { continue; }
+                                let wb = strip_marks_for_probe(wtok).replace('-', "");
+                                if wb == p0_bare {
+                                    let wm = syllables_with_marks(wtok).1;
+                                    if wm == p0_marks { break; }
+                                    if wm.len() == p0_marks.len() {
+                                        findings.push(AuditFinding {
+                                            category: "purvapada_svara_mismatch_621".into(),
+                                            path: path.to_string(),
+                                            line: ln.clone(),
+                                            detail: format!("'{}' has pūrvapada '{}' contradicting cited prakṛti-svara '{}' under पा॰ ६.२.१/६.२.२", new_tok, parts[0], wtok),
+                                        });
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // dual-accent strip / false compound-two-padas
             if is_arrow {
                 let n_old_acc = old_tok.chars().filter(|c| *c==US_UDATTA || *c==US_SVARITA).count();
@@ -1956,5 +2026,27 @@ mod tests {
         assert_eq!(hits.len(), 1, "expected bare (*MW*) without derivation to be flagged: {findings:?}");
         assert!(hits[0].line.contains("वा᳓सात्यौ"));
         assert!(hits[0].detail.contains("६.१.१९८"));
+    }
+
+    #[test]
+    fn test_audit_flags_621_purvapada_defects() {
+        let md = r#"
+<details><summary>मूलम्</summary>
+
+विभ्राष्टिवसनः रासभाश्वा अवाक् ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- विभ्रा᳓ष्टि-वसनः (व᳓सन (*MW*), बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१)
+- रास᳓भ-अश्वा (रा᳓सभ (*MW*), बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१)
+- अ-वा᳓क् (बहुव्रीहौ पा॰ ६.२.१, *AV*-1)
+- वि᳓भ्राष्टि-वसनः (वि᳓भ्राष्टि (*RV*-1, *TS*-1), बहुव्रीहौ प्रकृत्या पूर्वपदम् पा॰ ६.२.१)
+</details>
+"#;
+        let (findings, _) = audit_padapatha_markdown(md, "bv621.md", None, None, None, None);
+        assert!(findings.iter().any(|f| f.category == "uttarapada_only_prov_621" && f.line.contains("विभ्रा᳓ष्टि-वसनः")));
+        assert!(findings.iter().any(|f| f.category == "purvapada_svara_mismatch_621" && f.line.contains("रास᳓भ-अश्वा")));
+        assert!(findings.iter().any(|f| f.category == "accent_on_uttarapada_621" && f.line.contains("अ-वा᳓क्")));
+        assert!(!findings.iter().any(|f| f.line.contains("वि᳓भ्राष्टि-वसनः")));
     }
 }
