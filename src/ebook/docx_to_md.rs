@@ -127,9 +127,25 @@ struct ParaState {
     style: String,
     is_num: bool,
     runs_text: String,
+    pending_font: Option<String>,
+    pending_buf: String,
     all_bold: bool,
     has_non_ws: bool,
     img_rids: Vec<String>,
+}
+
+const PUA_NEONATRAJ_SENTINEL: &str = "__pua_neonatraj__";
+
+fn detect_legacy_font(fonts: &[String], text: &str) -> Option<String> {
+    for f in fonts {
+        if font_converter::decode_known_font_text(f, text, 0).is_some() {
+            return Some(f.clone());
+        }
+    }
+    if text.chars().any(|c| ('\u{F020}'..='\u{F0FE}').contains(&c)) {
+        return Some(PUA_NEONATRAJ_SENTINEL.to_string());
+    }
+    None
 }
 
 impl ParaState {
@@ -138,6 +154,36 @@ impl ParaState {
             all_bold: true,
             ..Self::default()
         }
+    }
+
+    fn flush_font(&mut self) {
+        if self.pending_buf.is_empty() {
+            self.pending_font = None;
+            return;
+        }
+        let raw = std::mem::take(&mut self.pending_buf);
+        if let Some(font) = self.pending_font.take() {
+            let decoded = if font == PUA_NEONATRAJ_SENTINEL {
+                font_converter::decode_neonatraj(&raw)
+            } else {
+                font_converter::decode_known_font_text(&font, &raw, 0).unwrap_or(raw)
+            };
+            self.runs_text.push_str(&decoded);
+        } else {
+            self.runs_text.push_str(&raw);
+        }
+    }
+
+    fn push_run(&mut self, fonts: &[String], text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        let eff_font = detect_legacy_font(fonts, text);
+        if eff_font != self.pending_font {
+            self.flush_font();
+            self.pending_font = eff_font;
+        }
+        self.pending_buf.push_str(text);
     }
 }
 
@@ -235,6 +281,7 @@ pub fn convert_docx_to_md(
     let mut in_ppr = false;
     let mut in_t = false;
     let mut cur_run_bold = false;
+    let mut cur_run_fonts: Vec<String> = Vec::new();
     let mut cur_run_text = String::new();
     let mut cur_para = ParaState::new();
     let mut tbl_stack: Vec<TableState> = Vec::new();
@@ -285,9 +332,19 @@ pub fn convert_docx_to_md(
                     "r" if in_p => {
                         in_r = true;
                         cur_run_bold = false;
+                        cur_run_fonts.clear();
                         cur_run_text.clear();
                     }
                     "rPr" if in_r => in_rpr = true,
+                    "rFonts" if in_rpr => {
+                        for k in ["ascii", "hAnsi", "cs"] {
+                            if let Some(v) = attr_val(&e, k) {
+                                if !v.is_empty() && !cur_run_fonts.contains(&v) {
+                                    cur_run_fonts.push(v);
+                                }
+                            }
+                        }
+                    }
                     "b" if in_rpr => {
                         let val = attr_val(&e, "val").unwrap_or_default();
                         if val != "0" && val != "false" {
@@ -312,6 +369,15 @@ pub fn convert_docx_to_md(
                         }
                     }
                     "numPr" if in_ppr => cur_para.is_num = true,
+                    "rFonts" if in_rpr => {
+                        for k in ["ascii", "hAnsi", "cs"] {
+                            if let Some(v) = attr_val(&e, k) {
+                                if !v.is_empty() && !cur_run_fonts.contains(&v) {
+                                    cur_run_fonts.push(v);
+                                }
+                            }
+                        }
+                    }
                     "b" if in_rpr => {
                         let val = attr_val(&e, "val").unwrap_or_default();
                         if val != "0" && val != "false" {
@@ -343,11 +409,12 @@ pub fn convert_docx_to_md(
                                 cur_para.all_bold = false;
                             }
                         }
-                        cur_para.runs_text.push_str(&cur_run_text);
+                        cur_para.push_run(&cur_run_fonts, &cur_run_text);
                         in_r = false;
                     }
                     "pPr" => in_ppr = false,
                     "p" if in_p => {
+                        cur_para.flush_font();
                         let collapsed = cur_para
                             .runs_text
                             .split_whitespace()
@@ -560,5 +627,60 @@ mod tests {
         assert!(md.contains("## Section One"));
         assert!(md.contains("| Col A | Col B |"));
         assert!(md.contains("![](/site/images/01.jpg)"));
+    }
+
+    #[test]
+    fn test_convert_docx_to_md_decodes_legacy_fonts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let docx_path = tmp.path().join("legacy.docx");
+        let out_md = tmp.path().join("legacy.md");
+        let images_dir = tmp.path().join("images");
+
+        let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+</Relationships>"#;
+
+        let doc_xml = concat!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">"#,
+            r#"<w:body>"#,
+            r#"<w:p>"#,
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Times New Roman"/></w:rPr><w:t xml:space="preserve">Intro: </w:t></w:r>"#,
+            // Split across two NeoNatrajMedium runs (second starts mid-word)
+            r#"<w:r><w:rPr><w:rFonts w:ascii="NeoNatrajMedium"/></w:rPr><w:t>"#,
+            "\u{F045}\u{F0CB}\u{F0AE}\u{F020}\u{F09C}\u{F0BA}\u{F0E7}\u{F057}\u{F0BD}",
+            r#"</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:rFonts w:ascii="NeoNatrajMedium"/></w:rPr><w:t>"#,
+            "\u{F04E}\u{F0FC}\u{F0FE}\u{F0C6}\u{F0AA}\u{F0EC}\u{F08C}\u{F07A}\u{F03A}",
+            r#"</w:t></w:r>"#,
+            r#"</w:p>"#,
+            // PUA run without explicit rFonts + KrutiDev010 run
+            r#"<w:p>"#,
+            r#"<w:r><w:t>"#,
+            "\u{F045}\u{F0CB}\u{F0AE}",
+            r#"</w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:rFonts w:ascii="Times New Roman"/></w:rPr><w:t xml:space="preserve"> and </w:t></w:r>"#,
+            r#"<w:r><w:rPr><w:rFonts w:ascii="KrutiDev010"/></w:rPr><w:t>Jherh</w:t></w:r>"#,
+            r#"</w:p>"#,
+            r#"</w:body></w:document>"#,
+        );
+
+        {
+            let f = fs::File::create(&docx_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let zopts = SimpleFileOptions::default();
+            zw.start_file("word/_rels/document.xml.rels", zopts).unwrap();
+            zw.write_all(rels_xml.as_bytes()).unwrap();
+            zw.start_file("word/document.xml", zopts).unwrap();
+            zw.write_all(doc_xml.as_bytes()).unwrap();
+            zw.finish().unwrap();
+        }
+
+        let mut opts = DocxToMdOptions::new(images_dir, String::new());
+        opts.write_gallery_index = false;
+        convert_docx_to_md(&docx_path, &out_md, &opts).unwrap();
+        let md = fs::read_to_string(&out_md).unwrap();
+        assert!(md.contains("Intro: अस्य पराङ्कुशमुनेः"), "got: {md}");
+        assert!(md.contains("अस्य and श्रीमती"), "got: {md}");
     }
 }

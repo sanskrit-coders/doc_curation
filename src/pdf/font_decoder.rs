@@ -987,6 +987,7 @@ pub fn is_decodable_font_name(font_name: &str) -> bool {
     || check(font_converter::SHREE_DEV7_FONT_FAMILIES)
     || check(font_converter::APS_DV_FONT_FAMILIES)
     || check(font_converter::CHANAKYA_FONT_FAMILIES)
+    || check(font_converter::NEONATRAJ_FONT_FAMILIES)
     || check(font_converter::WALKMAN_CHANAKYA_FONT_FAMILIES)
     || check(font_converter::BALARAM_FONT_FAMILIES)
     || check(font_converter::TRANSINDIC_FONT_FAMILIES)
@@ -2607,6 +2608,12 @@ mod tests {
       decode_known_font_span("Priyaanka", "l'", 0).as_deref(),
       Some("శ్రీః")
     );
+    assert_eq!(
+      decode_known_font_span("NeoNatrajMedium", "TÀ‹sçzœÌæTÀÒmªîÁ®uªuo", 0).as_deref(),
+      Some("ग्रन्थोपसंग्रहणमूल्यमिति")
+    );
+    assert!(is_decodable_font_name("NeoNatrajMedium"));
+    assert!(is_decodable_font_name("BRH Devanagari"));
     assert_eq!(decode_known_font_span("TimesNewRoman", "hello", 0), None);
   }
 
