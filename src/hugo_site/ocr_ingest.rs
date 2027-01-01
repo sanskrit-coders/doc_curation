@@ -604,7 +604,19 @@ pub fn ingest_ocr_books(
         })
         .collect();
 
-    tsv_store::append_rows(&rows, Some(&tsv_resolved), "add", false)?;
+    let append_res = tsv_store::append_rows(&rows, Some(&tsv_resolved), "add", false)?;
+    if append_res.skipped > 0 {
+        let updates: HashMap<String, String> = rows
+            .iter()
+            .filter_map(|r| {
+                Some((
+                    r.get("source_path")?.clone(),
+                    r.get("site_path")?.clone(),
+                ))
+            })
+            .collect();
+        tsv_store::update_site_paths(&updates, Some(&tsv_resolved), false)?;
+    }
     let tsv_str = tsv_resolved.to_string_lossy().to_string();
     let new_sps: std::collections::HashSet<String> = rows
         .iter()
@@ -648,22 +660,27 @@ pub fn ingest_ocr_books(
         .map_err(|e| format!("strip_prefix {}: {e}", tsv_resolved.display()))?
         .to_string_lossy()
         .to_string();
-    run_git_checked(&gh_dir, &["add", &tsv_rel])?;
-    let m_msg = format!(
-        "map.tsv: add {} ({} vols)",
-        opts.commit_label,
-        rendered_books.len()
-    );
-    run_git_checked(&gh_dir, &["commit", "--only", &tsv_rel, "-m", &m_msg])?;
-    push_with_retry(&gh_dir, "HEAD:master", "origin", 3, 2.0)?;
-    let map_commit = run_git_checked(&gh_dir, &["rev-parse", "HEAD"])?;
+    let dirty_tsv = run_git_checked(&gh_dir, &["status", "--porcelain", "--", &tsv_rel])?;
+    let map_commit = if dirty_tsv.is_empty() {
+        None
+    } else {
+        run_git_checked(&gh_dir, &["add", &tsv_rel])?;
+        let m_msg = format!(
+            "map.tsv: add {} ({} vols)",
+            opts.commit_label,
+            rendered_books.len()
+        );
+        run_git_checked(&gh_dir, &["commit", "--only", &tsv_rel, "-m", &m_msg])?;
+        push_with_retry(&gh_dir, "HEAD:master", "origin", 3, 2.0)?;
+        Some(run_git_checked(&gh_dir, &["rev-parse", "HEAD"])?)
+    };
 
     Ok(IngestBatchSummary {
         books: statuses,
         archived_pdfs,
         content_commit: Some(content_commit),
         parent_commit: Some(parent_commit),
-        map_commit: Some(map_commit),
+        map_commit,
         dry_run: false,
     })
 }
