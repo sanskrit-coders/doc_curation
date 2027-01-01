@@ -1,6 +1,6 @@
 ---
 name: raamaanujiiyam
-description: Answers Viśiṣṭādvaita / rAmAnujIyam doctrine questions from our local collection (`~/gitland/vishvAsa/rAmAnujIyam/content/tattvam`, `static/tattvam`) — especially Lakṣmī questions (puruṣakāra/upāya; śarīra/prakāra/apr̥thak-siddha viśeṣaṇa; whether Nārāyaṇa is Lakṣmī's śarīri), grounded per work in Puruṣakāra-mīmāṃsā, Maṇidīpikā, Tattva-siddhāñjana and Lakṣmī-upāyatva-dīpa. Use for any rAmAnujIyam tattva, śākhā-lineage (venkaṭanātha/ahobila/parakāla, lokācārya), or puruṣakāra/prapatti question about this collection.
+description: Answers Viśiṣṭādvaita / rAmAnujIyam doctrine and kriyā questions from our local collection (`~/gitland/vishvAsa/rAmAnujIyam/content/{tattvam,kriyA}`, `static/tattvam`) — especially Lakṣmī (puruṣakāra/upāya, śarīra/prakāra) in PM/MD/TS/LUD, prapatti, and ācāra polemics such as *Sad-anuṣṭhāna-darpaṇam* on *aupāsanam*. Use for any rAmAnujIyam tattva, kriyā, śākhā-lineage, or puruṣakāra/prapatti question about this collection.
 ---
 
 # Skill: raamaanujiiyam
@@ -10,7 +10,7 @@ Answer Viśiṣṭādvaita doctrine questions from the local rAmAnujIyam collect
 ## 1. Where the collection lives
 
 - **Root:** `~/gitland/vishvAsa/rAmAnujIyam/` — the shorthand `rAmAnujIyam/content/tattvam` is relative to the `vishvAsa` repo, not to `~/gitland` (there is no `~/gitland/rAmAnujIyam`).
-- **Doctrine texts:** `content/tattvam/`; shared/commentarial blocks also under `static/tattvam/`.
+- **Doctrine and *kriyā* texts:** `content/tattvam/` (doctrine), `content/kriyA/` (*ācāra*/*kriyā* works, including `vishvAsa-sankalanam/` and `lokAchArya-shAkhA/varadarAja-sad-anuShThAna-darpaNam/`), and `static/tattvam/`.
 - **Branch (śākhā) layout under `content/tattvam/`:** `venkaTa-nAtha-shAkhA/` (with sub-branches such as `ahobila-shAkhA/`, `para-kAla-shAkhA/`), `lokAchArya-shAkhA/`, `rAmAnujaH/`, `yAmunaH/`, `nAthamuniH/`, `shAnkhAntarANi/`, `misc/`, `parichaya-sanxepAH/`. A work's śākhā placement is itself a doctrinal signal — name it when reporting a position.
 - ***Rahasya-traya-sāra* queries:** refer to `~/gitland/vishvAsa/rAmAnujIyam/content/tattvam/venkaTa-nAtha-shAkhA/venkaTanAthaH/rahasya-traya-sAraH/sarva-prastutiH/` (prefer this unified interleaved edition over separate subtrees under `rahasya-traya-sAraH/`).
 - **User's own notes (विश्वासः):** `content/tattvam/venkaTa-nAtha-shAkhA/vishvAsaH/` — working notes. Check here for the user's own framing of any tattva question.
@@ -106,26 +106,57 @@ Verified per-work findings on *"is Nārāyaṇa Lakṣmī's śarīri?"* (line-nu
   - Check which register the passage is in before answering an upāya/puruṣakāra question with avatāra material.
 - **Namesakes:** `nyAya-siddhAnjanam` (Vedānta Deśika) ≠ `Tattva-siddhāñjana` (TS here); several `tattva-*` works in the collection are unrelated titles — match on author + title, not filename substring alone.
 
-## 4. Workflow for doctrine questions in this collection
+## 4. *Sad-anuṣṭhāna-darpaṇam* on *aupāsanam*
 
-### 4.1 Locate
+*Sad-anuṣṭhāna-darpaṇam* (SAD; Śuddhasattva Varadācārya / Tiruvazhi Aṇṇan, 1881 CE, *lokācārya-śākhā*) lives at `content/kriyA/lokAchArya-shAkhA/varadarAja-sad-anuShThAna-darpaNam/`. Its stance on *aupāsanam* is **internally inconsistent**: affirmed as mandatory with *pratyavāya* in *āhnika* contexts, yet downgraded to optional (*vaikalpika*) and *kāmya* while arguing against *vaiśvadeva*.
 
-1. Start in `~/gitland/vishvAsa/rAmAnujIyam/content/tattvam/` (then `static/tattvam/`), in the relevant śākhā/author folder.
+### 4.1 Textual positions in SAD
+
+- **Pratiphalanam 1 (*Āhnika*, `mUlam/1_utthAnAdi.md`):**
+  - Prescribes daily morning (`औपासन-मात्रं कुर्यात्`) and evening (`सायं-सन्ध्या-जपोपासनानि विधाय`) performance (l. 49).
+  - Glosses `अग्निः — औपासनम्` on `द्वादशाहम् अन्-अग्निस् तु सन्ध्या-हीनो दिन-त्रयम् … शूद्र एव न संशयः` (ll. 539–542).
+  - Under `औपासन-करणे… प्रमाणम्`, cites *Parāśara-saṃhitā* (`सूर्य-नारायणं दृष्ट्वा कुर्याद् औपासनं शुचिः`, ll. 648–655).
+- **Pratiphalanam 5 (`mUlam/5_prAtaH-snAnAdi-kartavyam.md`):**
+  - Pairs Śāṇḍilya's daily *homa* with Bhāradvāja (`सर्वत्र हरिर् एवार्च्यो नाग्नि-कर्मेति केचन`, ll. 143–151).
+  - Leaves daily *agni-kārya* discretionary: `अतो ऽग्नि-कर्म कार्यं न वेति यथोचितं ग्राह्यम् ॥` (l. 152).
+- **Pratiphalanam 17 — early affirmation (`mUlam/17_vaishvadevAkaraNam.md`, ll. 132–201):**
+  - Quotes a *pūrvācārya* *nitya-nitya* list including `नित्यौपासनमुम्` alongside *sandhyā-traya* (ll. 132–137).
+  - Under `औपासनम्` (ll. 163–201), states `प्रपन्नानाम् औपासनम् आवश्यकं` (l. 165).
+  - Cites *Parāśara-saṃhitā* 4, *Arcanā-navanīta* (`औपासन-विहीनस् तु द्विजः शूद्रसमोभवेत्`), and `द्वादशाहम् अनग्निस् तु…`, concluding `इति तद्-अकरणे प्रत्यवायश्रवणात्` (l. 201).
+- **Pratiphalanam 17 — later reversal (`mUlam/17_vaishvadevAkaraNam.md`, ll. 983–2158):**
+  - Subsumes *gārhasthya* / *āśramāṅga-karma*s under *kāmya* rites abandoned by *paramaikāntin*s (`उभय-विध-यज्ञाद्य्-अननुष्ठानं सिद्धम्`, ll. 983–1158).
+  - Denies that *aupāsanāgni* performance implies *nityatva* (`औपासन-सम्बन्धः`, ll. 1365–1376), citing *sīmanta* and *jīva/gayā-śrāddha*.
+  - Cites Bhāradvāja's `नाग्निकर्मेति केचन` against *agni-karma* / *pañca-yajña*s (ll. 1855–1864).
+  - Concludes under `औपासनादि-वैकल्पिकता` (ll. 2155–2158) that *aupāsana* and *agnyādheya* are optional: `अग्निकार्य-शब्दितौपासन-+अग्न्य्-आधेयन्तु "नाग्निकर्मेति केचने"त्य्-आदिभिः अवगत-पक्ष-भेदेन वैकल्पिकम् इति यथाचारं व्यवस्था ॥`.
+
+### 4.2 Assessment
+
+- **Self-contradiction and *viṣama-dṛṣṭi*:** SAD invokes *pūrvācārya* lists and *pratyavāya* texts to preserve *aupāsanam* and *sandhyā* early in Pr. 17, then abandons that principle whenever needed to defeat *vaiśvadeva*.
+- **Collateral collapse of *nitya-karma*s:** As noted in `vishvAsa-sankalanam/vaishvadeva-kAryatA.md` (l. 28: `औपासनाद्य् अपि, आश्रमाङ्गकर्माण्य् अपि काम्यानि ख्यापयति…`) and `LLM/vaishvadeva-like-sandhyAvandana.md` (§4), SAD's *kāmyatva*/*āśrama-tyāga* arguments dismantle *aupāsanam* and *sandhyā-vandana* equally.
+- **Misread *agni-karma* proof-text:** As the `विश्वास-टिप्पनी` on Pr. 17 (ll. 1866–1881) notes, Bhāradvāja's `नाग्निकर्मेति केचन` concerns *dhūpa*-heating in *tāpa-saṃskāra* (or *āpad*), not abolishing daily *aupāsanam* or *pañca-mahāyajña*s.
+- **Video critique (`https://youtu.be/pbzxsT89NcI`):** Summarized in `~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/ten-vaDa-kalais/sad-anuShThAna-darpaNa/2026-04-14_sachcharitra-raxA-fraud.md` ("Degeneracy extant - homa unnecessary?"), exposing how SAD renders *aupāsanam*, *samidādhāna*, *vaiṣṇava homa*s, and all *āśramāṅga-karma*s optional.
+- **Polemical pattern and actual practice:** See `LLM/venkaTa-nAtha-vikaraNam.md` on SAD's broader citation unreliability; `vaishvadeva-kAryatA.md` (ll. 27–30) notes many *lokācārya-śākhā* adherents still observe *aupāsanam* (especially in *śrāddha*s).
+
+## 5. Workflow for doctrine questions in this collection
+
+### 5.1 Locate
+
+1. Start in `~/gitland/vishvAsa/rAmAnujIyam/content/{tattvam,kriyA}/` (then `static/tattvam/`), in the relevant śākhā/author folder.
 2. Use `glob`/`grep` with spelling variants across scripts/storage transliteration, e.g. for Lakṣmī: `lakShmI`/`laxmi`/`laxmy`/`lakṣmī`/`लक्ष्मी`/`श्री`; title variants `puruSha-kAra`, `maNi-dIpikA`, `siddhAnjan`, `upAyatva`.
 
-### 4.2 Verify and quote
+### 5.2 Verify and quote
 
 1. Search the candidate files for the load-bearing terms: `शरीर`/`sharIra`, `शरीरी`/`sharIrI` (and `śariri`), `अप्रथक्`/`aprthak`, `प्रकार`/`prakAra`, `विशेषण`/`viśeṣaṇa`, `उपाय`/`upAya`, `पुरुषकार`/`puruShakAra` — in Devanagari and in storage transliteration, since files mix scripts.
 2. Quote the exact line(s) verbatim with path (and line number where available). Never silently skip intervening words or merge non-adjacent clauses as a continuous quote; always insert `…` (`U+2026`) wherever a quotation is condensed or words are omitted. Distinguish mūla, commentary (MD on PM; Śrīvatsāṅka on LUD), and any `sarva-prastutiH` layering.
 3. If the passage is not found in any of the four works, say so plainly and state where you searched; do not invent a citation. Suggest checking archive.org / print sources via the `archival-cataloging` skill, or conversion via the `pdf-to-md` skill, as next steps.
 
-### 4.3 Report
+### 5.3 Report
 
 - Lead with the per-work answer (PM / MD / TS / LUD separately), then a one-line synthesis of agreement/divergence.
 - Name the śākhā placement of each work when it matters to interpretation.
 - Keep Sanskrit terms in IAST in prose, quoting file text verbatim (note its script if it differs).
 
-## 5. Related skills
+## 6. Related skills
 
 - `commentary-translation` — `<details>` block structure for विश्वास-प्रस्तुतिः/मूलम् and commentary layers in these Markdown files.
 - `proofreader-hyphenator` — proofreading/hyphenating the Sanskrit of these files.
