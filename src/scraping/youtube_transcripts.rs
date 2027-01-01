@@ -184,7 +184,7 @@ pub fn parse_vtt_to_snippets(vtt_text: &str) -> Vec<Snippet> {
             let rest = parts.next().unwrap_or("").split_whitespace().next().unwrap_or("");
             cur_start = parse_vtt_secs(st_str);
             cur_end = parse_vtt_secs(rest);
-        } else if line.trim().is_empty() {
+        } else if line.is_empty() {
             flush(&mut cur_start, &mut cur_end, &mut buf, &mut seen_lines, &mut out);
         } else if cur_start.is_some() {
             buf.push(line.to_string());
