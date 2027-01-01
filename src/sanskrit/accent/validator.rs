@@ -1745,10 +1745,16 @@ pub fn validate_paired_vp_and_tk(
   nominal_homograph_checker: Option<&dyn Fn(&str,&str,&str,&str)->bool>,
 ) -> Vec<AccentValidationIssue> {
   let js_tk = crate::sanskrit::accent::reconciler::find_js_include_spans(tk_text);
-  // strip spans
+  let cmap_tk = md_curation::charmap::CharMap::new(tk_text);
+  // strip spans (find_js_include_spans returns char offsets; convert to byte offsets)
   let mut tk_outer = String::new();
   let mut last = 0usize;
-  for (a,b) in &js_tk { if *a > last { tk_outer.push_str(&tk_text[last..*a]); } if *b > last { last = *b; } }
+  for (a_c, b_c) in &js_tk {
+    let a = cmap_tk.byte_index(*a_c);
+    let b = cmap_tk.byte_index(*b_c);
+    if a > last { tk_outer.push_str(&tk_text[last..a]); }
+    if b > last { last = b; }
+  }
   tk_outer.push_str(&tk_text[last..]);
   let mut issues: Vec<AccentValidationIssue> = Vec::new();
   if check_html_balance && !md_curation::content_processor::include::seeker::has_balanced_tags(tk_text, false, true) {
@@ -1773,9 +1779,15 @@ pub fn validate_paired_vp_and_tk(
       if parts.len()==3 { parts[2].to_string() } else { vp_text.to_string() }
   } else { vp_text.to_string() };
   let js_vp = crate::sanskrit::accent::reconciler::find_js_include_spans(&vp_body);
+  let cmap_vp = md_curation::charmap::CharMap::new(&vp_body);
   let mut vp_outer = String::new();
-  let mut last2=0usize;
-  for (a,b) in &js_vp { if *a > last2 { vp_outer.push_str(&vp_body[last2..*a]); } if *b > last2 { last2 = *b; } }
+  let mut last2 = 0usize;
+  for (a_c, b_c) in &js_vp {
+    let a = cmap_vp.byte_index(*a_c);
+    let b = cmap_vp.byte_index(*b_c);
+    if a > last2 { vp_outer.push_str(&vp_body[last2..a]); }
+    if b > last2 { last2 = b; }
+  }
   vp_outer.push_str(&vp_body[last2..]);
   for msg in find_vp_integrity_issues(&vp_outer) { issues.push(AccentValidationIssue { kind:"vp_integrity".into(), message: msg, line:String::new() }); }
   issues
@@ -1837,4 +1849,17 @@ pub fn validate_paired_vp_and_tk_auto(vp_text: &str, tk_text: &str) -> Vec<Accen
         Some(&super::kosha::is_vidyut_simplex_tinanta),
         Some(&super::kosha::nominal_tin_homograph_check),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_paired_vp_and_tk_utf8_js_include_no_panic() {
+        let vp = "+++\ntitle = \"देवो वस् सविता\"\n+++\n\nदेवो᳓ वः सविता᳓ ।\n<div class=\"js_include\" url=\"/foo/bar.md\"></div>\n";
+        let tk = "---\ntitle: देवो वस् सविता\n---\n\n<details><summary>मूलम्</summary>\n\nदे॒वो वः॑ सवि॒ता ।\n</details>\n<div class=\"js_include\" url=\"/foo/baz.md\">\n<details><summary>टीका</summary>\n\nदेवो वः ।\n</details>\n</div>\n";
+        let issues = validate_paired_vp_and_tk(vp, tk, None, true, true, None, true, false, None, None, None);
+        assert!(issues.iter().all(|i| i.kind != "tag_unbalanced"), "unexpected issues: {issues:?}");
+    }
 }
