@@ -42,7 +42,8 @@ Sources live in `~/gitland/sanskrit-coders/video_curation/src/` (`tts_deck.rs`, 
 
 Run this audit on scripts, slide text, and captions **before** final TTS synthesis and upload (since YouTube cannot replace spoken audio in-place after upload):
 
-1. **Primary-text verification & verbatim quoting:** Verify every quoted verse, sūtra, bhāṣya line, opponent pūrvapakṣa, and page citation directly against retrieved primary editions or scans (e.g., Archive.org scan pages, `rAmAnujIyam`, `AgamaH_brAhmaH`). Quote verbatim — never silently skip intervening words or merge non-adjacent clauses as a continuous quote; always insert `…` (`U+2026`) wherever words are condensed or omitted.
+1. **Primary-text verification & verbatim quoting:** Verify every quoted verse, sūtra, bhāṣya line, opponent pūrvapakṣa, and page citation directly against retrieved primary editions or scans (e.g., Archive.org scan pages, `rAmAnujIyam`, `AgamaH_brAhmaH`).
+   - Quote verbatim — never silently skip intervening words or merge non-adjacent clauses as a continuous quote; always insert `…` (`U+2026`) wherever words are condensed or omitted.
 2. **Grammatical & polysemy check on critiques:** Before calling an opponent's gloss or translation a grammatical blunder, test all valid Sanskrit parses — especially *bahuvrīhi* ("one who has X") vs. *karmadhāraya* ("X itself") compounds.
    - Separate **whether a compound could grammatically be parsed that way** from **whether any authoritative commentator actually uses it that way in the cited text** (avoiding over-claiming on isolated phrasing).
 3. **Biographical & historical cross-check:** Confirm dates, lineages, initiation history, and quoted claims against primary biographies and exact audio timestamps before putting them on slides.
