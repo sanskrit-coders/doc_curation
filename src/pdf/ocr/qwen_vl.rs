@@ -43,6 +43,23 @@ pub struct QwenVlTask {
     pub include_horizontal_halves: bool,
 }
 
+pub fn split_qwen_vl_tasks_per_page(tasks: &[QwenVlTask]) -> Vec<QwenVlTask> {
+    let mut out = Vec::new();
+    for t in tasks {
+        if t.pages.len() > 1 {
+            for &p in &t.pages {
+                let mut sub = t.clone();
+                sub.task_id = format!("{}_p{:04}", t.task_id, p);
+                sub.pages = vec![p];
+                out.push(sub);
+            }
+        } else {
+            out.push(t.clone());
+        }
+    }
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn stage_qwen_vl_dataset(
     tasks: &[QwenVlTask],
@@ -64,8 +81,9 @@ pub fn stage_qwen_vl_dataset(
     }
     fs::create_dir_all(staging_dir.join("images")).map_err(|e| e.to_string())?;
 
+    let expanded = split_qwen_vl_tasks_per_page(tasks);
     let mut staged_tasks = Vec::new();
-    for t in tasks {
+    for t in &expanded {
         let mut img_rels = Vec::new();
         let imgs = render_target_images(
             &[PdfPageTarget {
@@ -311,6 +329,38 @@ mod tests {
         let batch = prepare_colab_batch(&st, Some("bks p1"), false, None).unwrap();
         assert!(batch.zip_path.is_file());
         assert_eq!(batch.notebook_path.file_name().unwrap(), COLAB_NOTEBOOK_NAME);
+    }
+
+    #[test]
+    fn test_split_qwen_vl_tasks_per_page() {
+        let tasks = vec![
+            QwenVlTask {
+                task_id: "doc".into(),
+                source_path: PathBuf::from("a.pdf"),
+                pages: vec![1, 2, 12],
+                prompt: "p".into(),
+                system_prompt: String::new(),
+                json_mode: false,
+                include_horizontal_halves: false,
+            },
+            QwenVlTask {
+                task_id: "single".into(),
+                source_path: PathBuf::from("b.png"),
+                pages: vec![],
+                prompt: "p".into(),
+                system_prompt: String::new(),
+                json_mode: false,
+                include_horizontal_halves: false,
+            },
+        ];
+        let split = split_qwen_vl_tasks_per_page(&tasks);
+        assert_eq!(split.len(), 4);
+        assert_eq!(split[0].task_id, "doc_p0001");
+        assert_eq!(split[0].pages, vec![1]);
+        assert_eq!(split[2].task_id, "doc_p0012");
+        assert_eq!(split[2].pages, vec![12]);
+        assert_eq!(split[3].task_id, "single");
+        assert!(split[3].pages.is_empty());
     }
 }
 
