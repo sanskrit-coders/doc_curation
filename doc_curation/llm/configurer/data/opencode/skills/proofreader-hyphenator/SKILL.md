@@ -73,10 +73,7 @@ interrupted, rate-limited, or pruned agent sessions:
     proofreading completes). Preserve any existing entries without duplicating
     (using TOML `proofreader = ["..."]` under `+++` — preferred — or YAML
     `proofreader:` list under `---`; add TOML frontmatter if none existed).
-  - For scripted updates, use `get_llm_proofreading_state`,
-    `set_llm_proofreading_state`, `remove_llm_proofreading_state`, and
-    `complete_llm_proofreading` in
-    `md_curation.content_processor.ocr_helper`.
+  - For scripted updates, pass the **file path** (or `MdFile`, **never** raw Markdown file text) as the first argument to `get_llm_proofreading_state(md_file)`, `set_llm_proofreading_state(md_file, state_text, dry_run=False)`, `remove_llm_proofreading_state(md_file, dry_run=False)`, and `complete_llm_proofreading(md_file, proofreader_name, dry_run=False)` in `md_curation.content_processor.ocr_helper` (use `set_llm_proofreading_state_in_text(body_text, state_text)` / `strip_llm_proofreading_state(text)` for in-memory strings).
 
 ### State block format
 
