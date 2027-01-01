@@ -2254,9 +2254,9 @@ const WA_STATUS_EDITOR_SELECT_ALL_JS: &str = r#"(() => {
   return true;
 })()"#;
 
-const WA_STATUS_SEND_CANDS_JS: &str = r#"JSON.stringify(Array.from(document.querySelectorAll('button')).filter(b => {
+const WA_STATUS_SEND_CANDS_JS: &str = r#"JSON.stringify(Array.from(document.querySelectorAll('button, [role="button"]')).filter(b => {
   const r = b.getBoundingClientRect();
-  return r.width > 0 && r.height > 0 && !b.disabled
+  return r.width > 0 && r.height > 0 && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
     && ((b.getAttribute('aria-label') || '') === 'Send' || (b.innerText || '').trim() === 'Send');
 }).map(b => { const r = b.getBoundingClientRect(); return {x: r.left + r.width / 2, y: r.top + r.height / 2}; }))"#;
 

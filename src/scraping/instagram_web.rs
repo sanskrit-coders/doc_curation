@@ -336,33 +336,74 @@ pub fn post_instagram_web(
             });
         }
 
+        // Dismiss any blocking modal (e.g. "Turn on Notifications" -> "Not Now")
+        // that sits over the left rail before clicking the Post icon.
+        let dismiss_js = r#"(() => {
+          const dlg = document.querySelector('[role="dialog"]');
+          if (!dlg) return false;
+          const btn = Array.from(dlg.querySelectorAll('button, div[role="button"]'))
+            .find(b => /^(Not Now|Cancel|Dismiss)$/i.test((b.innerText || '').trim()));
+          if (!btn) return false;
+          btn.click();
+          return true;
+        })()"#;
+        if cdp.eval_js(dismiss_js, false).ok().and_then(|v| v.as_bool()) == Some(true) {
+            thread::sleep(Duration::from_secs(2));
+        }
+
         let post_btn = eval_rect_center(&mut cdp, IG_POST_ICON_RECT_JS)?
             .ok_or_else(|| "Instagram left-rail Post icon not found".to_string())?;
         cdp.click_xy(post_btn.0, post_btn.1)?;
         thread::sleep(Duration::from_secs(3));
 
-        if let Some(sub) = eval_rect_center(&mut cdp, IG_POST_SUBMENU_RECT_JS)? {
-            cdp.click_xy(sub.0, sub.1)?;
+        // Only click the "Post" submenu item if the file-upload modal hasn't already opened
+        // (newer IG Web opens "Create new post" directly on clicking the left-rail Post icon).
+        let mut has_file_input = cdp
+            .eval_js("document.querySelectorAll('input[type=\"file\"]').length > 0", false)
+            .ok()
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        if !has_file_input {
+            if let Some(sub) = eval_rect_center(&mut cdp, IG_POST_SUBMENU_RECT_JS)? {
+                cdp.click_xy(sub.0, sub.1)?;
+                thread::sleep(Duration::from_secs(3));
+            }
+            has_file_input = cdp
+                .eval_js("document.querySelectorAll('input[type=\"file\"]').length > 0", false)
+                .ok()
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+        }
+        if !has_file_input {
+            // Fallback: direct DOM click on the Post anchor in case a transparent backdrop intercepted click_xy.
+            let _ = cdp.eval_js(
+                r#"(() => { const g = document.querySelector('svg[aria-label="Post"]'); const a = g ? (g.closest('a, [role="button"], button') || g) : null; if (a) a.click(); })()"#,
+                false,
+            );
             thread::sleep(Duration::from_secs(3));
         }
 
-        let doc = cdp.call("DOM.getDocument", json!({"depth": -1, "pierce": true}))?;
-        let root_id = doc
-            .pointer("/root/nodeId")
-            .and_then(|v| v.as_i64())
-            .ok_or_else(|| "DOM.getDocument missing root.nodeId".to_string())?;
-        let q = cdp.call(
-            "DOM.querySelectorAll",
-            json!({"nodeId": root_id, "selector": "input[type=\"file\"]"}),
-        )?;
-        let node_ids = q
-            .get("nodeIds")
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let file_node = node_ids
-            .last()
-            .and_then(|v| v.as_i64())
+        let mut file_node = None;
+        for _ in 0..5 {
+            let doc = cdp.call("DOM.getDocument", json!({"depth": -1, "pierce": true}))?;
+            if let Some(root_id) = doc.pointer("/root/nodeId").and_then(|v| v.as_i64()) {
+                let q = cdp.call(
+                    "DOM.querySelectorAll",
+                    json!({"nodeId": root_id, "selector": "input[type=\"file\"]"}),
+                )?;
+                let node_ids = q
+                    .get("nodeIds")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                if let Some(id) = node_ids.last().and_then(|v| v.as_i64()) {
+                    file_node = Some(id);
+                    break;
+                }
+            }
+            thread::sleep(Duration::from_secs(1));
+        }
+        let file_node = file_node
             .ok_or_else(|| "Instagram file upload <input type=file> not found".to_string())?;
         cdp.call(
             "DOM.setFileInputFiles",
