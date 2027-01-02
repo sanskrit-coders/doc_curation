@@ -170,7 +170,7 @@ Each numbered item below is **one atomic task**: do the steps in order, one at a
 
 #### 1. Refresh profiles
 
-1. Call the **Profile update procedure** (below) for every earlier-reviewed PR whose comments vvasuki has since approved/posted but that is not yet recorded in the contributor and team profiles.
+1. Call the **Profile update procedure** (below) for every earlier-reviewed PR whose comments vvasuki has since approved/posted — **including newly-resolved threads and new contributor responses/screenshots on previously recorded PRs** — whenever they are not yet reflected in the contributor and team profiles.
 2. Never record unapproved findings (approval gate, step 9).
 
 #### 2. Find the open PRs
@@ -180,19 +180,21 @@ Each numbered item below is **one atomic task**: do the steps in order, one at a
 3. Per PR, note what vvasuki already reviewed/commented (reviews, inline comments, issue comments); do not duplicate settled threads.
 4. **Merged PRs on request**: even an already-merged PR is liable to be reviewed (and receive inline/follow-up comments) when specially requested.
 
-#### 3. Sweep old threads of every author with a new PR
+#### 3. Sweep old threads of every author with a new PR (reminders + learning)
 
-Do this every autoreview round. Workers are directed to answer old threads before starting fresh work.
+Do this every autoreview round. Workers are directed to answer old threads before starting fresh work, and their replies + resolved threads carry calibration lessons we must not miss.
 
 1. List the author's prior PRs (merged or open): `gh search prs --owner vishvAsa --author <member> --commenter vvasuki`.
-2. For each PR, fetch `reviewThreads` and `comments` via GraphQL.
-3. Collect unresolved review threads whose last comment is vvasuki's.
-4. Collect trailing PR comments by vvasuki with no contributor reply.
-5. Exclude pure approvals such as `साधु`.
-6. Re-check each collected thread right before posting: skip it if the contributor has replied since, or if an agent reminder is already the last comment.
-7. Write one short reminder per unanswered thread, prefixed per step 10, item 3.
-8. **Post the reminders directly** (no approval needed). Review thread: reply in the thread (`POST repos/:o/:r/pulls/:n/comments` with `in_reply_to`). Trailing PR comment: reply as an issue comment (`POST repos/:o/:r/issues/:n/comments`).
-9. Note links to these threads for the pending review of the new PR.
+2. For each PR, fetch `reviewThreads` (both `isResolved: false` and `isResolved: true`!) and `comments` via GraphQL.
+3. **Learn from responses & resolved threads first**: inspect every contributor reply, screenshot proof, maintainer follow-up/edit, and newly-resolved thread since the last profile update.
+   - Record newly confirmed mistakes and any **agent review mistakes / calibration rules** (false positives, literal print readings, valid grammar/sandhi, intentional omissions) into `profiles/<login>.md` and `profiles/_index.md` before judging the new PR.
+4. Collect unresolved review threads whose last comment is vvasuki's.
+5. Collect trailing PR comments by vvasuki with no contributor reply.
+6. Exclude pure approvals such as `साधु`.
+7. Re-check each collected thread right before posting: skip it if the contributor has replied since, or if an agent reminder is already the last comment.
+8. Write one short reminder per unanswered thread, prefixed per step 10, item 3.
+9. **Post the reminders directly** (no approval needed). Review thread: reply in the thread (`POST repos/:o/:r/pulls/:n/comments` with `in_reply_to`). Trailing PR comment: reply as an issue comment (`POST repos/:o/:r/issues/:n/comments`).
+10. Note links to these threads for the pending review of the new PR.
 
 #### 4. Summarize new threads in dyumatsyAH Discussions
 
