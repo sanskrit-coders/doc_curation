@@ -248,6 +248,14 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Transliterate Telugu-script Markdown files (and embedded Telugu runs) to Devanāgarī
+    DevanagarifyTelugu {
+        /// Markdown files or directories to scan recursively
+        paths: Vec<PathBuf>,
+        /// Report counts without writing changes
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Vedic accent audit & corpus backfill
     Accent {
         #[command(subcommand)]

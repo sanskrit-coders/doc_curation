@@ -789,6 +789,151 @@ fn is_kannada_char(c: char) -> bool {
   ('\u{0C80}'..='\u{0CFF}').contains(&c)
 }
 
+fn is_telugu_char(c: char) -> bool {
+  ('\u{0C00}'..='\u{0C7F}').contains(&c)
+}
+
+fn te_avagraha_tight_re() -> &'static Regex {
+  static R: OnceLock<Regex> = OnceLock::new();
+  R.get_or_init(|| Regex::new(r"([\u{0C05}-\u{0C4D}])[sS]([\u{0C05}-\u{0C4D}])").unwrap())
+}
+
+fn te_avagraha_space_re() -> &'static Regex {
+  static R: OnceLock<Regex> = OnceLock::new();
+  R.get_or_init(|| Regex::new(r"([\u{0C05}-\u{0C4D}])[sS](\s+[\u{0C05}-\u{0C4D}])").unwrap())
+}
+
+fn stray_te_len_mark_re() -> &'static Regex {
+  static R: OnceLock<Regex> = OnceLock::new();
+  R.get_or_init(|| Regex::new(r"[\u{0C55}\u{0C56}]+").unwrap())
+}
+
+/// Transliterate Telugu text (including Telugu-script Maṇipravāḷam and Sanskrit)
+/// to Devanāgarī, normalizing decomposed `ై` / mixed `ॆౖ` length marks, Telugu
+/// `ౘ`/`ౙ`, and Telugu-OCR ASCII `'s'`/`'S'` avagrahas.
+pub fn telugu_to_devanagari_text(s: &str) -> String {
+  if s.is_empty() {
+    return String::new();
+  }
+  let mut fixed = te_avagraha_tight_re().replace_all(s, "$1\u{0C3D}$2").into_owned();
+  fixed = te_avagraha_tight_re().replace_all(&fixed, "$1\u{0C3D}$2").into_owned();
+  fixed = te_avagraha_space_re().replace_all(&fixed, "$1\u{0C3D}$2").into_owned();
+  fixed = fixed.replace("\u{0C46}\u{0C56}", "\u{0C48}");
+  fixed = fixed.replace("\u{0946}\u{0C56}", "\u{0948}");
+  fixed = fixed.replace('\u{0C58}', "च़").replace('\u{0C59}', "ज़");
+  let deva = sanscript::transliterate_named(&fixed, "telugu", "devanagari").unwrap_or(fixed);
+  stray_te_len_mark_re().replace_all(&deva, "").into_owned()
+}
+
+/// Transliterate a Telugu Markdown document (or embedded Telugu runs inside another
+/// Markdown document) to Devanāgarī. Updates `unicode_script = "telugu"` to
+/// `"devanagari"`, and adds `unicode_script = "devanagari"` only when missing and
+/// Telugu is the dominant script (preserving `"latin"` / `"kannada"` / `"tamil"`).
+pub fn devanagarify_telugu_markdown_text(raw: &str) -> (String, bool) {
+  if !raw.chars().any(is_telugu_char) {
+    return (raw.to_string(), false);
+  }
+  if let Some(rest) = raw.strip_prefix("+++\n") {
+    if let Some(end_idx) = rest.find("\n+++\n") {
+      let fm_body = &rest[..end_idx];
+      let body = &rest[end_idx + 5..];
+      let mut new_fm_lines: Vec<String> = Vec::new();
+      let mut saw_unicode_script = false;
+      for line in fm_body.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("unicode_script") && trimmed.contains('=') {
+          saw_unicode_script = true;
+          let lower = trimmed.to_ascii_lowercase();
+          if lower.contains("\"telugu\"") || lower.contains("'telugu'") {
+            new_fm_lines.push("unicode_script = \"devanagari\"".to_string());
+          } else {
+            new_fm_lines.push(line.to_string());
+          }
+        } else if line.chars().any(is_telugu_char) {
+          new_fm_lines.push(telugu_to_devanagari_text(line));
+        } else {
+          new_fm_lines.push(line.to_string());
+        }
+      }
+      if !saw_unicode_script {
+        let te_cnt = body.chars().filter(|&c| is_telugu_char(c)).count();
+        let non_te_alpha = body.chars().filter(|c| c.is_ascii_alphabetic()).count();
+        if te_cnt >= 50 && te_cnt > non_te_alpha {
+          new_fm_lines.push("unicode_script = \"devanagari\"".to_string());
+        }
+      }
+      let new_body = if body.chars().any(is_telugu_char) {
+        telugu_to_devanagari_text(body)
+      } else {
+        body.to_string()
+      };
+      let out = format!("+++\n{}\n+++\n{}", new_fm_lines.join("\n"), new_body);
+      let changed = out != raw;
+      return (out, changed);
+    }
+  }
+  let out = telugu_to_devanagari_text(raw);
+  let changed = out != raw;
+  (out, changed)
+}
+
+pub fn devanagarify_telugu_paths(
+  paths: &[std::path::PathBuf],
+  dry_run: bool,
+) -> Result<(usize, usize), String> {
+  use rayon::prelude::*;
+  let mut files = Vec::new();
+  for p in paths {
+    if p.is_file() {
+      files.push(p.clone());
+    } else if p.is_dir() {
+      for ent in walkdir::WalkDir::new(p)
+        .into_iter()
+        .filter_entry(|e| {
+          !matches!(
+            e.file_name().to_str(),
+            Some(".git" | "public" | "themes" | "resources" | "node_modules")
+          )
+        })
+        .filter_map(|e| e.ok())
+      {
+        if ent.file_type().is_file()
+          && ent.path().extension().and_then(|s| s.to_str()) == Some("md")
+        {
+          files.push(ent.path().to_path_buf());
+        }
+      }
+    } else {
+      return Err(format!("Path not found: {}", p.display()));
+    }
+  }
+  files.sort();
+  let pool = rayon::ThreadPoolBuilder::new()
+    .num_threads(2)
+    .build()
+    .map_err(|e| e.to_string())?;
+  let flags: Vec<Result<bool, String>> = pool.install(|| {
+    files
+      .par_iter()
+      .map(|path| {
+        let raw = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let (out, changed) = devanagarify_telugu_markdown_text(&raw);
+        if changed && !dry_run {
+          std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Ok(changed)
+      })
+      .collect()
+  });
+  let mut changed_count = 0usize;
+  for r in flags {
+    if r? {
+      changed_count += 1;
+    }
+  }
+  Ok((files.len(), changed_count))
+}
+
 /// Transliterate Kannada text to Devanāgarī, restoring Kannada-OCR ASCII `'s'`/`'S'`
 /// avagrahas (`ಕೋsಪಿ` -> `कोऽपि`), fixing stray non-Devanāgarī Indic OCR runs, and
 /// stripping unattached Kannada length marks (`\u{0CD5}`/`\u{0CD6}`).
@@ -1163,5 +1308,22 @@ mod tests {
     let (out3, changed3) = devanagarify_kannada_markdown_text(&legacy);
     assert!(!changed3);
     assert_eq!(out3, legacy);
+  }
+
+  #[test]
+  fn test_devanagarify_telugu_markdown_text() {
+    assert_eq!(
+      telugu_to_devanagari_text("కోsపి యెన్నెన్నిల్ మై మॆౖ ౧౮౬ ॥ తిరుమోౙइ"),
+      "कोऽपि यॆन्नॆन्निल् मै मै १८६ ॥ तिरुमोज़इ"
+    );
+    let doc = "+++\ntitle = \"తత్త్వత్రయమ్\"\nunicode_script = \"telugu\"\n+++\nశ్రీమతే రామానుజాయ नमः\n";
+    let (out, changed) = devanagarify_telugu_markdown_text(doc);
+    assert!(changed);
+    assert_eq!(out, "+++\ntitle = \"तत्त्वत्रयम्\"\nunicode_script = \"devanagari\"\n+++\nश्रीमते रामानुजाय नमः\n");
+
+    let en_doc = "+++\ntitle = \"English Work\"\nunicode_script = \"latin\"\n+++\nQuote: శ్రీః\n";
+    let (out2, changed2) = devanagarify_telugu_markdown_text(en_doc);
+    assert!(changed2);
+    assert_eq!(out2, "+++\ntitle = \"English Work\"\nunicode_script = \"latin\"\n+++\nQuote: श्रीः\n");
   }
 }
