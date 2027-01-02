@@ -547,6 +547,30 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Assemble selective Telugu-script VLM OCR slices of 1941 Parakāla Maṭha Bhagavad Viṣayam into 9k_sa & 18k Devanāgarī volumes
+    ParakalaAssemble {
+        #[arg(long)]
+        centum: usize,
+        #[arg(long, num_args = 1..)]
+        slices: Vec<PathBuf>,
+        #[arg(long)]
+        out_9k: PathBuf,
+        #[arg(long)]
+        out_18k: PathBuf,
+        #[arg(long)]
+        title: String,
+        #[arg(long)]
+        source_note: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Hyphenate Sanskrit glosses in bilingual 9k_rangarAmAnuja_sa Markdown files while preserving Tamil pratīkas
+    ParakalaHyphenate9k {
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Format YouTube transcripts (JSON dumps or VTT) into timestamped Hugo Markdown trees
     YoutubeTranscripts {
         #[command(subcommand)]
@@ -4871,6 +4895,50 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             for m in &stats.missing_units {
                 println!("  MISSING: {m}");
+            }
+            Ok(())
+        }
+        Commands::ParakalaAssemble {
+            centum,
+            slices,
+            out_9k,
+            out_18k,
+            title,
+            source_note,
+            dry_run,
+        } => {
+            let st = doc_curation::sanskrit::parakala_selective::assemble_parakala_selective_centum(
+                centum,
+                &slices,
+                &out_9k,
+                &out_18k,
+                &title,
+                &source_note,
+                dry_run,
+            )
+            .map_err(|e| e.to_string())?;
+            println!(
+                "anchors_9k={}, anchors_18k={}, pages_9k={}, pages_18k={}, telugu_left={}, tamil_left={}",
+                st.anchors_9k, st.anchors_18k, st.pages_9k, st.pages_18k, st.telugu_left, st.tamil_left
+            );
+            Ok(())
+        }
+        Commands::ParakalaHyphenate9k { paths, dry_run } => {
+            for p in &paths {
+                let orig = std::fs::read_to_string(p)
+                    .map_err(|e| format!("Failed reading {}: {e}", p.display()))?;
+                let out = doc_curation::sanskrit::parakala_selective::hyphenate_parakala_9k_skt_text(&orig);
+                if !dry_run {
+                    std::fs::write(p, &out)
+                        .map_err(|e| format!("Failed writing {}: {e}", p.display()))?;
+                }
+                println!(
+                    "{}: orig={} -> new={} (dry_run={})",
+                    p.display(),
+                    orig.len(),
+                    out.len(),
+                    dry_run
+                );
             }
             Ok(())
         }
