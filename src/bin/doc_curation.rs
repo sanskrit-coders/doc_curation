@@ -524,19 +524,23 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Extract and interleave Tiruvāymoḻi Bhagavad Viṣayam commentaries (9k, 12k, 24k, 36k, Sīyar Arumpadavurai, Nūṟṟantādi)
+    /// Extract and interleave Tiruvāymoḻi Bhagavad Viṣayam commentaries (9k, 9k-Skt, 12k, 18k, 24k, 36k, Sīyar Arumpadavurai, Nūṟṟantādi)
     BhagavadVishayam {
-        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/sarva-prastutiH")]
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIya-kAvyam/content/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/sarva-prastutiH")]
         sarva_dir: PathBuf,
-        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/bhagavad-viShayam/aNNangarAchAryaH_1975")]
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIya-kAvyam/content/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/bhagavad-viShayam/aNNangarAchAryaH_1975")]
         pba75_dir: PathBuf,
-        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/bhagavad-viShayam/che-kRShNamAchAryaH_1925")]
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIya-kAvyam/content/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/bhagavad-viShayam/che-kRShNamAchAryaH_1925")]
         ck25_dir: PathBuf,
-        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIyam/content/kAvyam/drAviDam/vara-vara-saumya-sundara-jAmAtR-muniH/tiruvAy-moLHi-nURRaNDAdi/sarva-prastutiH.md")]
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIya-kAvyam/content/drAviDam/vara-vara-saumya-sundara-jAmAtR-muniH/tiruvAy-moLHi-nURRaNDAdi/sarva-prastutiH.md")]
         nrr_path: PathBuf,
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIya-kAvyam/content/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/bhagavad-viShayam/9k_rangarAmAnuja_sa")]
+        rangaramanuja_dir: PathBuf,
+        #[arg(long, default_value = "/home/vvasuki/gitland/vishvAsa/rAmAnujIya-kAvyam/content/drAviDam/4k-divya-prabandha/sarva-prastutiH/23_tiru-vAy-moLHi_namm-ALHvAr_2791-3892/bhagavad-viShayam/18k_periya-parakAla-svAmI")]
+        parakala18k_dir: PathBuf,
         #[arg(long, value_delimiter = ',', default_values_t = [1usize, 2, 3, 4, 5, 6, 7, 8, 9, 10])]
         centums: Vec<usize>,
-        #[arg(long, value_delimiter = ',', default_values_t = vec!["9k".to_string(), "12k".to_string(), "24k".to_string(), "36k".to_string(), "arumpadam".to_string(), "nrr".to_string()])]
+        #[arg(long, value_delimiter = ',', default_values_t = vec!["9k".to_string(), "9k_sa".to_string(), "12k".to_string(), "18k".to_string(), "24k".to_string(), "36k".to_string(), "arumpadam".to_string(), "nrr".to_string()])]
         layers: Vec<String>,
         #[arg(long)]
         no_prune_sources: bool,
@@ -4800,13 +4804,17 @@ fn run(cli: Cli) -> Result<(), String> {
             pba75_dir,
             ck25_dir,
             nrr_path,
+            rangaramanuja_dir,
+            parakala18k_dir,
             centums,
             layers,
             no_prune_sources,
             dry_run,
         } => {
             let want_9k = layers.iter().any(|s| s == "9k");
+            let want_9k_sa = layers.iter().any(|s| s == "9k_sa");
             let want_12k = layers.iter().any(|s| s == "12k");
+            let want_18k = layers.iter().any(|s| s == "18k");
             let want_24k = layers.iter().any(|s| s == "24k");
             let want_36k = layers.iter().any(|s| s == "36k");
             let want_arumpadam = layers.iter().any(|s| s == "arumpadam");
@@ -4816,9 +4824,13 @@ fn run(cli: Cli) -> Result<(), String> {
                 &pba75_dir,
                 &ck25_dir,
                 Some(&nrr_path),
+                Some(&rangaramanuja_dir),
+                Some(&parakala18k_dir),
                 &centums,
                 want_9k,
+                want_9k_sa,
                 want_12k,
+                want_18k,
                 want_24k,
                 want_36k,
                 want_arumpadam,

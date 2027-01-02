@@ -1395,7 +1395,9 @@ pub struct CentumStats {
   pub centum: usize,
   pub total_targets: usize,
   pub inserted_9k: usize,
+  pub inserted_9k_sa: usize,
   pub inserted_12k: usize,
+  pub inserted_18k: usize,
   pub inserted_24k: usize,
   pub inserted_36k: usize,
   pub inserted_arumpadam: usize,
@@ -1408,7 +1410,9 @@ pub struct CentumStats {
 pub struct InterleaveStats {
   pub files_modified: usize,
   pub inserted_9k: usize,
+  pub inserted_9k_sa: usize,
   pub inserted_12k: usize,
+  pub inserted_18k: usize,
   pub inserted_24k: usize,
   pub inserted_36k: usize,
   pub inserted_arumpadam: usize,
@@ -1510,14 +1514,120 @@ pub fn prune_line_indices(text: &str, remove_indices: &HashSet<usize>) -> String
   blank_re.replace_all(&out, "\n\n").to_string()
 }
 
+pub fn extract_parakala_selective_volume(
+  centum: usize,
+  dir: &Path,
+) -> Result<BTreeMap<(usize, usize), String>> {
+  let mut out = BTreeMap::new();
+  if !dir.is_dir() {
+    return Ok(out);
+  }
+  let prefix = format!("{centum:02}_paththu_");
+  let mut candidates: Vec<PathBuf> = fs::read_dir(dir)?
+    .filter_map(|e| e.ok().map(|x| x.path()))
+    .filter(|p| {
+      p.is_file()
+        && p.file_name()
+          .and_then(|s| s.to_str())
+          .map(|n| n.starts_with(&prefix) && n.ends_with(".md"))
+          .unwrap_or(false)
+    })
+    .collect();
+  candidates.sort();
+  let Some(vol_path) = candidates.into_iter().next() else {
+    return Ok(out);
+  };
+
+  let raw = fs::read_to_string(&vol_path)?;
+  let body = if let Some(rest) = raw.strip_prefix("+++\n") {
+    if let Some(end_idx) = rest.find("\n+++\n") {
+      &rest[end_idx + 5..]
+    } else {
+      raw.as_str()
+    }
+  } else {
+    raw.as_str()
+  };
+
+  static ANCHOR_RE: OnceLock<Regex> = OnceLock::new();
+  let anchor_re = ANCHOR_RE
+    .get_or_init(|| Regex::new(r"^\*\*\d+\s+\((\d+)\.(\d+)\.(\d+)\)\.\*\*").unwrap());
+
+  let mut cur_key: Option<(usize, usize)> = None;
+  let mut cur_lines: Vec<&str> = Vec::new();
+  let mut in_todo = false;
+
+  let flush = |cur_key: &mut Option<(usize, usize)>,
+               cur_lines: &mut Vec<&str>,
+               out: &mut BTreeMap<(usize, usize), String>| {
+    if let Some(key) = cur_key.take() {
+      let text = cur_lines.join("\n").trim().to_string();
+      if !text.is_empty() {
+        out
+          .entry(key)
+          .and_modify(|prev: &mut String| {
+            if !prev.is_empty() {
+              prev.push_str("\n\n");
+            }
+            prev.push_str(&text);
+          })
+          .or_insert(text);
+      }
+    }
+    cur_lines.clear();
+  };
+
+  for line in body.lines() {
+    let trimmed = line.trim();
+    if trimmed.starts_with("<details><summary>TODO: Pending</summary>") {
+      in_todo = true;
+      continue;
+    }
+    if in_todo {
+      if trimmed == "</details>" {
+        in_todo = false;
+      }
+      continue;
+    }
+    if trimmed.starts_with("> **Source**:") {
+      continue;
+    }
+    if trimmed.starts_with("## ") || trimmed.starts_with("### ") {
+      flush(&mut cur_key, &mut cur_lines, &mut out);
+      continue;
+    }
+    if let Some(caps) = anchor_re.captures(trimmed) {
+      flush(&mut cur_key, &mut cur_lines, &mut out);
+      let c: usize = caps[1].parse().unwrap_or(0);
+      let d: usize = caps[2].parse().unwrap_or(0);
+      let p: usize = caps[3].parse().unwrap_or(0);
+      if c == centum && d > 0 && p > 0 {
+        cur_key = Some((d, p));
+      }
+      continue;
+    }
+    if cur_key.is_some() {
+      cur_lines.push(line);
+    }
+  }
+  flush(&mut cur_key, &mut cur_lines, &mut out);
+
+  Ok(out)
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn interleave_centums(
   sarva_dir: &Path,
   pba75_dir: &Path,
   ck25_dir: &Path,
   nrr_path: Option<&Path>,
+  rangaramanuja_dir: Option<&Path>,
+  parakala18k_dir: Option<&Path>,
   centums: &[usize],
   want_9k: bool,
+  want_9k_sa: bool,
   want_12k: bool,
+  want_18k: bool,
   want_24k: bool,
   want_36k: bool,
   want_arumpadam: bool,
@@ -1631,6 +1741,26 @@ pub fn interleave_centums(
       CkVolumeExtracted::default()
     };
 
+    let ranga_9k_sa = if want_9k_sa {
+      if let Some(rd) = rangaramanuja_dir {
+        extract_parakala_selective_volume(c, rd)?
+      } else {
+        BTreeMap::new()
+      }
+    } else {
+      BTreeMap::new()
+    };
+
+    let para_18k = if want_18k {
+      if let Some(pd) = parakala18k_dir {
+        extract_parakala_selective_volume(c, pd)?
+      } else {
+        BTreeMap::new()
+      }
+    } else {
+      BTreeMap::new()
+    };
+
     let mut cstats = CentumStats {
       centum: c,
       total_targets: targets.len(),
@@ -1705,6 +1835,23 @@ pub fn interleave_centums(
         }
       }
 
+      // 1a. Insert 9k Sanskrit (Raṅgarāmānuja Muni) if missing
+      let now_has_9k_sa = cur.contains("रङ्गरामानुजमुनिः - ऒम्बदिनायिरप्पडि");
+      if want_9k_sa && !now_has_9k_sa {
+        if let Some(txt) = ranga_9k_sa.get(&(d, p)) {
+          if !txt.is_empty() {
+            let block = format!(
+              "<details><summary>रङ्गरामानुजमुनिः - ऒम्बदिनायिरप्पडि (९०००, संस्कृतम्)</summary>\n\n{txt}\n</details>\n\n"
+            );
+            if let Some(new_s) = insert_9k_sa(&cur, &block, is_idx) {
+              cur = new_s;
+              stats.inserted_9k_sa += 1;
+              cstats.inserted_9k_sa += 1;
+            }
+          }
+        }
+      }
+
       // 1b. Insert 12k if missing (from CK 1925)
       let mut now_has_12k = cur.contains("<details><summary>वादिकेसरि-जीयर् - पऩ्ऩीरायिरप्पडि");
       if want_12k && !now_has_12k {
@@ -1727,6 +1874,23 @@ pub fn interleave_centums(
           }
         } else {
           stats.missing_units.push(format!("{c:02}.{d:02}.{p:02} 12k(no_unit)"));
+        }
+      }
+
+      // 1c. Insert 18k (Periya Parakāla Svāmī Padineṇṇāyirappaḍi) if missing
+      let now_has_18k = cur.contains("पॆरियपरकालस्वामी - पदिनेण्णायिरप्पडि");
+      if want_18k && !now_has_18k {
+        if let Some(txt) = para_18k.get(&(d, p)) {
+          if !txt.is_empty() {
+            let block = format!(
+              "<details><summary>पॆरियपरकालस्वामी - पदिनेण्णायिरप्पडि (१८०००)</summary>\n\n{txt}\n</details>\n\n"
+            );
+            if let Some(new_s) = insert_18k(&cur, &block, is_idx) {
+              cur = new_s;
+              stats.inserted_18k += 1;
+              cstats.inserted_18k += 1;
+            }
+          }
         }
       }
 
@@ -1971,8 +2135,7 @@ fn insert_nrr_in_decad_index(doc: &str, block: &str) -> Option<String> {
   None
 }
 
-fn insert_12k(doc: &str, block: &str, is_idx: bool) -> Option<String> {
-  // Prefer right after 9k block
+fn insert_9k_sa(doc: &str, block: &str, is_idx: bool) -> Option<String> {
   if let Some(pos) = doc.find("<details><summary>नञ्जीयर् - ") {
     if let Some(end) = find_matching_details_end(doc, pos) {
       let mut out = String::with_capacity(doc.len() + block.len() + 2);
@@ -1985,6 +2148,42 @@ fn insert_12k(doc: &str, block: &str, is_idx: bool) -> Option<String> {
     }
   }
   insert_after_6k_or_sangati(doc, block, is_idx)
+}
+
+fn insert_12k(doc: &str, block: &str, is_idx: bool) -> Option<String> {
+  // Prefer right after 9k-Skt or 9k block
+  for anchor in [
+    "<details><summary>रङ्गरामानुजमुनिः - ऒम्बदिनायिरप्पडि",
+    "<details><summary>नञ्जीयर् - ",
+  ] {
+    if let Some(pos) = doc.find(anchor) {
+      if let Some(end) = find_matching_details_end(doc, pos) {
+        let mut out = String::with_capacity(doc.len() + block.len() + 2);
+        out.push_str(&doc[..end]);
+        out.push_str("\n\n");
+        out.push_str(block.trim_end());
+        out.push('\n');
+        out.push_str(&doc[end..]);
+        return Some(out);
+      }
+    }
+  }
+  insert_after_6k_or_sangati(doc, block, is_idx)
+}
+
+fn insert_18k(doc: &str, block: &str, is_idx: bool) -> Option<String> {
+  if let Some(pos) = doc.find("<details><summary>वादिकेसरि-जीयर् - पऩ्ऩीरायिरप्पडि") {
+    if let Some(end) = find_matching_details_end(doc, pos) {
+      let mut out = String::with_capacity(doc.len() + block.len() + 2);
+      out.push_str(&doc[..end]);
+      out.push_str("\n\n");
+      out.push_str(block.trim_end());
+      out.push('\n');
+      out.push_str(&doc[end..]);
+      return Some(out);
+    }
+  }
+  insert_12k(doc, block, is_idx)
 }
 
 fn insert_after_6k_or_sangati(doc: &str, block: &str, is_idx: bool) -> Option<String> {
@@ -2028,15 +2227,20 @@ fn insert_before_36k_or_after_12k(doc: &str, block: &str) -> Option<String> {
     out.push_str(&doc[pos..]);
     return Some(out);
   }
-  if let Some(pos) = doc.find("<details><summary>वादिकेसरि-जीयर् - पऩ्ऩीरायिरप्पडि") {
-    if let Some(end) = find_matching_details_end(doc, pos) {
-      let mut out = String::with_capacity(doc.len() + block.len() + 2);
-      out.push_str(&doc[..end]);
-      out.push_str("\n\n");
-      out.push_str(block.trim_end());
-      out.push('\n');
-      out.push_str(&doc[end..]);
-      return Some(out);
+  for anchor in [
+    "<details><summary>पॆरियपरकालस्वामी - पदिनेण्णायिरप्पडि",
+    "<details><summary>वादिकेसरि-जीयर् - पऩ्ऩीरायिरप्पडि",
+  ] {
+    if let Some(pos) = doc.find(anchor) {
+      if let Some(end) = find_matching_details_end(doc, pos) {
+        let mut out = String::with_capacity(doc.len() + block.len() + 2);
+        out.push_str(&doc[..end]);
+        out.push_str("\n\n");
+        out.push_str(block.trim_end());
+        out.push('\n');
+        out.push_str(&doc[end..]);
+        return Some(out);
+      }
     }
   }
   None
@@ -2284,5 +2488,80 @@ sangati
     let pba_tail = "header\n\nमणवाळमामुऩिगळ् अरुळिच्चॆय्द तिरुवाय्मॊऴि नूऱ्ऱन्दादि\nverse1\n";
     let sp = find_pba_nrr_span(pba_tail).unwrap();
     assert_eq!(&pba_tail[..sp.0], "header\n\n");
+  }
+
+  #[test]
+  fn test_extract_parakala_and_insert_9k_sa_18k() {
+    let tmp = std::env::temp_dir().join("bv_parakala_unit_test");
+    let _ = fs::remove_dir_all(&tmp);
+    fs::create_dir_all(&tmp).unwrap();
+    let sample = "\
++++
+title = \"09\"
++++
+
+> **Source**: dummy
+
+## प. १
+
+**3557 (9.1.1).** कॊण्डपॆण्डिर्
+
+[[P2]]
+
+ऒ.— संस्कृत-व्याख्या ९.१.१.
+
+**3558 (9.1.2).** तुणैयुम्
+
+[[P5]]
+
+ऒ.— संस्कृत-व्याख्या ९.१.२.
+";
+    fs::write(tmp.join("09_paththu_09_partial.md"), sample).unwrap();
+    let parsed = extract_parakala_selective_volume(9, &tmp).unwrap();
+    assert_eq!(parsed.len(), 2);
+    assert!(parsed[&(1, 1)].contains("संस्कृत-व्याख्या ९.१.१."));
+    assert!(!parsed[&(1, 1)].contains("3558"));
+    assert!(parsed[&(1, 2)].contains("संस्कृत-व्याख्या ९.१.२."));
+    let _ = fs::remove_dir_all(&tmp);
+
+    let orig = "\
++++
+title = \"01\"
++++
+<details><summary>सर्वाष् टीकाः</summary>
+
+<details><summary>तिरुक्कुरुगैप्पिराऩ् पिळ्ळाऩ् - आऱायिरप्पडि (६०००)</summary>
+
+6k
+</details>
+
+<details><summary>नञ्जीयर् - ऒम्बदिनायिरप्पडि (९०००) (यान्त्रिक-पाठः)</summary>
+
+9k
+</details>
+
+<details><summary>वादिकेसरि-जीयर् - पऩ्ऩीरायिरप्पडि (१२०००) (यान्त्रिक-पाठः)</summary>
+
+12k
+</details>
+
+<details><summary>पॆरियवाच्चाऩ्पिळ्ळै - इरुबत्तुनालायिरप्पडि (२४०००) (यान्त्रिक-पाठः)</summary>
+
+24k
+</details>
+
+</details>
+";
+    let b9sa = "<details><summary>रङ्गरामानुजमुनिः - ऒम्बदिनायिरप्पडि (९०००, संस्कृतम्)</summary>\n\n9k_sa\n</details>\n\n";
+    let s1 = insert_9k_sa(orig, b9sa, false).unwrap();
+    let b18 = "<details><summary>पॆरियपरकालस्वामी - पदिनेण्णायिरप्पडि (१८०००)</summary>\n\n18k\n</details>\n\n";
+    let s2 = insert_18k(&s1, b18, false).unwrap();
+    assert!(check_details_balance(&s2));
+    let p9 = s2.find("नञ्जीयर्").unwrap();
+    let p9sa = s2.find("रङ्गरामानुजमुनिः").unwrap();
+    let p12 = s2.find("१२०००").unwrap();
+    let p18 = s2.find("१८०००").unwrap();
+    let p24 = s2.find("२४०००").unwrap();
+    assert!(p9 < p9sa && p9sa < p12 && p12 < p18 && p18 < p24);
   }
 }
