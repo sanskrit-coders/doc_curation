@@ -19,7 +19,7 @@ Credential, OAuth client, token cache, and session file paths live in the `keys`
 | **Facebook** | Live `chrome-agent` Web UI (`9222`) | Personal + `Dyugangā` page, `/notifications/`, and `/messages/` Messenger live on `9222` |
 | **Telegram (Messages & Channels)** | `curation_utils.social.telegram` (`grammers` MTProto) + `doc-curation telegram audit` | Telegram API credentials & MTProto session (`keys` skill); see the Telegram section |
 | **YouTube** (video creation, publishing, comments, archives) | `video-making` skill (creation & audits) + `yt-pub` skill (upload, Studio, archiving) | Channel `@vishvasv`; both skills use `video_curation` + `chrome-agent` |
-| **WhatsApp** (offline archive, live Web audit; Status posting) | `doc-curation whatsapp` (`audit`, `salient`, `person`, `web`); text Status via `doc-curation social post` | Offline `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/` + live WhatsApp Web in `chrome-agent`; no supported personal-account sending API here (Status posts drive the Web UI) |
+| **WhatsApp** (offline archive, live Web audit & send; Status posting) | `doc-curation whatsapp` (`audit`, `salient`, `person`, `web`, `send`); text Status via `doc-curation social post` | Offline `/media/vvasuki/vData/text/whatsapp/<YYYY-MM-DD>/` + live WhatsApp Web in `chrome-agent`; no supported personal-account sending API here (`send` and Status drive the Web UI) |
 | **GitHub** (issues, PRs, comments) | `gh` CLI | Prepend the attribution line (see Safety & Attribution Rules) |
 
 Never print, log, or commit API keys, tokens, or session contents (`keys` skill). Local family/education/book/video logs live in the `logging` skill.
@@ -172,7 +172,10 @@ For web-UIs with no usable API here (such as Google Groups personal-group fallba
 
 - **API before browser automation:** use official APIs whenever they support the operation and the account is eligible; use logged-in browser (`chrome-agent`) only where no API exists or the API proves ineligible (insufficient scopes, wrong account/domain type) — record that evidence in the reply.
 - **Mandatory draft approval before publishing/sending:** Always run `--dry-run`, show the exact recipient/platform, thread/target, and full text to the user, and wait for explicit approval before sending/posting.
+- **Attachments before cover message:** Never send a message claiming files are attached until the attachments are already sent and verified (for separate-turn channels like WhatsApp, upload/verify `--attach` files first, then send the accompanying text).
+- **No unverified third-party claims:** Never state or imply in an external message that a lawyer, advocate, CA, or other advisor is reviewing or handling a matter unless you know the user has actually hired one for that purpose.
 - **Sign-off default:** Unless specified otherwise, sign off emails and messages with just my first name (`Vishvas`).
+- **Addressing recipients (channels vs. DMs):** In group channels, tag/mention the person (e.g., `@mention`) instead of addressing them by plain name; in DMs, omit the recipient's name altogether (especially to friends).
 - **Draft presentation format:**
   - Applies when displaying email/post drafts in review artifacts or replies (including messages already sent).
   - Render them as proper Markdown inside `<details open><summary>...</summary>...</details>` blocks.
@@ -183,7 +186,7 @@ For web-UIs with no usable API here (such as Google Groups personal-group fallba
     Sent by <LLM name> on behest of vishvAsa's prompt - {<PROMPT>}
     ```
   - Follow it with a blank line before the body (`gmail.prepend_agent_attribution(...)` / `--llm-name` + `--prompt`).
-  - **Exemptions (skip this header):** short messages (`<= 280`-character X posts, WhatsApp/Telegram Statuses, short YouTube comment replies/link pointers) and emails to institutional legal or financial entities (exception: **include** the header for Manju / Mesha).
+  - **Exemptions (skip this header):** short messages (`<= 280`-character X posts, WhatsApp/Telegram Statuses, short YouTube comment replies/link pointers) and communications (emails, WhatsApp, filings) with advocates, courts, or institutional legal/financial entities (exception: **include** the header for Manju / Mesha).
   - `<LLM name>` must be the **underlying LLM model name** (e.g., `Gemini 4 Hydrogen`, `Gemini 4 Argon`, `Claude Opus 4.6`, `GPT-5.4`).
   - Never use a harness, CLI, or IDE name (`Antigravity`, `OpenCode`, `Copilot`, `Kilo`, `Muse`, `Vibe`, `Junie`, `IntelliJ Air`, `Claude Code`).
   - If the active model name is not already explicit in context, check the harness session log or settings (e.g., `~/.gemini/antigravity-cli/log/acp-server-*.log` or `~/.gemini/antigravity-cli/settings.json`) before drafting.
@@ -202,5 +205,6 @@ For web-UIs with no usable API here (such as Google Groups personal-group fallba
   - Run `doc-curation whatsapp web [--since YYYY-MM-DD]` to summarize active DMs/groups from `model-storage` IndexedDB since the last offline dump and flag missing `janaH/` dossiers.
   - Pass `--chat "<NAME|PHONE>" [--scrolls N]` to extract decrypted messages and `[data-id]` document cards; add `--download-pattern REGEX ... --download-dir DIR` to click matching attachments via CDP `Browser.setDownloadBehavior`.
   - `--chat` brings the WhatsApp Web tab to front (`Page.bringToFront`), recovers stale renderer tabs automatically, expands `"Read more"` spans, and splits quoted-reply previews (`[replying to: ...]`, `WaWebMessage.quoted`) from the replier's own `text` so quoted sentences are never misattributed to the replier.
+  - Send a DM or attachment via `doc-curation whatsapp send --chat "<NAME|PHONE>" (--body ... | --body-file ...) [--attach FILE ...] --dry-run` (verifies target, sends `--attach` files first, then sends text; drop `--dry-run` after approval).
   - Post a text Status with `doc-curation social post --body-file msg.txt` (see the X section's `social post` bullet for flags/gotchas).
   - If WhatsApp Web displays the QR screen, switch to `~/.local/bin/chrome-agent --headed https://web.whatsapp.com/`, have the user scan the QR code, then return to `--headless` (keeping the `web.whatsapp.com` tab open in headless mode preserves real-time sync).

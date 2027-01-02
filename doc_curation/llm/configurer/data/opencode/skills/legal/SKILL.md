@@ -54,15 +54,17 @@ Fresh High Court and Supreme Court orders often appear here days before Indian K
 2. Verify the exact dispositive clauses (`Conclusions`, `Result`, `Ordered`) and read any paragraphs quoted against their surrounding context (for example, `2025:MHC:2741` para 29 vs. paras 26–27).
 3. Check whether an SLP or appeal is pending (search `SLP(C)` / `Diary No.` on `sci.gov.in` or legal news sites).
 
-## 3. Saving Judgments to Our Collections
+## 3. Saving Judgments & Case Filings to Our Collections
 
 1. **Temple & community litigation archives:** Save Kāñcī Varadarāja temple *goṣṭhi* and administration orders under `~/gitland/vishvAsa/purANam_vaiShNavam/content/history/kAnchI/varadarAja-mandiram/` (`goShTi/articles/` or `administration/articles/`).
-2. **Filename convention:** `YYYY-MM-DD_<short-slug>.md` (matching existing entries like `2020-02_judgement.md`, `2025-11-28_judgement.md`, `2026-08-17_wp-9273-2019_order.md`).
-3. **Formatting:**
+2. **Private/active legal case dossiers (`comm/legal/YT/`):** Save clean Markdown versions of filed/drafted pleadings, applications, affidavits, and court orders alongside the case note under `~/gitland/vishvAsa/rahaShTippanyaH/content/comm/legal/YT/<YYYY>-<topic>/YYYY-MM-DD_<slug>.md` (archiving source `.docx`/`.pdf` under `rahaH/` per the `docs` skill, omitting ID numbers).
+3. **Filename convention:** `YYYY-MM-DD_<short-slug>.md` (matching existing entries like `2020-02_judgement.md`, `2025-11-28_judgement.md`, `2026-08-17_wp-9273-2019_order.md`).
+4. **Formatting:**
    - Include Hugo TOML frontmatter (`+++\ntitle = "..."\n+++`) and a `Source:` line linking Indian Kanoon / official PDF URLs.
    - Strip repetitive PDF page footers (`https://www.mhc.tn.gov.in/judis`, `( Uploaded on: ... )`, `Page X of Y`) and unwrap body prose cleanly while putting the header/cause-title block in a fenced `text` block if heavily indented.
-4. **Update cross-references:** If a new appellate order supersedes or modifies an already-archived order, add a short `> **Status note:**` banner at the top of the superseded file and update citing notes (including YouTube conversation pages under `~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/`).
-5. **Legal log index:** Track active and past private/public legal disputes, police complaints, and RTI proceedings in `~/gitland/vishvAsa/rahaShTippanyaH/content/comm/legal/log.md` (format & checkbox rules: `logging` skill; person/org assessments: `relationship` skill).
+5. **Update cross-references:** If a new appellate order supersedes or modifies an already-archived order, add a short `> **Status note:**` banner at the top of the superseded file and update citing notes (including YouTube conversation pages under `~/gitland/vishvAsa/vishvAsa.github.io/content/conversations/YT/`).
+6. **Legal log index:** Track active and past private/public legal disputes, police complaints, and RTI proceedings in `~/gitland/vishvAsa/rahaShTippanyaH/content/comm/legal/log.md` (format & checkbox rules: `logging` skill; person/org assessments: `relationship` skill).
+   - For external drafts/messages (including not claiming an unhired lawyer), follow the `comm` skill's `Safety & Attribution Rules`.
 
 ## 4. Pre-Publish Legal & Privacy Review (Videos & Public Critiques)
 
