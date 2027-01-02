@@ -1243,9 +1243,10 @@ pub fn audit_padapatha_markdown(
                 findings.push(AuditFinding { category: "unhyphenated_dual_accent_compound".into(), path: path.to_string(), line: ln.clone(), detail: format!("multi-accent compound '{}' lacks compound hyphen", new_tok) });
             }
 
-            // 8.1.70 preceding-gati de-accent (arrow case)
+            // 8.1.70 preceding-gati de-accent (arrow case): skip 3-gati chains (G1 G2 G3 V) where G2 is legitimately de-accented before following gati G3
             if idx_it > 0 && !has_svara_mark(&new_tok) && prov.contains("८.१.७०")
                 && upasarga_bare_set().contains(prev_bare.as_str())
+                && !upasarga_bare_set().contains(next_bare.as_str())
                 && has_svara_mark(&flat[idx_it-1].1.r#ref)
                 && !prev_prov_gati.contains("कर्मप्रवचनीय")
                 && !prov.contains("कर्मप्रवचनीय") {
@@ -2224,6 +2225,28 @@ mod tests {
         assert_eq!(
             findings.iter().filter(|f| f.category == "purvapada_svara_mismatch_621").count(),
             1
+        );
+    }
+
+    #[test]
+    fn test_8170_allows_three_gati_chain() {
+        let md = r#"
+<details><summary>मूलम्</summary>
+
+उप॑स॒माव॑र्तन्ते ।
+</details>
+<details><summary>पद-पाठः (यान्त्रिकः)</summary>
+
+- उ᳓प (*TS*-723)
+- सम् (गतिर्गतौ अनुदात्तम्, पा॰ ८.१.७०, *MS*-207)
+- आ᳓ (*TS*-1105)
+- वर्तन्ते (तिङन्तम् अनुदात्तम्, पा॰ ८.१.२८, *TS*-3)
+</details>
+"#;
+        let (findings, _) = audit_padapatha_markdown(md, "tb.md", None, None, None, None);
+        assert!(
+            !findings.iter().any(|f| f.category == "known_false_svara_antipattern"),
+            "3-gati chain should not trigger 8.1.70 inverted-target finding: {findings:?}"
         );
     }
 }
