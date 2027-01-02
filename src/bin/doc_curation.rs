@@ -44,7 +44,7 @@ use doc_curation::pdf::ocr::{
 use doc_curation::pdf::splitter::{inventory_double_page_pdfs, split_all_double_page_pdfs};
 use doc_curation::remote_jobs::{cancel_kaggle_session, run_on_kaggle_interactive};
 use doc_curation::ebook::projects as ebook_projects;
-use doc_curation::mail_stream::{indiadivine, projects as mail_projects, ramanuja_org};
+use doc_curation::mail_stream::{dedup as mail_dedup, indiadivine, projects as mail_projects, ramanuja_org};
 use doc_curation::sanskrit::accent::auditor::audit_directory_trees_with_options;
 use doc_curation::sanskrit::accent::backfill::backfill_corpora_in_directories;
 use doc_curation::sanskrit::accent::stats::{
@@ -699,6 +699,25 @@ enum MailStreamCommands {
         refresh_index: bool,
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Deduplicate a mail_stream repo against canonical mail_stream repos and/or internally
+    Dedup {
+        #[arg(long, default_value = indiadivine::DEST_BASE)]
+        target_dir: PathBuf,
+        #[arg(long = "canonical-dir", default_values_t = vec![ramanuja_org::DEST_BASE.to_string()])]
+        canonical_dirs: Vec<String>,
+        #[arg(long)]
+        no_internal: bool,
+        #[arg(long, default_value_t = 0.85)]
+        cross_min_jaccard: f64,
+        #[arg(long, default_value_t = 0.88)]
+        intra_min_jaccard: f64,
+        #[arg(long, default_value_t = 2)]
+        workers: usize,
+        #[arg(long)]
+        apply: bool,
+        #[arg(long)]
+        report: Option<PathBuf>,
     },
 }
 
@@ -4617,6 +4636,30 @@ fn run(cli: Cli) -> Result<(), String> {
                 };
                 let stats = indiadivine::archive_forum(&cfg)?;
                 println!("{}", serde_json::to_string_pretty(&stats).unwrap());
+                Ok(())
+            }
+            MailStreamCommands::Dedup {
+                target_dir,
+                canonical_dirs,
+                no_internal,
+                cross_min_jaccard,
+                intra_min_jaccard,
+                workers,
+                apply,
+                report,
+            } => {
+                let cfg = mail_dedup::DedupConfig {
+                    target_dir,
+                    canonical_dirs: canonical_dirs.into_iter().map(PathBuf::from).collect(),
+                    dedup_internal: !no_internal,
+                    cross_min_jaccard,
+                    intra_min_jaccard,
+                    workers,
+                    apply,
+                    report_path: report,
+                };
+                let rep = mail_dedup::run_dedup(&cfg)?;
+                println!("{}", serde_json::to_string_pretty(&rep).unwrap());
                 Ok(())
             }
         },
