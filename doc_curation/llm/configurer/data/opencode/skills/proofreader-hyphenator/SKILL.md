@@ -58,7 +58,7 @@ interrupted, rate-limited, or pruned agent sessions:
     telemetry reporting `window` and `weekly` `usedPercent`), check remaining
     5-hour and weekly quota before launching large waves and between batches.
     Canonical checkers: `remote-execution` skill, "LLM providers" → "Quota checkers" (the `/quota` command follows it).
-  - If **over 70% of either quota is consumed (<30% remaining)** — **exception:** when the weekly quota resets within **24 hours**, relax the **weekly** guard to **<3% remaining** (and allow exhausting 5-hour windows while weekly stays ≥3% so expiring weekly quota can be utilized) — do **not**
+  - If **over 70% of either quota is consumed (<30% remaining)** — **exception:** when the weekly quota resets within **24 hours**, relax the **weekly** guard to **<3% remaining** and allow burning down 5-hour windows while still keeping **≥3% of the 5-hour allowance reserved for its final hour** (so interactive work stays unblocked) — do **not**
     start new chapters or heavy batches: validate and save any already-finished
     clean slices/files, update `<details><summary>LLM proofreading state</summary>`
     with exact progress/offsets/pending files, and **stop** cleanly.
