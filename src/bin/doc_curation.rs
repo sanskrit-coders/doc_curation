@@ -374,18 +374,21 @@ enum Commands {
     },
     /// Clean OCR translation, convert Sanskrit to blocks (optional), align via local bilingual DP, bind footnotes, and wrap in सर्वाष् टीकाः
     InterleaveTranslation {
-        /// Target Sanskrit Markdown file
+        /// Target Sanskrit Markdown file or directory of chapter .md files
         #[arg(long)]
         target: PathBuf,
-        /// Plain translation Markdown/text file
+        /// Plain or <details>-wrapped translation file or directory
         #[arg(long)]
         translation: PathBuf,
-        /// Optional output path (defaults to overwriting --target)
+        /// Optional output file/directory path (defaults to overwriting --target)
         #[arg(long)]
         out: Option<PathBuf>,
         /// Translation block <summary> title
         #[arg(long, default_value = "Translation")]
         translation_title: String,
+        /// Optional <summary> title to extract from --translation instead of treating it as plain text
+        #[arg(long)]
+        translation_source_summary: Option<String>,
         /// Optional marker line in --target where Sanskrit body starts
         #[arg(long)]
         start_marker: Option<String>,
@@ -916,6 +919,27 @@ enum WhatsappCommands {
         download_patterns: Vec<String>,
         #[arg(long)]
         download_dir: Option<PathBuf>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Send a WhatsApp DM text message and/or document attachments via live WhatsApp Web in chrome-agent
+    Send {
+        #[arg(long)]
+        chat: String,
+        #[arg(long, allow_hyphen_values = true)]
+        body: Option<String>,
+        #[arg(long)]
+        body_file: Option<PathBuf>,
+        #[arg(long = "attach")]
+        attachments: Vec<PathBuf>,
+        #[arg(long, default_value = DEFAULT_CDP_URL)]
+        cdp_url: String,
+        #[arg(long)]
+        llm_name: Option<String>,
+        #[arg(long, allow_hyphen_values = true)]
+        prompt: Option<String>,
+        #[arg(long)]
+        dry_run: bool,
         #[arg(long)]
         json: bool,
     },
@@ -3821,6 +3845,7 @@ fn run(cli: Cli) -> Result<(), String> {
             translation,
             out,
             translation_title,
+            translation_source_summary,
             start_marker,
             text_to_blocks,
             no_hyphenate,
@@ -3832,6 +3857,7 @@ fn run(cli: Cli) -> Result<(), String> {
         } => {
             let cfg = doc_curation::translation::plain_interleaver::PlainInterleaveConfig {
                 translation_title,
+                translation_source_summary,
                 start_marker,
                 text_to_blocks,
                 hyphenate_vp: !no_hyphenate,
@@ -4270,6 +4296,34 @@ fn run(cli: Cli) -> Result<(), String> {
                     println!("{}", serde_json::to_string_pretty(&rep).unwrap());
                 } else {
                     print!("{}", whatsapp::format_web_report(&rep));
+                }
+                Ok(())
+            }
+            WhatsappCommands::Send {
+                chat,
+                body,
+                body_file,
+                attachments,
+                cdp_url,
+                llm_name,
+                prompt,
+                dry_run,
+                json: as_json,
+            } => {
+                let rep = whatsapp::send_whatsapp_web(
+                    &cdp_url,
+                    &chat,
+                    body.as_deref(),
+                    body_file.as_deref(),
+                    &attachments,
+                    llm_name.as_deref(),
+                    prompt.as_deref(),
+                    dry_run,
+                )?;
+                if as_json {
+                    println!("{}", serde_json::to_string_pretty(&rep).unwrap());
+                } else {
+                    print!("{}", whatsapp::format_wa_send_report(&rep));
                 }
                 Ok(())
             }
@@ -4863,11 +4917,13 @@ fn run(cli: Cli) -> Result<(), String> {
                 dry_run,
             ).map_err(|e| e.to_string())?;
             println!(
-                "files_modified={}, inserted_9k={} (ck_fb={}), inserted_12k={}, inserted_24k={} (ck_fb={}), inserted_36k={}, inserted_arumpadam={}, inserted_nrr={}, pruned_pba={}/{}B, pruned_ck={}/{}L, missing_units={}",
+                "files_modified={}, inserted_9k={} (ck_fb={}), inserted_9k_sa={}, inserted_12k={}, inserted_18k={}, inserted_24k={} (ck_fb={}), inserted_36k={}, inserted_arumpadam={}, inserted_nrr={}, pruned_pba={}/{}B, pruned_ck={}/{}L, missing_units={}",
                 stats.files_modified,
                 stats.inserted_9k,
                 stats.fallback_9k_from_ck,
+                stats.inserted_9k_sa,
                 stats.inserted_12k,
+                stats.inserted_18k,
                 stats.inserted_24k,
                 stats.fallback_24k_from_ck,
                 stats.inserted_36k,

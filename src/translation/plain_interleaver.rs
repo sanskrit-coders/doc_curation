@@ -6,8 +6,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use walkdir::WalkDir;
 
 use fancy_regex::Regex as FRegex;
 use regex::Regex;
@@ -51,6 +52,7 @@ impl Default for TextToBlocksConfig {
 #[derive(Debug, Clone)]
 pub struct PlainInterleaveConfig {
     pub translation_title: String,
+    pub translation_source_summary: Option<String>,
     pub start_marker: Option<String>,
     pub text_to_blocks: bool,
     pub hyphenate_vp: bool,
@@ -64,6 +66,7 @@ impl Default for PlainInterleaveConfig {
     fn default() -> Self {
         Self {
             translation_title: "Translation".to_string(),
+            translation_source_summary: None,
             start_marker: None,
             text_to_blocks: false,
             hyphenate_vp: true,
@@ -80,6 +83,7 @@ impl Default for PlainInterleaveConfig {
 pub struct PlainInterleaveReport {
     pub target: String,
     pub translation: String,
+    pub files_processed: usize,
     pub mula_blocks: usize,
     pub translation_blocks_inserted: usize,
     pub chapter_chunks_aligned: usize,
@@ -538,6 +542,15 @@ pub fn interleave_plain_translation(
     translation_raw: &str,
     cfg: &PlainInterleaveConfig,
 ) -> Result<(String, PlainInterleaveReport), String> {
+    interleave_plain_translation_impl(target_md, translation_raw, cfg, true)
+}
+
+fn interleave_plain_translation_impl(
+    target_md: &str,
+    translation_raw: &str,
+    cfg: &PlainInterleaveConfig,
+    run_postprocess: bool,
+) -> Result<(String, PlainInterleaveReport), String> {
     let mut host_md = target_md.to_string();
     let has_mula = host_md.contains("<summary>मूलम्</summary>");
     if cfg.text_to_blocks || !has_mula {
@@ -554,7 +567,7 @@ pub fn interleave_plain_translation(
     let fn_ref_re = Regex::new(r"\[\^([^\]]+)\]").unwrap();
 
     // Locate all <details><summary>मूलम्</summary> blocks in host_md (top-level or nested inside सर्वाष् टीकाः)
-    let all_details = parse_details(&host_md, Some(r"^मूलम्$"), true, false, false, false)
+    let all_details = parse_details(&host_md, Some(r"^मूलम्$"), true, true, false, false)
         .map_err(|e| e.to_string())?;
     let mula_blocks: Vec<_> = all_details
         .into_iter()
@@ -657,18 +670,22 @@ pub fn interleave_plain_translation(
     out_parts.push(slice_chars(&host_md, &cmap, cursor_c, cmap.char_len()));
 
     let mut result = out_parts.concat();
-    result = define_footnotes_near_use(&result, true).unwrap_or(result);
+    let mut balanced = true;
+    if run_postprocess {
+        result = define_footnotes_near_use(&result, true).unwrap_or(result);
 
-    if cfg.wrap_sarvash_tikah {
-        let mut opts = WrapOptions::default();
-        opts.exclude_open_patterns = vec![r"^विश्वास-टिप्पनी".to_string()];
-        result = wrap_commentaries_in_details(&result, &opts).map_err(|e| e.to_string())?;
+        if cfg.wrap_sarvash_tikah {
+            let mut opts = WrapOptions::default();
+            opts.exclude_open_patterns = vec![r"^विश्वास-टिप्पनी".to_string()];
+            result = wrap_commentaries_in_details(&result, &opts).map_err(|e| e.to_string())?;
+        }
+
+        balanced = check_details_balanced(&result, "interleave_plain_translation", true);
     }
-
-    let balanced = check_details_balanced(&result, "interleave_plain_translation", true);
     let report = PlainInterleaveReport {
         target: String::new(),
         translation: String::new(),
+        files_processed: 1,
         mula_blocks: mula_blocks.len(),
         translation_blocks_inserted: inserted,
         chapter_chunks_aligned,
@@ -679,6 +696,98 @@ pub fn interleave_plain_translation(
     Ok((result, report))
 }
 
+fn collect_sorted_md_files(dir: &Path, include_txt: bool) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    for entry in WalkDir::new(dir).follow_links(false) {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let path = entry.path();
+        let rel = path.strip_prefix(dir).unwrap_or(path);
+        if rel.components().any(|c| {
+            let s = c.as_os_str().to_string_lossy();
+            s == "meta" || s == "private"
+        }) {
+            continue;
+        }
+        let fname = path.file_name().and_then(|s| s.to_str()).unwrap_or("");
+        if fname == "_index.md" {
+            continue;
+        }
+        let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("");
+        if ext == "md" || (include_txt && ext == "txt") {
+            files.push(path.to_path_buf());
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+fn extract_translation_from_summary(raw: &str, summary_title: &str) -> Result<String, String> {
+    let blocks = parse_details(raw, None, true, true, false, false).map_err(|e| e.to_string())?;
+    let wanted = summary_title.trim();
+    let parts: Vec<String> = blocks
+        .into_iter()
+        .filter(|b| b.title.trim() == wanted)
+        .map(|b| b.body_raw.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    Ok(parts.join("\n\n"))
+}
+
+fn read_translation_input(
+    translation_path: &Path,
+    source_summary: Option<&str>,
+) -> Result<String, String> {
+    if translation_path.is_dir() {
+        let files = collect_sorted_md_files(translation_path, true)?;
+        if files.is_empty() {
+            return Err(format!(
+                "No translation files found under directory {}",
+                translation_path.display()
+            ));
+        }
+        let mut chunks = Vec::new();
+        for f in files {
+            let raw = fs::read_to_string(&f).map_err(|e| e.to_string())?;
+            if let Some(title) = source_summary {
+                let extracted = extract_translation_from_summary(&raw, title)?;
+                if !extracted.is_empty() {
+                    chunks.push(extracted);
+                }
+            } else {
+                let (_, body) = split_header_rest(&raw);
+                let bt = body.trim();
+                if !bt.is_empty() {
+                    chunks.push(bt.to_string());
+                }
+            }
+        }
+        if chunks.is_empty() {
+            return Err(format!(
+                "No translation content extracted from {}",
+                translation_path.display()
+            ));
+        }
+        Ok(chunks.join("\n\n"))
+    } else {
+        let raw = fs::read_to_string(translation_path).map_err(|e| e.to_string())?;
+        if let Some(title) = source_summary {
+            let extracted = extract_translation_from_summary(&raw, title)?;
+            if extracted.is_empty() {
+                return Err(format!(
+                    "No <summary>{title}</summary> blocks found in {}",
+                    translation_path.display()
+                ));
+            }
+            Ok(extracted)
+        } else {
+            Ok(raw)
+        }
+    }
+}
+
 pub fn interleave_plain_translation_paths(
     target_path: &Path,
     translation_path: &Path,
@@ -686,16 +795,131 @@ pub fn interleave_plain_translation_paths(
     cfg: &PlainInterleaveConfig,
     dry_run: bool,
 ) -> Result<PlainInterleaveReport, String> {
-    let target_raw = fs::read_to_string(target_path).map_err(|e| e.to_string())?;
-    let tr_raw = fs::read_to_string(translation_path).map_err(|e| e.to_string())?;
-    let (rendered, mut rep) = interleave_plain_translation(&target_raw, &tr_raw, cfg)?;
+    let tr_raw = read_translation_input(
+        translation_path,
+        cfg.translation_source_summary.as_deref(),
+    )?;
+
+    if !target_path.is_dir() {
+        let target_raw = fs::read_to_string(target_path).map_err(|e| e.to_string())?;
+        let (rendered, mut rep) = interleave_plain_translation(&target_raw, &tr_raw, cfg)?;
+        rep.target = target_path.display().to_string();
+        rep.translation = translation_path.display().to_string();
+        rep.dry_run = dry_run;
+        if !dry_run {
+            let dest = out_path.unwrap_or(target_path);
+            fs::write(dest, rendered).map_err(|e| e.to_string())?;
+        }
+        return Ok(rep);
+    }
+
+    let files = collect_sorted_md_files(target_path, false)?;
+    if files.is_empty() {
+        return Err(format!(
+            "No target .md files found under directory {}",
+            target_path.display()
+        ));
+    }
+
+    // Prepare each file independently (preserving header & running per-file text-to-blocks if needed),
+    // then join with ASCII HTML comment boundary markers that text_to_blocks and DP treat as inert passthroughs.
+    let mut headers: Vec<String> = Vec::with_capacity(files.len());
+    let mut joined_parts: Vec<String> = Vec::with_capacity(files.len());
+    for (idx, f) in files.iter().enumerate() {
+        let raw = fs::read_to_string(f).map_err(|e| e.to_string())?;
+        let (head, body) = if let Some(marker) = cfg.start_marker.as_deref() {
+            if let Some(pos) = raw.find(marker) {
+                let cut = raw[pos..]
+                    .find('\n')
+                    .map(|off| pos + off + 1)
+                    .unwrap_or(raw.len());
+                (raw[..cut].to_string(), raw[cut..].to_string())
+            } else {
+                split_header_rest(&raw)
+            }
+        } else {
+            split_header_rest(&raw)
+        };
+        let has_mula = body.contains("<summary>मूलम्</summary>");
+        let prepped = if cfg.text_to_blocks || !has_mula {
+            let tcfg = TextToBlocksConfig {
+                start_marker: None,
+                hyphenate_vp: cfg.hyphenate_vp,
+                resolve_vp_flags: cfg.resolve_vp_flags,
+                wrap_sarvash_tikah: false,
+            };
+            text_to_vipra_mula_blocks_md(&body, &tcfg)?
+        } else {
+            body
+        };
+        headers.push(head);
+        joined_parts.push(format!(
+            "<!-- __DOC_CURATION_FILE_{idx}__ -->\n\n{}",
+            prepped.trim()
+        ));
+    }
+
+    let joined_md = joined_parts.join("\n\n");
+    let mut inner_cfg = cfg.clone();
+    inner_cfg.text_to_blocks = false;
+    inner_cfg.start_marker = None;
+    inner_cfg.wrap_sarvash_tikah = false;
+    let (aligned_joined, mut rep) =
+        interleave_plain_translation_impl(&joined_md, &tr_raw, &inner_cfg, false)?;
+
+    // Split back on boundary markers and run footnote binding + wrapping + balance check per file.
+    let mut split_bodies: Vec<String> = Vec::with_capacity(files.len());
+    let mut remainder = aligned_joined.as_str();
+    for idx in 0..files.len() {
+        let marker = format!("<!-- __DOC_CURATION_FILE_{idx}__ -->");
+        let after_marker = remainder
+            .split_once(&marker)
+            .map(|(_, rest)| rest)
+            .ok_or_else(|| format!("Lost internal file marker {marker}"))?;
+        if idx + 1 < files.len() {
+            let next_marker = format!("<!-- __DOC_CURATION_FILE_{}__ -->", idx + 1);
+            let (chunk, rest) = after_marker
+                .split_once(&next_marker)
+                .ok_or_else(|| format!("Lost internal file marker {next_marker}"))?;
+            split_bodies.push(chunk.trim().to_string());
+            remainder = &after_marker[chunk.len()..];
+            let _ = rest;
+        } else {
+            split_bodies.push(after_marker.trim().to_string());
+        }
+    }
+
+    let mut all_balanced = true;
+    for ((f, head), body_part) in files.iter().zip(headers.into_iter()).zip(split_bodies.into_iter()) {
+        let mut rendered = format!("{}{}\n", head, body_part);
+        rendered = define_footnotes_near_use(&rendered, true).unwrap_or(rendered);
+        if cfg.wrap_sarvash_tikah {
+            let mut opts = WrapOptions::default();
+            opts.exclude_open_patterns = vec![r"^विश्वास-टिप्पनी".to_string()];
+            rendered = wrap_commentaries_in_details(&rendered, &opts).map_err(|e| e.to_string())?;
+        }
+        let f_bal = check_details_balanced(&rendered, &f.display().to_string(), true);
+        all_balanced &= f_bal;
+        if !dry_run {
+            let dest = if let Some(out_dir) = out_path {
+                let rel = f.strip_prefix(target_path).unwrap_or(f);
+                let d = out_dir.join(rel);
+                if let Some(p) = d.parent() {
+                    fs::create_dir_all(p).map_err(|e| e.to_string())?;
+                }
+                d
+            } else {
+                f.clone()
+            };
+            fs::write(&dest, rendered).map_err(|e| e.to_string())?;
+        }
+    }
+
     rep.target = target_path.display().to_string();
     rep.translation = translation_path.display().to_string();
+    rep.files_processed = files.len();
+    rep.details_balanced = all_balanced;
     rep.dry_run = dry_run;
-    if !dry_run {
-        let dest = out_path.unwrap_or(target_path);
-        fs::write(dest, rendered).map_err(|e| e.to_string())?;
-    }
     Ok(rep)
 }
 
@@ -768,5 +992,88 @@ FOOTNOTES
         assert!(clean.contains("Super-imposition is two-fold."));
         assert!(!clean.contains("(२)"));
         assert_eq!(fns.get("[^1]").map(|s| s.as_str()), Some("[^1]: Each element is divided into five parts."));
+    }
+
+    #[test]
+    fn test_interleave_plain_translation_dir_and_summary_roundtrip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tgt_dir = tmp.path().join("target");
+        let out_dir = tmp.path().join("out");
+        fs::create_dir_all(&tgt_dir).unwrap();
+        fs::write(
+            tgt_dir.join("_index.md"),
+            "+++\ntitle = \"+Index\"\n+++\n",
+        )
+        .unwrap();
+        fs::write(
+            tgt_dir.join("01.md"),
+            "+++\ntitle = \"01\"\n+++\n\nदृक् दृश्यं चेति द्वौ पदार्थौ ।\n",
+        )
+        .unwrap();
+        fs::write(
+            tgt_dir.join("02.md"),
+            "+++\ntitle = \"02\"\n+++\n\nज्ञानं द्विविधम् । नित्य-ज्ञानं वृत्ति-ज्ञानं चेति ।\n",
+        )
+        .unwrap();
+
+        let tr_path = tmp.path().join("src.md");
+        fs::write(
+            &tr_path,
+            "\
+<details><summary>सर्वाष् टीकाः</summary>
+
+<details><summary>GPT Src</summary>
+
+There are two substances: the Seeing and the Seen.
+</details>
+
+<details><summary>मूलम्</summary>
+
+दृक् दृश्यं चेति द्वौ पदार्थौ ।
+</details>
+
+</details>
+
+<details><summary>सर्वाष् टीकाः</summary>
+
+<details><summary>GPT Src</summary>
+
+Knowledge is of two kinds, eternal knowledge and functional knowledge.
+</details>
+
+<details><summary>मूलम्</summary>
+
+ज्ञानं द्विविधम् । नित्य-ज्ञानं वृत्ति-ज्ञानं चेति ।
+</details>
+
+</details>
+",
+        )
+        .unwrap();
+
+        let cfg = PlainInterleaveConfig {
+            translation_title: "GPT Out".to_string(),
+            translation_source_summary: Some("GPT Src".to_string()),
+            text_to_blocks: true,
+            hyphenate_vp: false,
+            resolve_vp_flags: true,
+            wrap_sarvash_tikah: true,
+            ..Default::default()
+        };
+        let rep = interleave_plain_translation_paths(&tgt_dir, &tr_path, Some(&out_dir), &cfg, false)
+            .unwrap();
+        assert_eq!(rep.files_processed, 2);
+        assert_eq!(rep.mula_blocks, 2);
+        assert_eq!(rep.translation_blocks_inserted, 2);
+        assert!(rep.details_balanced);
+
+        let f1 = fs::read_to_string(out_dir.join("01.md")).unwrap();
+        let f2 = fs::read_to_string(out_dir.join("02.md")).unwrap();
+        assert!(f1.starts_with("+++\ntitle = \"01\"\n+++"));
+        assert!(f1.contains("<details><summary>GPT Out</summary>"));
+        assert!(f1.contains("Seeing and the Seen"));
+        assert!(!f1.contains("__DOC_CURATION_FILE_"));
+        assert!(f2.starts_with("+++\ntitle = \"02\"\n+++"));
+        assert!(f2.contains("Knowledge is of two kinds"));
     }
 }
