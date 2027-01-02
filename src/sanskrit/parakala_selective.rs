@@ -14,7 +14,7 @@ use crate::Result;
 
 const C02_COUNTS: [usize; 10] = [11, 11, 11, 11, 11, 11, 13, 11, 11, 11];
 const STD_COUNTS: [usize; 10] = [11; 10];
-const TAMIL_DEVA_CHARS: &[char] = &['ऎ', 'ऒ', 'ऱ', 'ऴ', 'ऩ'];
+const TAMIL_DEVA_CHARS: &[char] = &['ऎ', 'ॆ', 'ऒ', 'ॊ', 'ऱ', 'ऴ', 'ऩ'];
 
 #[derive(Clone, Debug, Default)]
 pub struct AssembleParakalaStats {
@@ -306,7 +306,7 @@ pub fn hyphenate_parakala_9k_skt_text(text: &str) -> String {
     Regex::new(r"(?m)(^|[,.;:\n(“])([^,.;:\n()“”—–\-]+?)(\s+[—–\-]\s+)").unwrap()
   });
   let tamil_word_re = TAMIL_WORD_RE.get_or_init(|| {
-    Regex::new(r"[^\s()\[\]“”।॥,.—–\-]*[ऎऒऱऴऩ][^\s()\[\]“”।॥,.—–\-]*").unwrap()
+    Regex::new(r"[^\s()\[\]“”।॥,.—–\-]*[ऎॆऒॊऱऴऩ][^\s()\[\]“”।॥,.—–\-]*").unwrap()
   });
   let ascii_re = ASCII_RE.get_or_init(|| Regex::new(r"\b[A-Za-z][A-Za-z0-9._:/\-]*\b").unwrap());
 

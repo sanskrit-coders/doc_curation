@@ -22,7 +22,7 @@ pub fn fallback_lexicon_split_word(word: &str) -> String {
         return word.to_string();
     }
     let slp = devanagari_to_slp1(word);
-    if word_count_slp1(&slp) >= 8 || slp.len() < 4 {
+    if !slp.is_ascii() || word_count_slp1(&slp) >= 8 || slp.len() < 4 {
         return word.to_string();
     }
     let b = slp.as_bytes();
@@ -180,5 +180,13 @@ mod tests {
         assert!(md_out.contains("[^1]: टिप्पणी फलम् अश्नुते"));
         assert!(md_out.contains("```\nफलमश्नुते\n```"));
         assert!(md_out.contains("धर्मार्थ-कामाः[^1]"));
+    }
+
+    #[test]
+    fn test_fallback_lexicon_split_word_non_ascii_slp_safe() {
+        // Devanagari words with Tamil/Dravidian short vowels (e.g. ॊ/ॆ/ऱ) retain non-ASCII UTF-8
+        // bytes after devanagari_to_slp1 and must return unchanged instead of panicking on byte slices.
+        assert_eq!(fallback_lexicon_split_word("कॊण्डपॆण्डिरिति"), "कॊण्डपॆण्डिरिति");
+        assert_eq!(fallback_lexicon_split_word("मऱ्ऱु"), "मऱ्ऱु");
     }
 }
