@@ -10,7 +10,7 @@ use crate::hugo_site::tsv_store;
 use crate::hugo_site::{expanduser, SITE_BASE, VISHVASA_DIR};
 use crate::llm::proofreader::guards::{clean_non_sanskrit_markdown, NonSanskritCleanConfig};
 use crate::pdf::get_pdf_page_count;
-use crate::sanskrit::fixer::devanagarify_kannada_markdown_text;
+use crate::sanskrit::fixer::{devanagarify_kannada_markdown_text, devanagarify_telugu_markdown_text};
 use crate::sanskrit::proofread_check::check_markdown;
 use crate::scraping::misc_sites::meghamaalaa::devanagarify_tamil_markdown_text;
 use serde::{Deserialize, Serialize};
@@ -57,6 +57,7 @@ pub struct IngestOptions {
     pub index_author: Option<String>,
     pub devanagarify_tamil: bool,
     pub devanagarify_kannada: bool,
+    pub devanagarify_telugu: bool,
     pub map_source: String,
     pub extraction_tool: String,
     pub extra_drop_regex: Option<String>,
@@ -81,6 +82,7 @@ impl Default for IngestOptions {
             index_author: None,
             devanagarify_tamil: false,
             devanagarify_kannada: false,
+            devanagarify_telugu: false,
             map_source: "drive-ocr".to_string(),
             extraction_tool: "drive-ocr".to_string(),
             extra_drop_regex: None,
@@ -190,6 +192,8 @@ pub fn render_ingested_markdown(
             " + Tamil->Devanāgarī transliteration"
         } else if opts.devanagarify_kannada {
             " + Kannada->Devanāgarī transliteration"
+        } else if opts.devanagarify_telugu {
+            " + Telugu->Devanāgarī transliteration"
         } else {
             ""
         };
@@ -211,6 +215,8 @@ pub fn render_ingested_markdown(
             devanagarify_tamil_markdown_text(s)
         } else if opts.devanagarify_kannada {
             devanagarify_kannada_markdown_text(s).0
+        } else if opts.devanagarify_telugu {
+            devanagarify_telugu_markdown_text(s).0
         } else {
             s.to_string()
         }
@@ -224,7 +230,7 @@ pub fn render_ingested_markdown(
     let title_final = translit_field(&spec.title);
     let author_final = translit_field(author_raw);
     let script = spec.script.as_deref().unwrap_or_else(|| {
-        if opts.devanagarify_tamil || opts.devanagarify_kannada {
+        if opts.devanagarify_tamil || opts.devanagarify_kannada || opts.devanagarify_telugu {
             "devanagari"
         } else {
             "latin"
@@ -260,6 +266,8 @@ pub fn render_ingested_markdown(
         devanagarify_tamil_markdown_text(&body_raw)
     } else if opts.devanagarify_kannada {
         devanagarify_kannada_markdown_text(&body_raw).0
+    } else if opts.devanagarify_telugu {
+        devanagarify_telugu_markdown_text(&body_raw).0
     } else {
         body_raw
     };
@@ -278,6 +286,18 @@ pub fn render_ingested_markdown(
             "{}: {} Tamil characters remain after devanagarify_tamil",
             spec.site_rel, tamil_chars_left
         ));
+    }
+    if opts.devanagarify_telugu {
+        let telugu_chars_left = final_md
+            .chars()
+            .filter(|c| ('\u{0C00}'..='\u{0C7F}').contains(c))
+            .count();
+        if telugu_chars_left > 0 {
+            return Err(format!(
+                "{}: {} Telugu characters remain after devanagarify_telugu",
+                spec.site_rel, telugu_chars_left
+            ));
+        }
     }
 
     let issues = check_markdown(&final_md);
@@ -456,6 +476,11 @@ pub fn ingest_ocr_books(
                     devanagarify_kannada_markdown_text(idx_title_raw).0,
                     devanagarify_kannada_markdown_text(idx_author_raw).0,
                 )
+            } else if opts.devanagarify_telugu {
+                (
+                    devanagarify_telugu_markdown_text(idx_title_raw).0,
+                    devanagarify_telugu_markdown_text(idx_author_raw).0,
+                )
             } else {
                 (idx_title_raw.to_string(), idx_author_raw.to_string())
             };
@@ -469,7 +494,7 @@ pub fn ingest_ocr_books(
                     escape_toml_basic_string(idx_author.trim())
                 ));
             }
-            if opts.devanagarify_tamil || opts.devanagarify_kannada {
+            if opts.devanagarify_tamil || opts.devanagarify_kannada || opts.devanagarify_telugu {
                 idx_fm.push_str("unicode_script = \"devanagari\"\n");
             }
             idx_fm.push_str("+++\n");
@@ -755,5 +780,35 @@ mod tests {
         assert!(res.markdown.contains("रामानुज"));
         assert!(res.markdown.contains("<http://acharya.org/bk/test.pdf>"));
         assert_eq!(res.source_url, "http://acharya.org/bk/test.pdf");
+    }
+
+    #[test]
+    fn test_render_ingested_markdown_telugu_devanagarify() {
+        let spec = IngestBookSpec {
+            ao_id: String::new(),
+            src_txt: PathBuf::from("/tmp/dummy.txt"),
+            src_pdf: None,
+            vv_rel: "test/te.pdf".to_string(),
+            site_rel: "kAvyam/te.md".to_string(),
+            title: "భగవద్విషయమ్".to_string(),
+            author: Some("నమ్మాఴ్వార్".to_string()),
+            pages: Some(12),
+            script: None,
+            extra_drop_regex: None,
+            source_url: None,
+        };
+        let opts = IngestOptions {
+            devanagarify_telugu: true,
+            extraction_tool: "drive 20270102".to_string(),
+            pending_note: "Test Telugu.".to_string(),
+            ..Default::default()
+        };
+        let res = render_ingested_markdown("శ్రీమతే రామానుజాయ నమః.\n", &spec, 12, &opts).unwrap();
+        assert!(res.markdown.contains("unicode_script = \"devanagari\""));
+        assert!(res.markdown.contains("title = \"भगवद्विषयम्\""));
+        assert!(res.markdown.contains("author = \"नम्माळ्वार्\"") || res.markdown.contains("नम्माऴ्वार्"));
+        assert!(res.markdown.contains("श्रीमतॆ रामानुजाय नमः") || res.markdown.contains("श्रीमते रामानुजाय नमः"));
+        assert!(res.markdown.contains("Telugu->Devanāgarī transliteration"));
+        assert!(!res.markdown.chars().any(|c| ('\u{0C00}'..='\u{0C7F}').contains(&c)));
     }
 }

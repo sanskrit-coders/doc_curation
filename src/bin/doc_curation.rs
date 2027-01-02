@@ -206,6 +206,9 @@ enum Commands {
         /// Transliterate Kannada runs to Devanāgarī
         #[arg(long)]
         devanagarify_kannada: bool,
+        /// Transliterate Telugu runs (incl. Telugu-script Maṇipravāḷam) to Devanāgarī and verify 0 Telugu chars remain
+        #[arg(long)]
+        devanagarify_telugu: bool,
         /// Value for `map_source` column in map.tsv
         #[arg(long, default_value = "drive-ocr")]
         map_source: String,
@@ -2091,6 +2094,7 @@ fn run(cli: Cli) -> Result<(), String> {
             index_author,
             devanagarify_tamil,
             devanagarify_kannada,
+            devanagarify_telugu,
             map_source,
             extraction_tool,
             extra_drop_regex,
@@ -2116,6 +2120,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 index_author,
                 devanagarify_tamil,
                 devanagarify_kannada,
+                devanagarify_telugu,
                 map_source,
                 extraction_tool,
                 extra_drop_regex,
