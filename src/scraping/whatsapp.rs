@@ -2448,6 +2448,945 @@ pub fn format_wa_status_post_report(r: &WaStatusPostReport) -> String {
     out
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct WaSendReport {
+    pub cdp_url: String,
+    pub chat_query: String,
+    pub chat_header: String,
+    pub dry_run: bool,
+    pub sent_text: bool,
+    pub text_chars: usize,
+    pub text_preview: String,
+    pub sent_attachments: Vec<String>,
+}
+
+/// Normalize line endings and convert leading `- ` / `* ` Markdown list
+/// prefixes into `• ` so WhatsApp Web's Lexical editor does not turn the
+/// first item into a `<ul>` and double subsequent bullets as `• - ...`.
+pub fn prepare_wa_dm_text(text: &str) -> String {
+    let norm = text.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = Vec::new();
+    for line in norm.split('\n') {
+        let indent_len = line.len() - line.trim_start_matches([' ', '\t']).len();
+        let (indent, rest) = line.split_at(indent_len);
+        if let Some(after) = rest.strip_prefix("- ").or_else(|| rest.strip_prefix("* ")) {
+            out.push(format!("{indent}• {after}"));
+        } else {
+            out.push(line.to_string());
+        }
+    }
+    out.join("\n")
+}
+
+pub fn build_wa_send_text(
+    body: Option<&str>,
+    body_file: Option<&Path>,
+    llm_name: Option<&str>,
+    prompt: Option<&str>,
+    has_attachments: bool,
+) -> Result<Option<String>, String> {
+    if body.is_some() && body_file.is_some() {
+        return Err("Pass either --body or --body-file, not both".to_string());
+    }
+    let llm_opt = llm_name.map(str::trim).filter(|s| !s.is_empty());
+    let prompt_opt = prompt.map(str::trim).filter(|s| !s.is_empty());
+    if llm_opt.is_some() != prompt_opt.is_some() {
+        return Err("Provide both --llm-name and --prompt, or omit both".to_string());
+    }
+
+    let raw = if let Some(b) = body {
+        Some(b.to_string())
+    } else if let Some(p) = body_file {
+        Some(
+            fs::read_to_string(p)
+                .map_err(|e| format!("Failed reading --body-file {}: {e}", p.display()))?,
+        )
+    } else {
+        None
+    };
+
+    let trimmed = raw
+        .map(|s| {
+            s.trim_end_matches(|c| c == '\n' || c == '\r')
+                .to_string()
+        })
+        .filter(|s| !s.trim().is_empty());
+
+    match trimmed {
+        Some(msg) => {
+            let with_attr = if let (Some(llm), Some(pr)) = (llm_opt, prompt_opt) {
+                format!("Sent by {llm} on behest of vishvAsa's prompt - {{{pr}}}\n\n{msg}")
+            } else {
+                msg
+            };
+            Ok(Some(prepare_wa_dm_text(&with_attr)))
+        }
+        None => {
+            if has_attachments {
+                Ok(None)
+            } else {
+                Err("Nothing to send: provide --body, --body-file, or --attach".to_string())
+            }
+        }
+    }
+}
+
+fn validate_wa_attachments(attachments: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let mut resolved = Vec::with_capacity(attachments.len());
+    for p in attachments {
+        if !p.is_file() {
+            return Err(format!("Attachment is not an existing file: {}", p.display()));
+        }
+        let abs = fs::canonicalize(p)
+            .map_err(|e| format!("Failed resolving attachment {}: {e}", p.display()))?;
+        resolved.push(abs);
+    }
+    Ok(resolved)
+}
+
+fn header_matches_chat_query(
+    header: &str,
+    q_raw: &str,
+    matched_name: Option<&str>,
+    matched_pushname: Option<&str>,
+) -> bool {
+    let hl = header.trim().to_lowercase();
+    if hl.is_empty() {
+        return false;
+    }
+    let ql = q_raw.trim().to_lowercase();
+    if !ql.is_empty() && hl.contains(&ql) {
+        return true;
+    }
+    let q_digits = phone_key_from_str(q_raw);
+    if q_digits.len() >= 8 && phone_key_from_str(&hl).contains(&q_digits) {
+        return true;
+    }
+    if let Some(mn) = matched_name.map(str::trim).filter(|s| !s.is_empty()) {
+        if hl.contains(&mn.to_lowercase()) {
+            return true;
+        }
+    }
+    if let Some(mp) = matched_pushname.map(str::trim).filter(|s| !s.is_empty()) {
+        if hl.contains(&mp.to_lowercase()) {
+            return true;
+        }
+    }
+    // Unsaved phone contact whose WhatsApp header displays a pushname not cached in IndexedDB.
+    q_digits.len() >= 8 && matched_name.is_none() && matched_pushname.is_none()
+}
+
+fn clear_wa_sidebar_search(cdp: &mut CdpSession) -> Result<(), String> {
+    if let Ok(bval) = cdp.eval_js(
+        r#"(() => {
+          const btns = Array.from(document.querySelectorAll('#side button'));
+          const b = btns.find(x => /cancel|clear|back|end/i.test(x.getAttribute('aria-label') || ''));
+          if (!b) return "";
+          const rc = b.getBoundingClientRect();
+          if (rc.width === 0 || rc.height === 0) return "";
+          return JSON.stringify({x: rc.left + rc.width/2, y: rc.top + rc.height/2});
+        })()"#,
+        false,
+    ) {
+        if let Ok(btn) = serde_json::from_str::<Value>(bval.as_str().unwrap_or("{}")) {
+            if let (Some(bx), Some(by)) = (
+                btn.get("x").and_then(|v| v.as_f64()),
+                btn.get("y").and_then(|v| v.as_f64()),
+            ) {
+                cdp.click_xy(bx, by)?;
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+    }
+    let _ = cdp.eval_js(
+        r#"(() => { const i = document.querySelector('#side input[role="textbox"], #side [contenteditable="true"], #side input'); if (i) { i.focus(); if (i.select) i.select(); document.execCommand('selectAll', false, null); } })()"#,
+        false,
+    );
+    let _ = cdp.call(
+        "Input.dispatchKeyEvent",
+        json!({"type": "keyDown", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8}),
+    );
+    let _ = cdp.call(
+        "Input.dispatchKeyEvent",
+        json!({"type": "keyUp", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8}),
+    );
+    std::thread::sleep(Duration::from_millis(250));
+    Ok(())
+}
+
+fn close_wa_attachment_preview_if_open(cdp: &mut CdpSession) {
+    let has_prev = cdp
+        .eval_js(
+            r#"Array.from(document.querySelectorAll('[aria-label="Remove attachment"]')).some(b => b.getBoundingClientRect().width > 0)"#,
+            false,
+        )
+        .ok()
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if !has_prev {
+        return;
+    }
+    if let Ok(Some((cx, cy))) = eval_rect_center(
+        cdp,
+        r#"(() => {
+          const b = Array.from(document.querySelectorAll('button[aria-label="Close"], [role="button"][aria-label="Close"]'))
+            .find(x => {
+              const r = x.getBoundingClientRect();
+              return r.width > 0 && r.left >= 450 && r.top < 200;
+            });
+          if (!b) return "";
+          const r = b.getBoundingClientRect();
+          return JSON.stringify({x: r.left + r.width/2, y: r.top + r.height/2});
+        })()"#,
+    ) {
+        let _ = cdp.click_xy(cx, cy);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+fn open_whatsapp_web_chat_for_send(cdp: &mut CdpSession, chat_query: &str) -> Result<String, String> {
+    let q_raw = chat_query.trim();
+    if q_raw.is_empty() {
+        return Err("--chat is empty".to_string());
+    }
+    let q_lc = q_raw.to_lowercase();
+    let q_digits = phone_key_from_str(q_raw);
+
+    let idb_val = cdp.eval_js_with_timeout(
+        r#"(async () => {
+          return await new Promise((resolve, reject) => {
+            const req = indexedDB.open("model-storage");
+            req.onerror = () => reject(String(req.error));
+            req.onsuccess = () => {
+              const db = req.result;
+              const tx = db.transaction(["chat", "contact"], "readonly");
+              const contacts = new Map();
+              const putContact = (k, c) => {
+                if (!k) return;
+                const prev = contacts.get(k);
+                if (!prev || (!prev.name && c.name)) contacts.set(k, c);
+              };
+              let chats = [];
+              tx.objectStore("contact").getAll().onsuccess = e => {
+                for (const c of (e.target.result || [])) {
+                  putContact(c.id, c);
+                  if (typeof c.id === "string" && c.id.endsWith("@s.whatsapp.net")) {
+                    putContact(c.id.replace("@s.whatsapp.net", "@c.us"), c);
+                  }
+                  if (c.phoneNumber) putContact(c.phoneNumber, c);
+                }
+              };
+              tx.objectStore("chat").getAll().onsuccess = e => { chats = e.target.result || []; };
+              tx.oncomplete = () => {
+                const rows = chats.map(ch => {
+                  const jid = String(ch.id || "");
+                  const ct = contacts.get(jid) || contacts.get(ch.historyChatId || "") || {};
+                  return {
+                    jid,
+                    is_group: jid.endsWith("@g.us"),
+                    name: ch.name || ct.name || "",
+                    pushname: ct.pushname || "",
+                    phone: ct.phoneNumber || (jid.endsWith("@c.us") ? jid : ""),
+                  };
+                });
+                resolve(JSON.stringify(rows));
+              };
+            };
+          });
+        })()"#,
+        true,
+        30,
+    )?;
+
+    let chats: Vec<Value> = serde_json::from_str(idb_val.as_str().unwrap_or("[]")).unwrap_or_default();
+    let matched = chats.iter().find(|r| {
+        let jid = r.get("jid").and_then(|v| v.as_str()).unwrap_or("");
+        let name = r.get("name").and_then(|v| v.as_str()).unwrap_or("");
+        let pushname = r.get("pushname").and_then(|v| v.as_str()).unwrap_or("");
+        let phone = r.get("phone").and_then(|v| v.as_str()).unwrap_or("");
+        let pk = phone_key_from_str(phone.split('@').next().unwrap_or(phone));
+        jid.to_lowercase().contains(&q_lc)
+            || name.to_lowercase().contains(&q_lc)
+            || pushname.to_lowercase().contains(&q_lc)
+            || (q_digits.len() >= 8 && (pk == q_digits || phone.contains(&q_digits)))
+    });
+
+    let matched_name = matched
+        .and_then(|r| r.get("name").and_then(|v| v.as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let matched_pushname = matched
+        .and_then(|r| r.get("pushname").and_then(|v| v.as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let matched_is_group = matched.and_then(|r| r.get("is_group").and_then(|v| v.as_bool()));
+    let matched_phone_key = matched
+        .and_then(|r| r.get("phone").and_then(|v| v.as_str()))
+        .map(|p| phone_key_from_str(p.split('@').next().unwrap_or(p)))
+        .unwrap_or_default();
+
+    let search_term = if matched_is_group == Some(false)
+        && matched_phone_key.len() >= 8
+        && (q_digits.len() >= 8 || q_raw.contains('@'))
+    {
+        matched_phone_key
+    } else if !q_raw.contains('@') && q_digits.len() < 8 {
+        q_raw.to_string()
+    } else if let Some(ref mn) = matched_name {
+        mn.split_whitespace()
+            .find(|w| w.is_ascii() && w.len() >= 3)
+            .unwrap_or_else(|| mn.split_whitespace().next().unwrap_or(q_raw))
+            .to_string()
+    } else if !matched_phone_key.is_empty() {
+        matched_phone_key
+    } else {
+        q_raw.to_string()
+    };
+
+    if let Some((cx, cy)) = eval_rect_center(
+        cdp,
+        r#"(() => {
+          const btn = document.querySelector('header button[aria-label="Chats"], nav button[aria-label="Chats"], button[aria-label="Chats"]');
+          if (!btn || btn.getAttribute('aria-pressed') === 'true') return "";
+          const rc = btn.getBoundingClientRect();
+          if (rc.width === 0 || rc.height === 0) return "";
+          return JSON.stringify({x: rc.left + rc.width/2, y: rc.top + rc.height/2});
+        })()"#,
+    )? {
+        cdp.click_xy(cx, cy)?;
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    clear_wa_sidebar_search(cdp)?;
+
+    let (sx, sy) = eval_rect_center(
+        cdp,
+        r#"(() => {
+          const b = document.querySelector('#side input[role="textbox"], #side [contenteditable="true"], #side input');
+          if (!b) return "";
+          const rc = b.getBoundingClientRect();
+          if (rc.width === 0 || rc.height === 0) return "";
+          return JSON.stringify({x: rc.left + rc.width/2, y: rc.top + rc.height/2});
+        })()"#,
+    )?
+    .ok_or_else(|| "Could not locate WhatsApp Web sidebar search box".to_string())?;
+
+    cdp.click_xy(sx, sy)?;
+    std::thread::sleep(Duration::from_millis(250));
+    cdp.insert_text(&search_term)?;
+    std::thread::sleep(Duration::from_secs(2));
+
+    let rows_val = cdp.eval_js(
+        r#"(() => {
+          const rows = Array.from(document.querySelectorAll('#pane-side [role="row"]')).map(el => {
+            const rc = el.getBoundingClientRect();
+            return {
+              y: rc.top,
+              h: rc.height,
+              x: rc.left + rc.width/2,
+              cy: rc.top + rc.height/2,
+              txt: (el.innerText || "").trim(),
+              hasCell: !!el.querySelector('[role="gridcell"]')
+            };
+          }).filter(r => r.h >= 52 && r.hasCell && !/^(Chats|Contacts|Groups in common|Messages)$/i.test(r.txt))
+            .sort((a, b) => a.y - b.y);
+          return JSON.stringify(rows.slice(0, 10));
+        })()"#,
+        false,
+    )?;
+    let hits: Vec<Value> = serde_json::from_str(rows_val.as_str().unwrap_or("[]")).unwrap_or_default();
+    let picked = pick_sidebar_hit_index(
+        &hits,
+        &search_term,
+        q_raw,
+        matched_name.as_deref(),
+        matched_is_group,
+    )
+    .and_then(|i| hits.get(i))
+    .ok_or_else(|| {
+        let _ = clear_wa_sidebar_search(cdp);
+        format!("Could not find WhatsApp chat matching '{q_raw}' (search='{search_term}') in sidebar results")
+    })?;
+
+    let rx = picked.get("x").and_then(|v| v.as_f64()).unwrap_or(200.0);
+    let ry = picked.get("cy").and_then(|v| v.as_f64()).unwrap_or(240.0);
+    cdp.click_xy(rx, ry)?;
+    std::thread::sleep(Duration::from_millis(1500));
+
+    let _ = clear_wa_sidebar_search(cdp);
+
+    let mut header_line = String::new();
+    for _ in 0..10 {
+        let h = cdp
+            .eval_js(
+                r#"document.querySelector('#main header')?.innerText || ''"#,
+                false,
+            )?
+            .as_str()
+            .unwrap_or("")
+            .lines()
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !h.is_empty() {
+            header_line = h;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    if header_line.is_empty() {
+        return Err(format!("Clicked WhatsApp chat '{q_raw}' but #main header did not open"));
+    }
+    if !header_matches_chat_query(
+        &header_line,
+        q_raw,
+        matched_name.as_deref(),
+        matched_pushname.as_deref(),
+    ) {
+        return Err(format!(
+            "Opened WhatsApp chat header '{header_line}' does not match requested target '{q_raw}'; aborting send"
+        ));
+    }
+    close_wa_attachment_preview_if_open(cdp);
+    Ok(header_line)
+}
+
+fn collapse_ws(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn is_wa_mention_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '-' || ('\u{0900}'..='\u{097F}').contains(&c)
+}
+
+fn split_whatsapp_mention_segments(line: &str) -> Vec<(String, bool)> {
+    let mut out: Vec<(String, bool)> = Vec::new();
+    let mut plain = String::new();
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let mut i = 0usize;
+    while i < chars.len() {
+        let (_, ch) = chars[i];
+        let prev_ok = i == 0 || !chars[i - 1].1.is_alphanumeric();
+        if ch == '@' && prev_ok && i + 1 < chars.len() && is_wa_mention_char(chars[i + 1].1) {
+            if !plain.is_empty() {
+                out.push((std::mem::take(&mut plain), false));
+            }
+            let start = chars[i].0;
+            let mut j = i + 1;
+            while j < chars.len() && is_wa_mention_char(chars[j].1) {
+                j += 1;
+            }
+            let end = if j < chars.len() { chars[j].0 } else { line.len() };
+            out.push((line[start..end].to_string(), true));
+            i = j;
+        } else {
+            plain.push(ch);
+            i += 1;
+        }
+    }
+    if !plain.is_empty() {
+        out.push((plain, false));
+    }
+    out
+}
+
+fn paste_whatsapp_plain_text(cdp: &mut CdpSession, s: &str) -> Result<(), String> {
+    let s_js = serde_json::to_string(s).unwrap_or_else(|_| "\"\"".to_string());
+    let js = format!(
+        r#"(() => {{
+          const el = document.querySelector('#main footer [contenteditable="true"][data-tab="10"], #main footer [contenteditable="true"]');
+          if (!el) return 'NO_EL';
+          el.focus();
+          const dt = new DataTransfer();
+          dt.setData('text/plain', {s_js});
+          const ev = new ClipboardEvent('paste', {{ clipboardData: dt, bubbles: true, cancelable: true }});
+          el.dispatchEvent(ev);
+          return 'OK';
+        }})()"#
+    );
+    let res = cdp.eval_js(&js, false)?;
+    if res.as_str() != Some("OK") {
+        return Err(format!("WhatsApp plain-text paste failed: {res:?}"));
+    }
+    Ok(())
+}
+
+fn send_whatsapp_dm_text(cdp: &mut CdpSession, text: &str) -> Result<(), String> {
+    let (bx, by) = eval_rect_center(
+        cdp,
+        r#"(() => {
+          const el = document.querySelector('#main footer [contenteditable="true"][data-tab="10"], #main footer [contenteditable="true"]');
+          if (!el) return "";
+          const r = el.getBoundingClientRect();
+          if (r.width === 0 || r.height === 0) return "";
+          return JSON.stringify({x: r.left + r.width/2, y: r.top + r.height/2});
+        })()"#,
+    )?
+    .ok_or_else(|| "WhatsApp chat compose box (#main footer [contenteditable='true']) not found".to_string())?;
+
+    cdp.click_xy(bx, by)?;
+    std::thread::sleep(Duration::from_millis(200));
+
+    for _ in 0..6 {
+        let _ = cdp.eval_js(
+            r#"(() => {
+              const el = document.querySelector('#main footer [contenteditable="true"][data-tab="10"], #main footer [contenteditable="true"]');
+              if (el) { el.focus(); document.execCommand('selectAll', false, null); }
+            })()"#,
+            false,
+        );
+        let _ = cdp.call(
+            "Input.dispatchKeyEvent",
+            json!({"type": "keyDown", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8}),
+        );
+        let _ = cdp.call(
+            "Input.dispatchKeyEvent",
+            json!({"type": "keyUp", "key": "Backspace", "code": "Backspace", "windowsVirtualKeyCode": 8}),
+        );
+        std::thread::sleep(Duration::from_millis(120));
+        let cur = cdp
+            .eval_js(
+                r#"document.querySelector('#main footer [contenteditable="true"][data-tab="10"], #main footer [contenteditable="true"]')?.innerText || ''"#,
+                false,
+            )?
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if cur.is_empty() {
+            break;
+        }
+    }
+    let leftover = cdp
+        .eval_js(
+            r#"document.querySelector('#main footer [contenteditable="true"][data-tab="10"], #main footer [contenteditable="true"]')?.innerText || ''"#,
+            false,
+        )?
+        .as_str()
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    if !leftover.is_empty() {
+        return Err(format!(
+            "Failed to clear existing WhatsApp compose box text before typing ({} chars left)",
+            leftover.chars().count()
+        ));
+    }
+
+    let lines: Vec<&str> = text.split('\n').collect();
+    let has_mentions = lines
+        .iter()
+        .any(|line| split_whatsapp_mention_segments(line).iter().any(|(_, m)| *m));
+    let expected_text = if !has_mentions {
+        // Paste multiline text via ClipboardEvent so Lexical preserves numbered/bulleted lines
+        // without triggering Markdown list auto-formatting (<ol>/<ul>) on Shift+Enter.
+        paste_whatsapp_plain_text(cdp, text)?;
+        text.to_string()
+    } else {
+        let mut expected_lines: Vec<String> = Vec::with_capacity(lines.len());
+        for (idx, line) in lines.iter().enumerate() {
+            let mut expected_line = String::new();
+            if !line.is_empty() {
+                for (seg, is_mention) in split_whatsapp_mention_segments(line) {
+                    if !is_mention {
+                        paste_whatsapp_plain_text(cdp, &seg)?;
+                        expected_line.push_str(&seg);
+                        continue;
+                    }
+                    let prev_chips = cdp
+                        .eval_js(
+                            r#"document.querySelectorAll('#main footer [contenteditable="true"] [data-app-text-template]').length"#,
+                            false,
+                        )?
+                        .as_u64()
+                        .unwrap_or(0);
+                    cdp.insert_text(&seg)?;
+                    let mut popup_ready = false;
+                    for _ in 0..5 {
+                        std::thread::sleep(Duration::from_millis(200));
+                        let vis = cdp
+                            .eval_js(
+                                r#"(() => {
+                                  const el = document.querySelector('[data-testid="contact-mention-list-item"]');
+                                  if (!el) return false;
+                                  const r = el.getBoundingClientRect();
+                                  return r.width > 0 && r.height > 0;
+                                })()"#,
+                                false,
+                            )?
+                            .as_bool()
+                            .unwrap_or(false);
+                        if vis {
+                            popup_ready = true;
+                            break;
+                        }
+                    }
+                    if popup_ready {
+                        cdp.call(
+                            "Input.dispatchKeyEvent",
+                            json!({"type": "keyDown", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9}),
+                        )?;
+                        cdp.call(
+                            "Input.dispatchKeyEvent",
+                            json!({"type": "keyUp", "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9}),
+                        )?;
+                        std::thread::sleep(Duration::from_millis(250));
+                        let chip_info = cdp.eval_js(
+                            r#"(() => {
+                              const els = Array.from(document.querySelectorAll('#main footer [contenteditable="true"] [data-app-text-template]'));
+                              return JSON.stringify({count: els.length, last: els.length ? (els[els.length - 1].innerText || '') : ''});
+                            })()"#,
+                            false,
+                        )?;
+                        let info: Value = serde_json::from_str(chip_info.as_str().unwrap_or("{}")).unwrap_or_default();
+                        let new_count = info.get("count").and_then(|v| v.as_u64()).unwrap_or(0);
+                        let last_chip = info.get("last").and_then(|v| v.as_str()).unwrap_or("").trim();
+                        if new_count > prev_chips && !last_chip.is_empty() {
+                            expected_line.push_str(last_chip);
+                            expected_line.push(' ');
+                        } else {
+                            expected_line.push_str(&seg);
+                        }
+                    } else {
+                        expected_line.push_str(&seg);
+                    }
+                }
+            }
+            expected_lines.push(expected_line);
+            if idx + 1 < lines.len() {
+                cdp.call(
+                    "Input.dispatchKeyEvent",
+                    json!({"type": "keyDown", "modifiers": 8, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}),
+                )?;
+                cdp.call(
+                    "Input.dispatchKeyEvent",
+                    json!({"type": "keyUp", "modifiers": 8, "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13}),
+                )?;
+            }
+        }
+        expected_lines.join("\n")
+    };
+    std::thread::sleep(Duration::from_millis(500));
+
+    let readback = cdp
+        .eval_js(
+            r#"document.querySelector('#main footer [contenteditable="true"][data-tab="10"], #main footer [contenteditable="true"]')?.innerText || ''"#,
+            false,
+        )?
+        .as_str()
+        .unwrap_or("")
+        .to_string();
+    if collapse_ws(&readback) != collapse_ws(&expected_text) {
+        return Err(format!(
+            "WhatsApp DM compose text mismatch after insert (got {} chars, want {}); not sending",
+            readback.chars().count(),
+            expected_text.chars().count()
+        ));
+    }
+
+    let sends_val = cdp.eval_js(
+        r#"JSON.stringify(Array.from(document.querySelectorAll('#main footer button, #main footer [role="button"]')).filter(b => {
+          const r = b.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && !b.disabled && b.getAttribute('aria-disabled') !== 'true'
+            && (b.getAttribute('aria-label') || '') === 'Send';
+        }).map(b => { const r = b.getBoundingClientRect(); return {x: r.left + r.width/2, y: r.top + r.height/2}; }))"#,
+        false,
+    )?;
+    let sends: Vec<Value> = serde_json::from_str(sends_val.as_str().unwrap_or("[]")).unwrap_or_default();
+    if sends.len() != 1 {
+        return Err(format!(
+            "Expected exactly 1 visible enabled Send button in #main footer, found {}; not sending",
+            sends.len()
+        ));
+    }
+    let sx = sends[0].get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let sy = sends[0].get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    cdp.click_xy(sx, sy)?;
+
+    let needle = wa_first_line_needle(text);
+    let needle_js = serde_json::to_string(&needle).unwrap_or_else(|_| "\"\"".to_string());
+    let verify_js = format!(
+        r#"(() => {{
+          const needle = {needle_js};
+          const out = Array.from(document.querySelectorAll('#main [data-id]')).slice(-4);
+          const hit = out.find(el => needle === '' || (el.innerText || '').includes(needle));
+          if (!hit) return JSON.stringify({{found: false, pending: false}});
+          const svgs = Array.from(hit.querySelectorAll('svg title')).map(s => (s.textContent || '').trim());
+          const pending = svgs.some(t => /time|clock|pending/i.test(t));
+          return JSON.stringify({{found: true, pending}});
+        }})()"#
+    );
+    for _ in 0..20 {
+        std::thread::sleep(Duration::from_millis(750));
+        if let Ok(v) = cdp.eval_js(&verify_js, false) {
+            let obj: Value = serde_json::from_str(v.as_str().unwrap_or("{}")).unwrap_or_default();
+            if obj.get("found").and_then(|x| x.as_bool()) == Some(true)
+                && obj.get("pending").and_then(|x| x.as_bool()) == Some(false)
+            {
+                return Ok(());
+            }
+        }
+    }
+    Err("WhatsApp DM Send was clicked but message delivery could not be verified in #main; check WhatsApp Web before resending".to_string())
+}
+
+fn send_whatsapp_dm_attachment(cdp: &mut CdpSession, abs_path: &Path) -> Result<String, String> {
+    let fname = abs_path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| format!("Invalid attachment filename: {}", abs_path.display()))?
+        .to_string();
+    let abs_str = abs_path
+        .to_str()
+        .ok_or_else(|| format!("Non-UTF-8 attachment path: {}", abs_path.display()))?
+        .to_string();
+
+    close_wa_attachment_preview_if_open(cdp);
+    cdp.call("Page.enable", json!({}))?;
+    cdp.call("DOM.enable", json!({}))?;
+    cdp.call("Page.setInterceptFileChooserDialog", json!({"enabled": true}))?;
+
+    let res = (|| -> Result<(), String> {
+        let (ax, ay) = eval_rect_center(
+            cdp,
+            r#"(() => {
+              const b = document.querySelector('#main footer button[aria-label="Attach"], #main footer [role="button"][aria-label="Attach"]');
+              if (!b) return "";
+              const r = b.getBoundingClientRect();
+              if (r.width === 0 || r.height === 0) return "";
+              return JSON.stringify({x: r.left + r.width/2, y: r.top + r.height/2});
+            })()"#,
+        )?
+        .ok_or_else(|| "WhatsApp Attach button not found in #main footer".to_string())?;
+        cdp.click_xy(ax, ay)?;
+        std::thread::sleep(Duration::from_millis(650));
+
+        let (dx, dy) = eval_rect_center(
+            cdp,
+            r#"(() => {
+              const items = Array.from(document.querySelectorAll('[role="menuitem"], li'));
+              const d = items.find(x => (x.innerText || '').trim() === 'Document');
+              if (!d) return "";
+              const r = d.getBoundingClientRect();
+              if (r.width === 0 || r.height === 0) return "";
+              return JSON.stringify({x: r.left + r.width/2, y: r.top + r.height/2});
+            })()"#,
+        )?
+        .ok_or_else(|| "WhatsApp Attach -> Document menu item not found".to_string())?;
+        cdp.click_xy(dx, dy)?;
+
+        // Drain events briefly so Chrome intercepts the file chooser and mounts <input type="file" accept="*">.
+        for _ in 0..20 {
+            if let Ok(Some(ev)) = cdp.next_event(Duration::from_millis(250)) {
+                if ev.get("method").and_then(|v| v.as_str()) == Some("Page.fileChooserOpened") {
+                    break;
+                }
+            }
+        }
+
+        let doc = cdp.call("DOM.getDocument", json!({"depth": -1}))?;
+        let root_id = doc
+            .pointer("/root/nodeId")
+            .and_then(|v| v.as_i64())
+            .ok_or_else(|| "DOM.getDocument missing root nodeId".to_string())?;
+        let q = cdp.call(
+            "DOM.querySelector",
+            json!({"nodeId": root_id, "selector": "input[type=\"file\"][accept=\"*\"]"}),
+        )?;
+        let node_id = q
+            .get("nodeId")
+            .and_then(|v| v.as_i64())
+            .filter(|&id| id > 0)
+            .ok_or_else(|| "WhatsApp Document input[type='file'][accept='*'] not found".to_string())?;
+
+        cdp.call(
+            "DOM.setFileInputFiles",
+            json!({"files": [abs_str], "nodeId": node_id}),
+        )?;
+
+        let fname_js = serde_json::to_string(&fname).unwrap_or_else(|_| "\"\"".to_string());
+        let preview_js = format!(
+            r#"(() => {{
+              const fname = {fname_js};
+              const rems = Array.from(document.querySelectorAll('[aria-label="Remove attachment"]'))
+                .filter(b => b.getBoundingClientRect().width > 0).length;
+              const sends = Array.from(document.querySelectorAll('button, [role="button"]')).filter(b => {{
+                const r = b.getBoundingClientRect();
+                const svgTitle = b.querySelector('svg title')?.textContent || '';
+                const aria = b.getAttribute('aria-label') || '';
+                return r.width > 0 && r.height > 0 && r.left >= 450 && (svgTitle === 'ic-send-filled' || /^Send/.test(aria));
+              }}).map(b => {{
+                const r = b.getBoundingClientRect();
+                return {{aria: b.getAttribute('aria-label') || '', x: r.left + r.width/2, y: r.top + r.height/2}};
+              }});
+              const hasFn = (document.body.innerText || '').includes(fname);
+              return JSON.stringify({{rems, sends, hasFn}});
+            }})()"#
+        );
+
+        let mut send_pt: Option<(f64, f64)> = None;
+        for _ in 0..16 {
+            std::thread::sleep(Duration::from_millis(500));
+            if let Ok(pv) = cdp.eval_js(&preview_js, false) {
+                let obj: Value = serde_json::from_str(pv.as_str().unwrap_or("{}")).unwrap_or_default();
+                let rems = obj.get("rems").and_then(|v| v.as_u64()).unwrap_or(0);
+                let has_fn = obj.get("hasFn").and_then(|v| v.as_bool()).unwrap_or(false);
+                let sends = obj
+                    .get("sends")
+                    .and_then(|v| v.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                if has_fn && rems == 1 && sends.len() == 1 {
+                    let sx = sends[0].get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let sy = sends[0].get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    send_pt = Some((sx, sy));
+                    break;
+                }
+            }
+        }
+        let (sx, sy) = send_pt.ok_or_else(|| {
+            format!("WhatsApp attachment preview for '{fname}' did not stabilize with 1 attachment; not sending")
+        })?;
+        cdp.click_xy(sx, sy)?;
+
+        let verify_js = format!(
+            r#"(() => {{
+              const fname = {fname_js};
+              const rems = Array.from(document.querySelectorAll('[aria-label="Remove attachment"]'))
+                .filter(b => b.getBoundingClientRect().width > 0).length;
+              const out = Array.from(document.querySelectorAll('#main [data-id]')).slice(-4);
+              const hit = out.find(el => (el.innerText || '').includes(fname));
+              if (!hit) return JSON.stringify({{rems, found: false, pending: false}});
+              const svgs = Array.from(hit.querySelectorAll('svg title')).map(s => (s.textContent || '').trim());
+              const pending = svgs.some(t => /time|clock|pending/i.test(t));
+              return JSON.stringify({{rems, found: true, pending}});
+            }})()"#
+        );
+        for _ in 0..25 {
+            std::thread::sleep(Duration::from_millis(800));
+            if let Ok(vv) = cdp.eval_js(&verify_js, false) {
+                let obj: Value = serde_json::from_str(vv.as_str().unwrap_or("{}")).unwrap_or_default();
+                if obj.get("rems").and_then(|x| x.as_u64()).unwrap_or(1) == 0
+                    && obj.get("found").and_then(|x| x.as_bool()) == Some(true)
+                    && obj.get("pending").and_then(|x| x.as_bool()) == Some(false)
+                {
+                    return Ok(());
+                }
+            }
+        }
+        Err(format!(
+            "Clicked Send for attachment '{fname}' but could not verify delivery in #main; check WhatsApp Web manually"
+        ))
+    })();
+
+    let _ = cdp.call("Page.setInterceptFileChooserDialog", json!({"enabled": false}));
+    res?;
+    Ok(fname)
+}
+
+/// Send a WhatsApp DM text message and/or document attachments to `chat_query`
+/// via the already-linked `web.whatsapp.com` tab in `chrome-agent`.
+pub fn send_whatsapp_web(
+    cdp_url: &str,
+    chat_query: &str,
+    body: Option<&str>,
+    body_file: Option<&Path>,
+    attachments: &[PathBuf],
+    llm_name: Option<&str>,
+    prompt: Option<&str>,
+    dry_run: bool,
+) -> Result<WaSendReport, String> {
+    let abs_attachments = validate_wa_attachments(attachments)?;
+    let msg_opt = build_wa_send_text(
+        body,
+        body_file,
+        llm_name,
+        prompt,
+        !abs_attachments.is_empty(),
+    )?;
+
+    ensure_chrome_agent(cdp_url)?;
+    let mut cdp = connect_whatsapp_web_tab(cdp_url)?;
+    wait_whatsapp_web_ready(&mut cdp)?;
+    let chat_header = open_whatsapp_web_chat_for_send(&mut cdp, chat_query)?;
+
+    let text_chars = msg_opt.as_ref().map(|s| s.chars().count()).unwrap_or(0);
+    let text_preview = msg_opt.clone().unwrap_or_default();
+
+    if dry_run {
+        let dry_files: Vec<String> = abs_attachments
+            .iter()
+            .map(|p| {
+                p.file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_string()
+            })
+            .collect();
+        return Ok(WaSendReport {
+            cdp_url: cdp_url.to_string(),
+            chat_query: chat_query.to_string(),
+            chat_header,
+            dry_run: true,
+            sent_text: false,
+            text_chars,
+            text_preview,
+            sent_attachments: dry_files,
+        });
+    }
+
+    // Send attachments before the cover message so a failing upload never leaves
+    // a message in the chat claiming files are attached.
+    let mut sent_attachments = Vec::with_capacity(abs_attachments.len());
+    for att in &abs_attachments {
+        let fname = send_whatsapp_dm_attachment(&mut cdp, att)?;
+        sent_attachments.push(fname);
+    }
+
+    let mut sent_text = false;
+    if let Some(ref msg) = msg_opt {
+        send_whatsapp_dm_text(&mut cdp, msg)?;
+        sent_text = true;
+    }
+
+    Ok(WaSendReport {
+        cdp_url: cdp_url.to_string(),
+        chat_query: chat_query.to_string(),
+        chat_header,
+        dry_run: false,
+        sent_text,
+        text_chars,
+        text_preview,
+        sent_attachments,
+    })
+}
+
+pub fn format_wa_send_report(r: &WaSendReport) -> String {
+    let mut out = format!(
+        "WhatsApp DM via {} | target=\"{}\" (query=\"{}\") | dry_run={} sent_text={} text_chars={} attachments={}\n",
+        r.cdp_url,
+        r.chat_header,
+        r.chat_query,
+        r.dry_run,
+        r.sent_text,
+        r.text_chars,
+        if r.sent_attachments.is_empty() {
+            "none".to_string()
+        } else {
+            r.sent_attachments.join(", ")
+        }
+    );
+    if r.dry_run && !r.text_preview.is_empty() {
+        out.push_str("--- MESSAGE PREVIEW ---\n");
+        out.push_str(&r.text_preview);
+        out.push_str("\n--- END PREVIEW ---\n");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2599,6 +3538,100 @@ mod tests {
         assert_eq!(
             pick_sidebar_hit_index(&hits3, "8825879495", "918825879495@c.us", None, Some(false)),
             Some(1)
+        );
+    }
+
+    #[test]
+    fn test_prepare_wa_dm_text_bullets() {
+        let src = "Intro:\r\n- Link 1: https://a.b/x-y\r\n  * Sub item\r\nPlain - dash\r\n";
+        let out = prepare_wa_dm_text(src);
+        assert_eq!(
+            out,
+            "Intro:\n• Link 1: https://a.b/x-y\n  • Sub item\nPlain - dash\n"
+        );
+    }
+
+    #[test]
+    fn test_build_wa_send_text_and_validation() {
+        assert!(build_wa_send_text(None, None, None, None, false).is_err());
+        assert!(build_wa_send_text(None, None, None, None, true)
+            .unwrap()
+            .is_none());
+        let td = TempDir::new().unwrap();
+        let bf = td.path().join("msg.txt");
+        fs::write(&bf, "- Hello\nWorld\n").unwrap();
+        assert!(build_wa_send_text(Some("hi"), Some(&bf), None, None, false).is_err());
+        assert!(build_wa_send_text(Some("hi"), None, Some("Gemini 4"), None, false).is_err());
+
+        let plain = build_wa_send_text(None, Some(&bf), None, None, false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(plain, "• Hello\nWorld");
+
+        let attr = build_wa_send_text(
+            Some("Hi there"),
+            None,
+            Some("Gemini 4 Hydrogen"),
+            Some("test prompt"),
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(attr.starts_with(
+            "Sent by Gemini 4 Hydrogen on behest of vishvAsa's prompt - {test prompt}\n\nHi there"
+        ));
+    }
+
+    #[test]
+    fn test_header_matches_chat_query_and_format_send_report() {
+        assert!(header_matches_chat_query(
+            "Aprameya pratoSha-shiShyaH adhivaktA N Katti",
+            "Aprameya",
+            Some("Aprameya pratoSha-shiShyaH adhivaktA N Katti"),
+            None
+        ));
+        assert!(header_matches_chat_query(
+            "Aprameya pratoSha-shiShyaH adhivaktA N Katti",
+            "+91 78993 01767",
+            Some("Aprameya pratoSha-shiShyaH adhivaktA N Katti"),
+            None
+        ));
+        assert!(!header_matches_chat_query(
+            "Vivek Surya S",
+            "Aprameya",
+            Some("Aprameya N Katti"),
+            None
+        ));
+
+        let rep = WaSendReport {
+            cdp_url: "http://127.0.0.1:9222".into(),
+            chat_query: "Aprameya".into(),
+            chat_header: "Aprameya N Katti".into(),
+            dry_run: true,
+            sent_text: false,
+            text_chars: 5,
+            text_preview: "Hello".into(),
+            sent_attachments: vec!["doc.pdf".into()],
+        };
+        let txt = format_wa_send_report(&rep);
+        assert!(txt.contains("target=\"Aprameya N Katti\""));
+        assert!(txt.contains("attachments=doc.pdf"));
+        assert!(txt.contains("--- MESSAGE PREVIEW ---\nHello"));
+    }
+
+    #[test]
+    fn test_split_whatsapp_mention_segments() {
+        assert_eq!(
+            split_whatsapp_mention_segments("@Sundar"),
+            vec![("@Sundar".to_string(), true)]
+        );
+        assert_eq!(
+            split_whatsapp_mention_segments("Hi @Sundar, please check foo@bar.com"),
+            vec![
+                ("Hi ".to_string(), false),
+                ("@Sundar".to_string(), true),
+                (", please check foo@bar.com".to_string(), false),
+            ]
         );
     }
 }
