@@ -1222,6 +1222,17 @@ fn handle_hyphen_cut(
         cuts[pos] = 0;
         return;
     }
+    if ch == 'r'
+        && ((l_seg.len() >= 2
+            && matches!(l_seg.as_bytes()[l_seg.len() - 2] as char, 'a' | 'A')
+            && !ends_with_r_stem(l_seg))
+            || (is_voiceless_cons(r0) && !ends_with_r_stem(l_seg))
+            || (r0 == 'a' && r_seg.len() >= 3 && bound_suffixes().contains(&r_seg[1..]))
+            || !is_valid_left_piece(l_seg, lex))
+    {
+        cuts[pos] = 0;
+        return;
+    }
     if l_seg.len() >= 8
         && ch == 'a'
         && lex.word_count_slp1(l_seg) == 0
@@ -1469,6 +1480,20 @@ fn handle_space_cut(
         && l_seg.len() >= 2
         && matches!(l_seg.as_bytes()[l_seg.len() - 2] as char, 'a' | 'A')
         && !ends_with_r_stem(l_seg)
+    {
+        cuts[pos] = 0;
+        return;
+    }
+    if ch == 'r'
+        && ((r0 == 'a' && r_seg.len() >= 3 && bound_suffixes().contains(&r_seg[1..]))
+            || (matches!(r0, 'a' | 'A')
+                && !ends_with_r_stem(l_seg)
+                && !lex.is_valid_member_slp1(l_seg, false)
+                && lex
+                    .restore_left_member_slp1(l_seg)
+                    .iter()
+                    .all(|c| lex.word_count_slp1(c) < 5)
+                && lex.word_count_slp1(&format!("{l_seg}a")) >= 10))
     {
         cuts[pos] = 0;
         return;
@@ -2510,5 +2535,21 @@ mod tests {
         for ln in out.lines() {
             assert!(ln.starts_with("> "), "wrapped blockquote line missing '> ': {ln:?} in {out:?}");
         }
+    }
+
+    #[test]
+    fn test_repha_not_split() {
+        use super::super::neural_slp1::is_neural_hyphenator_available;
+        if !is_neural_hyphenator_available(None) {
+            return;
+        }
+        let out = crate::sanskrit::hyphenator::hyphene(
+            "प्रियकर्मगायति स्वपार्षद सीमातिलङ्घिस्थिरतरकरुणः",
+            false,
+        );
+        assert!(!out.contains("कर्-म"), "split repha in {out}");
+        assert!(!out.contains("पार्-ष"), "split repha in {out}");
+        assert!(!out.contains("स्थिर् अतर"), "split repha+bound suffix in {out}");
+        assert!(out.contains("स्थिरतर"), "expected intact स्थिरतर in {out}");
     }
 }
