@@ -42,6 +42,11 @@ fn footer_line_re() -> &'static Regex {
     })
 }
 
+fn date_from_banner_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"\[\[[^\]]*?(\d{4})-(\d{2})-(\d{2})").unwrap())
+}
+
 fn date_from_path_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"(?:^|/)(\d{4})/(\d{2})/(\d{2})/").unwrap())
@@ -68,7 +73,8 @@ fn hash_shingle(tokens: &[u64]) -> u64 {
 }
 
 /// Strip mail-stream boilerplate, autolink duplicates, and list footers, then tokenize.
-pub fn normalize_and_tokenize(md_text: &str) -> Vec<u64> {
+/// Returns `(all_token_hashes, digit_token_sequence_hash)`.
+pub fn normalize_and_tokenize(md_text: &str) -> (Vec<u64>, u64) {
     let stripped = strip_archive_boilerplate(md_text);
     let mut kept_lines = Vec::new();
     for line in stripped.lines() {
@@ -91,6 +97,7 @@ pub fn normalize_and_tokenize(md_text: &str) -> Vec<u64> {
     });
 
     let mut tokens = Vec::new();
+    let mut num_tokens = Vec::new();
     let mut cur = String::new();
     for ch in unlinked.chars() {
         if ch.is_alphanumeric() {
@@ -98,14 +105,23 @@ pub fn normalize_and_tokenize(md_text: &str) -> Vec<u64> {
                 cur.push(lc);
             }
         } else if !cur.is_empty() {
-            tokens.push(fnv1a_u64(cur.as_bytes()));
+            let h = fnv1a_u64(cur.as_bytes());
+            if cur.chars().any(|c| c.is_ascii_digit()) {
+                num_tokens.push(h);
+            }
+            tokens.push(h);
             cur.clear();
         }
     }
     if !cur.is_empty() {
-        tokens.push(fnv1a_u64(cur.as_bytes()));
+        let h = fnv1a_u64(cur.as_bytes());
+        if cur.chars().any(|c| c.is_ascii_digit()) {
+            num_tokens.push(h);
+        }
+        tokens.push(h);
     }
-    tokens
+    let num_hash = hash_shingle(&num_tokens);
+    (tokens, num_hash)
 }
 
 /// Winnowing over 5-gram token hashes (k=5, window=4) -> sorted unique fingerprints.
@@ -154,6 +170,7 @@ pub struct MailDoc {
     pub raw_len: usize,
     pub token_count: usize,
     pub exact_hash: u64,
+    pub num_hash: u64,
     pub unique_tokens: Vec<u64>,
     pub shingles: Vec<u64>,
 }
@@ -193,7 +210,7 @@ fn load_mail_docs(root: &Path, workers: usize) -> Vec<MailDoc> {
             .par_iter()
             .filter_map(|path| {
                 let raw = fs::read_to_string(path).ok()?;
-                let tokens = normalize_and_tokenize(&raw);
+                let (tokens, num_hash) = normalize_and_tokenize(&raw);
                 let token_count = tokens.len();
                 let exact_hash = hash_shingle(&tokens);
                 let shingles = winnow_shingles(&tokens, 5, 4);
@@ -218,13 +235,24 @@ fn load_mail_docs(root: &Path, workers: usize) -> Vec<MailDoc> {
                 let is_guest = fname_lc.contains("_guest") || fname_lc.contains("unknown_sender");
 
                 let rel_str = path.to_string_lossy();
-                let date = date_from_path_re().captures(&rel_str).and_then(|c| {
-                    NaiveDate::from_ymd_opt(
-                        c[1].parse().ok()?,
-                        c[2].parse().ok()?,
-                        c[3].parse().ok()?,
-                    )
-                });
+                let date = date_from_banner_re()
+                    .captures(&raw)
+                    .and_then(|c| {
+                        NaiveDate::from_ymd_opt(
+                            c[1].parse().ok()?,
+                            c[2].parse().ok()?,
+                            c[3].parse().ok()?,
+                        )
+                    })
+                    .or_else(|| {
+                        date_from_path_re().captures(&rel_str).and_then(|c| {
+                            NaiveDate::from_ymd_opt(
+                                c[1].parse().ok()?,
+                                c[2].parse().ok()?,
+                                c[3].parse().ok()?,
+                            )
+                        })
+                    });
 
                 Some(MailDoc {
                     path: path.clone(),
@@ -237,6 +265,7 @@ fn load_mail_docs(root: &Path, workers: usize) -> Vec<MailDoc> {
                     raw_len: raw.len(),
                     token_count,
                     exact_hash,
+                    num_hash,
                     unique_tokens,
                     shingles,
                 })
@@ -316,9 +345,9 @@ fn is_intra_repo_match(a: &MailDoc, b: &MailDoc, min_jaccard: f64) -> Option<(f6
     }
     let same_topic = a.topic_dir == b.topic_dir;
     if a.exact_hash == b.exact_hash {
-        if a.token_count >= 10
-            || (a.token_count >= 3
-                && (dates_within(a.date, b.date, 7) || a.subject_prefix == b.subject_prefix))
+        if a.token_count >= 15
+            || (a.token_count >= 5
+                && (dates_within(a.date, b.date, 3) || a.subject_prefix == b.subject_prefix))
         {
             return Some((1.0, "exact_hash"));
         }
@@ -336,14 +365,15 @@ fn is_intra_repo_match(a: &MailDoc, b: &MailDoc, min_jaccard: f64) -> Option<(f6
         }
         return None;
     }
+    // Near-duplicate across topics: require date proximity (<= 3 days) and identical numeric tokens
+    // so weekly announcements / numbered series parts are never merged.
+    if !dates_within(a.date, b.date, 3) || a.num_hash != b.num_hash {
+        return None;
+    }
     if jacc >= min_jaccard && min_u >= 20 {
         return Some((jacc, "jaccard"));
     }
-    if cont_a.max(cont_b) >= 0.96
-        && ratio <= 1.25
-        && min_u >= 25
-        && dates_within(a.date, b.date, 14)
-    {
+    if cont_a.max(cont_b) >= 0.96 && ratio <= 1.25 && min_u >= 25 {
         return Some((jacc, "contained_near_date"));
     }
     None
@@ -800,5 +830,36 @@ mod tests {
         assert!(!t_single.exists());
         assert!(t_thread.join("000_Guest.md").exists());
         assert!(t_thread.join("001_Reply.md").exists());
+    }
+
+    #[test]
+    fn test_weekly_announcements_not_merged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("india-divine-sv");
+        let d1 = target.join("1999/08/12/Code_Aug_14__1541560");
+        let d2 = target.join("1999/08/27/Code_Aug_28__1541646");
+        fs::create_dir_all(&d1).unwrap();
+        fs::create_dir_all(&d2).unwrap();
+        fs::write(
+            d1.join("000_Guest.md"),
+            "+++\ntitle = \"000 Guest\"\n+++\n[[Guest\t1999-08-12, 22:10:00 [Source](https://www.indiadivine.org/1)]]\n\nThe code for Aug 14th Saturday upanyasam was sent out earlier today. Please contact me if you registered for the upanyasam.\n",
+        )
+        .unwrap();
+        fs::write(
+            d2.join("000_Guest.md"),
+            "+++\ntitle = \"000 Guest\"\n+++\n[[Guest\t1999-08-27, 03:29:00 [Source](https://www.indiadivine.org/2)]]\n\nThe code for Aug 28th Saturday upanyasam was sent out earlier today. Please contact me if you registered for the upanyasam.\n",
+        )
+        .unwrap();
+
+        let cfg = DedupConfig {
+            target_dir: target.clone(),
+            canonical_dirs: vec![],
+            dedup_internal: true,
+            apply: true,
+            ..Default::default()
+        };
+        let rep = run_dedup(&cfg).unwrap();
+        assert_eq!(rep.total_to_delete, 0);
+        assert_eq!(rep.remaining_docs, 2);
     }
 }
