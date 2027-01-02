@@ -65,7 +65,7 @@ const CORRESPONDENCES: &[(&str, &[&str])] = &[
   (
     "kAvyam/shrIvaiShNavakRtam/",
     &[
-      "rAmAnujIyam/content/kAvyam",
+      "rAmAnujIya-kAvyam/content",
       "purANam_vaiShNavam/content/kAvyam/padyam/shrIvaiShNava-kRtam",
       "rAmAyaNam/content/kAvyam",
       "mahAbhAratam/content/kAvyam",

@@ -968,7 +968,7 @@ pub fn ingest_tiruppavai_kannada(
     let parsed = collect_tiruppavai_sections(cache_dir, workers)?;
     let book = &parsed.book;
     let dest_dir = vishvasa_dir.join(
-        "rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/sarva-prastutiH/02_tirup-pAvai_ANDAL_474-503/TIkA/kn_kRShNatAtAchArya_rasAsvAdinI",
+        "rAmAnujIya-kAvyam/content/drAviDam/4k-divya-prabandha/sarva-prastutiH/02_tirup-pAvai_ANDAL_474-503/TIkA/kn_kRShNatAtAchArya_rasAsvAdinI",
     );
     fs::create_dir_all(&dest_dir)?;
 
@@ -1092,7 +1092,7 @@ pub fn interleave_tiruppavai_into_sarva(
 ) -> Result<()> {
     let parsed = collect_tiruppavai_sections(cache_dir, workers)?;
     let target_path = vishvasa_dir.join(
-        "rAmAnujIyam/content/kAvyam/drAviDam/4k-divya-prabandha/sarva-prastutiH/02_tirup-pAvai_ANDAL_474-503/_index.md",
+        "rAmAnujIya-kAvyam/content/drAviDam/4k-divya-prabandha/sarva-prastutiH/02_tirup-pAvai_ANDAL_474-503/_index.md",
     );
     let orig = fs::read_to_string(&target_path)?;
     let mut text = replace_standalone_dash_lines_with_underscores(&orig);
