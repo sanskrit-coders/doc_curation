@@ -44,7 +44,7 @@ use doc_curation::pdf::ocr::{
 use doc_curation::pdf::splitter::{inventory_double_page_pdfs, split_all_double_page_pdfs};
 use doc_curation::remote_jobs::{cancel_kaggle_session, run_on_kaggle_interactive};
 use doc_curation::ebook::projects as ebook_projects;
-use doc_curation::mail_stream::{projects as mail_projects, ramanuja_org};
+use doc_curation::mail_stream::{indiadivine, projects as mail_projects, ramanuja_org};
 use doc_curation::sanskrit::accent::auditor::audit_directory_trees_with_options;
 use doc_curation::sanskrit::accent::backfill::backfill_corpora_in_directories;
 use doc_curation::sanskrit::accent::stats::{
@@ -676,6 +676,27 @@ enum MailStreamCommands {
         dest_base: Option<PathBuf>,
         #[arg(long, value_delimiter = ',')]
         streams: Option<Vec<String>>,
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Scrape an Invision Community (IPS4) forum on indiadivine.org into a mail_stream repo
+    IndiaDivine {
+        #[arg(long, default_value = indiadivine::DEFAULT_FORUM_URL)]
+        forum_url: String,
+        #[arg(long, default_value = indiadivine::DEST_BASE)]
+        dest_base: PathBuf,
+        #[arg(long, default_value = indiadivine::DEFAULT_CACHE_DIR)]
+        cache_dir: PathBuf,
+        #[arg(long, default_value_t = 16)]
+        workers: usize,
+        #[arg(long, default_value_t = 1)]
+        start_page: usize,
+        #[arg(long)]
+        end_page: Option<usize>,
+        #[arg(long)]
+        max_topics: Option<usize>,
+        #[arg(long)]
+        refresh_index: bool,
         #[arg(long)]
         dry_run: bool,
     },
@@ -4570,6 +4591,32 @@ fn run(cli: Cli) -> Result<(), String> {
                     dry_run,
                 )?;
                 println!("Processed {n} ramanuja.org messages");
+                Ok(())
+            }
+            MailStreamCommands::IndiaDivine {
+                forum_url,
+                dest_base,
+                cache_dir,
+                workers,
+                start_page,
+                end_page,
+                max_topics,
+                refresh_index,
+                dry_run,
+            } => {
+                let cfg = indiadivine::IndiaDivineConfig {
+                    forum_url,
+                    dest_base,
+                    cache_dir,
+                    workers,
+                    start_page,
+                    end_page,
+                    max_topics,
+                    refresh_index,
+                    dry_run,
+                };
+                let stats = indiadivine::archive_forum(&cfg)?;
+                println!("{}", serde_json::to_string_pretty(&stats).unwrap());
                 Ok(())
             }
         },

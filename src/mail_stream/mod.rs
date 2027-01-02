@@ -1,6 +1,7 @@
 //! Port of `doc_curation.mail_stream`.
 
 pub mod google_groups;
+pub mod indiadivine;
 pub mod mailman;
 pub mod projects;
 pub mod ramanuja_org;
