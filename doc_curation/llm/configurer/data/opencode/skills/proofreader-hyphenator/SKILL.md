@@ -119,6 +119,8 @@ interrupted, rate-limited, or pruned agent sessions:
 
 ## Sanskrit hyphenation
 
+Source guide (cite for humans): `~/gitland/vishvAsa/sanskrit/content/lekhanam/punctuation/` → <https://vishvasa.github.io/sanskrit/lekhanam/punctuation/> (`pada-separation.md`, `whitespace.md`, `hyphenator/`).
+
 Apply to every Sanskrit segment of the text — Devanagari or non-Devanagari
 (romanized/IAST, Kannada, etc.) — even when embedded inside English or
 other-language prose/words; those surrounding languages are never hyphenated.
@@ -133,14 +135,15 @@ settled — word fixes change where boundaries fall.
    (possibly, though not always, involving sandhi) without a space or hyphen —
    the character sequence spanning the end of the first word/stem and the
    beginning of the second.
-2. **The separation principle:** Identify separable boundaries and insert the
-   right separator — a **hyphen (`-`)** inside compounds (`samāsa`, e.g.
-   `पुण्य-पापैः`, `मध्व्-अरिः`) and a **space (` `)** for all other separable
-   word joints (e.g. `इत्य् एवम्`, `रामो ऽस्ति`).
+2. **The separation principle:** No space inside a *pada*. Join compound members
+   with `-` (`पुण्य-पापैः`, `मध्व्-अरिः`), sub-compound members with `--`
+   (`ब्रह्म-हत्या--गो-वध--गुरु-तल्प-गमन--पापानि`), and insert a **space (` `)**
+   between separate *padas* (`इत्य् एवम्`, `रामो ऽस्ति`) and around a
+   non-compound `-` / `—` / `–`.
 3. **Cardinal rule for inline hyphenation — never revert sandhi:** Within a line,
-   split the *result* of the sandhi, do not undo it. (Breaking sandhi across a
-   syntactic phrase, clause, or quote newline is allowed — see **Sentence and
-   phrase line breaks**.)
+   split the *result* of the sandhi, do not undo it (`ह्यस्तु` → `ह्य् अस्तु`,
+   never `हि अस्तु`). (Breaking sandhi across a syntactic phrase, clause, or
+   quote newline is allowed — see **Sentence and phrase line breaks**.)
 4. **Rule of precedence — non-separability is absolute inline (veto rule):**
    For inline hyphenation within a line, non-separation rules **always** take
    precedence over separation rules. **If an inline boundary is non-separable,
@@ -165,6 +168,8 @@ settled — word fixes change where boundaries fall.
   - `महा + उत्सव → महोत्सव` (boundary `हो` is non-separable).
   - `राम + इति → रामेति` (boundary `मे` is non-separable).
   - `सदा + एव → सदैव` (boundary `दै` is non-separable).
+- **After the 22 Pāṇinian *prādi* upasargas:** `प्र, परा, अप, सम्, अनु, अव, निस्, निर्, दुस्, दुर्, वि, आङ्, नि, अधि, अपि, अति, सु, उत्, अभि, प्रति, परि, उप` stay joined (`समुत्पन्न`, never `सहोत्-पन्न` / `निष्-प्रत्यूह`). **Not an upasarga:** `कु` (`कु-दृष्टिः`, `कुगतिप्रादयः`) takes `-` normally.
+- **Before *taddhita* / *pratyaya* suffixes:** derived stems stay joined (`दौर्जन्यम्`; `रामवत्`, never `राम-वत्`).
 
 **B. Separable boundaries (MUST be split unless vetoed above):**
 
@@ -181,8 +186,9 @@ settled — word fixes change where boundaries fall.
 - **Final `म्` before a vowel:** Separate with a space.
   - `फलम् + अश्नुते → फलमश्नुते` → `फलम् अश्नुते`.
   - `अर्थम् + इति → अर्थमिति` → `अर्थम् इति`.
-- **Consonant assimilation:**
+- **Consonant assimilation & *anunāsika* sandhi:**
   - `तत् + हि → तद्धि` → `तद् धि`.
+  - `निहतत्वात् + नेट् → निहतत्वान्नेट्` → `निहतत्वान् नेट्` (Pāṇini 8.4.45 — preserve the sandhi-altered `न्`).
 - **Plain `samāsa` concatenation:** Compounds without a non-separable vowel
   merger split with `-` (e.g. `पुण्य-पापैः`).
 
@@ -190,9 +196,9 @@ settled — word fixes change where boundaries fall.
 
 Iterate through each potential word/stem boundary in strict order:
 
-1. **First check (the veto):** Is the boundary a non-separable `dīrgha`,
-   `guṇa`, or `vṛddhi` sandhi? If **YES**, do nothing and move to the next
-   boundary.
+1. **First check (the veto):** Is the boundary a non-separable *ekādeśa*
+   (`dīrgha`, `guṇa`, `vṛddhi`), post-*upasarga*, or pre-*taddhita*/*pratyaya*
+   seam? If **YES**, do nothing and move to the next boundary.
 2. **Second check (separation):** Is it one of the separable types above (or
    plain compound concatenation)? If **NO**, do nothing and move on.
 3. **Apply separator:** Insert `-` if the words form a compound (`samāsa`, e.g.
