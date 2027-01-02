@@ -622,7 +622,8 @@ impl SearchConsoleClient for LiveGoogleClient {
       .agent
       .put(&url)
       .set("Authorization", &format!("Bearer {}", self.token))
-      .call()
+      .set("Content-Length", "0")
+      .send_bytes(&[])
       .map_err(|e| format!("GSC sites.add({site_url}) failed: {e}"))?;
     Ok(())
   }
@@ -660,7 +661,8 @@ impl SearchConsoleClient for LiveGoogleClient {
       .agent
       .put(&url)
       .set("Authorization", &format!("Bearer {}", self.token))
-      .call()
+      .set("Content-Length", "0")
+      .send_bytes(&[])
       .map_err(|e| format!("GSC sitemaps.submit({site_url}, {feedpath}) failed: {e}"))?;
     Ok(())
   }
