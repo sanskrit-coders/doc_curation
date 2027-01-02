@@ -140,6 +140,8 @@ struct SearchConsoleArgs {
   indexnow_key_location: Option<String>,
   #[arg(long)]
   indexnow_only: bool,
+  #[arg(long = "sitemap")]
+  sitemaps: Vec<String>,
 }
 
 #[derive(Subcommand)]
@@ -437,7 +439,9 @@ fn run_audit(args: AuditArgs) -> Result<bool, String> {
 }
 
 fn run_search_console(args: SearchConsoleArgs) -> Result<(), String> {
-  let sitemaps = if args.org.eq_ignore_ascii_case("all") {
+  let sitemaps = if !args.sitemaps.is_empty() {
+    args.sitemaps.clone()
+  } else if args.org.eq_ignore_ascii_case("all") {
     discover_all_sitemaps(&PathBuf::from(GITLAND_ROOT), true)
   } else {
     discover_org_sitemaps(&args.org, args.root.as_deref(), &[], true)
