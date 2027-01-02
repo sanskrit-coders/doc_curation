@@ -14,6 +14,7 @@ use doc_curation::hugo_site::janah_denomination::{
   format_denomination_report, run_janah_denominations,
 };
 use doc_curation::hugo_site::janah_xetrasha::generate_xetrasha_indexes;
+use doc_curation::hugo_site::page_index::generate_page_index;
 use doc_curation::hugo_site::repo_ops::{
   enable_hugo_minify, rewrite_url_prefixes, scaffold_sister_repo, update_sibling_sidebars,
   DEFAULT_THEME_URL,
@@ -88,6 +89,15 @@ enum Commands {
     overwrite: bool,
     #[arg(long)]
     link_geni: bool,
+    #[arg(long)]
+    json: bool,
+  },
+  /// Generate `page_index.tsv` inside one or more static Markdown/archive repos
+  PageIndex {
+    #[arg(required = true)]
+    dirs: Vec<String>,
+    #[arg(long)]
+    dry_run: bool,
     #[arg(long)]
     json: bool,
   },
@@ -794,6 +804,27 @@ fn run() -> Result<ExitCode, String> {
         println!("{}", serde_json::to_string_pretty(&rep).unwrap());
       } else {
         print!("{}", format_denomination_report(&rep, apply));
+      }
+    }
+    Commands::PageIndex {
+      dirs,
+      dry_run,
+      json: as_json,
+    } => {
+      let mut all_stats = Vec::new();
+      for d in dirs {
+        let p = PathBuf::from(expanduser(&d));
+        let stats = generate_page_index(&p, dry_run)?;
+        if !as_json {
+          println!(
+            "{} -> {} entries ({} bytes)",
+            stats.repo_dir, stats.entry_count, stats.bytes_written
+          );
+        }
+        all_stats.push(stats);
+      }
+      if as_json {
+        println!("{}", serde_json::to_string_pretty(&all_stats).unwrap());
       }
     }
   }
